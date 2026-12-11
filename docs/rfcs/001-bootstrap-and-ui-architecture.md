@@ -1,0 +1,143 @@
+# RFC-001：FlintEdit 新仓初始化、架构与 UI 体系规划
+
+| 字段 | 内容 |
+| :--- | :--- |
+| **项目名称** | **FlintEdit**（仓库：`donglua/FlintEdit`，CLI：`flint`） |
+| **状态** | **Accepted（新仓初始化基线）** |
+| **创建日期** | 2026-12-10 |
+| **产品定位** | macOS 原生纯 Rust（GPUI）极速轻量文本 / 代码编辑器（EditPlus 级秒开体验），内置一流 Git 工作台 |
+| **性能与包体基线** | 继承 `JetGit` GPUI 壳实测门禁：热启动 `≤ 220 ms`（基线 206 ms）、10 Tab 内存 `≤ 50 MB`（基线 41 MB）、Release `.dmg` `< 8.5 MB`（基线 7.9 MB） |
+| **代码迁移来源** | 从 `donglua/JetGit` 迁移纯 Rust 底座（`crates/jetgit-core`、`crates/jetgit-app`、`scripts/bench_gpui.sh`）；旧 Tauri 壳（`src/`、`src-tauri/`）留在原仓归档，不迁入新仓 |
+| **外部工艺参考** | `chobitsX/githalo`（Apache-2.0，仅借鉴 GPUI 渲染与浮层工艺；若复用任何片段须在 `NOTICE` 标注归属） |
+
+## 1. 为什么另开新仓，以及定位变化带来的设计调整
+
+`FlintEdit` 不再只是“JetBrains 风格 Git 客户端”，而是把主轴升级为 **「EditPlus 级极速原生编辑器 + 内置 Git 工作台」**：
+
+- **零历史包袱**：新仓从 Day 1 起就是纯 Rust Workspace，不再背负 `src/`、`src-tauri/`、`package.json` 或双版本并行维护成本。
+- **Editor-first，而非 Git-only**：
+  1. **无 Git 仓库也能秒开**：支持直接打开单个文件、无标题草稿（Untitled Scratchpad）或普通非 Git 目录；处于非 Git 环境时，顶栏分支/同步控件与侧栏 Git 面板自动收起，不阻断编辑。
+  2. **导航优先级转向文件编辑**：`NavRail` 顶部默认首位是 `Files / Project (⌘1)`，其次是 `Changes / Commit (⌘0)`、`Stash (⌘2)`，底部为 `Git Log (⌘9)` 与 `Settings (⌘,)`。
+  3. **单层统一 TabBar**：普通源码/文本 Tab（含大文件、编码与 EOL 切换）是一等公民，与 `WorkingDiff`、`CommitDiff`、`Merge` Tab 在同一条 40px `TabBar` 内无缝共存。
+
+## 2. 新仓目录结构与 Crate 边界
+
+### 2.1 Workspace 布局
+
+```text
+FlintEdit/
+├── Cargo.toml                     # Workspace 根配置（纯 Rust）
+├── LICENSE
+├── NOTICE                         # 外部开源工艺归属声明（如有复用）
+├── README.md
+├── docs/
+│   ├── rfcs/
+│   │   └── 001-bootstrap-and-ui-architecture.md
+│   ├── BENCHMARKS.md
+│   └── screenshots/               # 固定 Demo 仓库 5 张视觉对照基线
+├── scripts/
+│   └── bench_gpui.sh              # 启动耗时、10 Tab 内存与 .dmg 包体门禁
+└── crates/
+    ├── flint-core/                # 迁自 jetgit-core：文本/编码/搜索/文件树 + Git 内核
+    └── flint-app/                 # 迁自 jetgit-app：GPUI 壳（含 flint CLI 入口）
+        └── src/
+            ├── main.rs            # 应用启动 + macOS Overlay Titlebar + CLI 参数打开文件/目录
+            ├── ui_kit/            # 通用 Design System（严禁依赖 flint-core 业务类型）
+            │   ├── theme.rs       # 4 级表面层级 + 双轨主题同步 + WCAG AA 单测
+            │   ├── icons.rs       # icon_assets!(FlintIcons, [...]) + 组合 AssetSource
+            │   ├── components/    # button / panel_header / checkbox / split_pane / overlay / pill
+            │   └── chrome/        # 无业务语义的 WorkbenchShell / TabStrip 骨架
+            ├── workbench/         # WorkbenchController / TopToolbar / NavRail / TabBar / GitLogDrawer / StatusBar
+            └── views/             # SourceEditor / EditableDiff / ChangesPanel / FileTreePanel / GitGraphView / MergeView
+```
+
+### 2.2 架构硬约束
+
+1. **暂不先行拆 `crates/flint-ui`**：Phase 0–1 阶段通用原语直接落在 `crates/flint-app/src/ui_kit/components/` 与 `ui_kit/chrome/`，**只守一条纪律：严禁 `use` 任何 `flint-core` 或 Git 业务类型**；待 Phase 2–3 接口稳定或出现第二个消费方时，一次 `git mv` 抽成 `crates/flint-ui` 并由 `ui_kit` 二次导出。
+2. **内核零改动迁移**：`jetgit-core` 整体迁入 `crates/flint-core`，首轮 UI 重构不修改 Git 对齐/Diff 核心数据结构（如 `AlignedRowKind`、`DiffHunk`）；全文件未变更行折叠保持 Non-Goal。
+3. **业务层防腐隔离**：`workbench/` 与 `views/` 禁止直接 `use gpui_kit::...`，统一经由 `ui_kit` 消费主题、图标、原语与 `Editor` / `Input` / `tree-sitter` 底座。
+4. **CLI 一体化入口**：支持 `flint <file>`（单文件秒开）、`flint <dir>`（按目录打开工作区）及 `flint`（恢复上次窗口或新建空草稿）。
+
+## 3. 从 `JetGit` 迁移清单
+
+| 类别 | `JetGit` 源路径 | `FlintEdit` 去向与处理方式 |
+| :--- | :--- | :--- |
+| **直接迁移并改名** | `crates/jetgit-core/` | 迁为 `crates/flint-core/`，包名改为 `flint-core`，保留全部单元测试与 Git 逻辑 |
+| **直接迁移并重构 UI** | `crates/jetgit-app/` | 迁为 `crates/flint-app/`，Bundle ID 改为 `com.donglua.flintedit`（示例），二进制与 CLI 名定为 `FlintEdit` / `flint` |
+| **保留门禁资产** | `scripts/bench_gpui.sh`、`docs/BENCHMARKS.md`、`docs/screenshots/` | 迁入新仓，更新二进制路径与对比基线 |
+| **移植对比度测试** | `src/utils/__tests__/contrast.test.ts` | 仅移植 WCAG AA（`≥ 4.5:1`）算法与断言到 `ui_kit/theme.rs` 的 `#[test]` |
+| **明确不迁移** | `src/`、`src-tauri/`、`package.json`、Tauri 打包配置 | 保留在 `JetGit` 仓打 `v0.6.x` 归档，彻底不带入 `FlintEdit` |
+
+## 4. Design System 与工作台架构（已核实 `gpui-kit 0.13.0` / `gpui-pre 0.3.16` API）
+
+### 4.1 已静态核实的底层 API 清单
+
+| API 能力 | 核查结论 | 证据位置 | 在 `FlintEdit` 中的用法 |
+| :--- | :--- | :--- | :--- |
+| `appears_transparent` / `traffic_light_position` / `app_owns_titlebar_drag` | ✅ 存在 | `gpui-pre-0.3.16`: `platform.rs:3009`、`window.rs:3677,1875,1927` | macOS Overlay 融合顶栏（红绿灯 `{14, 19}`，左侧留白 80px） |
+| `icon_assets!` 宏（禁止 `AllAssets`） | ✅ 存在 | `gpui-kit-assets-0.13.0/src/lib.rs:71`（`AllAssets`: `:41`，`+1.02 MiB` 禁用） | 声明 `FlintIcons`（约 44 个 Lucide 图标，增量 `< 100 KB`）+ 组合 `AssetSource` |
+| `svg().data(&[u8])` | ✅ 存在 | `gpui-pre-0.3.16/src/elements/svg.rs:56` | 仅作 `icon_assets!` 覆盖不到时的专有图形补充 |
+| `BoxShadow`（含 spread / inset） | ✅ 存在 | `gpui-pre-0.3.16/src/style.rs:349-360` | 模态窗与锚点 Popover 阴影 |
+| `uniform_list` | ✅ 存在 | `gpui-pre-0.3.16/src/elements/uniform_list.rs:22` | `FileTreePanel` 与变更列表虚拟滚动 |
+| `Window::appearance()` / `observe_window_appearance` | ✅ 存在 | `gpui-pre-0.3.16/src/window.rs:3546,2910` | `ThemePreference::System` 初始化与系统外观变更订阅（`ThemeMode` 仅 `Light`/`Dark`） |
+| `Theme::change` / `Theme::update` | ✅ 存在 | `gpui-kit-0.13.0/.../theme/mod.rs:419,308` | `AtomicU8` 无锁色板 + `gpui-kit` 全局 `Theme` 双轨同步 |
+| `remember_focus` | ❌ 不存在 | 仅有 `Window::focus(&FocusHandle)`（`window.rs:2994`） | 由 `ui_kit/components/overlay.rs` 自建焦点往返恢复与失效兜底状态机 |
+
+### 4.2 4 级表面深度与双轨主题（`ui_kit/theme.rs`）
+
+纠正原 GPUI 原型倒置的深浅层级，统一采用 Lit Screen（Dark）/ Paper on Desk（Light）物理模型：
+
+| 语义令牌 | Dark 目标值 | Light 目标值 | 用途 |
+| :--- | :--- | :--- | :--- |
+| `surface_editor` | `#1e2026` | `#ffffff` | 编辑器 / Diff 主画布（Dark 最深、Light 最亮） |
+| `surface_rail` | `#23252a` | `#e8eaee` | 左侧 48px `NavRail` |
+| `surface_panel` | `#24262a` | `#f3f4f6` | 左侧边栏（Files / Commit / Stash）与底部抽屉 |
+| `surface_chrome` | `#282a2e` | `#eef0f3` | 顶栏、Tab 栏、面板 Header、状态栏 |
+| `surface_overlay` | `#2d3035` | `#ffffff` | 弹窗、Popover、右键菜单、Tooltip |
+| `surface_input` | `#1b1c1f` | `#ffffff` | 搜索框、Commit Message 输入框 |
+| `surface_hover` / `active` / `selected` | `#33363b` / `#3a3e44` / `#2b3e5d` | `#e6e9ee` / `#dadee5` / `#d3e1f7` | 交互态与列表选中行 |
+| `border_subtle` / `hairline` / `strong` | `rgba(255,255,255,0.07 / 0.045 / 0.18)` | `rgba(0,0,0,0.08 / 0.055 / 0.20)` | 半透明层级边界 |
+| `backdrop_rgba` / `shadow_rgba` | `rgba(0,0,0,0.45)` / `rgba(0,0,0,0.36)` | `rgba(15,23,42,0.28)` / `rgba(35,42,52,0.16)` | 浮层遮罩与阴影 |
+| `vcs_modified` / `added` / `untracked` / `deleted` / `conflict` | `#92b6ff` / `#8ec796` / `#e3aa83` / `#a8aeb8` / `#f5939d` | `#275c9e` / `#2c6739` / `#874a23` / `#575e68` / `#a93140` | Git 状态语义色 |
+
+**双轨同步不变量**：`ThemePreference::{System, Dark, Light}` 持久化在配置中，通过 `Window::appearance()` + `observe_window_appearance` 解析为 `ThemeVariant::{Dark, Light}` 写入 `AtomicU8`，并**同步调用 `Theme::change` + `Theme::update`** 刷新 `gpui-kit` 全局色板，杜绝外壳与编辑器/输入框深浅分裂。
+
+### 4.3 工作台空间骨架（`WorkbenchShell`）
+
+```mermaid
+flowchart TB
+    Root["WorkbenchShell (Root Flex Column)"]
+    Root --> TopBar["TopToolbar (44px, macOS Overlay 融合, 左侧 80px 红绿灯留白; 非 Git 目录隐藏分支/同步区)"]
+    Root --> Body["Main Body (Flex Row, flex-1)"]
+    Root --> StatusBar["StatusBar (24px, 左: 诊断/Toast, 右: Ln/Col · EOL · Encoding · Branch)"]
+
+    Body --> Rail["NavRail (48px, surface_rail)"]
+    Body --> HS["Horizontal SplitPane (Sidebar 288px | Center)"]
+
+    Rail --> RTop["顶部: Files(⌘1) / Commit(⌘0)+Badge / Stash(⌘2)+Badge"]
+    Rail --> RBot["底部: Git Log(⌘9) / Settings(⌘,)"]
+
+    HS --> Sidebar["Left Sidebar (surface_panel, 可完全收起专注纯编辑)"]
+    HS --> VS["Vertical SplitPane (EditorArea | GitLogDrawer)"]
+
+    VS --> Center["EditorArea: 唯一单层 40px TabBar + Active View"]
+    VS --> LogDrawer["GitLogDrawer (可折叠, 左: CommitGraph / 右: CommitDetailPane)"]
+
+    Center --> Views["SourceEditor (含 Untitled) / EditableDiff / MergeView"]
+```
+
+核心交互约定（沿用已拍板决策）：
+- **AI 扩展插槽**：`TopToolbar` 右侧与 `CommitComposer` 顶部预留 `Option<AnyElement>`（默认 `None`，界面零占位）。
+- **Diff 精修**：`render_hunk_header` 直接读取 `DiffHunk` 已有的 `old_start/old_count/new_start/new_count` 渲染 `@@ -a,b +c,d @@`；Side-by-Side 占位行（`filler_background()`）改为斜线纹理（Hatched Filler，必选）；Overview Ruler 与 Commit 前缀胶囊作为 Phase 3 末尾可选加分项。
+- **命令日志降级**：原 `BottomBar` 改为状态栏报错高亮点击展开的按需诊断抽屉。
+- **列表虚拟化**：`FileTreePanel` 切换为 `uniform_list` 虚拟滚动。
+
+## 5. 分阶段落地路线图
+
+| 阶段 | 周期 | 核心交付物 | 退出标准 |
+| :--- | :--- | :--- | :--- |
+| **Phase 0：建仓迁移与实机探针** | 2–3 天 | 1. 初始化 `donglua/FlintEdit` 纯 Rust Workspace，迁入 `flint-core`、`flint-app` 与 `bench_gpui.sh`，改名编译通过<br>2. 实机验证 `appears_transparent` + 红绿灯定位 + `Blurred` 稳定性、验证 `FlintIcons` 组合 `AssetSource` 与体积增量<br>3. 落地 `ui_kit/theme.rs` 的 WCAG AA（`≥ 4.5:1`）`#[test]` 与 5 张视觉对照基线 | `cargo test` 全绿；`flint` 可编译运行；残余探针结论落盘 |
+| **Phase 1：Design System 底座** | 1 周 | 1. 重写 `ui_kit/theme.rs`（4 级 Dark 层级、半透明边框、VCS 色、`AtomicU8` + `Theme::change/update` 双轨同步）<br>2. 落地 `ui_kit/icons.rs`（`icon_assets!` + 统一 `icon()` 封装）<br>3. 在 `ui_kit/components/` 落地 6 个零业务依赖原语（`button`、`panel_header`、`checkbox`、`split_pane`、`overlay`、`pill`） | 全仓零旧倒置色值；图标增量 `< 100 KB`；原语具备单测或示例 |
+| **Phase 2：壳层重构与无 Git 模式** | 1.5 周 | 1. 启用 macOS Overlay 顶栏与交通灯定位<br>2. 先纯重构拆出 `WorkbenchController`，再切换 `WorkbenchShell`、`TopToolbar`、`NavRail`（`Files` 居首）与单层 40px `TabBar`<br>3. 补齐单文件 / 非 Git 目录 / Untitled 草稿秒开路径，非 Git 环境自动隐藏 Git 控件<br>4. `GitGraphView` 迁入底部 `GitLogDrawer`，`BottomBar` 降级为按需诊断抽屉 | 单文件秒开与完整 Git 工作台两条路径均跑通；`⌘0/1/2/9` 与 `SplitPane` 顺滑；惰性构造契约不破坏 |
+| **Phase 3：核心视图精修与虚拟化** | 1.5 周 | 1. 精修 `FileTreePanel` 并切换 `uniform_list` 虚拟滚动<br>2. 精修 `EditableDiff`（紧凑图标栏、`DiffHunk` 范围条、斜线 Filler、圆角 Checkbox）<br>3. 精修 `ChangesPanel` + `CommitComposer`、锚点 `BranchPopover` 与带阴影/焦点恢复的 `OverlayCard`<br>4. *可选加分项*：Diff Overview Ruler、Commit 前缀胶囊 | 消除全部纯文本临时胶囊与 Unicode 替代图标；万级文件树滚动无掉帧 |
+| **Phase 4：Light 主题、原生打磨与 v0.1.0 发布** | 1 周 | 1. 补齐 Light 主题与 `ThemePreference::System` 外观跟随<br>2. 窗口失焦态弱化、按 Phase 0 结论决定是否开启毛玻璃<br>3. 执行 `scripts/bench_gpui.sh`（启动 `≤ 220 ms`、10 Tab 内存 `≤ 50 MB`、`.dmg < 8.5 MB`）与中英文 IME 人工验收<br>4. 打包发布 `FlintEdit v0.1.0` | 全部视觉、WCAG AA、性能与 IME 门禁通过 |

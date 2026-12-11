@@ -1,0 +1,117 @@
+//! 弹窗（overlay）共享外壳。
+//!
+//! 三个新弹窗（分支 / 标签 / 推送）与既有的 QuickOpen 都是「覆盖在
+//! `DockArea` 之上的居中卡片」。它们的定位、背景遮罩、宽度与标题栏
+//! 完全同构，差别只在内容。
+//!
+//! 抽出来的理由不是省几行代码，而是**保证行为一致**：遮罩的层级、
+//! 点击穿透、`pt(64.)` 这个视觉基线若各写一份，改一处必然漏掉另一处，
+//! 表现为「有的弹窗偏下 8px」这种只有肉眼才能发现的偏差。
+//!
+//! 刻意保持极薄：这里只做布局，不持有任何状态、不发事件。弹窗自己的
+//! 打开/关闭、键盘处理、业务数据都留在各自的实现里 —— 把它们也塞进来
+//! 会让这个模块变成一个什么都懂的上帝对象。
+
+use crate::ui_kit::prelude::*;
+use crate::ui_kit::theme;
+
+/// 弹窗卡片的默认宽度。
+///
+/// 560 与 QuickOpen 保持一致：三个新弹窗的内容量级相近（都是列表 +
+/// 少量操作），宽度统一后连续打开不同弹窗不会有「窗口在跳」的感觉。
+pub const DIALOG_WIDTH: f32 = 560.0;
+
+/// 弹窗列表区的最大高度。
+///
+/// 超过这个高度就内部滚动，保证弹窗永远不超出窗口可视区 —— 用固定的
+/// 上限而不是按窗口高度算比例，是因为分支/标签列表的「一屏能看多少条」
+/// 应当与窗口大小无关。
+pub const DIALOG_LIST_MAX_H: f32 = 360.0;
+
+/// 把弹窗内容包进居中的遮罩层。
+///
+/// `id` 必须全局唯一（GPUI 用它做元素缓存与命中测试），因此各弹窗传入
+/// 自己的名字前缀。
+pub fn overlay(id: &'static str, content: impl IntoElement) -> AnyElement {
+    div()
+        .id(ElementId::Name(SharedString::from(format!(
+            "{id}-backdrop"
+        ))))
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_start()
+        .justify_center()
+        .pt(px(64.))
+        .child(content)
+        .into_any_element()
+}
+
+/// 弹窗卡片的统一外观：背景、边框、圆角、内边距、列布局。
+pub fn card(id: &'static str, width: f32, cx: &App) -> Stateful<Div> {
+    let colors = theme::colors(cx);
+    div()
+        .id(ElementId::Name(SharedString::from(id)))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .w(px(width))
+        .p_2()
+        .bg(colors.sidebar_bg)
+        .border_1()
+        .border_color(colors.border)
+        .rounded_md()
+}
+
+/// 弹窗顶部标题栏：左侧标题，右侧提示（通常是「Esc 关闭」）。
+pub fn header(
+    title: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    let colors = theme::colors(cx);
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .px_2()
+        .py_1()
+        .child(
+            div()
+                .text_sm()
+                .text_color(colors.text)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(colors.text_muted)
+                .child(hint.into()),
+        )
+}
+
+/// 一行可点击的列表项。
+///
+/// `active` 控制背景与文字色；命中区域覆盖整行。
+pub fn list_row(
+    id: impl Into<SharedString>,
+    active: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let colors = theme::colors(cx);
+    div()
+        .id(ElementId::Name(id.into()))
+        .px_2()
+        .py_1()
+        .cursor_pointer()
+        .bg(if active {
+            colors.selection_bg
+        } else {
+            colors.editor_bg
+        })
+        .hover(|s| s.bg(colors.diff_hunk_bg))
+        .text_sm()
+}

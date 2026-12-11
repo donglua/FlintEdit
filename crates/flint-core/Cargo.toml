@@ -1,0 +1,50 @@
+[package]
+name = "flint-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+# 编码探测与转换：区分 Reopen（只解码）与 Convert & Save（转码写盘）。
+chardetng = "1.0"
+encoding_rs = "0.8"
+# 仓库文件监听：双窗口防抖，放行 .git/HEAD 与 .git/index。
+notify = "9"
+
+# 符号索引（RFC-004 P1 Step 4）：可选 feature，默认关闭。
+#
+# 默认关闭不是懒惰而是门禁：`cargo test -p flint-core` 必须保持 < 15s，
+# 而拉进 tree-sitter runtime + grammar 的编译时间是秒到分钟级。纯内核
+# 单元测试不该为「UI 才用得到的符号表」付这笔账。
+#
+# 版本**刻意对齐 gpui-component 0.13 已锁定的那套**（决策 #38）：
+# tree-sitter 0.27.2 / rust 0.24.2 / typescript 0.23.2 / javascript 0.23.1 /
+# python 0.23.6。对齐后 cargo 会复用同一份 runtime 与同一份语法表，
+# 不会在最终二进制里塞进第二份 —— 把 javascript 写成 0.25 就会多一份。
+tree-sitter = { version = "0.27", optional = true }
+tree-sitter-tags = { version = "0.27", optional = true }
+tree-sitter-rust = { version = "0.24", optional = true }
+tree-sitter-typescript = { version = "0.23", optional = true }
+tree-sitter-javascript = { version = "0.23", optional = true }
+tree-sitter-python = { version = "0.23", optional = true }
+# 第二批（决策 #8 / #9）：java 与 swift 带 tags.scm，做符号；
+# kotlin（gpui 锁的是 tree-sitter-kotlin-sg 0.4.0，无 tags.scm）只做高亮，
+# 不在此处引入；dart 暂缓（gpui-kit 0.13 无对应 feature，ABI 未验证）。
+tree-sitter-java = { version = "0.23", optional = true }
+tree-sitter-swift = { version = "0.7", optional = true }
+
+[features]
+default = []
+# 符号索引：`flint-app` 显式开启，纯 `flint-core` 构建不拉语法树。
+symbols = [
+    "dep:tree-sitter",
+    "dep:tree-sitter-tags",
+    "dep:tree-sitter-rust",
+    "dep:tree-sitter-typescript",
+    "dep:tree-sitter-javascript",
+    "dep:tree-sitter-python",
+    "dep:tree-sitter-java",
+    "dep:tree-sitter-swift",
+]

@@ -1,0 +1,43 @@
+//! FlintEdit 业务内核：零 UI 依赖的 Git 与文本处理层。
+//!
+//! 设计边界：
+//! - 不依赖 GPUI、Tauri 或任何 GUI 框架，可单独 `cargo test`。
+//! - 通过封装系统 `git` 可执行文件实现 Git 操作，天然继承用户本机的
+//!   SSH Agent、GPG 签名、Credential Helper、Git LFS 与各类 hook。
+//! - 只做数据与算法，不做调度。所有 Git 调用默认阻塞，上层必须放到后台线程池。
+
+pub mod error;
+pub mod git;
+pub mod search;
+pub mod session;
+#[cfg(feature = "symbols")]
+pub mod symbols;
+pub mod text;
+pub mod watcher;
+pub mod write_queue;
+
+#[cfg(test)]
+pub(crate) mod test_support;
+
+pub use error::{GitError, Result};
+pub use git::{
+    assign_lanes, build_merge_regions, parse_blame_porcelain, parse_log_output,
+    parse_stash_list, BranchEntry, BlameLine, CommandOutcome, ConflictResolution, GraphEdge,
+    GraphRow, HistoryPage, MergeFile, MergeRegion, MergeRegionKind, RawCommit, StashEntry,
+    align_file_diff, inline_spans, AlignedDiffRow, AlignedRowKind, AlignedSideCell,
+    InlineSpan, build_partial_patch, parse_porcelain_v2_z, parse_unified_diff, resolve_git_program,
+    select_by_file_lines, select_entire_file, select_entire_hunk, BranchInfo, DiffHunk, DiffLine,
+    DiffLineKind, FileDiff, FileStatusEntry, FileStatusKind, GitRepo, LineSelection, PatchDirection,
+    RepoStatus,
+    // P1 起的内核增量：进阶 Git 操作与远端同步。
+    detect_in_progress_op, InProgressOp, PushOptions, PushPreview, RemoteInfo, ResetMode, TagInfo,
+};
+pub use session::{SessionStore, SessionSnapshot, TabSnapshot, MAX_RECENT_FILES};
+pub use search::{
+    CancelToken, SearchEngine, SearchMatch, SearchQuery, SearchResponse, DEFAULT_MAX_MATCHES,
+};
+#[cfg(feature = "symbols")]
+pub use symbols::{Lang, SymbolIndex, SymbolIndexStatus, SymbolLocation};
+pub use text::encoding::{detect_encoding, DecodedText, EncodingChoice, LineEnding};
+pub use watcher::{RepoWatcher, WatchEventBatch};
+pub use write_queue::RepoWriteQueue;

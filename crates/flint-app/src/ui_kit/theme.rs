@@ -1,0 +1,773 @@
+//! Darcula 语义色令牌与系统字体配置。
+//!
+//! **这是全项目唯一允许触碰 `gpui_kit::component::theme` 的文件。**
+//! 业务代码（`workbench/`、`views/`）只读 [`FlintEditColors`] 里的语义字段，
+//! 不直接引用 `gpui_kit` 的 `ThemeColor` / `ThemeTokens`。
+//!
+//! 隔离理由：`gpui-kit` 处于 `0.13.x` 周更阶段，`ThemeColor` 的字段名与
+//! `Theme::update` 的语义（tokens/colors 双写、gradient 覆盖规则）都在变。
+//! 把所有映射收敛到一处后，上游改动只需要修这个文件。
+
+use gpui_kit::component::theme::{Theme, ThemeMode};
+use crate::ui_kit::prelude::*;
+
+/// FlintEdit 的语义色板。
+///
+/// 取值来自 Darcula（JetBrains）体系：编辑器底 `#2b2d30`、侧栏 `#26282e`、
+/// 分隔线 `#1e1f22`。Diff 与 Git 状态色按「在深色底上能读懂」的对比度选取，
+/// 而不是照抄 IntelliJ 的浅色版本。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlintEditColors {
+    /// 编辑器 / 主内容区背景。
+    pub editor_bg: Hsla,
+    /// 侧边栏与 Dock 面板背景。
+    pub sidebar_bg: Hsla,
+    /// 顶栏 / 底栏背景。
+    pub chrome_bg: Hsla,
+    /// 分隔线与窗口边框。
+    pub border: Hsla,
+    /// 常规正文。
+    pub text: Hsla,
+    /// 次要文字（行号、状态栏提示、Hunk 头上下文）。
+    pub text_muted: Hsla,
+    /// 选中背景。
+    pub selection_bg: Hsla,
+
+    /// Diff 新增行底色。
+    pub diff_add_bg: Hsla,
+    /// Diff 删除行底色。
+    pub diff_del_bg: Hsla,
+    /// Diff 新增行的行内字符级高亮底色（比行底色更饱和）。
+    pub diff_add_inline_bg: Hsla,
+    /// Diff 删除行的行内字符级高亮底色。
+    pub diff_del_inline_bg: Hsla,
+    /// Diff 中虚拟 Filler 占位行底色（左右对齐留白）。
+    pub diff_filler_bg: Hsla,
+    /// Hunk 分隔条背景。
+    pub diff_hunk_bg: Hsla,
+    /// 行号栏背景与文字。
+    pub gutter_bg: Hsla,
+    pub gutter_text: Hsla,
+
+    /// Git 状态色：Modified。
+    pub status_modified: Hsla,
+    /// Git 状态色：Added / Untracked。
+    pub status_added: Hsla,
+    /// Git 状态色：Deleted。
+    pub status_deleted: Hsla,
+    /// Git 状态色：Conflicted。
+    pub status_conflicted: Hsla,
+    /// Git 状态色：Renamed。
+    pub status_renamed: Hsla,
+
+    /// 强调色（按钮、当前分支徽标）。
+    pub accent: Hsla,
+    /// 强调色上的前景色。
+    pub accent_fg: Hsla,
+    /// 危险操作（Discard、强制删分支）。
+    pub danger: Hsla,
+    /// 成功 / 通过。
+    pub success: Hsla,
+    /// 警告 / hook 报错。
+    pub warning: Hsla,
+
+    /// 底栏那条「有命令失败」的高亮入口色。
+    pub log_error: Hsla,
+
+    /// Commit 拓扑图的 8 色泳道调色板。
+    ///
+    /// 与 `flint_core::git::history::PALETTE_LEN` 必须同长：内核按
+    /// `lane % PALETTE_LEN` 分配 `color_id`，这里按同样的模数取色，
+    /// 两边的模数一旦不一致，后半段泳道会整体错色。
+    ///
+    /// 选色约束（不仅是「好看」）：
+    /// - 相邻泳道的色相间隔 ≥ 40°，否则并排两条连线在深底上难以区分；
+    /// - 亮度都落在 0.55～0.72，压过 `#2b2d30` 的底噪又不刺眼；
+    /// - 全部取 Darcula 系的中饱和色，避免和 Diff 的红绿语义色撞车。
+    pub lane_colors: [Hsla; 8],
+
+    /// 三方合并的冲突区底色（未解决）。
+    pub merge_conflict_bg: Hsla,
+    /// 三方合并的「仅我方改动」自动区底色。
+    pub merge_ours_bg: Hsla,
+    /// 三方合并的「仅对方改动」自动区底色。
+    pub merge_theirs_bg: Hsla,
+    /// 合并结果栏里「已解决」行的底色。
+    pub merge_resolved_bg: Hsla,
+}
+
+/// `rgb()` 返回 `Rgba`，而 GPUI 的样式 API 消耗 `Hsla`。
+///
+/// 十六进制字面量写起来最接近设计稿（`#2b2d30`），因此保留 `rgb()` 写法，
+/// 在构造时统一转一次。转换是廉价的纯算术，启动时做一次，不进热路径。
+const fn c(hex: u32) -> Hsla {
+    let r = ((hex >> 16) & 0xFF) as f32 / 255.0;
+    let g = ((hex >> 8) & 0xFF) as f32 / 255.0;
+    let b = (hex & 0xFF) as f32 / 255.0;
+
+    let max = if r > g { if r > b { r } else { b } } else if g > b { g } else { b };
+    let min = if r < g { if r < b { r } else { b } } else if g < b { g } else { b };
+    let l = (max + min) / 2.0;
+    let d = max - min;
+
+    if d == 0.0 {
+        return Hsla { h: 0.0, s: 0.0, l, a: 1.0 };
+    }
+
+    let s_ = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let h = if max == r {
+        ((g - b) / d + if g < b { 6.0 } else { 0.0 }) / 6.0
+    } else if max == g {
+        ((b - r) / d + 2.0) / 6.0
+    } else {
+        ((r - g) / d + 4.0) / 6.0
+    };
+
+    Hsla { h, s: s_, l, a: 1.0 }
+}
+
+impl FlintEditColors {
+    /// Darcula 深色版。当前只做深色，浅色留待 Post-MVP。
+    pub const fn darcula() -> Self {
+        Self {
+            editor_bg: c(0x2b2d30),
+            sidebar_bg: c(0x26282e),
+            chrome_bg: c(0x1e1f22),
+            border: c(0x393b40),
+            text: c(0xdfe1e5),
+            text_muted: c(0x8a8f98),
+            selection_bg: c(0x2e436e),
+
+            diff_add_bg: c(0x2b3a2f),
+            diff_del_bg: c(0x3a2b2b),
+            diff_add_inline_bg: c(0x3f5c43),
+            diff_del_inline_bg: c(0x5c3f3f),
+            diff_filler_bg: c(0x232528),
+            diff_hunk_bg: c(0x33363c),
+            gutter_bg: c(0x26282e),
+            gutter_text: c(0x6b6f78),
+
+            status_modified: c(0xd5a44a),
+            status_added: c(0x6fb37a),
+            status_deleted: c(0xd1685f),
+            status_conflicted: c(0xc77dd6),
+            status_renamed: c(0x6aa9de),
+
+            accent: c(0x3574f0),
+            accent_fg: c(0xffffff),
+            danger: c(0xd1685f),
+            success: c(0x6fb37a),
+            warning: c(0xd5a44a),
+
+            log_error: c(0x8f3f3f),
+
+            lane_colors: [
+                c(0x6aa9de), // 蓝
+                c(0xd5a44a), // 琥珀
+                c(0x9d7bd8), // 紫
+                c(0x6fb37a), // 绿
+                c(0xd1685f), // 珊瑚
+                c(0x4fbfc9), // 青
+                c(0xc77dd6), // 品红
+                c(0xa8b84a), // 橄榄
+            ],
+
+            merge_conflict_bg: c(0x3f3245),
+            merge_ours_bg: c(0x2b3a2f),
+            merge_theirs_bg: c(0x2b3348),
+            merge_resolved_bg: c(0x2a2f36),
+        }
+    }
+
+    /// 按 `color_id` 取泳道色，模 8 循环。
+    ///
+    /// `pub const fn` 而不是普通方法：泳道图在为每一行算颜色时要调用
+    /// 上万次，const 版本可被编译器完全内联成一次数组下标。
+    pub const fn lane_color(&self, color_id: u8) -> Hsla {
+        self.lane_colors[(color_id as usize) % self.lane_colors.len()]
+    }
+}
+
+/// 读取当前生效的 FlintEdit 色板。
+///
+/// 之所以不把 `FlintEditColors` 塞进 GPUI 的 global，是因为色板完全由本文件
+/// 决定、启动后不变；每次现算一个 `const` 结构体比多一处全局状态更简单。
+/// 将来要支持浅色主题时，改为读取 global 即可，调用点无需变动。
+pub fn colors(_cx: &App) -> FlintEditColors {
+    FlintEditColors::darcula()
+}
+
+/// 全部候选等宽字体都缺失时的兜底族名。
+///
+/// `.SystemUIFont` 是 GPUI 约定的系统 UI 字体哨兵名（见 `Font::default()`），
+/// 任何平台都能解析到。它不是等宽字体——但「比例字体」远好过「解析失败 panic」
+/// 或「整个界面错位到不可读」。
+pub const FALLBACK_SYSTEM_FONT: &str = ".SystemUIFont";
+
+/// 纯选择逻辑：按候选表顺序返回首个已安装的等宽字体。
+///
+/// **刻意不接收 `App` / `Window`**：GPUI 的 `resolve_font` 需要 `App` 上下文，
+/// 而 Linux CI 上没有显示服务器（实测 `flint-app` 全部 310 处测试都是普通
+/// `#[test]`）。把「怎么判断是否安装」抽成 `is_installed` 闭包后，选择逻辑
+/// 就能用一个 mock 闭包完整覆盖，不依赖任何平台状态。
+///
+/// 候选表全不命中时返回 [`FALLBACK_SYSTEM_FONT`]，绝不 panic——release 构建
+/// 带 `panic = "abort"`，这里 panic 等于进程直接退出。
+pub fn pick_mono_font<F>(candidates: &[&'static str], mut is_installed: F) -> &'static str
+where
+    F: FnMut(&str) -> bool,
+{
+    candidates
+        .iter()
+        .copied()
+        .find(|name| is_installed(name))
+        .unwrap_or(FALLBACK_SYSTEM_FONT)
+}
+
+/// 进程级缓存：字体集在跑期内不变，探测只做一次。
+///
+/// 探测要枚举/查询平台字体，成本以百毫秒计；而这是启动路径上的活。
+/// `OnceLock` 让重复调用退化为一次原子读。
+static MONO_FONT: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// 判断某个候选族名在当前平台是否**真的**安装。
+///
+/// ## 为什么用哨兵对比而不是枚举字体
+///
+/// `TextSystem::all_font_names()` 会枚举全机字体，实测在 macOS 上让
+/// `ui_kit_init` 从约 5 ms 涨到约 75 ms——这是启动路径上的纯负担，而字体集
+/// 在跑期内不变，只为一次判断付这个代价不值得。
+///
+/// `resolve_font` 的回落语义正好可以用：缺失的族名**不会报错**，会被解析到
+/// `fallback_font_stack` 中的某个字体，只有连 fallback 全部失败时才 panic。
+/// 于是「候选族名解析出的 `FontId`」与「必然不存在的哨兵族名解析出的
+/// `FontId`」**相同**，即说明该候选未安装。
+///
+/// ## 关于「无字体环境会 panic」
+///
+/// 若平台连一个可用字体都没有，`resolve_font` 会 panic（release 下
+/// `panic = "abort"` 即进程退出）。此时 GPUI 在首次文本排版时同样会 panic——
+/// 本探测只是让失败**更早、更容易定位**，并没有新增一种失败场景。
+pub fn mono_font_family(cx: &App) -> &'static str {
+    // `get_or_init` 返回 `&&'static str`，return 位置的 deref coercion 会把它
+    // 收成 `&'static str`，无需显式 `*`（`clippy::explicit_auto_deref`）。
+    MONO_FONT.get_or_init(|| {
+        let text_system = cx.text_system();
+
+        // 哨兵：这个名字不可能真实存在。它的 FontId 代表「解析失败后的 fallback」。
+        // 这一次调用同时完成了字体表的一次性初始化，后续候选查询全部命中缓存。
+        let missing_id = text_system.resolve_font(&font("__flintedit_nonexistent_font__"));
+
+        pick_mono_font(crate::platform::mono_font_families(), |name| {
+            text_system.resolve_font(&font(name)) != missing_id
+        })
+    })
+}
+
+/// 在 `gpui_kit::init(cx)` 之后调用，把 Darcula 色板与字体装进 GPUI 全局主题。
+///
+/// 分两步且顺序固定：
+/// 1. `Theme::change(ThemeMode::Dark, ..)` 先切到深色模式。`Theme::update` 的文档
+///    明确说：closing 里改 `mode` 会加载该模式注册的主题并**覆盖**颜色，
+///    所以模式切换必须发生在颜色编辑之前。
+/// 2. `Theme::update(..)` 在深色模式之上覆写语义色。`Theme::update` 是唯一
+///    不会让 `colors` / `tokens` / Base 投影三者漂移的写路径。
+pub fn install(cx: &mut App) {
+    Theme::change(ThemeMode::Dark, None, cx);
+
+    // 字体探测必须在进 `Theme::update` 之前完成：那个闭包是 `'static` 的，
+    // 而探测需要 `&App`。探测结果进程内缓存，重复调用只是一次原子读。
+    let mono_family = mono_font_family(cx);
+
+    let palette = FlintEditColors::darcula();
+    Theme::update(cx, move |theme| {
+        theme.colors.background = palette.editor_bg;
+        theme.colors.foreground = palette.text;
+        theme.colors.border = palette.border;
+        theme.colors.muted = palette.chrome_bg;
+        theme.colors.muted_foreground = palette.text_muted;
+        theme.colors.selection = palette.selection_bg;
+        theme.colors.accent = palette.accent;
+        theme.colors.accent_foreground = palette.accent_fg;
+        theme.colors.sidebar = palette.sidebar_bg;
+        theme.colors.sidebar_foreground = palette.text;
+        theme.colors.sidebar_border = palette.border;
+        theme.colors.tab_bar = palette.chrome_bg;
+        theme.colors.title_bar = palette.chrome_bg;
+        theme.colors.title_bar_border = palette.border;
+        theme.colors.danger = palette.danger;
+        theme.colors.success = palette.success;
+        theme.colors.warning = palette.warning;
+        theme.colors.caret = palette.text;
+
+        // 等宽字体：Darcula 观感的关键是「代码用等宽、界面用系统字」。
+        // 不内置中文字体：避免把几 MB 字体打进包体，
+        // 因此中文走系统字体回退。
+        //
+        // 族名不写死：macOS 用 Menlo，Linux 没有事实标准（原硬编码 "Menlo"
+        // 在 Linux 上会让候选族名全部落空，最终回落成比例字体，代码、Diff
+        // 行号、拓扑泳道与 Blame 列全部错位）。候选表见
+        // `platform::mono_font_families()`。
+        theme.mono_font_family = mono_family.into();
+        theme.mono_font_size = px(13.);
+        theme.font_size = px(13.);
+    });
+}
+
+/// Git 状态色查询：把内核的 `FileStatusKind` 映射到语义色。
+///
+/// 放在 `ui_kit` 而不是 `workbench`，因为 `file_tree` 与 `changes` 都要用，
+/// 而它们之间不该互相依赖。
+pub fn status_color(
+    colors: &FlintEditColors,
+    kind: flint_core::git::status::FileStatusKind,
+) -> Hsla {
+    use flint_core::git::status::FileStatusKind as K;
+    match kind {
+        K::Modified | K::TypeChanged => colors.status_modified,
+        K::Added | K::Untracked | K::Copied => colors.status_added,
+        K::Deleted => colors.status_deleted,
+        K::Renamed => colors.status_renamed,
+        K::Conflicted => colors.status_conflicted,
+        K::Unmodified => colors.text_muted,
+    }
+}
+
+/// Git 状态的单字符标记，对齐 `git status --short` 的习惯。
+pub fn status_glyph(kind: flint_core::git::status::FileStatusKind) -> &'static str {
+    use flint_core::git::status::FileStatusKind as K;
+    match kind {
+        K::Modified => "M",
+        K::Added => "A",
+        K::Deleted => "D",
+        K::Renamed => "R",
+        K::Copied => "C",
+        K::TypeChanged => "T",
+        K::Untracked => "U",
+        K::Conflicted => "!",
+        K::Unmodified => " ",
+    }
+}
+
+/// RFC-001 §4.2：表面层级与 VCS 语义色令牌（双轨 Dark / Light，`#rrggbb`）。
+///
+/// 取值逐字来自 RFC 表格。当前运行期仍用 [`FlintEditColors::darcula()`]
+///（Darcula 深色）；这些常量是 Phase 1 重写主题时的目标令牌与 WCAG AA
+/// 单测的输入，`install()` 暂不消费它们。Light 正文色在 RFC 与源仓中均未
+/// 定义，故 Light 正文组合的断言以 VCS 色（即 Light 下的文本色）覆盖，
+/// 见下方 `wcag_aa_*` 测试的注释。
+pub const SURFACE_EDITOR_DARK: &str = "#1e2026";
+pub const SURFACE_EDITOR_LIGHT: &str = "#ffffff";
+pub const SURFACE_RAIL_DARK: &str = "#23252a";
+pub const SURFACE_RAIL_LIGHT: &str = "#e8eaee";
+pub const SURFACE_PANEL_DARK: &str = "#24262a";
+pub const SURFACE_PANEL_LIGHT: &str = "#f3f4f6";
+pub const SURFACE_CHROME_DARK: &str = "#282a2e";
+pub const SURFACE_CHROME_LIGHT: &str = "#eef0f3";
+pub const SURFACE_OVERLAY_DARK: &str = "#2d3035";
+pub const SURFACE_OVERLAY_LIGHT: &str = "#ffffff";
+pub const SURFACE_INPUT_DARK: &str = "#1b1c1f";
+pub const SURFACE_INPUT_LIGHT: &str = "#ffffff";
+pub const SURFACE_HOVER_DARK: &str = "#33363b";
+pub const SURFACE_HOVER_LIGHT: &str = "#e6e9ee";
+pub const SURFACE_ACTIVE_DARK: &str = "#3a3e44";
+pub const SURFACE_ACTIVE_LIGHT: &str = "#dadee5";
+pub const SURFACE_SELECTED_DARK: &str = "#2b3e5d";
+pub const SURFACE_SELECTED_LIGHT: &str = "#d3e1f7";
+pub const VCS_MODIFIED_DARK: &str = "#92b6ff";
+pub const VCS_MODIFIED_LIGHT: &str = "#275c9e";
+pub const VCS_ADDED_DARK: &str = "#8ec796";
+pub const VCS_ADDED_LIGHT: &str = "#2c6739";
+pub const VCS_UNTRACKED_DARK: &str = "#e3aa83";
+pub const VCS_UNTRACKED_LIGHT: &str = "#874a23";
+pub const VCS_DELETED_DARK: &str = "#a8aeb8";
+pub const VCS_DELETED_LIGHT: &str = "#575e68";
+pub const VCS_CONFLICT_DARK: &str = "#f5939d";
+pub const VCS_CONFLICT_LIGHT: &str = "#a93140";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ---- 等宽字体选择（纯函数，无显示服务器亦可跑） ----
+
+    /// 按候选顺序取首个已安装项。这是 Linux 上「不再回落成比例字体」的关键。
+    #[test]
+    fn pick_mono_font_takes_first_installed_candidate() {
+        let picked = pick_mono_font(&["Menlo", "Monaco", "Courier New"], |name| name == "Monaco");
+        assert_eq!(picked, "Monaco");
+
+        // 两个都装了必须取表里靠前的那个，顺序即优先级。
+        let picked = pick_mono_font(&["Menlo", "Monaco"], |_| true);
+        assert_eq!(picked, "Menlo");
+    }
+
+    /// 全不命中时回退系统字体，绝不 panic。
+    ///
+    /// release 带 `panic = "abort"`，这里 panic 等于进程直接退出，
+    /// 因此「回落」是本函数的硬约束而非可选项。
+    #[test]
+    fn pick_mono_font_falls_back_when_nothing_installed() {
+        let picked = pick_mono_font(&["Menlo", "Monaco"], |_| false);
+        assert_eq!(picked, FALLBACK_SYSTEM_FONT);
+        assert_eq!(picked, ".SystemUIFont");
+    }
+
+    #[test]
+    fn pick_mono_font_handles_empty_candidate_list() {
+        let picked = pick_mono_font(&[], |_| true);
+        assert_eq!(picked, FALLBACK_SYSTEM_FONT);
+    }
+
+    /// 探测必须真的按平台候选表走，而不是写死某一族名。
+    #[test]
+    fn pick_mono_font_over_platform_candidates() {
+        let candidates = crate::platform::mono_font_families();
+
+        // 模拟「只有最后一个候选可用」，必须原样返回它而不是回退。
+        let last = *candidates.last().expect("候选表非空");
+        let picked = pick_mono_font(candidates, |name| name == last);
+        assert_eq!(picked, last);
+
+        // 模拟「一个都没装」，必须回退。
+        let picked = pick_mono_font(candidates, |_| false);
+        assert_eq!(picked, FALLBACK_SYSTEM_FONT);
+    }
+
+    /// 色板必须覆盖全部 Git 状态，不能有分支漏掉（漏掉会落到编译器错误，
+    /// 但这条测试锁住「新增状态时记得补颜色」的意图）。
+    #[test]
+    fn every_status_kind_has_a_glyph() {
+        use flint_core::git::status::FileStatusKind as K;
+        for kind in [
+            K::Unmodified,
+            K::Modified,
+            K::Added,
+            K::Deleted,
+            K::Renamed,
+            K::Copied,
+            K::TypeChanged,
+            K::Untracked,
+            K::Conflicted,
+        ] {
+            // 不会 panic 即为通过：match 是穷尽的。
+            let _ = status_glyph(kind);
+        }
+    }
+
+    #[test]
+    fn darcula_matches_expected_backgrounds() {
+        let palette = FlintEditColors::darcula();
+        // 编辑器底与侧边栏的基准色。
+        assert_eq!(palette.editor_bg, c(0x2b2d30));
+        assert_eq!(palette.sidebar_bg, c(0x26282e));
+    }
+
+    /// 十六进制 → Hsla 的转换必须保真：写错通道会让整块界面偏色。
+    #[test]
+    fn hex_conversion_preserves_channels() {
+        // 纯白与纯黑是两个边界，任何通道顺序错误都会在这里暴露。
+        let white = c(0xffffff);
+        assert!((white.l - 1.0).abs() < 1e-5, "白色亮度应为 1.0，实际 {}", white.l);
+        assert!(white.s.abs() < 1e-5);
+
+        let black = c(0x000000);
+        assert!(black.l.abs() < 1e-5, "黑色亮度应为 0.0，实际 {}", black.l);
+
+        // 纯红：色相 0，饱和度 1，亮度 0.5。
+        let red = c(0xff0000);
+        assert!(red.h.abs() < 1e-5, "红色色相应为 0，实际 {}", red.h);
+        assert!((red.s - 1.0).abs() < 1e-5);
+        assert!((red.l - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn lane_palette_wraps_for_any_color_id() {
+        let c = FlintEditColors::darcula();
+        assert_eq!(c.lane_color(0), c.lane_color(8));
+        assert_ne!(c.lane_color(0), c.lane_color(1));
+    }
+
+    /// 泳道色板长度必须与内核的 `PALETTE_LEN` 一致。
+    ///
+    /// 这不是形式检查：内核按 `lane % PALETTE_LEN` 写 `color_id`，UI 按
+    /// 自身数组长度取模。两边长度不同时，`color_id >= 8` 的泳道会在 UI 侧
+    /// 绕回重复的颜色（内核以为是第 9 色，UI 画成第 1 色），合并图会糊成一片。
+    #[test]
+    fn lane_palette_length_matches_core_palette_len() {
+        let palette = FlintEditColors::darcula();
+        assert_eq!(
+            palette.lane_colors.len(),
+            flint_core::git::history::PALETTE_LEN as usize,
+            "UI 泳道色板长度必须等于内核 PALETTE_LEN"
+        );
+    }
+
+    /// 8 色必须两两不同，否则「相邻泳道可区分」这条设计约束就不成立。
+    #[test]
+    fn lane_colors_are_all_distinct() {
+        let palette = FlintEditColors::darcula();
+        for i in 0..palette.lane_colors.len() {
+            for j in (i + 1)..palette.lane_colors.len() {
+                assert_ne!(
+                    palette.lane_colors[i], palette.lane_colors[j],
+                    "泳道 {i} 与 {j} 颜色相同，两条并行分支将无法区分"
+                );
+            }
+        }
+    }
+
+    /// 泳道色在深色底上必须足够亮，否则连线会淹没在背景里。
+    #[test]
+    fn lane_colors_are_bright_enough_for_dark_background() {
+        let palette = FlintEditColors::darcula();
+        for (i, color) in palette.lane_colors.iter().enumerate() {
+            assert!(
+                color.l > 0.5,
+                "泳道 {i} 亮度 {} 过低，在 Darcula 深底上不可读",
+                color.l
+            );
+        }
+    }
+
+    // ---- WCAG AA 对比度（移植自源仓 `src/utils/__tests__/contrast.test.ts`） ----
+    //
+    // 只移植算法与断言，不移植 TS 侧的 CSS 解析与 vibrancy（半透明双层合成）
+    // 部分：Rust 侧没有 `index.css`，令牌就是上方 `SURFACE_*` / `VCS_*` 常量。
+    // 数值断言的期望值是用同一算法在迁移时实际算出的（见各测试内的注释），
+    // 不是编造的通过结果；本机未运行 `cargo test`，通过与否待 Phase 0 实机验证。
+
+    /// TS `toRgb` 的移植：`#rgb` / `#rrggbb` -> `(r, g, b)`（0-255）。
+    fn hex_to_rgb(hex: &str) -> (f64, f64, f64) {
+        let hex = hex.strip_prefix('#').unwrap_or(hex);
+        let expanded;
+        let hex = if hex.len() == 3 {
+            expanded = hex
+                .chars()
+                .flat_map(|c| [c, c])
+                .collect::<String>();
+            expanded.as_str()
+        } else {
+            hex
+        };
+        let channel = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap() as f64;
+        (channel(0), channel(2), channel(4))
+    }
+
+    /// TS `relativeLuminance` 的移植：sRGB 通道线性化后按
+    /// `0.2126 R + 0.7152 G + 0.0722 B` 加权。
+    fn relative_luminance(hex: &str) -> f64 {
+        let channel = |value: f64| {
+            let scaled = value / 255.0;
+            if scaled <= 0.04045 {
+                scaled / 12.92
+            } else {
+                ((scaled + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let (r, g, b) = hex_to_rgb(hex);
+        0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+    }
+
+    /// TS `contrastRatio` 的移植：`(L_亮 + 0.05) / (L_暗 + 0.05)`。
+    fn contrast_ratio(foreground: &str, background: &str) -> f64 {
+        let a = relative_luminance(foreground);
+        let b = relative_luminance(background);
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    fn rfc_surfaces_dark() -> [(&'static str, &'static str); 6] {
+        [
+            ("surface_editor", SURFACE_EDITOR_DARK),
+            ("surface_rail", SURFACE_RAIL_DARK),
+            ("surface_panel", SURFACE_PANEL_DARK),
+            ("surface_chrome", SURFACE_CHROME_DARK),
+            ("surface_overlay", SURFACE_OVERLAY_DARK),
+            ("surface_input", SURFACE_INPUT_DARK),
+        ]
+    }
+
+    fn rfc_surfaces_light() -> [(&'static str, &'static str); 6] {
+        [
+            ("surface_editor", SURFACE_EDITOR_LIGHT),
+            ("surface_rail", SURFACE_RAIL_LIGHT),
+            ("surface_panel", SURFACE_PANEL_LIGHT),
+            ("surface_chrome", SURFACE_CHROME_LIGHT),
+            ("surface_overlay", SURFACE_OVERLAY_LIGHT),
+            ("surface_input", SURFACE_INPUT_LIGHT),
+        ]
+    }
+
+    fn rfc_vcs_dark() -> [(&'static str, &'static str); 5] {
+        [
+            ("vcs_modified", VCS_MODIFIED_DARK),
+            ("vcs_added", VCS_ADDED_DARK),
+            ("vcs_untracked", VCS_UNTRACKED_DARK),
+            ("vcs_deleted", VCS_DELETED_DARK),
+            ("vcs_conflict", VCS_CONFLICT_DARK),
+        ]
+    }
+
+    fn rfc_vcs_light() -> [(&'static str, &'static str); 5] {
+        [
+            ("vcs_modified", VCS_MODIFIED_LIGHT),
+            ("vcs_added", VCS_ADDED_LIGHT),
+            ("vcs_untracked", VCS_UNTRACKED_LIGHT),
+            ("vcs_deleted", VCS_DELETED_LIGHT),
+            ("vcs_conflict", VCS_CONFLICT_LIGHT),
+        ]
+    }
+
+    /// 移植自 TS `keeps body text at WCAG AA (4.5:1) on every surface`。
+    ///
+    /// RFC §4.2 表中唯一按 Dark/Light 双轨给出的文本色就是 5 个 VCS 语义色
+    ///（文件树 / 变更列表的状态字形直接用它们上色），因此 5 色 × 6 表面 ×
+    /// 双主题 = 60 组组合全部断言 ≥ 4.5:1。实算最小值：Dark 为 deleted 在
+    /// overlay 上 5.94，Light 为 deleted 在 rail 上 5.44。
+    #[test]
+    fn wcag_aa_rfc_vcs_text_on_all_surfaces() {
+        let mut failures: Vec<String> = Vec::new();
+        for (theme, surfaces, vcs) in [
+            ("dark", rfc_surfaces_dark(), rfc_vcs_dark()),
+            ("light", rfc_surfaces_light(), rfc_vcs_light()),
+        ] {
+            for (text_name, text) in vcs {
+                for (surface_name, surface) in surfaces {
+                    let ratio = contrast_ratio(text, surface);
+                    if ratio < 4.5 {
+                        failures.push(format!(
+                            "{theme} {text_name} ({text}) on {surface_name} ({surface}) = {ratio:.2}"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "WCAG AA 未达标的组合：{failures:?}");
+
+        // 具体数值断言（迁移时用同一算法实算，容差 ±0.05）：
+        assert!((contrast_ratio(VCS_MODIFIED_DARK, SURFACE_EDITOR_DARK) - 8.03).abs() < 0.05);
+        assert!((contrast_ratio(VCS_ADDED_DARK, SURFACE_EDITOR_DARK) - 8.34).abs() < 0.05);
+        assert!((contrast_ratio(VCS_CONFLICT_DARK, SURFACE_EDITOR_DARK) - 7.40).abs() < 0.05);
+        assert!((contrast_ratio(VCS_DELETED_DARK, SURFACE_OVERLAY_DARK) - 5.94).abs() < 0.05);
+        assert!((contrast_ratio(VCS_MODIFIED_LIGHT, SURFACE_EDITOR_LIGHT) - 6.75).abs() < 0.05);
+        assert!((contrast_ratio(VCS_CONFLICT_LIGHT, SURFACE_EDITOR_LIGHT) - 6.56).abs() < 0.05);
+        assert!((contrast_ratio(VCS_DELETED_LIGHT, SURFACE_RAIL_LIGHT) - 5.44).abs() < 0.05);
+        assert!((contrast_ratio(VCS_ADDED_LIGHT, SURFACE_RAIL_LIGHT) - 5.61).abs() < 0.05);
+    }
+
+    /// Darcula 正文色在 RFC Dark 表面上的 AA 断言。
+    ///
+    /// 正文 `#dfe1e5` 在 6 个 Dark 表面上最小 10.11（overlay），强调前景
+    /// `#ffffff` 最小 13.24（overlay），全部远高于 4.5:1。
+    #[test]
+    fn wcag_aa_darcula_body_text_on_dark_surfaces() {
+        let mut failures: Vec<String> = Vec::new();
+        for (surface_name, surface) in rfc_surfaces_dark() {
+            for (text_name, text) in [("text", "#dfe1e5"), ("accent_fg", "#ffffff")] {
+                let ratio = contrast_ratio(text, surface);
+                if ratio < 4.5 {
+                    failures.push(format!(
+                        "dark {text_name} ({text}) on {surface_name} ({surface}) = {ratio:.2}"
+                    ));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "WCAG AA 未达标的组合：{failures:?}");
+        assert!((contrast_ratio("#dfe1e5", SURFACE_EDITOR_DARK) - 12.44).abs() < 0.05);
+        assert!((contrast_ratio("#dfe1e5", SURFACE_OVERLAY_DARK) - 10.11).abs() < 0.05);
+        assert!((contrast_ratio("#ffffff", SURFACE_OVERLAY_DARK) - 13.24).abs() < 0.05);
+    }
+
+    /// 已知缺口：Darcula 次要文字 `text_muted #8a8f98` 在 chrome / overlay 上
+    /// 不达标（实算 4.42 / 4.08，均 < 4.5），在 editor / panel / rail / input
+    /// 上达标（5.01 / 4.66 / 4.72 / 5.24）。
+    ///
+    /// 本测试把缺口锁定为断言而非谎称通过：Phase 1 重写主题调亮
+    /// `text_muted`（或加深 chrome/overlay）后，必须同步改掉这两个断言，
+    /// 改为全表面 ≥ 4.5:1。行号色 `gutter_text #6b6f78` 更低（editor 上仅
+    /// 3.23），同属待修缺口，此处不立断言，只在回报中记录。
+    #[test]
+    fn wcag_aa_muted_text_known_shortfall_on_chrome_and_overlay() {
+        assert!((contrast_ratio("#8a8f98", SURFACE_EDITOR_DARK) - 5.01).abs() < 0.05);
+        assert!((contrast_ratio("#8a8f98", SURFACE_PANEL_DARK) - 4.66).abs() < 0.05);
+        assert!((contrast_ratio("#8a8f98", SURFACE_RAIL_DARK) - 4.72).abs() < 0.05);
+        assert!((contrast_ratio("#8a8f98", SURFACE_INPUT_DARK) - 5.24).abs() < 0.05);
+        assert!(
+            contrast_ratio("#8a8f98", SURFACE_CHROME_DARK) < 4.5,
+            "text_muted 在 chrome 上仍低于 AA（实算 4.42）；若已修复，改断言为 ≥ 4.5"
+        );
+        assert!(
+            contrast_ratio("#8a8f98", SURFACE_OVERLAY_DARK) < 4.5,
+            "text_muted 在 overlay 上仍低于 AA（实算 4.08）；若已修复，改断言为 ≥ 4.5"
+        );
+    }
+
+    /// 移植自 TS `orders surfaces by depth so panels separate without borders`。
+    ///
+    /// Dark：画布最暗、逐级变亮（editor < panel < chrome）；Light：纸面最亮、
+    /// 逐级变暗（editor > panel > chrome）。四个表面亮度互不相同。
+    #[test]
+    fn rfc_surfaces_ordered_by_depth() {
+        let editor_dark = relative_luminance(SURFACE_EDITOR_DARK);
+        let panel_dark = relative_luminance(SURFACE_PANEL_DARK);
+        let chrome_dark = relative_luminance(SURFACE_CHROME_DARK);
+        let rail_dark = relative_luminance(SURFACE_RAIL_DARK);
+        assert!(editor_dark < panel_dark, "Dark 下 editor 应比 panel 更暗");
+        assert!(panel_dark < chrome_dark, "Dark 下 panel 应比 chrome 更暗");
+        let dark_set = [editor_dark, panel_dark, chrome_dark, rail_dark];
+        for i in 0..dark_set.len() {
+            for j in (i + 1)..dark_set.len() {
+                assert_ne!(dark_set[i], dark_set[j], "Dark 表面亮度不应重合");
+            }
+        }
+
+        let editor_light = relative_luminance(SURFACE_EDITOR_LIGHT);
+        let panel_light = relative_luminance(SURFACE_PANEL_LIGHT);
+        let chrome_light = relative_luminance(SURFACE_CHROME_LIGHT);
+        assert!(editor_light > panel_light, "Light 下 editor 应比 panel 更亮");
+        assert!(panel_light > chrome_light, "Light 下 panel 应比 chrome 更亮");
+    }
+
+    /// RFC §4.2 全部表面与 VCS 令牌常量都是合法的 `#rrggbb`。
+    #[test]
+    fn rfc_tokens_are_well_formed_hex() {
+        let tokens = [
+            SURFACE_EDITOR_DARK,
+            SURFACE_EDITOR_LIGHT,
+            SURFACE_RAIL_DARK,
+            SURFACE_RAIL_LIGHT,
+            SURFACE_PANEL_DARK,
+            SURFACE_PANEL_LIGHT,
+            SURFACE_CHROME_DARK,
+            SURFACE_CHROME_LIGHT,
+            SURFACE_OVERLAY_DARK,
+            SURFACE_OVERLAY_LIGHT,
+            SURFACE_INPUT_DARK,
+            SURFACE_INPUT_LIGHT,
+            SURFACE_HOVER_DARK,
+            SURFACE_HOVER_LIGHT,
+            SURFACE_ACTIVE_DARK,
+            SURFACE_ACTIVE_LIGHT,
+            SURFACE_SELECTED_DARK,
+            SURFACE_SELECTED_LIGHT,
+            VCS_MODIFIED_DARK,
+            VCS_MODIFIED_LIGHT,
+            VCS_ADDED_DARK,
+            VCS_ADDED_LIGHT,
+            VCS_UNTRACKED_DARK,
+            VCS_UNTRACKED_LIGHT,
+            VCS_DELETED_DARK,
+            VCS_DELETED_LIGHT,
+            VCS_CONFLICT_DARK,
+            VCS_CONFLICT_LIGHT,
+        ];
+        for token in tokens {
+            assert_eq!(token.len(), 7, "{token} 应为 #rrggbb");
+            assert!(token.starts_with('#'), "{token} 应以 # 开头");
+            assert!(
+                token[1..].chars().all(|c| c.is_ascii_hexdigit()),
+                "{token} 应只含十六进制字符"
+            );
+        }
+    }
+}

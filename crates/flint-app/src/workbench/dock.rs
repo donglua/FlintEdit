@@ -1,0 +1,2966 @@
+//! 工作台 Dock 装配：三栏布局（左：文件/变更，中：主区，下：Git 日志底栏）。
+//!
+//! 装配顺序固定：先建 `DockArea`，再依次 `set_dock(Left)` / `set_center` /
+//! `set_dock(Bottom)`。`DockArea::set_dock` 会保留被替换 dock 的尺寸与开关
+//! 状态，因此用户拖动过的栏宽在重新装配后不会丢。
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use flint_core::session::{SessionSnapshot, SessionStore};
+use flint_core::RepoWatcher;
+
+use crate::platform::menus::app_actions::*;
+use crate::state::{RepoEvent, RepoStore, StoreHandle};
+use crate::ui_kit::prelude::*;
+use crate::ui_kit::theme;
+use crate::views::{DiffEvent, EditableDiff, GitGraphEvent, GitGraphView, MergeView, MergeViewEvent};
+use crate::window_manager::ExitFlush;
+use crate::workbench::bottom_bar::BottomBar;
+use crate::workbench::changes::{ChangesEvent, ChangesPanel};
+use crate::workbench::file_tree::{FileTreeEvent, FileTreePanel};
+use crate::workbench::find_in_files::{FindInFilesEvent, FindInFilesPanel};
+use crate::workbench::recent_files::{RecentFiles as RecentFilesModal, RecentFilesEvent};
+use crate::workbench::branch_popover::{
+    BranchPopover as BranchPopoverDialog, BranchPopoverEvent,
+};
+use crate::workbench::push_dialog::{PushDialog as PushDialogModal, PushDialogEvent};
+use crate::workbench::quick_open::{QuickOpen as QuickOpenModal, QuickOpenEvent};
+use crate::workbench::tag_dialog::{TagDialog as TagDialogModal, TagDialogEvent};
+use crate::workbench::stash::{StashEvent, StashPanel};
+use crate::workbench::status_bar::{StatusBar, StatusBarEvent};
+use crate::workbench::tabs::{TabHost, TabHostEvent};
+
+/// 左侧栏宽度（逻辑像素）。Darcula 的默认观感约 240，够放两级目录。
+pub const LEFT_DOCK_WIDTH: Pixels = px(240.);
+/// 底栏默认高度。Git 命令日志一行约 20px，8 行是「一眼能看出是 hook 挂了」的量。
+pub const BOTTOM_DOCK_HEIGHT: Pixels = px(160.);
+/// 拓扑图每页提交条数。
+///
+/// 500 条实测滚动流畅；再大则首次分配与泳道计算的耗时会进入用户可感知区间。
+pub const HISTORY_PAGE_SIZE: usize = 500;
+
+/// 工作台向上层入口发出的全局应用事件（开新仓、退出）。
+#[derive(Debug, Clone)]
+pub enum WorkbenchEvent {
+    OpenRepo(PathBuf),
+    /// 在一个非 Git 目录上点「初始化 Git 仓库」（决策 #50）。
+    ///
+    /// 事件带路径而不是让 `Workbench` 自己执行 `git init`：初始化完成后要
+    /// 重建整个 `RepoStore` 并开新窗口，那是 `main.rs` 的职责，不是视图的。
+    InitRepo(PathBuf),
+    QuitApp,
+}
+
+impl EventEmitter<WorkbenchEvent> for Workbench {}
+
+/// 工作台根视图。
+///
+/// 它是整个窗口的内容根：上方 `DockArea`，下方 `StatusBar`，顶层按需叠加 `QuickOpen`。
+/// 状态栏放在 `DockArea` 之外而不是作为一个 dock，是因为它必须永远可见——
+/// 分支、编码、EOL、ahead/behind 这些信息在任何布局下都不能被折叠掉。
+pub struct Workbench {
+    pub dock_area: Entity<DockArea>,
+    pub status_bar: Entity<StatusBar>,
+    /// 共享的仓库状态。所有面板持同一个 `Entity`，写后刷新只需通知一次。
+    pub repo_store: Entity<RepoStore>,
+    pub left_panel: Entity<FileTreePanel>,
+    pub changes_panel: Entity<ChangesPanel>,
+    pub bottom_bar: Entity<BottomBar>,
+    pub tab_host: Entity<TabHost>,
+    pub diff_view: Entity<EditableDiff>,
+    // ---- 非首屏面板：按需构造（RFC-003 §3.2）----
+    //
+    // 首屏一定可见的六个面板（上面前六个 + 状态栏）保持 `Entity` 直接持有；
+    // 下面四个只在用户触发对应动作时才建实体。理由不是省内存，而是省**首帧
+    // 时间**：每个 `Entity` 的构造闭包都要建 `InputState`、`EditorState` 或
+    // 自带的只读 `EditableDiff`，这些工作在窗口出图之前全部要排队做完。
+    //
+    // `Option` 契约（三条不变量，见各自的 `ensure_*`）：
+    // 1. 首次调用才 `cx.new`；之后一律返回既存实体的克隆，绝不重建
+    //    （重建会丢状态，也会让 Dock 里留着一个没有实体的幽灵面板）。
+    // 2. `cx.subscribe` 只在构造时注册一次，不在每次打开时重复挂载。
+    // 3. 构造闭包内**不同步触发 `repo_store.update`**：数据拉取一律放在
+    //    `ensure_*` 返回之后由调用方发起，避免构造期重入。
+    pub graph_view: Option<Entity<GitGraphView>>,
+    pub merge_view: Option<Entity<MergeView>>,
+    pub stash_panel: Option<Entity<StashPanel>>,
+    pub quick_open: Option<Entity<QuickOpenModal>>,
+    pub branch_popover: Option<Entity<BranchPopoverDialog>>,
+    pub tag_dialog: Option<Entity<TagDialogModal>>,
+    pub push_dialog: Option<Entity<PushDialogModal>>,
+    /// 最近文件弹窗（Cmd+E），与 QuickOpen 同构的顶层 overlay。
+    pub recent_files: Option<Entity<RecentFilesModal>>,
+    /// 全局搜索面板（Cmd+Shift+F）。**dock 内面板**，不是 overlay（决策 #34）。
+    pub find_in_files: Option<Entity<FindInFilesPanel>>,
+    /// 符号索引持有者（F12 / Cmd+Click）。随仓库切换重建。
+    pub symbols_host: Option<crate::symbols_host::SymbolsHost>,
+    /// 是否已挂上后台轮询，等待符号索引构建完成。
+    ///
+    /// `SymbolsHost::poll_build()` 需要被周期调用才能把 `phase` 从
+    /// `Building` 推进到 `Ready`。这个标志保证同一时刻只有一个轮询循环。
+    symbols_polling: bool,
+    /// 轮询任务句柄。保存它而不是 `detach`：切仓时能主动丢弃旧轮询，
+    /// 否则旧循环会一直跑到它自己发现 host 换了为止。
+    symbols_poll_task: Option<Task<()>>,
+    /// 打开失败的非 Git 目录：显示空状态与「初始化 Git 仓库」按钮。
+    ///
+    /// 决策 #50 的目标是「不要让用户对着空窗口无从下手」——原行为是
+    /// `eprintln!` 后开一个完全空白的窗口。
+    pub pending_init_root: Option<PathBuf>,
+    /// `Cmd+Click` 请求跳转的待处理标记。
+    ///
+    /// 订阅回调拿不到 `&mut Window`，而 `goto_definition_at_cursor` 需要它
+    /// （要打开 Tab 并可能弹候选面板）。因此记下意图，由 `render` 在下一个
+    /// 有窗口的帧里消费——与 `pending_materialize` 同一套解法。
+    goto_definition_requested: bool,
+    /// 多结果定义跳转的候选面板。
+    pub definition_picker: Option<Entity<crate::workbench::DefinitionPicker>>,
+    /// 从 GitGraph 右键菜单「在此提交打标签」带入的目标提交。
+    ///
+    /// `None` 表示从菜单/快捷键打开标签弹窗，此时标签指向 `HEAD`。
+    /// 存在时说明用户是对某个历史提交右键的，新建的标签必须落在那个提交上
+    /// —— 否则用户会以为标了 v1.0 在旧版本上，实际标在了最新提交。
+    /// 该值在一次创建后即清空，避免后续无关的标签创建沿用旧目标。
+    tag_target_oid: Option<String>,
+    pub focus: FocusHandle,
+    /// 底栏是否展开。
+    pub bottom_open: bool,
+    /// 上一次同步给 `EditableDiff` 的代数，防止重复刷新清空选区。
+    last_diff_gen: u64,
+    last_viewing_staged: bool,
+    /// 上一次同步给拓扑图的历史代数。
+    last_history_gen: u64,
+    /// 上一次同步给拓扑图的提交文件列表代数。
+    last_commit_diffs_gen: u64,
+    /// 上一次同步给 Diff 预览的 Stash 差异代数。
+    last_stash_diff_gen: u64,
+    /// 上一次同步给合并解决器的代数。
+    last_merge_gen: u64,
+    /// 上一次同步给编辑器 Blame 栏的代数。
+    last_blame_gen: u64,
+    /// 当前请求的历史总条数（分页累加）。
+    history_limit: usize,
+    /// 当前仓库的文件监听停止开关（切仓/销毁时置 true 释放 FSEvents/inotify）。
+    watcher_stop: Option<Arc<AtomicBool>>,
+}
+
+impl Drop for Workbench {
+    fn drop(&mut self) {
+        if let Some(stop) = self.watcher_stop.take() {
+            stop.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+impl Workbench {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // `DockSkin::dock_area` 一次性建好带皮肤的 DockArea 与它的设置句柄。
+        let (dock_area, skin) = DockSkin::dock_area("flint-dock", Some(1), window, cx);
+        // Auto：单面板 tab group 画朴素标题，多面板才画完整 Tab 条。
+        // 三栏里每栏只有一两个面板，画完整 Tab 条会白占高度。
+        skin.set_panel_style(PanelStyle::Auto, cx);
+
+        // 跨面板共享的仓库状态在本函数之外注入（`main.rs` 先构造再传）。
+        // 这里用一个「未打开仓库」的占位，由 `attach_repo` 替换。
+        let repo_store = cx.new(|_| RepoStore::placeholder());
+
+        // 首屏必可见的六个面板：无条件构造。
+        let left_panel = cx.new(|cx| FileTreePanel::new(repo_store.clone(), cx));
+        let changes_panel = cx.new(|cx| ChangesPanel::with_window(repo_store.clone(), window, cx));
+        let bottom_bar = cx.new(BottomBar::new);
+        let tab_host = cx.new(|cx| TabHost::new(repo_store.clone(), window, cx));
+        let diff_view = cx.new(EditableDiff::with_context);
+        let status_bar = cx.new(|_cx| StatusBar::new(repo_store.clone()));
+
+        // 非首屏的四个面板默认不构造（RFC-003 §3.2）。
+        //
+        // `FLINT_EAGER_RESTORE=1` 退回老行为：四个面板照旧在首帧前建好。
+        // 保留这条路径是为了 A/B 对照——同一份代码、只差一个环境变量，
+        // 才能把「惰性化带来的差值」与「代码版本差异」分开。
+        let eager = crate::startup_trace::eager_restore_from_env();
+        let (graph_view, merge_view, stash_panel, quick_open) = if eager {
+            (
+                Some(cx.new(|cx| GitGraphView::with_window(window, cx))),
+                Some(cx.new(MergeView::with_context)),
+                Some(cx.new(|cx| StashPanel::with_window(repo_store.clone(), window, cx))),
+                Some(cx.new(|cx| QuickOpenModal::with_window(window, cx))),
+            )
+        } else {
+            (None, None, None, None)
+        };
+
+        let mut workbench = Self {
+            dock_area: dock_area.clone(),
+            status_bar,
+            repo_store,
+            left_panel: left_panel.clone(),
+            changes_panel: changes_panel.clone(),
+            bottom_bar: bottom_bar.clone(),
+            tab_host: tab_host.clone(),
+            diff_view: diff_view.clone(),
+            graph_view,
+            merge_view,
+            stash_panel,
+            quick_open,
+            // 三个弹窗一律惰性构造：它们只在用户显式触发时才需要，
+            // eager 模式下也没有理由为它们付首帧代价。
+            branch_popover: None,
+            tag_dialog: None,
+            push_dialog: None,
+            recent_files: None,
+            find_in_files: None,
+            symbols_host: None,
+            symbols_polling: false,
+            symbols_poll_task: None,
+            goto_definition_requested: false,
+            pending_init_root: None,
+            definition_picker: None,
+            tag_target_oid: None,
+            focus: cx.focus_handle(),
+            bottom_open: true,
+            last_diff_gen: 0,
+            last_viewing_staged: false,
+            last_history_gen: 0,
+            last_commit_diffs_gen: 0,
+            last_stash_diff_gen: 0,
+            last_merge_gen: 0,
+            last_blame_gen: 0,
+            history_limit: HISTORY_PAGE_SIZE,
+            watcher_stop: None,
+        };
+
+        workbench.install_layout(window, cx);
+        // 只有 eager 路径会在此刻挂上非首屏面板；惰性路径等 `ensure_*`。
+        workbench.attach_lazy_panels_if_eager(window, cx);
+        workbench.bind_subscriptions(window, cx);
+
+        workbench
+    }
+
+    /// eager 路径下把已构造的非首屏面板挂进 Dock。
+    ///
+    /// 惰性路径什么都不做：`ensure_*` 首次构造时会自己 `add_panel_view`。
+    fn attach_lazy_panels_if_eager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(stash) = self.stash_panel.clone() {
+            self.dock_area.update(cx, |area, cx| {
+                area.add_panel_view(
+                    Arc::new(PanelHandle::new(stash)),
+                    DockPlacement::Left,
+                    None,
+                    window,
+                    cx,
+                );
+            });
+        }
+        if let Some(graph) = self.graph_view.clone() {
+            self.dock_area.update(cx, |area, cx| {
+                area.add_panel_view(
+                    Arc::new(PanelHandle::new(graph)),
+                    DockPlacement::Center,
+                    None,
+                    window,
+                    cx,
+                );
+            });
+        }
+        if let Some(merge) = self.merge_view.clone() {
+            self.dock_area.update(cx, |area, cx| {
+                area.add_panel_view(
+                    Arc::new(PanelHandle::new(merge)),
+                    DockPlacement::Center,
+                    None,
+                    window,
+                    cx,
+                );
+            });
+        }
+        // QuickOpen 不是 Dock 面板，它是顶层叠加层，不需要 add_panel。
+    }
+
+    fn bind_subscriptions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 监听 RepoStore 状态变化：同步 EditableDiff 与窗口标题。
+        let repo_store_for_obs = self.repo_store.clone();
+        cx.observe_in(&repo_store_for_obs, window, |this, store, window, cx| {
+            let (diff_gen, viewing_staged, path, rows, file_diff, branch, root) = {
+                let s = store.read(cx);
+                let (rows, file_diff) = if s.viewing_staged {
+                    (s.staged_diff.clone(), s.staged_file_diff.clone())
+                } else {
+                    (s.worktree_diff.clone(), s.active_file_diff.clone())
+                };
+                (
+                    s.diff_generation,
+                    s.viewing_staged,
+                    s.active_path.clone(),
+                    rows,
+                    file_diff,
+                    s.branch_name().to_string(),
+                    s.root_key().to_string(),
+                )
+            };
+
+            if !root.is_empty() {
+                window.set_window_title(&format!("FlintEdit — {root} ({branch})"));
+            }
+
+            if diff_gen != this.last_diff_gen || viewing_staged != this.last_viewing_staged {
+                this.last_diff_gen = diff_gen;
+                this.last_viewing_staged = viewing_staged;
+                this.diff_view.update(cx, |diff, cx| {
+                    let p = path.unwrap_or_default();
+                    let r = rows.unwrap_or_else(|| Arc::new(Vec::new()));
+                    diff.read_only = false;
+                    diff.viewing_staged = viewing_staged;
+                    diff.load(p, r, file_diff);
+                    cx.notify();
+                });
+            }
+
+            // 历史、提交文件、Stash 预览、冲突文件与 Blame 仅在 generation 变化时按需同步，
+            // 避免每帧重复 clone 大数据或覆盖用户选择。
+            let (history_gen, commit_diffs_gen, stash_diff_gen, merge_gen, blame_gen) = {
+                let s = store.read(cx);
+                (
+                    s.history_generation,
+                    s.commit_diffs_generation,
+                    s.stash_diff_generation,
+                    s.merge_generation,
+                    s.blame_generation,
+                )
+            };
+
+            // 拓扑图/合并解决器只在**已经存在**时同步，绝不在这里构造。
+            // 数据代数的变化一律由「先 ensure、后发起拉取」的动作产生
+            //（`open_git_graph` / `OpenFileHistory` / `OpenMerge`），因此
+            // 走到这里时面板必然已存在；`None` 只意味着用户还没打开过它，
+            // 此时无事可做——`ensure_*` 会自己从 store 补齐当前状态。
+            if history_gen != this.last_history_gen {
+                this.last_history_gen = history_gen;
+                if let Some(graph) = this.graph_view.clone() {
+                    let history_page = store.read(cx).history_page.clone();
+                    graph.update(cx, |view, cx| {
+                        view.load_page(history_page);
+                        cx.notify();
+                    });
+                }
+            }
+
+            if commit_diffs_gen != this.last_commit_diffs_gen {
+                this.last_commit_diffs_gen = commit_diffs_gen;
+                if let Some(graph) = this.graph_view.clone() {
+                    let commit_diffs = store.read(cx).commit_diffs.to_vec();
+                    graph.update(cx, |view, cx| {
+                        view.load_commit_diffs(commit_diffs, cx);
+                        cx.notify();
+                    });
+                }
+            }
+
+            if stash_diff_gen != this.last_stash_diff_gen {
+                this.last_stash_diff_gen = stash_diff_gen;
+                let stash_diffs = store.read(cx).stash_diffs.clone();
+                let (preview_path, preview_rows, preview_file_diff) =
+                    build_stash_preview(&stash_diffs);
+                this.diff_view.update(cx, |diff, cx| {
+                    diff.read_only = true;
+                    diff.viewing_staged = false;
+                    diff.load(preview_path, Arc::new(preview_rows), preview_file_diff);
+                    cx.notify();
+                });
+            }
+
+            if merge_gen != this.last_merge_gen {
+                this.last_merge_gen = merge_gen;
+                if let Some(merge) = this.merge_view.clone() {
+                    let merge_file = store.read(cx).merge_file.clone();
+                    merge.update(cx, |view, cx| {
+                        match merge_file {
+                            Some(file) => {
+                                let same =
+                                    view.file.as_ref().is_some_and(|f| f.path == file.path);
+                                if !same {
+                                    view.load(file);
+                                } else {
+                                    view.saving = false;
+                                }
+                            }
+                            None => view.clear(),
+                        }
+                        cx.notify();
+                    });
+                }
+            }
+
+            if blame_gen != this.last_blame_gen {
+                this.last_blame_gen = blame_gen;
+                let (blame_path, blame_lines) = {
+                    let s = store.read(cx);
+                    (s.blame_path.clone(), s.blame_lines.to_vec())
+                };
+                if this.tab_host.read(cx).active_path() == blame_path {
+                    this.tab_host.update(cx, |host, cx| {
+                        host.set_blame_lines(blame_lines, cx);
+                    });
+                }
+            }
+
+            // P1 dialogs sync their data from the store here. They show the
+            // cached value on open and the refresh arrives asynchronously, so
+            // without this they would keep showing the snapshot from the
+            // moment they opened. Uses set_* rather than show_and_focus:
+            // the latter clears whatever filter the user is typing.
+            if let Some(popover) = this.branch_popover.clone() {
+                if popover.read(cx).open {
+                    let branches = store.read(cx).branches.clone();
+                    popover.update(cx, |p, cx| {
+                        p.set_branches(branches);
+                        cx.notify();
+                    });
+                }
+            }
+
+            if let Some(dialog) = this.tag_dialog.clone() {
+                if dialog.read(cx).open {
+                    let tags = store.read(cx).tags.clone();
+                    dialog.update(cx, |d, cx| {
+                        d.set_tags(tags);
+                        cx.notify();
+                    });
+                }
+            }
+
+            if let Some(dialog) = this.push_dialog.clone() {
+                if dialog.read(cx).open {
+                    let (remotes, preview, refreshed) = {
+                        let s = store.read(cx);
+                        (
+                            s.remotes.clone(),
+                            s.push_preview.as_ref().map(|p| (**p).clone()),
+                            s.push_preview_refreshed,
+                        )
+                    };
+                    dialog.update(cx, |d, cx| {
+                        d.sync_remotes(remotes);
+                        if let Some(p) = preview {
+                            if d.selected_remote().is_none()
+                                || d.selected_remote().as_deref() == Some(p.remote.as_str())
+                            {
+                                d.apply_preview(p, refreshed);
+                            }
+                        }
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+
+        // 监听 RepoStore 命令日志与 Toast 事件。
+        let repo_store = self.repo_store.clone();
+        cx.subscribe(&repo_store, |this, _, event: &RepoEvent, cx| match event {
+            RepoEvent::CommandFinished(outcome) => {
+                let outcome = outcome.clone();
+                let mut failure_summary = None;
+                this.bottom_bar.update(cx, |bar, cx| {
+                    bar.record(outcome, cx);
+                    if bar.log.has_unseen_failure {
+                        failure_summary = bar.log.last_failure().map(|f| {
+                            format!(
+                                "命令失败：{} (点击查看)",
+                                f.command
+                            )
+                        });
+                    }
+                });
+                if let Some(summary) = failure_summary {
+                    this.status_bar.update(cx, |sb, cx| {
+                        sb.last_failure = Some(summary);
+                        cx.notify();
+                    });
+                }
+            }
+            RepoEvent::MergeFailed(err) => {
+                let err = err.clone();
+                // 失败只可能来自「已经打开过解决器」的写回路径，
+                // 因此这里 `None` 等价于无事可做，不需要构造面板。
+                if let Some(merge) = this.merge_view.clone() {
+                    merge.update(cx, |m, cx| {
+                        m.fail_saving(err);
+                        cx.notify();
+                    });
+                }
+            }
+            RepoEvent::Toast(msg) => {
+                let msg = msg.clone();
+                this.status_bar.update(cx, |sb, cx| {
+                    sb.toast = Some(msg);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+
+        // 监听 ChangesPanel 交互事件。
+        let changes = self.changes_panel.clone();
+        cx.subscribe_in(&changes, window, |this, _, event: &ChangesEvent, window, cx| {
+            let store_entity = this.repo_store.clone();
+            match event.clone() {
+                ChangesEvent::OpenDiff {
+                    path,
+                    staged,
+                    is_untracked,
+                } => {
+                    let handle = store_entity.update(cx, |s, _| {
+                        s.viewing_staged = staged;
+                        if is_untracked && !staged {
+                            s.pending_writes += 1;
+                        }
+                        StoreHandle::from_store(s)
+                    });
+                    if is_untracked && !staged {
+                        store_entity.update(cx, |_, cx| {
+                            handle.prepare_untracked_diff(path, cx);
+                        });
+                    } else {
+                        store_entity.update(cx, |_, cx| {
+                            handle.refresh_diff(path, cx);
+                        });
+                    }
+                    let diff_id = PanelId::from(this.diff_view.entity_id());
+                    this.dock_area.update(cx, |area, cx| {
+                        area.select_panel(diff_id, window, cx);
+                    });
+                }
+                ChangesEvent::OpenMerge { path } => {
+                    // 顺序固定：先 ensure 拿到实体（构造期不碰 store），
+                    // 再发起异步拉取，最后切面板。反过来会在面板还不存在时
+                    // 拿到一个无效的 PanelId，`select_panel` 静默失效。
+                    let merge = this.ensure_merge_view(window, cx);
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |_, cx| {
+                        handle.load_merge_file(path, cx);
+                    });
+                    let merge_id = PanelId::from(merge.entity_id());
+                    this.dock_area.update(cx, |area, cx| {
+                        area.select_panel(merge_id, window, cx);
+                    });
+                }
+                ChangesEvent::StagePaths(paths) => {
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.stage_files(paths, cx);
+                    });
+                }
+                ChangesEvent::UnstagePaths(paths) => {
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.unstage_files(paths, cx);
+                    });
+                }
+                ChangesEvent::DiscardFile { path, is_untracked } => {
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.discard_file(path, is_untracked, cx);
+                    });
+                }
+                ChangesEvent::Commit {
+                    message,
+                    amend,
+                    all,
+                } => {
+                    // 提交守卫在**进入写队列之前**完成（决策 #25 / #25b）。
+                    //
+                    // 放在这里的理由：`StoreHandle` 刻意不持有 `RepoStore`
+                    // （会触发 GPUI 重入 abort），因此它读不到 `status`；而本处
+                    // 在 `update` 闭包之外，可以安全 `read` 实体拿到最新状态。
+                    //
+                    // 三个提交入口（快捷键 / 菜单 / 面板按钮）最终都会汇到这条
+                    // `ChangesEvent::Commit`，所以这里是唯一的收口点。
+                    let blocked = store_entity
+                        .read(cx)
+                        .ensure_commit_allowed(amend)
+                        .err();
+                    if let Some(blocked) = blocked {
+                        // 不进写队列：立刻反馈，且不留一个注定失败的 git 子进程。
+                        // 输入框内容保持原样，用户处理完冲突后可以直接再提交。
+                        store_entity.update(cx, |_, cx| {
+                            cx.emit(RepoEvent::Toast(blocked.message().to_string()));
+                        });
+                        return;
+                    }
+
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.commit(message, amend, all, cx);
+                    });
+                    // 提交发起后同步清空输入框（若失败用户可从日志回看；成功由 RepoStore 清 draft）。
+                    this.changes_panel.update(cx, |panel, cx| {
+                        panel.set_message("", window, cx);
+                        panel.amend = false;
+                    });
+                }
+                ChangesEvent::Push => {
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.push(false, cx);
+                    });
+                }
+                ChangesEvent::Pull => {
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.pull(false, cx);
+                    });
+                }
+                ChangesEvent::Fetch => {
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.fetch(cx);
+                    });
+                }
+                ChangesEvent::AddToGitignore(path) => {
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                store_entity.update(cx, |s, cx| {
+                    s.pending_writes += 1;
+                    handle.add_to_gitignore(path.clone(), cx);
+                });
+            }
+            ChangesEvent::ContinueOperation => {
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.continue_operation(cx);
+                    });
+                }
+                ChangesEvent::AbortOperation => {
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.abort_operation(cx);
+                    });
+                }
+                ChangesEvent::SwitchBranch(name) => {
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.switch_branch(name, false, cx);
+                    });
+                }
+                ChangesEvent::MessageDraftChanged(draft) => {
+                    store_entity.update(cx, |s, _| {
+                        s.commit_draft = draft;
+                    });
+                }
+            }
+        })
+        .detach();
+
+        // 监听 EditableDiff 交互事件。
+        let diff_view = self.diff_view.clone();
+        cx.subscribe(&diff_view, |this, _, event: &DiffEvent, cx| {
+            let store_entity = this.repo_store.clone();
+            let handle = StoreHandle::from_store(store_entity.read(cx));
+            match event.clone() {
+                DiffEvent::StageLines {
+                    path,
+                    old_lines,
+                    new_lines,
+                } => {
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.stage_lines(path, old_lines, new_lines, cx);
+                    });
+                }
+                DiffEvent::UnstageLines {
+                    path,
+                    old_lines,
+                    new_lines,
+                } => {
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.unstage_lines(path, old_lines, new_lines, cx);
+                    });
+                }
+                DiffEvent::DiscardLines {
+                    path,
+                    old_lines,
+                    new_lines,
+                    label,
+                } => {
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.discard_lines(path, old_lines, new_lines, label, cx);
+                    });
+                }
+                DiffEvent::StageHunk { path, hunk_index } => {
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.stage_hunk(path, hunk_index, cx);
+                    });
+                }
+                DiffEvent::UnstageHunk { path, hunk_index } => {
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.unstage_hunk(path, hunk_index, cx);
+                    });
+                }
+                DiffEvent::DiscardHunk { path, hunk_index } => {
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.discard_hunk(path, hunk_index, cx);
+                    });
+                }
+                DiffEvent::ToggleStagedSide => {
+                    store_entity.update(cx, |s, cx| {
+                        s.viewing_staged = !s.viewing_staged;
+                        cx.notify();
+                    });
+                }
+                DiffEvent::BeginRightEdit { path } => {
+                    // 读工作区原文作为编辑初值。
+                    //
+                    // 注意两个约束：
+                    // 1. 仓库根必须在**进入 async 块之前**取出来 —— 在后台
+                    //    线程里读 `Entity` 会要求 `Read` 不在 `Send` 边界外，
+                    //    编译器会直接拒绝（`Weak<AppCell>` 不是 `Send`）。
+                    // 2. 编辑器实体不在这里创建：订阅回调拿不到 `&mut Window`。
+                    //    `EditableDiff::render` 会在发现「处于编辑态但没有
+                    //    编辑器实体」时补建一个，那时窗口上下文是现成的。
+                    let Some(root) = store_entity.read(cx).root().map(|p| p.to_path_buf()) else {
+                        return;
+                    };
+                    let path_bg = path.clone();
+                    cx.spawn(async move |weak_this, cx| {
+                        let decoded = cx
+                            .background_executor()
+                            .spawn(async move {
+                                std::fs::read(root.join(&path_bg)).ok().map(|bytes| {
+                                    let d = flint_core::text::encoding::detect_encoding(&bytes, None);
+                                    (d.text, d.encoding, d.line_ending, d.has_bom)
+                                })
+                            })
+                            .await;
+                        let Some((text, encoding, line_ending, has_bom)) = decoded else {
+                            return;
+                        };
+                        let _ = weak_this.update(cx, |wb, cx| {
+                            wb.diff_view.update(cx, |diff, cx| {
+                                // 用户可能在读盘期间切走了文件。
+                                if diff.path == path {
+                                    diff.set_edit_meta(encoding, line_ending, has_bom);
+                                    diff.enter_edit_mode(text);
+                                }
+                                cx.notify();
+                            });
+                        });
+                    })
+                    .detach();
+                }
+                DiffEvent::RecomputeLiveDiff { path, content } => {
+                    // 纯读重算，不进写队列：用户打字时每 200ms 触发一次，
+                    // 若排队会与真正的写操作互相阻塞。
+                    store_entity.update(cx, |_, cx| {
+                        handle.recompute_live_diff(path, content, cx);
+                    });
+                }
+                DiffEvent::SaveRightEdit {
+                    path,
+                    content,
+                    encoding,
+                    line_ending,
+                    has_bom,
+                } => {
+                    this.diff_view.update(cx, |diff, cx| {
+                        diff.exit_edit_mode();
+                        cx.notify();
+                    });
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.save_worktree_text(path, content, encoding, line_ending, has_bom, cx);
+                    });
+                }
+            }
+        })
+        .detach();
+
+        // 监听 FileTreePanel 打开文件事件。
+        let tree = self.left_panel.clone();
+        cx.subscribe_in(&tree, window, |this, _, event: &FileTreeEvent, window, cx| {
+            let FileTreeEvent::OpenFile(path) = event;
+            this.open_editor_path(path.clone(), window, cx);
+        })
+        .detach();
+
+        // 监听 TabHost 激活标签页变化 -> 同步状态栏编码/EOL。
+        let tabs = self.tab_host.clone();
+        cx.subscribe(&tabs, |this, _, event: &TabHostEvent, cx| match event {
+            // Cmd+Click 与 F12 走同一条路径：符号提取、候选面板、Toast
+            // 全部共用，只是触发方式不同。
+            TabHostEvent::GotoDefinitionAtCursor => {
+                this.goto_definition_requested = true;
+                cx.notify();
+            }
+            TabHostEvent::ActiveTabChanged {
+                encoding,
+                line_ending,
+                large_file,
+                ..
+            } => {
+                let enc = encoding.clone();
+                let eol = *line_ending;
+                let lf = *large_file;
+                this.repo_store.update(cx, |s, cx| {
+                    s.active_encoding = enc;
+                    s.active_line_ending = eol;
+                    s.large_file_mode = lf;
+                    cx.notify();
+                });
+            }
+            TabHostEvent::BlameNeeded(path) => {
+                let path = path.clone();
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                store_entity.update(cx, |_, cx| {
+                    handle.load_blame(path, cx);
+                });
+            }
+            TabHostEvent::Toast(msg) => {
+                let msg = msg.clone();
+                this.status_bar.update(cx, |sb, cx| {
+                    sb.toast = Some(msg);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+
+        // 监听 StatusBar 点击事件。
+        let sb = self.status_bar.clone();
+        cx.subscribe_in(&sb, window, |this, _, event: &StatusBarEvent, window, cx| {
+            match event {
+                StatusBarEvent::OpenBottomBar => {
+                    if !this.bottom_open {
+                        this.toggle_bottom(window, cx);
+                    }
+                    this.bottom_bar.update(cx, |bar, cx| bar.mark_seen(cx));
+                    this.status_bar.update(cx, |sb, cx| {
+                        sb.last_failure = None;
+                        cx.notify();
+                    });
+                }
+                StatusBarEvent::UndoDiscard => {
+                    this.perform_undo_discard(cx);
+                }
+                StatusBarEvent::ToggleLineEnding => {
+                    this.tab_host.update(cx, |host, cx| {
+                        host.toggle_active_eol(cx);
+                    });
+                }
+                StatusBarEvent::ReopenEncoding(choice) => {
+                    let choice = choice.clone();
+                    this.tab_host.update(cx, |host, cx| {
+                        host.reopen_active_encoding(choice, window, cx);
+                    });
+                }
+                StatusBarEvent::ConvertEncoding(choice) => {
+                    let choice = choice.clone();
+                    this.tab_host.update(cx, |host, cx| {
+                        host.convert_active_encoding(choice, cx);
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// 异步打开文件并切到编辑器面板。
+    pub fn open_editor_path(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
+            return;
+        };
+        self.tab_host.update(cx, |host, cx| {
+            host.open_path_in_window(path, root, true, window, cx);
+        });
+        let tab_id = PanelId::from(this_tab_id(&self.tab_host));
+        self.dock_area.update(cx, |area, cx| {
+            area.select_panel(tab_id, window, cx);
+        });
+    }
+
+    /// 跳转到光标处符号的定义（F12 / Cmd+Click）。
+    ///
+    /// 决策 #18 / #39：**不用** `gpui-base` 的 `DefinitionProvider` /
+    /// `hover_definition`。那条路径有两个硬伤：`handle_click_hover_definition`
+    /// 是 `pub(crate)`（拿不到），而且它只跳 `locations.first()`，多结果
+    /// 时用户没有选择权。因此这里自建：取光标词 → 查本地符号索引 →
+    /// 单结果直跳、多结果开 `DefinitionPicker`。
+    ///
+    /// 索引是**惰性构建**的（`symbols_host.rs`）：冷启动第一次按 F12 会先
+    /// 发起后台解析并提示「索引构建中」，而不是报「未找到定义」的假否定。
+    fn goto_definition_at_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ctx_snapshot) = self.tab_host.read(cx).active_cursor_context(cx) else {
+            return;
+        };
+        let Some(symbol) = crate::symbols_host::word_at(&ctx_snapshot.line_text, ctx_snapshot.character)
+        else {
+            // 光标不在标识符上：静默忽略。弹「没找到定义」在这里是噪音 ——
+            // 用户在空白处按 F12 是常态。
+            return;
+        };
+
+        let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
+            return;
+        };
+
+        // 首次使用时惰性建索引。文件列表复用全局搜索的索引（同一份
+        // `git ls-files` 结果），避免再起一次 git 子进程。
+        if self.symbols_host.is_none() {
+            self.symbols_host = Some(crate::symbols_host::SymbolsHost::new(root.clone()));
+        }
+        // 复用文件树已加载的列表；它来自 `git ls-files`，天然尊重 .gitignore。
+        // 未加载时退回同一条扫描（不在跳转路径上新起 git 子进程）。
+        let files = {
+            let tree = self.left_panel.read(cx);
+            if tree.loaded && !tree.all_files.is_empty() {
+                tree.all_files.clone()
+            } else {
+                crate::state::list_tracked_files(&root, 25_000)
+            }
+        };
+
+        let Some(host) = self.symbols_host.as_mut() else {
+            return;
+        };
+        if host.ensure_built(files) {
+            // 构建是异步的：这一帧先如实告知，别让用户以为符号不存在。
+            self.repo_store.update(cx, |_, cx| {
+                cx.emit(crate::state::RepoEvent::Toast(
+                    "符号索引构建中，完成后会自动重试 F12".to_string(),
+                ));
+            });
+            // 起一个后台轮询把 phase 推进到 Ready，并在就绪后自动补做一次
+            // 跳转 —— 否则用户必须自己再按一次 F12，而提示里写着「稍后重试」，
+            // 等于把实现细节推给用户。
+            self.start_symbols_poll(window, cx);
+            return;
+        }
+
+        let query = host.goto_definition(&symbol, Some(&ctx_snapshot.path));
+        if !query.candidates.is_empty() {
+            if query.candidates.len() == 1 {
+                let loc = &query.candidates[0];
+                let path = loc.file_path.clone();
+                // `SymbolLocation.line` 是 0-based，而 `open_editor_at` 要
+                // 1-based 行号（内核搜索契约），这里 +1 转换。
+                let line = loc.line + 1;
+                let col = loc.col_utf16;
+                self.open_editor_at(path, line, col, window, cx);
+                return;
+            }
+            // 多结果：开候选面板让用户选（决策 #39）。
+            self.open_definition_picker(symbol, query.candidates, window, cx);
+            return;
+        }
+
+        // 空结果要区分「索引还没好」与「确实没有」，否则冷启动后
+        // 第一次 F12 会看到假否定。
+        let msg = if query.phase == crate::symbols_host::IndexPhase::Building {
+            "符号索引构建中，请稍后重试 F12"
+        } else {
+            "未找到定义"
+        };
+        self.repo_store.update(cx, |_, cx| {
+            cx.emit(crate::state::RepoEvent::Toast(msg.to_string()));
+        });
+    }
+
+    /// 后台轮询符号索引构建状态，就绪后自动补做一次跳转。
+    ///
+    /// 为什么需要它：`SymbolsHost::ensure_built` 只是**发起**构建，`phase`
+    /// 会停在 `Building`，直到有人调 `poll_build()` 才推进到 `Ready`。
+    /// 若不轮询，首次 F12 之后 `phase` 永久停在 `Building`，后续每次查不到
+    /// 符号都会提示「构建中」而永远不会变成「未找到定义」——索引其实早就
+    /// 建好了，只是没人去取结果。
+    ///
+    /// 用 `background_executor().timer()` 而不是 `std::thread::sleep`：
+    /// 后者会占住一个系统线程且无法被 GPUI 取消。
+    fn start_symbols_poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.symbols_polling {
+            return;
+        }
+        self.symbols_polling = true;
+        let task = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                // 250ms 一轮：索引构建在中等仓库上是几百毫秒量级，
+                // 更细的轮询没有收益，只会多占调度。
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+
+                let done = this
+                    .update_in(cx, |wb, window, cx| {
+                        let Some(host) = wb.symbols_host.as_mut() else {
+                            wb.symbols_polling = false;
+                            return true;
+                        };
+                        let ready = host.poll_build().is_some()
+                            || host.phase() != crate::symbols_host::IndexPhase::Building;
+                        if ready {
+                            wb.symbols_polling = false;
+                        }
+                        if ready {
+                            // 就绪：自动补做一次跳转，不用用户再按 F12。
+                            wb.goto_definition_at_cursor(window, cx);
+                        }
+                        ready
+                    })
+                    .unwrap_or(true);
+                if done {
+                    break;
+                }
+            }
+        });
+        // 不 detach 到无主状态：任务随 Workbench 一起丢弃。
+        self.symbols_poll_task = Some(task);
+    }
+
+    /// 多结果时打开候选面板。
+    fn open_definition_picker(
+        &mut self,
+        symbol: String,
+        candidates: Vec<flint_core::symbols::SymbolLocation>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let picker = self.ensure_definition_picker(window, cx);
+        picker.update(cx, |p, cx| {
+            // 用 show_and_focus 而不是 show：没有焦点，↑/↓/Enter/Esc 全部
+            // 收不到（GPUI 只把键盘事件派发给持焦点的元素）。
+            p.show_and_focus(symbol, candidates, window, cx);
+        });
+    }
+
+    fn ensure_definition_picker(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::workbench::DefinitionPicker> {
+        if let Some(existing) = &self.definition_picker {
+            return existing.clone();
+        }
+        let picker = cx.new(|_cx| crate::workbench::DefinitionPicker::new());
+        cx.subscribe_in(
+            &picker,
+            window,
+            |this, _, event: &crate::workbench::DefinitionPickerEvent, window, cx| {
+                if let crate::workbench::DefinitionPickerEvent::Jump(loc) = event {
+                    // `SymbolLocation.line` 是 0-based，`open_editor_at` 要 1-based。
+                    this.open_editor_at(
+                        loc.file_path.clone(),
+                        loc.line + 1,
+                        loc.col_utf16,
+                        window,
+                        cx,
+                    );
+                }
+            },
+        )
+        .detach();
+        self.definition_picker = Some(picker.clone());
+        picker
+    }
+
+    /// 定位当前 Hunk 并按 `stage` 派发已有的 `DiffEvent`。
+    ///
+    /// 暂存侧（`viewing_staged == true`）与工作区侧的语义相反：
+    /// - 工作区：`ToggleStageHunk` 应「暂存」，`RollbackHunk` 应「回滚」；
+    /// - 暂存区：`ToggleStageHunk` 应「取消暂存」，而「回滚已暂存内容」
+    ///   不是一个安全的单独动作（要去改 index），因此不发事件。
+    ///
+    /// 这个方向判断必须在这里做而不是在 `EditableDiff` 里：视图知道
+    /// `viewing_staged`，但它不该知道「回滚 index 是危险的」这种产品规则。
+    fn dispatch_current_hunk(&mut self, cx: &mut Context<Self>, stage: bool) {
+        let (path, viewing_staged, hunk_index) = {
+            let d = self.diff_view.read(cx);
+            let Some(hunk) = d.current_hunk_index() else {
+                // 当前行不在任何 Hunk 内：静默忽略而不是弹提示。
+                // 用户按快捷键时位置不对是常态（刚打开文件、光标在头部）。
+                return;
+            };
+            (d.path.clone(), d.viewing_staged, hunk)
+        };
+        if path.is_empty() {
+            return;
+        }
+
+        let event = match (stage, viewing_staged) {
+            (true, false) => DiffEvent::StageHunk {
+                path,
+                hunk_index,
+            },
+            (true, true) => DiffEvent::UnstageHunk {
+                path,
+                hunk_index,
+            },
+            (false, false) => DiffEvent::DiscardHunk {
+                path,
+                hunk_index,
+            },
+            // 暂存侧不做「回滚」：那等于直接改 index，风险远超一次快捷键。
+            (false, true) => return,
+        };
+
+        self.diff_view.update(cx, |d, cx| {
+            d.dispatch(event, cx);
+        });
+    }
+
+    /// 打开文件并跳转到指定行列（全局搜索结果、定义跳转共用）。
+    pub fn open_editor_at(
+        &mut self,
+        path: String,
+        line_number: usize,
+        column: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
+            return;
+        };
+        self.tab_host.update(cx, |host, cx| {
+            host.open_path_at(&path, line_number, column, window, cx);
+        });
+        let tab_id = PanelId::from(this_tab_id(&self.tab_host));
+        self.dock_area.update(cx, |area, cx| {
+            area.select_panel(tab_id, window, cx);
+        });
+        let _ = root;
+    }
+
+    /// 打开拓扑图并确保历史已加载。
+    pub fn open_git_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 先 ensure（建实体 + 挂 Dock）。构造期不碰 store，因此下面的
+        // `update` 不会与构造闭包形成嵌套重入。
+        let graph = self.ensure_graph_view(window, cx);
+        graph.update(cx, |view, cx| {
+            view.set_file_filter(None);
+            cx.notify();
+        });
+        let store_entity = self.repo_store.clone();
+        let handle = StoreHandle::from_store(store_entity.read(cx));
+        store_entity.update(cx, |_, cx| {
+            handle.load_history_page(0, HISTORY_PAGE_SIZE, false, cx);
+            handle.refresh_stashes(cx);
+        });
+        let graph_id = PanelId::from(graph.entity_id());
+        self.dock_area.update(cx, |area, cx| {
+            area.select_panel(graph_id, window, cx);
+        });
+    }
+
+    fn perform_undo_discard(&mut self, cx: &mut Context<Self>) {
+        let entry = self.repo_store.update(cx, |s, _| s.undo_ring.pop());
+        let Some(entry) = entry else {
+            return;
+        };
+        let handle = StoreHandle::from_store(self.repo_store.read(cx));
+        self.repo_store.update(cx, |s, cx| {
+            s.pending_writes += 1;
+            handle.undo_discard(entry, cx);
+        });
+    }
+
+    /// 装配三栏。
+    ///
+    /// 只装**首屏必可见**的六个面板，全部从 `self` 上取——不做参数传递是
+    /// 刻意的：惰性化之后「装布局」与「已有哪些面板」必须严格一致，
+    /// 若参数列表还留着一份实体，就多了一处可以传错的地方。
+    ///
+    /// Stash / 拓扑图 / 合并解决器由各自的 `ensure_*` 在首次需要时
+    /// `add_panel` 追加进来。`DockArea::add_panel` 会把新面板并入目标区域
+    /// 已有的第一个 tab group，因此惰性追加的效果与一次性装配完全一致。
+    fn install_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let left_panel = self.left_panel.clone();
+        let changes_panel = self.changes_panel.clone();
+        let bottom_bar = self.bottom_bar.clone();
+        let tab_host = self.tab_host.clone();
+        let diff_view = self.diff_view.clone();
+
+        self.dock_area.update(cx, |area, cx| {
+            // 面板一律经 `PanelHandle` 包装后再交给 dock。
+            //
+            // `DockLayout::panel()` / `DockArea::add_panel()` 收裸 `Entity<P>`
+            // 后直接 `Arc::new(panel)`，dock 侧就拿不到本 crate 的
+            // `PanelHandle`，渲染只能回落到 `panel_name()` —— 结果是 Tab 上
+            // 显示 `flint-changes` 这类内部注册名。`panel_view()` /
+            // `add_panel_view()` 才是保留标题的注册路径。
+            //
+            // 左栏：变更列表 / 文件树同组，用 Tab 切换——
+            // 两者都是「按路径找东西」，共享同一栏比占两栏更省地方。
+            // Stash 面板惰性构造后追加到这一组。
+            area.set_dock(
+                DockPlacement::Left,
+                DockLayout::tabs()
+                    .panel_view(Arc::new(PanelHandle::new(changes_panel)), cx)
+                    .panel_view(Arc::new(PanelHandle::new(left_panel)), cx)
+                    .active_index(0),
+                window,
+                cx,
+            );
+            area.set_dock_size(DockPlacement::Left, LEFT_DOCK_WIDTH, window, cx);
+
+            // 中栏：Diff / 编辑器共享中心 Dock。
+            // 拓扑图与合并解决器惰性构造后追加到这一组。
+            //
+            // 默认激活编辑器而非 Diff：`open_editor_at` / `open_path` 打开
+            // 文件时都会 `select_panel(tab_id)` 主动切过来，因此这个初值只
+            // 影响「刚启动、还没打开文件」那一屏。旧版这一屏就是编辑器与
+            // 它的空状态提示，而不是空白的 Diff 面板。
+            area.set_center(
+                DockLayout::tabs()
+                    .panel_view(Arc::new(PanelHandle::new(diff_view)), cx)
+                    .panel_view(Arc::new(PanelHandle::new(tab_host)), cx)
+                    .active_index(1),
+                window,
+                cx,
+            );
+
+            // 底栏：只读 Git 命令日志。
+            area.set_dock(
+                DockPlacement::Bottom,
+                DockLayout::tabs().panel_view(Arc::new(PanelHandle::new(bottom_bar)), cx),
+                window,
+                cx,
+            );
+            area.set_dock_size(DockPlacement::Bottom, BOTTOM_DOCK_HEIGHT, window, cx);
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // 非首屏面板的惰性构造入口
+    // -----------------------------------------------------------------------
+    //
+    // 四个 `ensure_*` 共享同一套契约（RFC-003 §3.2「激活与焦点移交不变量」）：
+    //
+    // - **防实体重入**：`cx.new` 的闭包内只建视图与订阅，不碰 `repo_store`。
+    //   数据拉取（`history_page` / `stash_list` / `merge_file`）由调用方在
+    //   `ensure_*` 返回之后发起，因此构造期不存在对同一实体的嵌套 `update`。
+    // - **防重复订阅**：`cx.subscribe` 只在这里注册一次，`ensure_*` 的
+    //   `if let Some(existing)` 早返回保证它不会被二次执行。
+    // - **幂等**：重复调用返回同一个实体，绝不重建。
+
+    /// 取（必要时构造）拓扑图，并挂进中栏。
+    fn ensure_graph_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<GitGraphView> {
+        if let Some(existing) = &self.graph_view {
+            return existing.clone();
+        }
+        let view = cx.new(|cx| GitGraphView::with_window(window, cx));
+
+        // 订阅：选中提交 → 拉 commit_diffs；加载更多 → 追加一页。
+        //
+        // 用 `subscribe_in` 而非 `subscribe`：`TagAt` 需要打开标签弹窗，
+        // 而弹窗构造与 `show_and_focus` 都要 `&mut Window`。`subscribe` 的
+        // 闭包签名不含 window，硬用会导致「borrowed data escapes」。
+        cx.subscribe_in(&view, window, |this, _, event: &GitGraphEvent, window, cx| match event {
+            GitGraphEvent::SelectCommit(oid) => {
+                let oid = oid.clone();
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                store_entity.update(cx, |_, cx| {
+                    handle.load_commit_diffs(oid, cx);
+                });
+            }
+            GitGraphEvent::LoadMore => {
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                this.history_limit = this.history_limit.saturating_add(HISTORY_PAGE_SIZE);
+                let (skip, filter) = match &this.graph_view {
+                    Some(g) => {
+                        let g = g.read(cx);
+                        (g.page.rows.len(), g.file_filter().map(str::to_string))
+                    }
+                    None => (0, None),
+                };
+                let limit = HISTORY_PAGE_SIZE;
+                store_entity.update(cx, |_, cx| match filter {
+                    Some(path) => handle.load_file_history(path, skip, limit, true, cx),
+                    None => handle.load_history_page(skip, limit, true, cx),
+                });
+            }
+            // 右键菜单的提交级操作。视图只发「请求」，落地在这里 ——
+            // GitGraphView 不持有 RepoStore，也不该知道写队列的存在。
+            GitGraphEvent::CherryPick(oid) => {
+                let oid = oid.clone();
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                store_entity.update(cx, |s, cx| {
+                    s.pending_writes += 1;
+                    handle.cherry_pick(oid, cx);
+                });
+            }
+            GitGraphEvent::Revert { oid, is_merge } => {
+                let (oid, is_merge) = (oid.clone(), *is_merge);
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                store_entity.update(cx, |s, cx| {
+                    s.pending_writes += 1;
+                    handle.revert_commit(oid, is_merge, cx);
+                });
+            }
+            GitGraphEvent::Reset { oid, hard } => {
+                let (oid, hard) = (oid.clone(), *hard);
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                store_entity.update(cx, |s, cx| {
+                    s.pending_writes += 1;
+                    handle.reset_to_commit(
+                        oid,
+                        if hard {
+                            flint_core::ResetMode::Hard
+                        } else {
+                            flint_core::ResetMode::Mixed
+                        },
+                        cx,
+                    );
+                });
+            }
+            GitGraphEvent::TagAt(oid) => {
+                // 在该提交上建标签：复用 TagDialog，但把目标提交记下来，
+                // 避免用户建出来的是 HEAD 而不是他右键的那个提交。
+                let oid = oid.clone();
+                this.tag_target_oid = Some(oid);
+                this.open_tag_dialog(window, cx);
+            }
+        })
+        .detach();
+
+        self.graph_view = Some(view.clone());
+        self.dock_area.update(cx, |area, cx| {
+            area.add_panel_view(
+                Arc::new(PanelHandle::new(view.clone())),
+                DockPlacement::Center,
+                None,
+                window,
+                cx,
+            );
+        });
+        view
+    }
+
+    /// 取（必要时构造）合并解决器，并挂进中栏。
+    fn ensure_merge_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<MergeView> {
+        if let Some(existing) = &self.merge_view {
+            return existing.clone();
+        }
+        let view = cx.new(MergeView::with_context);
+
+        cx.subscribe(&view, |this, _, event: &MergeViewEvent, cx| {
+            let store_entity = this.repo_store.clone();
+            let handle = StoreHandle::from_store(store_entity.read(cx));
+            match event.clone() {
+                MergeViewEvent::Resolve { path, content } => {
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.resolve_merge_file(path, content, cx);
+                    });
+                }
+                MergeViewEvent::ResolveBinary { path, accept_ours } => {
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.resolve_binary_merge(path, accept_ours, cx);
+                    });
+                }
+            }
+        })
+        .detach();
+
+        self.merge_view = Some(view.clone());
+        self.dock_area.update(cx, |area, cx| {
+            area.add_panel_view(
+                Arc::new(PanelHandle::new(view.clone())),
+                DockPlacement::Center,
+                None,
+                window,
+                cx,
+            );
+        });
+        view
+    }
+
+    /// 取（必要时构造）Stash 面板，并挂进左栏。
+    fn ensure_stash_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<StashPanel> {
+        if let Some(existing) = &self.stash_panel {
+            return existing.clone();
+        }
+        // 构造闭包只拿 `repo_store` 的克隆用于渲染读取，不发起任何拉取。
+        let repo_store = self.repo_store.clone();
+        let view = cx.new(|cx| StashPanel::with_window(repo_store, window, cx));
+
+        cx.subscribe_in(&view, window, |this, _, event: &StashEvent, window, cx| {
+            let store_entity = this.repo_store.clone();
+            let handle = StoreHandle::from_store(store_entity.read(cx));
+            match event.clone() {
+                StashEvent::Refresh => {
+                    store_entity.update(cx, |_, cx| handle.refresh_stashes(cx));
+                }
+                StashEvent::Create {
+                    message,
+                    include_untracked,
+                } => {
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.create_stash(message, include_untracked, cx);
+                    });
+                }
+                StashEvent::Preview(index) => {
+                    store_entity.update(cx, |_, cx| handle.load_stash_diff(index, cx));
+                    let diff_id = PanelId::from(this.diff_view.entity_id());
+                    this.dock_area.update(cx, |area, cx| {
+                        area.select_panel(diff_id, window, cx);
+                    });
+                }
+                StashEvent::Apply { index, pop } => {
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.apply_stash(index, pop, cx);
+                    });
+                }
+                StashEvent::Drop(index) => {
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.drop_stash(index, cx);
+                    });
+                }
+            }
+        })
+        .detach();
+
+        self.stash_panel = Some(view.clone());
+        self.dock_area.update(cx, |area, cx| {
+            area.add_panel_view(
+                Arc::new(PanelHandle::new(view.clone())),
+                DockPlacement::Left,
+                None,
+                window,
+                cx,
+            );
+        });
+        view
+    }
+
+    /// 取（必要时构造）Quick Open 弹窗。
+    ///
+    /// 构造并挂载全局搜索面板（`Cmd+Shift+F`）。
+    ///
+    /// 与 `ensure_quick_open` 的差别在于它**要 `add_panel`**：决策 #34 把它
+    /// 定为 dock 内面板而不是 overlay —— 全局搜索是「边看结果边跳」的
+    /// 工作流，做成 overlay 会在每次跳转后立刻关掉，用户得反复重敲查询。
+    fn ensure_find_in_files(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<FindInFilesPanel> {
+        if let Some(existing) = &self.find_in_files {
+            return existing.clone();
+        }
+        let panel = cx.new(|cx| FindInFilesPanel::with_window(window, cx));
+
+        cx.subscribe_in(
+            &panel,
+            window,
+            |this, _, event: &FindInFilesEvent, window, cx| {
+                let FindInFilesEvent::OpenMatch {
+                    path,
+                    line_number,
+                    column,
+                } = event;
+                this.open_editor_at(path.clone(), *line_number, *column, window, cx);
+            },
+        )
+        .detach();
+
+        self.dock_area.update(cx, |area, cx| {
+            area.add_panel_view(
+                Arc::new(PanelHandle::new(panel.clone())),
+                DockPlacement::Center,
+                None,
+                window,
+                cx,
+            );
+        });
+        self.find_in_files = Some(panel.clone());
+        panel
+    }
+
+    /// 打开全局搜索面板并聚焦输入框。
+    fn open_find_in_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let panel = self.ensure_find_in_files(window, cx);
+        // 仓库可能刚切换：每次都重新对齐，保证搜的是当前仓库。
+        let root = self.repo_store.read(cx).root().map(|p| p.to_path_buf());
+        panel.update(cx, |p, cx| {
+            p.attach_repo(root, cx);
+        });
+        let panel_id = PanelId::from(panel.entity_id());
+        self.dock_area.update(cx, |area, cx| {
+            area.select_panel(panel_id, window, cx);
+        });
+        // 选中面板后必须把焦点送到输入框：`Cmd+Shift+F` 的意图就是马上打字，
+        // 焦点留在面板容器上时第一下按键会丢。
+        panel.update(cx, |p, cx| {
+            p.focus_input(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// 构造最近文件弹窗（overlay，与 QuickOpen 同构）。
+    fn ensure_recent_files(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<RecentFilesModal> {
+        if let Some(existing) = &self.recent_files {
+            return existing.clone();
+        }
+        let modal = cx.new(|cx| RecentFilesModal::with_window(window, cx));
+        cx.subscribe_in(
+            &modal,
+            window,
+            |this, _, event: &RecentFilesEvent, window, cx| match event {
+                RecentFilesEvent::OpenFile(path) => {
+                    this.open_editor_path(path.clone(), window, cx);
+                }
+                RecentFilesEvent::Dismiss => {
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+        self.recent_files = Some(modal.clone());
+        modal
+    }
+
+    /// 打开最近文件弹窗。
+    fn open_recent_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 直接读 `TabHost` 的内存表：它由 `bind_session` 从盘上载入、
+        // 由 `record_recent_file` 持续更新，是本次会话的权威顺序。
+        // 走磁盘会既慢又可能读到比内存更旧的版本。
+        let recent = self.tab_host.read(cx).recent_files().to_vec();
+        let modal = self.ensure_recent_files(window, cx);
+        modal.update(cx, |m, cx| {
+            m.show_and_focus(recent, window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Quick Open 不是 Dock 面板而是顶层叠加层，因此不需要 `add_panel`。
+    fn ensure_quick_open(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<QuickOpenModal> {
+        if let Some(existing) = &self.quick_open {
+            return existing.clone();
+        }
+        let modal = cx.new(|cx| QuickOpenModal::with_window(window, cx));
+
+        cx.subscribe_in(&modal, window, |this, _, event: &QuickOpenEvent, window, cx| {
+            match event {
+                QuickOpenEvent::OpenFile(path) => {
+                    this.open_editor_path(path.clone(), window, cx);
+                }
+                QuickOpenEvent::Dismiss => {
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+
+        self.quick_open = Some(modal.clone());
+        modal
+    }
+
+    /// 打开分支弹窗。
+    ///
+    /// 先用**当前已缓存**的分支列表立刻显示（通常已在 `attach_repo` 与
+    /// watcher 刷新中是最新的），同时发起一次异步刷新。刷新结果回到
+    /// `RepoStore.branches` 后由 `sync_modals` 回填给弹窗 —— 不在打开路径上
+    /// 同步等待 git 子进程，否则弹窗出现会有可感知的延迟。
+    fn open_branch_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let branches = self.repo_store.read(cx).branches.clone();
+        let modal = self.ensure_branch_popover(window, cx);
+        modal.update(cx, |p, cx| {
+            p.show_and_focus(branches, window, cx);
+        });
+
+        let store_entity = self.repo_store.clone();
+        store_entity.update(cx, |s, cx| {
+            StoreHandle::from_store(s).refresh_branches(cx);
+        });
+        cx.notify();
+    }
+
+    /// 打开标签弹窗。与分支弹窗同构：先显缓存再异步刷新。
+    fn open_tag_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tags = self.repo_store.read(cx).tags.clone();
+        let modal = self.ensure_tag_dialog(window, cx);
+        modal.update(cx, |d, cx| {
+            d.show_and_focus(tags, window, cx);
+        });
+
+        let store_entity = self.repo_store.clone();
+        store_entity.update(cx, |s, cx| {
+            StoreHandle::from_store(s).refresh_tags(cx);
+        });
+        cx.notify();
+    }
+
+    /// 打开推送弹窗。
+    ///
+    /// **不联网**：先用本地 refs 算一份预览立刻显示，联网刷新交给弹窗里的
+    /// 「刷新 (F)」显式触发。打开即 fetch 会在离线或 SSH 需要交互时把弹窗
+    /// 挂死两分钟，而用户正是在等它显示要推什么。
+    fn open_push_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let store_entity = self.repo_store.clone();
+        store_entity.update(cx, |s, cx| {
+            StoreHandle::from_store(s).refresh_remotes(cx);
+        });
+        let modal = self.ensure_push_dialog(window, cx);
+
+        let (remotes, preview) = {
+            let store = self.repo_store.read(cx);
+            (
+                store.remotes.clone(),
+                store.push_preview.as_ref().map(|p| (**p).clone()),
+            )
+        };
+        modal.update(cx, |d: &mut PushDialogModal, cx| {
+            d.show_and_focus(remotes, preview, window, cx);
+        });
+
+        // 预览异步计算，算完回填到 RepoStore；弹窗下一帧读 store 显示。
+        store_entity.update(cx, |s, cx| {
+            StoreHandle::from_store(s).load_push_preview(None, cx);
+        });
+        cx.notify();
+    }
+
+    /// 取（必要时构造）分支弹窗。
+    ///
+    /// 三个弹窗共用同一套惰性构造契约（见 struct 字段上方的三条铁律）：
+    /// 构造时只 `cx.new` + 注册订阅，**不同步触发 `repo_store.update`**；
+    /// 数据拉取由调用方在 `ensure_*` 返回之后发起。
+    fn ensure_branch_popover(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<BranchPopoverDialog> {
+        if let Some(existing) = &self.branch_popover {
+            return existing.clone();
+        }
+        let modal = cx.new(|cx| BranchPopoverDialog::with_window(window, cx));
+
+        cx.subscribe_in(
+            &modal,
+            window,
+            |this, _, event: &BranchPopoverEvent, _window, cx| {
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                match event {
+                    BranchPopoverEvent::Switch(name) => {
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.switch_branch(name.clone(), false, cx);
+                        });
+                    }
+                    BranchPopoverEvent::Create(name) => {
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.switch_branch(name.clone(), true, cx);
+                        });
+                    }
+                    BranchPopoverEvent::Delete(name) => {
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.delete_branch(name.clone(), cx);
+                        });
+                    }
+                    BranchPopoverEvent::Merge(name) => {
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.merge_branch(name.clone(), cx);
+                        });
+                    }
+                    BranchPopoverEvent::Rebase(name) => {
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.rebase_onto(name.clone(), cx);
+                        });
+                    }
+                    BranchPopoverEvent::Dismiss => {}
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+
+        self.branch_popover = Some(modal.clone());
+        modal
+    }
+
+    /// 取（必要时构造）标签弹窗。
+    fn ensure_tag_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TagDialogModal> {
+        if let Some(existing) = &self.tag_dialog {
+            return existing.clone();
+        }
+        let modal = cx.new(|cx| TagDialogModal::with_window(window, cx));
+
+        cx.subscribe_in(&modal, window, |this, _, event: &TagDialogEvent, _window, cx| {
+            let store_entity = this.repo_store.clone();
+            let handle = StoreHandle::from_store(store_entity.read(cx));
+            match event {
+                TagDialogEvent::Create { name, message } => {
+                    let (name, message) = (name.clone(), message.clone());
+                    // 消费掉右键带入的目标：标签落在用户右键的那个提交上，
+                    // 而不是 HEAD。取走后清空，避免下一次无关的创建沿用旧目标。
+                    let target = this.tag_target_oid.take();
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.create_tag_at(name, message, target, cx);
+                    });
+                }
+                TagDialogEvent::Delete(name) => {
+                    let name = name.clone();
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.delete_tag(name, cx);
+                    });
+                }
+                TagDialogEvent::Push(name) => {
+                    let name = name.clone();
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        // 远端交给 core 的默认远端规则决定：弹窗不替用户
+                        // 猜「推哪个远端」，pin 一个会让多远端仓库出错。
+                        handle.push_tag(name, None, cx);
+                    });
+                }
+                TagDialogEvent::Dismiss => {}
+            }
+            cx.notify();
+        })
+        .detach();
+
+        self.tag_dialog = Some(modal.clone());
+        modal
+    }
+
+    /// 取（必要时构造）推送弹窗。
+    fn ensure_push_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<PushDialogModal> {
+        if let Some(existing) = &self.push_dialog {
+            return existing.clone();
+        }
+        let modal = cx.new(|cx| PushDialogModal::with_window(window, cx));
+
+        cx.subscribe_in(&modal, window, |this, _, event: &PushDialogEvent, _window, cx| {
+            let store_entity = this.repo_store.clone();
+            let handle = StoreHandle::from_store(store_entity.read(cx));
+            match event {
+                PushDialogEvent::Push(opts) => {
+                    let opts = opts.clone();
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.push_with_options(opts, cx);
+                    });
+                }
+                PushDialogEvent::SelectRemote(remote) => {
+                    let remote = remote.clone();
+                    store_entity.update(cx, |_, cx| {
+                        handle.load_push_preview(Some(remote), cx);
+                    });
+                }
+                PushDialogEvent::Refresh(remote) => {
+                    let remote = remote.clone();
+                    // 联网刷新：显式触发，走 fetch_and_preview。
+                    // 必须经 `update` 进入 `RepoStore` 上下文 —— 该方法要在
+                    // 实体上回填 `push_preview`。
+                    //
+                    // **这里不能自己 `pending_writes += 1`。**
+                    // `fetch_and_preview` 内部走 `spawn_write_with_result`，
+                    // 那条路径在开始时已经加一、完成时减一。外面再加一次就
+                    // 只加不减 —— 计数器只涨不落，`pending_writes` 永远 > 0，
+                    // 后续所有「写操作进行中」的 UI 判定都会错。
+                    store_entity.update(cx, |_, cx| {
+                        handle.fetch_and_preview(remote, cx);
+                    });
+                }
+                PushDialogEvent::Dismiss => {}
+            }
+            cx.notify();
+        })
+        .detach();
+
+        self.push_dialog = Some(modal.clone());
+        modal
+    }
+
+    /// 绑定一个真实仓库并触发首轮刷新与文件监听。
+    ///
+    /// 换仓库时面板不重建，只换共享状态——重建会丢掉用户的栏宽调整。
+    ///
+    /// **顺序很重要：先做一次 `update` 把状态装进去，再在它外面单独发起
+    /// 刷新。** 若把刷新塞进同一个 `update` 闭包内，闭包里的
+    /// `StoreHandle::refresh_*` 又会 `update` 同一个实体，触发 GPUI 的
+    /// `cannot update X while it is already being updated`（实测 abort）。
+    pub fn attach_repo(
+        &mut self,
+        store: RepoStore,
+        session_store: Arc<SessionStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(old_stop) = self.watcher_stop.take() {
+            old_stop.store(true, Ordering::SeqCst);
+        }
+
+        let path = store.active_path.clone();
+        let repo_handle = store.repo().cloned();
+        let ids = store.ids();
+        let branch = store.branch_name().to_string();
+        let root = store.root_key().to_string();
+        let root_path = store.root().map(|p| p.to_path_buf());
+
+        // 切仓库前重置各视图增量同步游标，避免新仓库代数为 0 时被旧游标跳过。
+        self.last_diff_gen = 0;
+        self.last_viewing_staged = false;
+        self.last_history_gen = 0;
+        self.last_commit_diffs_gen = 0;
+        self.last_stash_diff_gen = 0;
+        self.last_merge_gen = 0;
+        self.last_blame_gen = 0;
+
+        // 第 1 步：装状态，并顺带置「加载中」标记。
+        self.repo_store.update(cx, |slot, cx| {
+            slot.replace_with(store);
+            slot.loading_status = true;
+            cx.notify();
+        });
+
+        if let Some(ref r) = root_path {
+            let r_clone = r.clone();
+            self.tab_host.update(cx, |host, _| {
+                host.bind_session(r_clone, session_store);
+            });
+            self.start_watcher(r.clone(), cx);
+        }
+
+        // 第 2 步：发起首轮刷新。`update` 已返回，实体不再处于 updated 状态，
+        // 因此这里再 `update` 一次是安全的（refresh_* 内部只在 spawn 里写）。
+        let store_entity = self.repo_store.clone();
+        store_entity.update(cx, |_, cx| {
+            let handle = StoreHandle::new(ids, repo_handle);
+            handle.refresh_status(cx);
+            handle.refresh_branches(cx);
+            handle.refresh_stashes(cx);
+            if let Some(p) = path {
+                handle.refresh_diff(p, cx);
+            }
+        });
+
+        // 窗口标题带上仓库名，多窗口时靠它区分。
+        let title = format!("FlintEdit — {} ({})", root, branch);
+        window.set_window_title(&title);
+    }
+
+    /// 启动后台 `RepoWatcher` 循环：外部 `git checkout` / 文件改动 500ms 内触发增量刷新。
+    fn start_watcher(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        let stop = Arc::new(AtomicBool::new(false));
+        self.watcher_stop = Some(stop.clone());
+
+        cx.spawn(async move |this, cx| {
+            let watcher_res = cx
+                .background_executor()
+                .spawn(async move { RepoWatcher::new(&root) })
+                .await;
+            let Ok(mut watcher) = watcher_res else {
+                return;
+            };
+
+            // **把 `RepoWatcher` 的所有权 move 进一个专属 OS 线程**（决策 #19），
+            // 彻底消除原来的 `unsafe { &*(ptr as *const RepoWatcher) }`。
+            //
+            // 为什么不是 `Arc<RepoWatcher>`：`next_batch(&self)` 内部是
+            // `mpsc::Receiver::recv_timeout`，而 `Receiver` 是 `!Sync`，
+            // 装进 `Arc` 后 future 不再 `Send`，`background_executor().spawn`
+            // 直接拒绝编译。这也是原实现不得不借用裸指针的真正原因。
+            //
+            // 为什么不是 `Arc<Mutex<RepoWatcher>>`：决策 #19 **明令禁止**。
+            // 后台线程会在持锁状态下阻塞在 `recv_timeout` 里，此时切仓/销毁
+            // 路径若也要取锁就会直接死锁。
+            //
+            // 采用「watcher 归线程 + batch 走 channel」：线程独占 watcher
+            // 因而无需任何同步原语，GPUI 侧的 async 循环只消费 channel。
+            // 线程在 `stop` 置位后自行退出并 drop watcher（释放 FSEvents）。
+            let (batch_tx, batch_rx) = std::sync::mpsc::channel();
+            // `Receiver` 是 `!Sync` 且不可 clone，因此用 `Mutex` 包一层让它
+            // 能被 async 块共享。**这把锁与被禁止的
+            // `Arc<Mutex<RepoWatcher>>` 是两回事**：此处锁里只有一次带超时
+            // 的 `recv_timeout`，没有任何其它路径会去抢它（`stop` 是独立的
+            // 原子量），因此不存在「持锁阻塞 + 另一路径等锁」的死锁组合。
+            let batch_rx = Arc::new(std::sync::Mutex::new(batch_rx));
+            let stop_for_thread = stop.clone();
+            std::thread::Builder::new()
+                .name("flint-repo-watcher".to_string())
+                .spawn(move || {
+                    while !stop_for_thread.load(Ordering::SeqCst) {
+                        if let Some(batch) = watcher.next_batch(Duration::from_millis(250)) {
+                            // 接收端已丢弃说明窗口关了，直接退出。
+                            if batch_tx.send(batch).is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    watcher.shutdown();
+                })
+                .ok();
+
+            while !stop.load(Ordering::SeqCst) {
+                let batch = cx
+                    .background_executor()
+                    .spawn({
+                        let rx_stop = stop.clone();
+                        let rx = batch_rx.clone();
+                        // 在后台阻塞等待一小批事件；退出路径最多等 250ms。
+                        async move {
+                            if rx_stop.load(Ordering::SeqCst) {
+                                return None;
+                            }
+                            rx.lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .recv_timeout(Duration::from_millis(250))
+                                .ok()
+                        }
+                    })
+                    .await;
+
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                if let Some(b) = batch {
+                    let needs_refresh = b.git_state_changed || !b.paths.is_empty() || b.is_bulk;
+                    if needs_refresh {
+                        let _ = this.update(cx, |wb, cx| {
+                            let store_entity = wb.repo_store.clone();
+                            let handle = StoreHandle::from_store(store_entity.read(cx));
+                            store_entity.update(cx, |s, cx| {
+                                handle.refresh_status(cx);
+                                handle.refresh_branches(cx);
+                                if let Some(p) = s.active_path.clone() {
+                                    handle.refresh_diff(p, cx);
+                                }
+                            });
+                            if b.is_bulk || !b.paths.is_empty() {
+                                if let Some(root) = store_entity.read(cx).root().map(|p| p.to_path_buf()) {
+                                    wb.left_panel.update(cx, |tree, cx| {
+                                        tree.load_files_async(root, cx);
+                                    });
+                                }
+                                // 路径增删即作废全局搜索的文件索引（决策 #35）。
+                                // TTL 兜底丢失的事件，watcher 保证实时性 —— 两条
+                                // 都要，缺任一条都会出现「新建的文件搜不到」。
+                                if let Some(panel) = wb.find_in_files.clone() {
+                                    panel.read(cx).invalidate_index();
+                                }
+                                // 符号索引同理做增量重解析。不接这一步的话，
+                                // 用户改完一个函数名再按 F12 会跳到旧位置 ——
+                                // 索引只在首次构建时读过文件，此后完全过期。
+                                if let Some(host) = wb.symbols_host.as_mut() {
+                                    host.apply_changes(&b.paths);
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+            // watcher 由专属线程持有并在其退出时 `shutdown()` 释放，
+            // 这里不再碰它。
+        })
+        .detach();
+    }
+
+    /// 恢复上次会话的 Tab 与 Commit 草稿。
+    pub fn restore_tabs(
+        &mut self,
+        snapshot: SessionSnapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !snapshot.commit_draft.is_empty() {
+            let draft = snapshot.commit_draft.clone();
+            self.repo_store.update(cx, |s, _| {
+                s.commit_draft = draft.clone();
+            });
+            self.changes_panel.update(cx, |panel, cx| {
+                panel.set_message(&draft, window, cx);
+            });
+        }
+
+        let root_for_eager = match self.repo_store.read(cx).root().map(|p| p.to_path_buf()) {
+            Some(r) => r,
+            None => return,
+        };
+
+        // 惰性路径（默认）：只为 `active_index` 那一个 Tab 建 `EditorState`，
+        // 其余只落占位。`FLINT_EAGER_RESTORE=1` 时仍走老的全量加载，
+        // 供 A/B 对照。
+        if !crate::startup_trace::eager_restore_from_env() {
+            self.tab_host.update(cx, |host, cx| {
+                host.restore_session_tabs(&snapshot, window, cx);
+            });
+            return;
+        }
+
+        let active_idx = snapshot.active_index.unwrap_or(0);
+        let session_store = self
+            .tab_host
+            .read(cx)
+            .session_store_handle();
+
+        for (i, tab) in snapshot.tabs.into_iter().enumerate() {
+            // 草稿缓冲区（`scratch:*`）没有磁盘文件，只能从 SessionStore
+            // 的 drafts 里恢复内容。旧实现直接 `continue` 跳过，于是用户
+            // 上次没保存的草稿在重启后整体消失。
+            if crate::workbench::tabs::is_scratch_path(&tab.path) {
+                let content = session_store
+                    .as_ref()
+                    .and_then(|store| store.load_draft(&root_for_eager.to_string_lossy(), &tab.path))
+                    .unwrap_or_default();
+                let path = tab.path.clone();
+                self.tab_host.update(cx, |host, cx| {
+                    host.open_scratch_with_content(path, content, window, cx);
+                    if i == active_idx {
+                        host.activate(host.tabs.tabs.len().saturating_sub(1), Some(window), cx);
+                    }
+                });
+                continue;
+            }
+            let path = tab.path.clone();
+            let root_clone = root_for_eager.clone();
+            self.tab_host.update(cx, |host, cx| {
+                host.open_path_in_window(path, root_clone, i == active_idx, window, cx);
+            });
+        }
+    }
+
+    /// 退出前同步采集会话快照与脏缓冲，供 `ExitFlush` 落盘。
+    pub fn flush_session(&self, store: &SessionStore, cx: &App) -> Vec<String> {
+        let (root_key, commit_draft) = {
+            let s = self.repo_store.read(cx);
+            (s.root_key().to_string(), s.commit_draft.clone())
+        };
+        if root_key.is_empty() {
+            return Vec::new();
+        }
+        let data = self.tab_host.read(cx).collect_exit_data(cx);
+        // `data.tabs` 已经是完整 `TabSnapshot`（惰性 Tab 原样带出它恢复时那份，
+        // 因此光标与滚动位置不丢），直接装进会话快照即可。
+        // `recent_files` 不是退出时才产生的数据：它由 `open_path` 持续写入
+        // 已有的会话文件。退出时必须把盘上那份**原样带过去**，否则这里用
+        // `..Default::default()` 就等于每次关窗都把 Cmd+E 的历史清空。
+        let recent_files = store
+            .load_snapshot(&root_key)
+            .map(|s| s.recent_files)
+            .unwrap_or_default();
+        let snapshot = SessionSnapshot {
+            tabs: data.tabs,
+            active_index: data.active,
+            commit_draft,
+            recent_files,
+        };
+        ExitFlush {
+            store,
+            repo_root: &root_key,
+            snapshot,
+            drafts: data.drafts,
+        }
+        .run()
+    }
+
+    /// 启动埋点用：`(尚未构造的非首屏面板数, 已建实体的 Tab 数, 惰性 Tab 数)`。
+    ///
+    /// 三个数字合起来就是「惰性化到底省掉了多少构造」的证据：
+    /// 冷启动做完后期望 `lazy_panels = 4`、`lazy_tabs = N-1`。
+    pub fn startup_counts(&self, cx: &App) -> (usize, usize, usize) {
+        let lazy_panels = count_lazy_panels(
+            self.graph_view.is_some(),
+            self.merge_view.is_some(),
+            self.stash_panel.is_some(),
+            self.quick_open.is_some(),
+        );
+        let host = self.tab_host.read(cx);
+        (
+            lazy_panels,
+            host.materialized_tab_count(),
+            host.lazy_tab_count(),
+        )
+    }
+
+    /// 切换底栏开关（Cmd+J 等）。
+    pub fn toggle_bottom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dock_area.update(cx, |area, cx| {
+            area.toggle_dock(DockPlacement::Bottom, window, cx);
+        });
+        self.bottom_open = !self.bottom_open;
+        if self.bottom_open {
+            self.bottom_bar.update(cx, |bar, cx| bar.mark_seen(cx));
+            self.status_bar.update(cx, |sb, cx| {
+                sb.last_failure = None;
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+}
+
+/// 统计尚未构造的非首屏面板数（最多 4 个：拓扑图、合并解决器、Stash、QuickOpen）。
+fn count_lazy_panels(
+    has_graph: bool,
+    has_merge: bool,
+    has_stash: bool,
+    has_quick_open: bool,
+) -> usize {
+    [!has_graph, !has_merge, !has_stash, !has_quick_open]
+        .into_iter()
+        .filter(|unbuilt| *unbuilt)
+        .count()
+}
+
+fn this_tab_id(tab_host: &Entity<TabHost>) -> EntityId {
+    tab_host.entity_id()
+}
+
+/// 目录选择器失败时给用户看的文案。
+///
+/// 抽成纯函数是为了可测：真实调用点需要 GPUI `Context`（`toast` 发事件），
+/// 而本仓库的测试全是普通 `#[test]`，不建 GPUI 上下文。
+///
+/// 文案必须把 Linux 的具体依赖说清楚：缺 `xdg-desktop-portal` 时
+/// `prompt_for_paths` 返回错误，原来的 `if let Ok(Ok(Some(..)))` 会把它吞掉，
+/// 用户按 `Ctrl+O` 毫无反应，无法判断是坏了还是自己没按对。
+fn path_picker_failure_message(reason: &str) -> String {
+    format!(
+        "无法打开目录选择器：{reason}（Linux 需安装 xdg-desktop-portal \
+         及桌面后端，如 xdg-desktop-portal-gtk）"
+    )
+}
+
+// ---------------------------------------------------------------------------
+// 面板的可停靠实现
+// ---------------------------------------------------------------------------
+//
+// 所有停靠面板实现同一组 trait：`EventEmitter<PanelEvent>` + `Focusable` +
+// `BasePanel` + `Panel`。
+
+macro_rules! dockable_panel_impls {
+    ($ty:ty, $name:literal, $title:literal) => {
+        impl EventEmitter<PanelEvent> for $ty {}
+
+        impl Focusable for $ty {
+            fn focus_handle(&self, _: &App) -> FocusHandle {
+                self.focus.clone()
+            }
+        }
+
+        impl BasePanel for $ty {
+            fn panel_name(&self) -> &'static str {
+                $name
+            }
+        }
+
+        impl Panel for $ty {
+            /// 折叠成窄条时只剩这条标签，必须是给人看的文案。
+            ///
+            /// 不返回 `None` 会让渲染回落到 `panel_name()`，也就是
+            /// `flint-changes` 这样的内部注册名直接显示在 Tab 上。
+            fn tab_name(&self, _cx: &App) -> Option<SharedString> {
+                Some(SharedString::from($title))
+            }
+
+            fn title(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                $title
+            }
+        }
+    };
+}
+
+dockable_panel_impls!(ChangesPanel, "flint-changes", "变更");
+dockable_panel_impls!(FileTreePanel, "flint-file-tree", "文件");
+dockable_panel_impls!(TabHost, "flint-tab-host", "编辑器");
+dockable_panel_impls!(BottomBar, "flint-git-log", "Git 日志");
+
+/// 三个新面板的 `focus` 都是 `Option<FocusHandle>`（便于无窗口单测），
+/// 因此不能套上面那个宏 —— 宏假定 `focus: FocusHandle`。
+/// 手写一遍这组 trait 只多十几行，换回的是「视图逻辑可以脱离 GPUI 测试」。
+macro_rules! optional_focus_panel_impls {
+    ($ty:ty, $name:literal, $title:literal) => {
+        impl EventEmitter<PanelEvent> for $ty {}
+
+        impl Focusable for $ty {
+            fn focus_handle(&self, cx: &App) -> FocusHandle {
+                self.focus.clone().unwrap_or_else(|| cx.focus_handle())
+            }
+        }
+
+        impl BasePanel for $ty {
+            fn panel_name(&self) -> &'static str {
+                $name
+            }
+        }
+
+        impl Panel for $ty {
+            fn tab_name(&self, _cx: &App) -> Option<SharedString> {
+                Some(SharedString::from($title))
+            }
+
+            fn title(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                $title
+            }
+        }
+    };
+}
+
+optional_focus_panel_impls!(GitGraphView, "flint-git-graph", "拓扑图");
+optional_focus_panel_impls!(MergeView, "flint-merge", "冲突解决");
+optional_focus_panel_impls!(StashPanel, "flint-stash", "Stash");
+
+impl EventEmitter<PanelEvent> for EditableDiff {}
+
+impl Focusable for EditableDiff {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.focus.clone().unwrap_or_else(|| cx.focus_handle())
+    }
+}
+
+impl BasePanel for EditableDiff {
+    fn panel_name(&self) -> &'static str {
+        "flint-diff"
+    }
+}
+
+impl Panel for EditableDiff {
+    fn tab_name(&self, _cx: &App) -> Option<SharedString> {
+        Some(SharedString::from("Diff"))
+    }
+
+    fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        "Diff"
+    }
+}
+
+impl Focusable for Workbench {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for Workbench {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // `first_render_done`：主门禁指标。
+        //
+        // 打点位置在**函数入口**而不是返回前：GPUI 的 `render` 只是构造
+        // 元素树，真正的布局与上屏发生在它返回之后；而元素树构造完成时
+        // 「本次首帧要画什么」已经确定，剩下的工作是引擎的而非应用的。
+        // 用入口时间会低估、用下一次 tick 会高估，因此取「构造完成」这个
+        // 语义边界——本函数返回前的最后一刻与入口之间只差几十微秒。
+        crate::startup_trace::trace().mark_first_render_once();
+
+        // 消费 `Cmd+Click` 的待处理跳转意图（订阅回调拿不到 `&mut Window`）。
+        if self.goto_definition_requested {
+            self.goto_definition_requested = false;
+            self.goto_definition_at_cursor(window, cx);
+        }
+        let colors = theme::colors(cx);
+        // 弹窗未构造时不可能处于打开状态，因此 `None` 直接等价于「不画」。
+        let qo_open = self.quick_open.as_ref().is_some_and(|qo| qo.read(cx).open);
+
+        let mut root = div()
+            .track_focus(&self.focus)
+            .flex()
+            .flex_col()
+            .size_full()
+            .relative()
+            .bg(colors.editor_bg)
+            // ---- 全局 Action 分发 ----
+            .on_action(cx.listener(|this, _: &FindInFiles, window, cx| {
+                this.open_find_in_files(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RecentFiles, window, cx| {
+                this.open_recent_files(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &GotoDefinition, window, cx| {
+                this.goto_definition_at_cursor(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &QuickOpen, window, cx| {
+                // 弹窗关闭时不构造实体：那等于「按 Esc 付出一次构造代价」。
+                let is_open = this.quick_open.as_ref().is_some_and(|qo| qo.read(cx).open);
+                if is_open {
+                    if let Some(qo) = this.quick_open.clone() {
+                        qo.update(cx, |qo, cx| {
+                            qo.hide();
+                            cx.notify();
+                        });
+                    }
+                    cx.notify();
+                    return;
+                }
+                let candidates = {
+                    let tree = this.left_panel.read(cx);
+                    if tree.loaded {
+                        tree.all_files.clone()
+                    } else if let Some(root) = this.repo_store.read(cx).root() {
+                        crate::state::list_tracked_files(root, 20_000)
+                    } else {
+                        Vec::new()
+                    }
+                };
+                let qo = this.ensure_quick_open(window, cx);
+                qo.update(cx, |qo, cx| {
+                    qo.show_and_focus(candidates, window, cx);
+                });
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &OpenRepo, _window, cx| {
+                let rx = cx.prompt_for_paths(PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: Some(SharedString::from("选择 Git 仓库目录")),
+                });
+                // 三路匹配不能塌缩成 `if let Ok(Ok(Some(..)))`：
+                // 那样 `Ok(Err(e))` 会被静默丢弃，Linux 上缺 `xdg-desktop-portal`
+                // 时用户按 `Ctrl+O` 会毫无反应，无从判断是没反应还是坏了。
+                //
+                // 必须用 `WeakEntity` 而非 `Entity`：`this.update` 之后窗口可能已
+                // 释放 `RepoStore`，而 `Entity::update` 遇到已释放实体会 `unwrap`
+                // panic（release 下 `panic = "abort"` 就是整个进程退出）。
+                // `WeakEntity::update` 返回 `Result`，实体没了就静默跳过——
+                // 提示发不出去也不算故障。
+                let store = this.repo_store.downgrade();
+                cx.spawn(async move |this, cx| {
+                    match rx.await {
+                        Ok(Ok(Some(paths))) => {
+                            if let Some(dir) = paths.into_iter().next() {
+                                let _ = this.update(cx, |_, cx| {
+                                    cx.emit(WorkbenchEvent::OpenRepo(dir));
+                                });
+                            }
+                        }
+                        // 用户主动取消：合法意图，静默返回，不弹提示。
+                        Ok(Ok(None)) => {}
+                        Ok(Err(err)) => {
+                            let msg = path_picker_failure_message(&err.to_string());
+                            let _ = store.update(cx, |s, cx| s.toast(msg, cx));
+                        }
+                        Err(err) => {
+                            // 分发给后台任务的那一侧失败（极少见），同样要说清楚。
+                            let msg = path_picker_failure_message(&err.to_string());
+                            let _ = store.update(cx, |s, cx| s.toast(msg, cx));
+                        }
+                    }
+                })
+                .detach();
+            }))
+            .on_action(cx.listener(|this, _: &SaveFile, _window, cx| {
+                this.tab_host.update(cx, |host, cx| {
+                    host.save_active(cx);
+                });
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, _window, cx| {
+                this.tab_host.update(cx, |host, cx| {
+                    host.close_active(cx);
+                });
+            }))
+            .on_action(cx.listener(|_, _: &QuitApp, _window, cx| {
+                cx.emit(WorkbenchEvent::QuitApp);
+            }))
+            .on_action(cx.listener(|this, _: &RefreshStatus, _window, cx| {
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                store_entity.update(cx, |s, cx| {
+                    s.loading_status = true;
+                    handle.refresh_status(cx);
+                    handle.refresh_branches(cx);
+                    if let Some(p) = s.active_path.clone() {
+                        handle.refresh_diff(p, cx);
+                    }
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &Commit, _window, cx| {
+                this.changes_panel.update(cx, |panel, cx| {
+                    panel.try_commit(cx);
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ToggleAmend, _window, cx| {
+                this.changes_panel.update(cx, |panel, cx| {
+                    panel.toggle_amend(cx);
+                });
+            }))
+            // `Cmd+Shift+P` 过去直接推送；现在改为打开推送弹窗（决策 #51）。
+            //
+            // 直接推送的问题：用户在按下之前看不到 ahead/behind、待推提交、
+            // 以及「本地已落后远端」这类关键信息，而这些恰恰决定了他该不该推。
+            // 弹窗里按回车即可完成同样的推送，成本只多一次回车。
+            .on_action(cx.listener(|this, _: &Push, window, cx| {
+                this.open_push_dialog(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Pull, _window, cx| {
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                store_entity.update(cx, |s, cx| {
+                    s.pending_writes += 1;
+                    handle.pull(false, cx);
+                });
+            }))
+            .on_action(cx.listener(|this, _: &Fetch, _window, cx| {
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                store_entity.update(cx, |s, cx| {
+                    s.pending_writes += 1;
+                    handle.fetch(cx);
+                });
+            }))
+            // ---- P1 进阶 Git 操作 ----
+            .on_action(cx.listener(|this, _: &OpenBranchPopover, window, cx| {
+                this.open_branch_popover(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenTagDialog, window, cx| {
+                // 从菜单/快捷键打开时目标固定是 HEAD，必须清掉可能残留的
+                // 右键目标 —— 否则上次「在此提交打标签」选了一半又取消，
+                // 这次新建的标签会意外落到那个历史提交上。
+                this.tag_target_oid = None;
+                this.open_tag_dialog(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenPushDialog, window, cx| {
+                this.open_push_dialog(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ContinueOperation, _window, cx| {
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                store_entity.update(cx, |s, cx| {
+                    s.pending_writes += 1;
+                    handle.continue_operation(cx);
+                });
+            }))
+            .on_action(cx.listener(|this, _: &AbortOperation, _window, cx| {
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                store_entity.update(cx, |s, cx| {
+                    s.pending_writes += 1;
+                    handle.abort_operation(cx);
+                });
+            }))
+            // MergeBranch / RebaseBranch / CherryPickCommit / RevertCommit /
+            // ResetToCommit 的目标来自 GitGraph 右键菜单（选中的那个提交/分支），
+            // 作为不带参数的全局 action 无法得知目标，因此不在此处绑定。
+            // 它们由 `views/git_graph.rs` 的右键菜单直接走 StoreHandle。
+            .on_action(cx.listener(|this, _: &StageSelectedLines, _window, cx| {
+                let (path, old_lines, new_lines, viewing_staged) = {
+                    let d = this.diff_view.read(cx);
+                    (
+                        d.path.clone(),
+                        d.selection.old_lines.clone(),
+                        d.selection.new_lines.clone(),
+                        d.viewing_staged,
+                    )
+                };
+                if !viewing_staged && !path.is_empty() && (!old_lines.is_empty() || !new_lines.is_empty()) {
+                    let store_entity = this.repo_store.clone();
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.stage_lines(path, old_lines, new_lines, cx);
+                    });
+                }
+            }))
+            .on_action(cx.listener(|this, _: &UnstageSelectedLines, _window, cx| {
+                let (path, old_lines, new_lines, viewing_staged) = {
+                    let d = this.diff_view.read(cx);
+                    (
+                        d.path.clone(),
+                        d.selection.old_lines.clone(),
+                        d.selection.new_lines.clone(),
+                        d.viewing_staged,
+                    )
+                };
+                if viewing_staged && !path.is_empty() && (!old_lines.is_empty() || !new_lines.is_empty()) {
+                    let store_entity = this.repo_store.clone();
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.unstage_lines(path, old_lines, new_lines, cx);
+                    });
+                }
+            }))
+            .on_action(cx.listener(|this, _: &DiscardSelectedLines, _window, cx| {
+                let (path, old_lines, new_lines, viewing_staged) = {
+                    let d = this.diff_view.read(cx);
+                    (
+                        d.path.clone(),
+                        d.selection.old_lines.clone(),
+                        d.selection.new_lines.clone(),
+                        d.viewing_staged,
+                    )
+                };
+                if !viewing_staged && !path.is_empty() && (!old_lines.is_empty() || !new_lines.is_empty()) {
+                    let count = old_lines.len() + new_lines.len();
+                    let label = format!("回滚 {path} 的 {count} 行");
+                    let store_entity = this.repo_store.clone();
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.discard_lines(path, old_lines, new_lines, label, cx);
+                    });
+                }
+            }))
+            .on_action(cx.listener(|this, _: &UndoDiscard, _window, cx| {
+                this.perform_undo_discard(cx);
+            }))
+            // Hunk 快捷（决策 #12）：**只做定位与派发，复用已有 `DiffEvent`**。
+            // 新建一套 Event 会让两条处理路径慢慢漂移 —— stage/discard 的
+            // 冲突检测、刷新时机、错误回显都在下游统一处理，不该分叉。
+            .on_action(cx.listener(|this, _: &ToggleStageHunk, _window, cx| {
+                this.dispatch_current_hunk(cx, true);
+            }))
+            .on_action(cx.listener(|this, _: &RollbackHunk, _window, cx| {
+                this.dispatch_current_hunk(cx, false);
+            }))
+            .on_action(cx.listener(|this, _: &NextHunk, _window, cx| {
+                this.diff_view.update(cx, |d, cx| {
+                    d.jump_hunk(true);
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &PrevHunk, _window, cx| {
+                this.diff_view.update(cx, |d, cx| {
+                    d.jump_hunk(false);
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ToggleDiffMode, _window, cx| {
+                this.diff_view.update(cx, |d, cx| {
+                    d.toggle_mode();
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ToggleBottomBar, window, cx| {
+                this.toggle_bottom(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenGitGraph, window, cx| {
+                this.open_git_graph(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenMergeResolver, window, cx| {
+                // 取第一个冲突文件并直接打开；没有冲突时给出提示而不是静默。
+                let conflicted: Option<String> =
+                    this.repo_store.read(cx).status.as_ref().and_then(|s| {
+                        s.entries
+                            .iter()
+                            .find(|e| {
+                                e.unstaged
+                                    == flint_core::git::status::FileStatusKind::Conflicted
+                                    || e.staged
+                                        == flint_core::git::status::FileStatusKind::Conflicted
+                            })
+                            .map(|e| e.path.clone())
+                    });
+                match conflicted {
+                    Some(path) => {
+                        let merge = this.ensure_merge_view(window, cx);
+                        let store_entity = this.repo_store.clone();
+                        let handle = StoreHandle::from_store(store_entity.read(cx));
+                        store_entity.update(cx, |_, cx| handle.load_merge_file(path, cx));
+                        let merge_id = PanelId::from(merge.entity_id());
+                        this.dock_area.update(cx, |area, cx| {
+                            area.select_panel(merge_id, window, cx);
+                        });
+                    }
+                    None => {
+                        this.status_bar.update(cx, |sb, cx| {
+                            sb.toast = Some("当前没有冲突文件".to_string());
+                            cx.notify();
+                        });
+                    }
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleBlame, _window, cx| {
+                let target = this.tab_host.update(cx, |host, cx| host.toggle_blame(cx));
+                if let Some(path) = target {
+                    let store_entity = this.repo_store.clone();
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |_, cx| handle.load_blame(path, cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &OpenFileHistory, window, cx| {
+                let path = this.tab_host.read(cx).active_path().or_else(|| {
+                    this.repo_store.read(cx).active_path.clone()
+                });
+                match path {
+                    Some(p) => {
+                        let graph = this.ensure_graph_view(window, cx);
+                        graph.update(cx, |view, cx| {
+                            view.set_file_filter(Some(p.clone()));
+                            cx.notify();
+                        });
+                        let store_entity = this.repo_store.clone();
+                        let handle = StoreHandle::from_store(store_entity.read(cx));
+                        store_entity.update(cx, |_, cx| {
+                            handle.load_file_history(p, 0, HISTORY_PAGE_SIZE, false, cx);
+                        });
+                        let graph_id = PanelId::from(graph.entity_id());
+                        this.dock_area.update(cx, |area, cx| {
+                            area.select_panel(graph_id, window, cx);
+                        });
+                    }
+                    None => {
+                        this.status_bar.update(cx, |sb, cx| {
+                            sb.toast = Some("没有选中的文件".to_string());
+                            cx.notify();
+                        });
+                    }
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CreateStash, window, cx| {
+                // 「新建 Stash」隐含着要看到结果，所以这里连面板一起打开并切过去。
+                let stash = this.ensure_stash_panel(window, cx);
+                stash.update(cx, |panel, cx| {
+                    panel.open_create(window, cx);
+                });
+                let stash_id = PanelId::from(stash.entity_id());
+                this.dock_area.update(cx, |area, cx| {
+                    area.select_panel(stash_id, window, cx);
+                });
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                store_entity.update(cx, |_, cx| handle.refresh_stashes(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ToggleStashPanel, window, cx| {
+                // 切到 Stash 面板，并顺带刷新列表（可能被外部 git 命令改过）。
+                let stash = this.ensure_stash_panel(window, cx);
+                let stash_id = PanelId::from(stash.entity_id());
+                this.dock_area.update(cx, |area, cx| {
+                    area.select_panel(stash_id, window, cx);
+                });
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                store_entity.update(cx, |_, cx| handle.refresh_stashes(cx));
+            }))
+            .child(
+                // DockArea 吃掉剩余全部高度，状态栏固定 24px 贴在底部。
+                div().flex_1().min_h_0().child(self.dock_area.clone()),
+            )
+            .child(self.status_bar.clone());
+
+        if qo_open {
+            if let Some(qo) = self.quick_open.clone() {
+                root = root.child(
+                    div()
+                        .id("quick-open-backdrop")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .flex()
+                        .items_start()
+                        .justify_center()
+                        .pt(px(64.))
+                        .child(qo),
+                );
+            }
+        }
+
+        // P1 的三个弹窗。只在**已构造且处于打开态**时挂载：
+        // 弹窗实体惰性构造，未构造时不可能打开，因此 `None` 直接等价于「不画」。
+        //
+        // 后挂的在后绘制，层级更高。三个弹窗互斥（打开一个会自己处理关闭），
+        // 因此这里的顺序只影响极端情况下的叠放，不影响正常交互。
+        for modal in [
+            self.branch_popover
+                .clone()
+                .filter(|m| m.read(cx).open)
+                .map(Modal::Branch),
+            self.tag_dialog
+                .clone()
+                .filter(|m| m.read(cx).open)
+                .map(Modal::Tag),
+            self.push_dialog
+                .clone()
+                .filter(|m| m.read(cx).open)
+                .map(Modal::Push),
+            self.recent_files
+                .clone()
+                .filter(|m| m.read(cx).open)
+                .map(Modal::RecentFiles),
+            self.definition_picker
+                .clone()
+                .filter(|m| m.read(cx).open)
+                .map(Modal::Definition),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            root = root.child(modal.into_overlay());
+        }
+
+        // 非 Git 目录的空状态（决策 #50）。叠在最上层是因为此时 Dock 里
+        // 什么都没有，不叠上去用户看到的就是一片空白。
+        if let Some(dir) = self.pending_init_root.clone() {
+            let colors = theme::colors(cx);
+            let dir_label = dir.display().to_string();
+            root = root.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .bg(colors.editor_bg)
+                    .child(
+                        div()
+                            .text_lg()
+                            .text_color(colors.text)
+                            .child("这个目录还不是 Git 仓库"),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(colors.text_muted)
+                            .child(SharedString::from(dir_label)),
+                    )
+                    .child(
+                        div()
+                            .id("init-repo-button")
+                            .px_3()
+                            .py_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .bg(colors.accent)
+                            .text_sm()
+                            .text_color(colors.accent_fg)
+                            .child("初始化 Git 仓库")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(dir) = this.pending_init_root.clone() {
+                                    this.pending_init_root = None;
+                                    cx.emit(WorkbenchEvent::InitRepo(dir));
+                                }
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(colors.text_muted)
+                            .child(format!(
+                                "或按 {}+O 选择其它目录",
+                                crate::platform::shortcut_hint_name()
+                            )),
+                    ),
+            );
+        }
+
+        root
+    }
+}
+
+/// 三个 P1 弹窗的统一包装。
+///
+/// 存在的理由：三者是三个不同的 `Entity<T>` 类型，无法直接放进同一个数组
+/// 做统一挂载。用枚举把「类型差异」收敛到一个地方，`render` 里就不必为
+/// 每个弹窗重复一遍 backdrop 的构造。
+///
+/// 遮罩的布局与 QuickOpen 完全一致（`pt(64.)` 视觉基线），刻意复用同一组
+/// 数值 —— 弹窗位置不一致是那种只有肉眼才看得出来、却会让人隐隐觉得
+/// 「界面不稳」的偏差。
+enum Modal {
+    Branch(Entity<BranchPopoverDialog>),
+    Tag(Entity<TagDialogModal>),
+    Push(Entity<PushDialogModal>),
+    RecentFiles(Entity<RecentFilesModal>),
+    Definition(Entity<crate::workbench::DefinitionPicker>),
+}
+
+impl Modal {
+    fn into_overlay(self) -> AnyElement {
+        let (id, entity): (&'static str, AnyElement) = match self {
+            Modal::Branch(e) => ("branch-popover-backdrop", e.into_any_element()),
+            Modal::Tag(e) => ("tag-dialog-backdrop", e.into_any_element()),
+            Modal::Push(e) => ("push-dialog-backdrop", e.into_any_element()),
+            Modal::RecentFiles(e) => ("recent-files-backdrop", e.into_any_element()),
+            Modal::Definition(e) => ("definition-picker-backdrop", e.into_any_element()),
+        };
+        div()
+            .id(id)
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_start()
+            .justify_center()
+            .pt(px(64.))
+            .child(entity)
+            .into_any_element()
+    }
+}
+
+/// 将 `stash_show_diff` 返回的多文件 `FileDiff` 列表整理为只读 `EditableDiff` 预览数据。
+fn build_stash_preview(
+    diffs: &[flint_core::git::diff::FileDiff],
+) -> (
+    String,
+    Vec<flint_core::git::align::AlignedDiffRow>,
+    Option<Arc<flint_core::git::diff::FileDiff>>,
+) {
+    use flint_core::git::align::{align_file_diff, AlignedDiffRow, AlignedRowKind};
+
+    fn display_path(fd: &flint_core::git::diff::FileDiff) -> &str {
+        if !fd.new_path.is_empty() && fd.new_path != "/dev/null" {
+            &fd.new_path
+        } else {
+            &fd.old_path
+        }
+    }
+
+    if diffs.is_empty() {
+        return ("Stash 预览（空）".to_string(), Vec::new(), None);
+    }
+    if diffs.len() == 1 {
+        let fd = &diffs[0];
+        return (
+            format!("stash: {}", display_path(fd)),
+            align_file_diff(fd),
+            Some(Arc::new(fd.clone())),
+        );
+    }
+
+    let mut combined = Vec::new();
+    for fd in diffs {
+        combined.push(AlignedDiffRow {
+            hunk_index: 0,
+            kind: AlignedRowKind::HunkHeader,
+            left: None,
+            right: None,
+            header_context: format!("=== {} ===", display_path(fd)),
+        });
+        combined.extend(align_file_diff(fd));
+    }
+    (format!("Stash 预览（{} 个文件）", diffs.len()), combined, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lazy_panel_counter_tracks_unbuilt_non_first_screen_panels() {
+        assert_eq!(count_lazy_panels(false, false, false, false), 4);
+        assert_eq!(count_lazy_panels(true, false, false, false), 3);
+        assert_eq!(count_lazy_panels(true, true, true, true), 0);
+    }
+
+    /// 布局常量必须为正且落在合理区间——写反会导致 dock 尺寸为 0 直接不可见。
+    #[test]
+    fn dock_sizes_are_sane() {
+        assert!(LEFT_DOCK_WIDTH > px(120.), "左栏不能窄到看不见文件名");
+        assert!(LEFT_DOCK_WIDTH < px(600.), "左栏不能宽到挤掉主区");
+        assert!(BOTTOM_DOCK_HEIGHT > px(80.), "底栏至少要能看几行日志");
+    }
+
+    /// 目录选择器失败必须给出可操作的信息，不能是个「失败了」。
+    #[test]
+    fn path_picker_failure_names_the_missing_linux_dependency() {
+        let msg = path_picker_failure_message("no portal");
+
+        // 原始原因要原样带出，否则用户没法搜索。
+        assert!(msg.contains("no portal"), "必须保留底层错误原文：{msg}");
+        // 修复动作要能直接照做。
+        assert!(msg.contains("xdg-desktop-portal"), "必须点名缺的组件：{msg}");
+        assert!(
+            msg.contains("xdg-desktop-portal-gtk"),
+            "必须给出一个具体可安装的后端包名：{msg}"
+        );
+    }
+
+    #[test]
+    fn build_stash_preview_formats_empty_single_and_multi() {
+        use flint_core::git::align::AlignedRowKind;
+        use flint_core::git::diff::FileDiff;
+
+        let (p0, r0, f0) = build_stash_preview(&[]);
+        assert!(p0.contains("空"));
+        assert!(r0.is_empty());
+        assert!(f0.is_none());
+
+        let fd = FileDiff {
+            old_path: "a.rs".into(),
+            new_path: "a.rs".into(),
+            raw_headers: vec![],
+            is_binary: false,
+            hunks: vec![],
+        };
+        let (p1, _, f1) = build_stash_preview(std::slice::from_ref(&fd));
+        assert_eq!(p1, "stash: a.rs");
+        assert!(f1.is_some());
+
+        let fd2 = FileDiff {
+            old_path: "b.rs".into(),
+            new_path: "b.rs".into(),
+            raw_headers: vec![],
+            is_binary: false,
+            hunks: vec![],
+        };
+        let (pm, rm, fm) = build_stash_preview(&[fd, fd2]);
+        assert!(pm.contains("2 个文件"));
+        assert!(fm.is_none());
+        assert_eq!(rm.len(), 2);
+        assert!(rm.iter().all(|r| r.kind == AlignedRowKind::HunkHeader));
+    }
+}

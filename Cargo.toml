@@ -1,0 +1,27 @@
+[workspace]
+members = ["crates/flint-core", "crates/flint-app"]
+# 默认只构建内核：`cargo test` / `cargo check` 走这条路时，不必先拉取并解析
+# gpui-kit 及其底层 GPUI 快照的整棵依赖树。GUI 壳需要显式 `-p flint-app`。
+default-members = ["crates/flint-core"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+# GUI 依赖已在 crates/flint-app 启用（RFC-001），因此这三项局部优化
+# 现在会真正命中。GPUI 快照依赖链在未优化时启动与滚动都达不到门禁，
+# 只给 UI 栈开 opt-level=3，业务 crate 保持 debug 便于断点调试。
+[profile.dev.package.gpui-kit]
+opt-level = 3
+[profile.dev.package.gpui-component]
+opt-level = 3
+[profile.dev.package.gpui-base]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

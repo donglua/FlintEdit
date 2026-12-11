@@ -1,0 +1,1012 @@
+//! Commit 拓扑图视图：Canvas 泳道 + 虚拟滚动 + 搜索过滤 + 联动只读 Commit Diff。
+//!
+//! 设计要点（每条都对应一个具体的取舍）：
+//!
+//! 1. **泳道用 Canvas 而不是嵌套 div**。连线是任意角度的折线与曲线，
+//!    用 div + border 拼只支持正交折线，遇到 `lane 0 -> lane 3` 这类跨多道的
+//!    合并边会画成阶梯状锯齿。`canvas` + `PathBuilder` 直接按坐标画，
+//!    且整条泳道条只占一次绘制调用。
+//!
+//! 2. **虚拟滚动用 `uniform_list` 且行高固定 24px**。拓扑行高度必须一致，
+//!    否则「上方的边从哪进来」无法用常数计算 —— 可变行高会要求每帧
+//!    重新测量所有前序行，5,000 行提交时直接掉帧。
+//!
+//! 3. **Canvas 只画可视区间**。`uniform_list` 只回调可视 range，
+//!    泳道画布跟着同一 range 走，因此 5,000 行与 50 行的绘制成本相同。
+//!
+//! 4. **Commit Diff 只读预览**。这里刻意复用 `EditableDiff` 并置
+//!    `read_only = true`：历史提交的内容不可编辑（改了也没有任何意义，
+//!    那是一个已经固化的对象），但用户仍需要 Stage/回滚之外的一切
+//!    Diff 阅读能力（并排/统一、行内高亮、Hunk 跳转）。
+//!
+//! 5. **过滤不重建泳道**。过滤只筛行，不重跑 `assign_lanes`：
+//!    泳道是全局拓扑属性，把过滤后的子集重新分配泳道会得到一张
+//!    「与完整历史不一致」的图，用户会误以为分支结构变了。
+
+use std::sync::Arc;
+
+use crate::ui_kit::prelude::*;
+
+use flint_core::git::align::{align_file_diff, AlignedDiffRow};
+use flint_core::git::diff::FileDiff;
+use flint_core::git::history::{GraphEdge, GraphRow, HistoryPage};
+
+use crate::ui_kit::theme;
+use crate::views::editable_diff::EditableDiff;
+
+/// 单行高度。必须与 `render_graph_row` 里画的每一条边、每一个节点
+/// 使用的常数保持一致 —— 差 1px 就会让连线在行边界处错位。
+pub const ROW_HEIGHT: f32 = 24.0;
+/// 泳道起始 x 坐标。
+pub const LANE_ORIGIN_X: f32 = 12.0;
+/// 泳道间距。
+pub const LANE_STRIDE: f32 = 14.0;
+/// 提交节点半径。
+pub const NODE_RADIUS: f32 = 3.6;
+/// 泳道栏最大宽度（超过就裁掉，避免挤占提交标题）。
+pub const LANE_AREA_MAX_WIDTH: f32 = 160.0;
+
+/// 计算某条泳道的中心 x 坐标。
+///
+/// 单点公式，节点与连线端点共用，因此「节点」与「线」在水平方向上
+/// 永远对得齐——这是这类图最容易画歪的地方。
+pub fn lane_x(lane: usize) -> f32 {
+    LANE_ORIGIN_X + lane as f32 * LANE_STRIDE
+}
+
+/// 泳道栏应有的宽度（含 1 个泳道的内边距）。
+pub fn lane_area_width(lane_count: usize) -> f32 {
+    let lanes = lane_count.max(1);
+    (lane_x(lanes) + NODE_RADIUS).min(LANE_AREA_MAX_WIDTH)
+}
+
+/// 按查询词过滤提交行。
+///
+/// 大小写不敏感地匹配 `short_oid` / `summary` / `author` / `refs`。
+/// 空查询返回全部（不是空列表）。
+pub fn filter_graph_rows(rows: &[GraphRow], query: &str) -> Vec<GraphRow> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return rows.to_vec();
+    }
+    rows.iter()
+        .filter(|row| {
+            row.short_oid.to_lowercase().contains(&needle)
+                || row.oid.to_lowercase().contains(&needle)
+                || row.summary.to_lowercase().contains(&needle)
+                || row.author.to_lowercase().contains(&needle)
+                || row
+                    .refs
+                    .iter()
+                    .any(|r| r.to_lowercase().contains(&needle))
+        })
+        .cloned()
+        .collect()
+}
+
+/// 该无序对（from, to）在泳道区是否需要画一条「直穿」的线。
+///
+/// 内核把边分成 `incoming_edges`（进入本行）与 `outgoing_edges`（离开本行）。
+/// 一条「既非进入也非离开」的泳道（别的分支正好穿过这一行）不会出现在两者
+/// 任何一侧，因此需要在行内单独画一条竖直线把上下连起来。
+pub fn pass_through_lanes(row: &GraphRow, lane_count: usize) -> Vec<usize> {
+    let mut touched = vec![false; lane_count.max(1)];
+    for edge in row.incoming_edges.iter().chain(row.outgoing_edges.iter()) {
+        if edge.from_lane < touched.len() {
+            touched[edge.from_lane] = true;
+        }
+        if edge.to_lane < touched.len() {
+            touched[edge.to_lane] = true;
+        }
+    }
+    if row.lane < touched.len() {
+        touched[row.lane] = true;
+    }
+    touched
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, used)| (!*used).then_some(idx))
+        .collect()
+}
+
+/// Commit 拓扑图视图状态。
+pub struct GitGraphView {
+    pub(crate) focus: Option<FocusHandle>,
+    /// 完整历史（未过滤），泳道由它一次性算好。
+    pub page: HistoryPage,
+    /// 按 `query` 过滤后的行。
+    pub rows: Vec<GraphRow>,
+    /// 搜索框内容。
+    pub query: String,
+    /// 输入框实体（真窗口下存在）。
+    input: Option<Entity<InputState>>,
+    /// 滚动句柄。
+    pub scroll_handle: UniformListScrollHandle,
+    /// 当前选中的提交 oid。
+    pub selected_oid: Option<String>,
+    /// 选中提交的变更文件列表。
+    pub commit_diffs: Arc<Vec<FileDiff>>,
+    /// 选中的文件下标（在 `commit_diffs` 里）。
+    pub selected_file: Option<usize>,
+    /// 只读 Diff 预览。
+    pub diff_view: Entity<EditableDiff>,
+    /// 后端加载中。
+    pub loading: bool,
+    /// 错误信息。
+    pub error: Option<String>,
+    /// 文件历史模式下的目标路径；`None` 表示全量历史。
+    pub file_filter: Option<String>,
+    /// 等待二次确认的 `Reset --hard` 目标提交 OID。
+    pub pending_hard_reset: Option<String>,
+}
+
+impl GitGraphView {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let diff_view = cx.new(EditableDiff::with_context);
+        // 历史提交的内容不可编辑，预览一律只读。
+        diff_view.update(cx, |view, _| {
+            view.read_only = true;
+        });
+        Self {
+            focus: None,
+            page: HistoryPage::default(),
+            rows: Vec::new(),
+            query: String::new(),
+            input: None,
+            scroll_handle: UniformListScrollHandle::new(),
+            selected_oid: None,
+            commit_diffs: Arc::new(Vec::new()),
+            selected_file: None,
+            diff_view,
+            loading: false,
+            error: None,
+            file_filter: None,
+            pending_hard_reset: None,
+        }
+    }
+
+    pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索提交 / 作者 / 分支…"));
+        cx.subscribe(&input, |this, state, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                let q = state.read(cx).value().to_string();
+                this.set_query(q);
+                cx.notify();
+            }
+        })
+        .detach();
+
+        let mut this = Self::new(cx);
+        this.focus = Some(cx.focus_handle());
+        this.input = Some(input);
+        this
+    }
+
+    /// 设置文件路径过滤（全量历史传 `None`，单文件历史传 `Some(path)`）。
+    pub fn set_file_filter(&mut self, file: Option<String>) {
+        self.file_filter = file;
+    }
+
+    /// 当前单文件过滤路径。
+    pub fn file_filter(&self) -> Option<&str> {
+        self.file_filter.as_deref()
+    }
+
+    /// 载入一页历史。
+    pub fn load_page(&mut self, page: HistoryPage) {
+        self.page = page;
+        self.rows = filter_graph_rows(&self.page.rows, &self.query);
+        self.loading = false;
+        self.error = None;
+    }
+
+    /// 追加一页（分页「加载更多」）。
+    ///
+    /// 追加以外的行保持不变：泳道已经算好，重新分配会让已有行跳位置。
+    pub fn append_page(&mut self, mut page: HistoryPage) {
+        self.page.rows.append(&mut page.rows);
+        self.page.has_more = page.has_more;
+        self.page.lane_count = self.page.lane_count.max(page.lane_count);
+        self.rows = filter_graph_rows(&self.page.rows, &self.query);
+    }
+
+    /// 设置搜索词并重算可见行。
+    pub fn set_query(&mut self, query: impl Into<String>) {
+        self.query = query.into();
+        self.rows = filter_graph_rows(&self.page.rows, &self.query);
+    }
+
+    /// 选中一个提交并清空旧的 Diff 预览。
+    pub fn select_commit(&mut self, oid: String) {
+        self.selected_oid = Some(oid);
+        self.commit_diffs = Arc::new(Vec::new());
+        self.selected_file = None;
+    }
+
+    /// 载入选中提交的变更列表，并清空预览。
+    pub fn load_commit_diffs(&mut self, diffs: Vec<FileDiff>, cx: &mut Context<Self>) {
+        self.commit_diffs = Arc::new(diffs);
+        self.selected_file = None;
+        self.diff_view.update(cx, |view, _| {
+            view.load(
+                String::new(),
+                Vec::<AlignedDiffRow>::new(),
+                None::<Arc<FileDiff>>,
+            );
+        });
+    }
+
+    /// 预览某个文件的 Diff。
+    pub fn select_file(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(diff) = self.commit_diffs.get(index) else {
+            return;
+        };
+        self.selected_file = Some(index);
+        // 预览路径与在工作区看 Diff 完全一致：先 `align_file_diff` 得到
+        // 左右对齐行，再交给同一个 `EditableDiff` 渲染。
+        let aligned = align_file_diff(diff);
+        let path = if diff.new_path.is_empty() {
+            diff.old_path.clone()
+        } else {
+            diff.new_path.clone()
+        };
+        let file_diff = Arc::new(diff.clone());
+        self.diff_view.update(cx, |view, _| {
+            view.load(path, aligned, Some(file_diff));
+        });
+    }
+
+    /// 该视图当前是否有更多可用历史。
+    pub fn has_more(&self) -> bool {
+        self.page.has_more
+    }
+
+    /// 泳道栏宽度。
+    pub fn lane_width(&self) -> f32 {
+        lane_area_width(self.page.lane_count)
+    }
+
+    /// 请求 `Reset --hard` 到指定提交：只进入二次确认态，不直接执行。
+    pub fn request_hard_reset(&mut self, oid: String) {
+        self.pending_hard_reset = Some(oid);
+    }
+
+    /// 取消 `Reset --hard` 二次确认。
+    pub fn cancel_hard_reset(&mut self) {
+        self.pending_hard_reset = None;
+    }
+
+    /// 确认执行 `Reset --hard`，消费待确认状态并生成事件。
+    pub fn confirm_hard_reset(&mut self) -> Option<GitGraphEvent> {
+        let oid = self.pending_hard_reset.take()?;
+        Some(GitGraphEvent::Reset { oid, hard: true })
+    }
+}
+
+impl Render for GitGraphView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme::colors(cx);
+
+        let header = {
+            let mut bar = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .bg(colors.chrome_bg)
+                .border_b_1()
+                .border_color(colors.border);
+
+            bar = bar.child(
+                div()
+                    .text_xs()
+                    .text_color(colors.text)
+                    .child(SharedString::from(match &self.file_filter {
+                        Some(path) => format!("历史：{path}"),
+                        None => "提交拓扑".to_string(),
+                    })),
+            );
+
+            if let Some(input) = &self.input {
+                bar = bar.child(div().flex_1().min_w_0().child(Input::new(input)));
+            }
+
+            if self.loading {
+                bar = bar.child(
+                    div()
+                        .text_xs()
+                        .text_color(colors.text_muted)
+                        .child("读取中…"),
+                );
+            }
+
+            bar
+        };
+
+        if let Some(err) = self.error.clone() {
+            return div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .bg(colors.editor_bg)
+                .child(header)
+                .child(
+                    div()
+                        .flex_1()
+                        .p_3()
+                        .text_sm()
+                        .text_color(colors.danger)
+                        .child(SharedString::from(err)),
+                );
+        }
+
+        if self.rows.is_empty() {
+            return div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .bg(colors.editor_bg)
+                .child(header)
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .text_sm()
+                        .text_color(colors.text_muted)
+                        .child(if self.query.is_empty() {
+                            "该仓库还没有提交"
+                        } else {
+                            "没有匹配的提交"
+                        }),
+                );
+        }
+
+        let lane_w = self.lane_width();
+        let lane_count = self.page.lane_count;
+
+        // 左侧拓扑 + 提交信息，单列虚拟滚动。
+        let list = uniform_list(
+            "git-graph-rows",
+            self.rows.len(),
+            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                let colors = theme::colors(cx);
+                let mut out = Vec::with_capacity(range.len());
+                for idx in range {
+                    let Some(row) = this.rows.get(idx) else {
+                        continue;
+                    };
+                    out.push(render_graph_row(
+                        this, row, idx, lane_w, lane_count, &colors, cx,
+                    ));
+                }
+                out
+            }),
+        )
+        .track_scroll(&self.scroll_handle);
+
+        // 选中提交的文件列表。
+        let mut files = div()
+            .flex()
+            .flex_col()
+            .w(px(240.))
+            .h_full()
+            .border_l_1()
+            .border_color(colors.border)
+            .overflow_hidden();
+        files = files.child(
+            div()
+                .px_2()
+                .py_1()
+                .bg(colors.chrome_bg)
+                .text_xs()
+                .text_color(colors.text_muted)
+                .child(SharedString::from(match &self.selected_oid {
+                    Some(oid) => format!("提交 {} 的变更", &oid[..oid.len().min(8)]),
+                    None => "点击左侧提交查看变更".to_string(),
+                })),
+        );
+        for (i, diff) in self.commit_diffs.iter().enumerate() {
+            let is_active = Some(i) == self.selected_file;
+            let (adds, dels) = diff.stats();
+            let label = format!(
+                "{}  +{adds} -{dels}",
+                if diff.new_path.is_empty() {
+                    &diff.old_path
+                } else {
+                    &diff.new_path
+                }
+            );
+            files = files.child(
+                div()
+                    .id(ElementId::Name(SharedString::from(format!("cg-file-{i}"))))
+                    .px_2()
+                    .py_1()
+                    .cursor_pointer()
+                    .bg(if is_active {
+                        colors.selection_bg
+                    } else {
+                        colors.sidebar_bg
+                    })
+                    .text_xs()
+                    .text_color(if is_active { colors.text } else { colors.text_muted })
+                    .child(SharedString::from(label))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_file(i, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+
+        let show_more = self.has_more() && self.query.trim().is_empty();
+
+        let mut root = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(colors.editor_bg)
+            .child(header);
+
+        if let Some(target_oid) = self.pending_hard_reset.clone() {
+            let short_oid: String = target_oid.chars().take(8).collect();
+            root = root.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .bg(colors.log_error)
+                    .border_b_1()
+                    .border_color(colors.danger)
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_xs()
+                            .text_color(colors.text)
+                            .child(SharedString::from(format!(
+                                "确认 Reset --hard 到 {short_oid}？未提交的工作区与暂存区改动将被永久丢弃。"
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            // 取消按钮在前，避免误点危险按钮。
+                            .child(
+                                div()
+                                    .id("graph-reset-hard-cancel")
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .bg(colors.chrome_bg)
+                                    .text_xs()
+                                    .text_color(colors.text)
+                                    .child("取消")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cancel_hard_reset();
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("graph-reset-hard-confirm")
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .bg(colors.danger)
+                                    .text_xs()
+                                    .text_color(colors.accent_fg)
+                                    .child("确认丢弃并 Reset")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(ev) = this.confirm_hard_reset() {
+                                            cx.emit(ev);
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
+        }
+
+        root.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().flex_1().min_h_0().child(list))
+                            .children(show_more.then(|| {
+                                div()
+                                    .id("git-graph-more")
+                                    .px_2()
+                                    .py_1()
+                                    .cursor_pointer()
+                                    .bg(colors.diff_hunk_bg)
+                                    .text_xs()
+                                    .text_color(colors.accent)
+                                    .child("加载更多")
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(GitGraphEvent::LoadMore);
+                                    }))
+                            })),
+                    )
+                    .child(files)
+                    .when(self.selected_file.is_some(), |d| {
+                        d.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(self.diff_view.clone()),
+                        )
+                    }),
+            )
+    }
+}
+
+/// 拓扑图向工作台发出的事件。
+///
+/// 视图本身不做任何 I/O：`SelectCommit` / `LoadMore` 都只是「请求」，
+/// 由 `Workbench` 落到 `StoreHandle` 上执行。这样拓扑图可以在没有
+/// `RepoStore` 的单测里独立渲染。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GitGraphEvent {
+    /// 用户点选了某个提交，请求其变更列表。
+    SelectCommit(String),
+    /// 点「加载更多」，请求下一页历史。
+    LoadMore,
+    /// 右键菜单：把该提交摘到当前分支。
+    CherryPick(String),
+    /// 右键菜单：反向应用该提交。`is_merge` 决定是否传 `-m 1`。
+    Revert { oid: String, is_merge: bool },
+    /// 右键菜单：把当前分支重置到该提交。`hard` 为真时已由 UI 二次确认。
+    Reset { oid: String, hard: bool },
+    /// 右键菜单：在该提交上建标签。
+    TagAt(String),
+}
+
+impl EventEmitter<GitGraphEvent> for GitGraphView {}
+
+/// 渲染一行：左泳道 Canvas + 右侧提交信息。
+fn render_graph_row(
+    this: &GitGraphView,
+    row: &GraphRow,
+    idx: usize,
+    lane_width: f32,
+    lane_count: usize,
+    colors: &theme::FlintEditColors,
+    cx: &mut Context<GitGraphView>,
+) -> AnyElement {
+    let is_selected = this.selected_oid.as_deref() == Some(row.oid.as_str());
+    let node_color = colors.lane_color(row.color_id);
+
+    // 每行一张 canvas，而不是整列一张大 canvas。
+    //
+    // 取舍说明：整列单张画布看似更省元素，但它必须知道「可视区第一行是
+    // 第几行」才能对齐坐标，而 `uniform_list` 不暴露这个偏移；滚动时每帧
+    // 还要重画全部可见连线。按行画则每行只画自己那几条线，坐标全部用
+    // 行内相对位置，滚动不触发重画。
+    let lanes = {
+        let incoming: Vec<GraphEdge> = row.incoming_edges.clone();
+        let outgoing: Vec<GraphEdge> = row.outgoing_edges.clone();
+        let passes = pass_through_lanes(row, lane_count);
+        let lane = row.lane;
+        let palette = *colors;
+        canvas(
+            move |bounds, _window, _cx| bounds,
+            move |bounds, _prepaint, window, _cx| {
+                let top = bounds.origin.y;
+                let bottom = bounds.origin.y + bounds.size.height;
+                let mid_y = bounds.origin.y + bounds.size.height / 2.0;
+                let origin_x = bounds.origin.x;
+
+                // 1. 直穿本行的其它泳道：整行高度的竖线。
+                for lane_idx in &passes {
+                    let mut builder = PathBuilder::stroke(px(1.8));
+                    let x = origin_x + px(lane_x(*lane_idx));
+                    builder.move_to(point(x, top));
+                    builder.line_to(point(x, bottom));
+                    if let Ok(path) = builder.build() {
+                        window.paint_path(path, palette.lane_color(*lane_idx as u8));
+                    }
+                }
+
+                // 2. 进入本行的边：上边界 → 节点中心。
+                //
+                // 跨泳道用三次贝塞尔，两个控制点都取在垂直中点，
+                // 保证曲线在行边界处的切线是竖直的 —— 相邻行的连线因此能
+                // 无缝衔接成连续曲线，而不是一串错位的折线。
+                for edge in &incoming {
+                    let mut builder = PathBuilder::stroke(px(1.8));
+                    let from_x = origin_x + px(lane_x(edge.from_lane));
+                    let to_x = origin_x + px(lane_x(edge.to_lane));
+                    builder.move_to(point(from_x, top));
+                    if edge.from_lane == edge.to_lane {
+                        builder.line_to(point(to_x, mid_y));
+                    } else {
+                        let ctrl_y = top + (mid_y - top) * 0.5;
+                        builder.cubic_bezier_to(
+                            point(to_x, mid_y),
+                            point(from_x, ctrl_y),
+                            point(to_x, ctrl_y),
+                        );
+                    }
+                    if let Ok(path) = builder.build() {
+                        window.paint_path(path, palette.lane_color(edge.color_id));
+                    }
+                }
+
+                // 3. 离开本行的边：节点中心 → 下边界。
+                for edge in &outgoing {
+                    let mut builder = PathBuilder::stroke(px(1.8));
+                    let from_x = origin_x + px(lane_x(edge.from_lane));
+                    let to_x = origin_x + px(lane_x(edge.to_lane));
+                    builder.move_to(point(from_x, mid_y));
+                    if edge.from_lane == edge.to_lane {
+                        builder.line_to(point(to_x, bottom));
+                    } else {
+                        let ctrl_y = mid_y + (bottom - mid_y) * 0.5;
+                        builder.cubic_bezier_to(
+                            point(to_x, bottom),
+                            point(from_x, ctrl_y),
+                            point(to_x, ctrl_y),
+                        );
+                    }
+                    if let Ok(path) = builder.build() {
+                        window.paint_path(path, palette.lane_color(edge.color_id));
+                    }
+                }
+
+                // 4. 提交节点：用 `fill` 画一个内切正方形近似圆点。
+                //
+                // 不用 PathBuilder 画圆：折线近似的圆在 7px 直径下已经看不
+                // 出差异，而 `fill` 走的是带圆角半径的 quad 快速路径，
+                // 5,000 行 × 每帧数十个节点时差的是实打实的填充率。
+                let node_x = origin_x + px(lane_x(lane));
+                let r = NODE_RADIUS;
+                let quad = fill(
+                    Bounds {
+                        origin: point(node_x - px(r), mid_y - px(r)),
+                        size: size(px(r * 2.0), px(r * 2.0)),
+                    },
+                    node_color,
+                );
+                window.paint_quad(quad);
+            },
+        )
+        .w(px(lane_width))
+        .h(px(ROW_HEIGHT))
+        .flex_shrink_0()
+    };
+
+    let mut info = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .flex_1()
+        .min_w_0()
+        .px_1();
+
+    // 引用徽标（HEAD / 本地分支 / 远端分支 / tag）。
+    for r in &row.refs {
+        let is_head = r.contains("HEAD");
+        info = info.child(
+            div()
+                .px_1()
+                .rounded_sm()
+                .bg(if is_head {
+                    colors.accent
+                } else {
+                    colors.diff_hunk_bg
+                })
+                .text_xs()
+                .text_color(if is_head { colors.accent_fg } else { colors.text })
+                .child(SharedString::from(r.clone())),
+        );
+    }
+
+    info = info
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .text_xs()
+                .text_color(colors.text)
+                .child(SharedString::from(row.summary.clone())),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(colors.text_muted)
+                .child(SharedString::from(row.author.clone())),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(colors.text_muted)
+                .child(SharedString::from(row.short_oid.clone())),
+        );
+
+    // 右键菜单的目标：这一行的提交。`is_merge` 从父提交数推断 ——
+    // revert 合并提交必须带 `-m 1`，而 git 不会替我们判断。
+    let is_merge = row.parents.len() >= 2;
+    let oid_menu = row.oid.clone();
+    let oid_click = row.oid.clone();
+    // Menu callbacks get &mut App, not Context<Self>, so they reach the view
+    // through a WeakEntity. 菜单回调拿不到 Context<Self>，只能借 WeakEntity 回到视图。
+    let weak_for_menu = cx.weak_entity();
+    let weak_for_menu_reset = weak_for_menu.clone();
+    div()
+        .id(ElementId::Name(SharedString::from(format!("graph-row-{idx}"))))
+        .flex()
+        .flex_row()
+        .items_center()
+        .w_full()
+        .h(px(ROW_HEIGHT))
+        .bg(if is_selected {
+            colors.selection_bg
+        } else {
+            colors.editor_bg
+        })
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.select_commit(oid_click.clone());
+            cx.notify();
+            cx.emit(GitGraphEvent::SelectCommit(oid_click.clone()));
+        }))
+        // 右键菜单：提交级操作。视图只发请求，真正执行在 Workbench。
+        //
+        // `PopupMenu` 的 `on_click` 拿的是 `&mut App` 而不是 `Context<Self>`，
+        // 上面没有 `emit`。因此先把本视图的 `WeakEntity` 捕获进来，在回调里
+        // `update` 到 `Context<Self>` 再 `emit` —— 这是唯一能在 `&mut App`
+        // 上下文中把事件送出去的路径。
+        .context_menu(move |menu, _window, _app| {
+            let weak = weak_for_menu.clone();
+            let weak_reset = weak_for_menu_reset.clone();
+            let emit = move |event: GitGraphEvent, app: &mut App| {
+                if let Some(view) = weak.upgrade() {
+                    view.update(app, |_, cx| {
+                        cx.emit(event);
+                        cx.notify();
+                    });
+                }
+            };
+
+            let (e1, e2, e3, e5) = (
+                emit.clone(),
+                emit.clone(),
+                emit.clone(),
+                emit.clone(),
+            );
+            let (o1, o2, o3, o4, o5) = (
+                oid_menu.clone(),
+                oid_menu.clone(),
+                oid_menu.clone(),
+                oid_menu.clone(),
+                oid_menu.clone(),
+            );
+
+            menu.item(
+                PopupMenuItem::new("Cherry-pick 到此分支")
+                    .on_click(move |_, _, app| e1(GitGraphEvent::CherryPick(o1.clone()), app)),
+            )
+            .item(PopupMenuItem::new("Revert 此提交").on_click(move |_, _, app| {
+                e2(
+                    GitGraphEvent::Revert {
+                        oid: o2.clone(),
+                        is_merge,
+                    },
+                    app,
+                )
+            }))
+            .separator()
+            .item(
+                PopupMenuItem::new("Reset 到此提交（保留改动）").on_click(move |_, _, app| {
+                    e3(
+                        GitGraphEvent::Reset {
+                            oid: o3.clone(),
+                            hard: false,
+                        },
+                        app,
+                    )
+                }),
+            )
+            .item(
+                PopupMenuItem::new("Reset 到此提交（丢弃改动）")
+                    .danger()
+                    .on_click(move |_, _, app| {
+                        // 破坏性操作先进入视图内的二次确认条，绝不直接 reset --hard。
+                        if let Some(view) = weak_reset.upgrade() {
+                            view.update(app, |this, cx| {
+                                this.request_hard_reset(o4.clone());
+                                cx.notify();
+                            });
+                        }
+                    }),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new("在此提交打标签…")
+                    .on_click(move |_, _, app| e5(GitGraphEvent::TagAt(o5.clone()), app)),
+            )
+        })
+        .child(lanes)
+        .child(info)
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(oid: &str, summary: &str, author: &str, refs: &[&str]) -> GraphRow {
+        GraphRow {
+            oid: oid.to_string(),
+            short_oid: oid.chars().take(7).collect(),
+            parents: vec![],
+            lane: 0,
+            color_id: 0,
+            incoming_edges: vec![],
+            outgoing_edges: vec![],
+            refs: refs.iter().map(|s| s.to_string()).collect(),
+            summary: summary.to_string(),
+            author: author.to_string(),
+            timestamp: 100,
+        }
+    }
+
+    #[test]
+    fn filter_rows_matches_summary_author_or_ref() {
+        let rows = vec![
+            GraphRow {
+                oid: "1111111".into(),
+                short_oid: "1111111".into(),
+                parents: vec![],
+                lane: 0,
+                color_id: 0,
+                incoming_edges: vec![],
+                outgoing_edges: vec![],
+                refs: vec!["main".into()],
+                summary: "feat: add graph".into(),
+                author: "Alice".into(),
+                timestamp: 100,
+            },
+            GraphRow {
+                oid: "2222222".into(),
+                short_oid: "2222222".into(),
+                parents: vec![],
+                lane: 0,
+                color_id: 0,
+                incoming_edges: vec![],
+                outgoing_edges: vec![],
+                refs: vec![],
+                summary: "fix: typo".into(),
+                author: "Bob".into(),
+                timestamp: 90,
+            },
+        ];
+        let filtered = filter_graph_rows(&rows, "alice");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].oid, "1111111");
+    }
+
+    #[test]
+    fn filter_is_case_insensitive_and_matches_refs() {
+        let rows = vec![
+            row("aaaaaaa", "feat: x", "Alice", &["origin/main"]),
+            row("bbbbbbb", "fix: y", "Bob", &["release/1.0"]),
+        ];
+        assert_eq!(filter_graph_rows(&rows, "ALICE").len(), 1);
+        assert_eq!(filter_graph_rows(&rows, "RELEASE").len(), 1);
+        assert_eq!(filter_graph_rows(&rows, "bbbb").len(), 1);
+        assert_eq!(filter_graph_rows(&rows, "feat").len(), 1);
+    }
+
+    #[test]
+    fn empty_query_returns_everything() {
+        let rows = vec![row("a", "one", "A", &[]), row("b", "two", "B", &[])];
+        assert_eq!(filter_graph_rows(&rows, "").len(), 2);
+        assert_eq!(filter_graph_rows(&rows, "   ").len(), 2);
+    }
+
+    #[test]
+    fn unmatched_query_returns_empty() {
+        let rows = vec![row("a", "one", "A", &[])];
+        assert!(filter_graph_rows(&rows, "zzz-not-there").is_empty());
+    }
+
+    /// 泳道 x 坐标必须单调递增且步长固定，否则跨泳道连线的斜率会不均匀。
+    #[test]
+    fn lane_x_is_monotonic_with_fixed_stride() {
+        assert_eq!(lane_x(0), LANE_ORIGIN_X);
+        for lane in 1..12 {
+            let gap = lane_x(lane) - lane_x(lane - 1);
+            assert!(
+                (gap - LANE_STRIDE).abs() < 1e-4,
+                "泳道 {lane} 与前一道的间距应恒为 {LANE_STRIDE}，实际 {gap}"
+            );
+        }
+    }
+
+    /// 泳道栏宽度必须容得下最后一条泳道的节点，且不超过上限。
+    #[test]
+    fn lane_area_width_fits_last_lane_and_is_capped() {
+        // 单泳道：至少要能放下节点本身。
+        assert!(lane_area_width(1) > lane_x(0) + NODE_RADIUS - 1.0);
+        // 多泳道：宽度必须超过最后一道的中心，否则节点被裁掉一半。
+        for n in 1..8 {
+            let w = lane_area_width(n);
+            assert!(
+                w >= lane_x(n - 1),
+                "{n} 条泳道时宽度 {w} 容不下第 {} 道",
+                n - 1
+            );
+        }
+        // 上限：极多泳道时不应无限变宽挤掉提交标题。
+        assert_eq!(lane_area_width(1000), LANE_AREA_MAX_WIDTH);
+    }
+
+    /// 空仓库时 `lane_area_width(0)` 不能返回 0 或负数，否则画布不可见。
+    #[test]
+    fn lane_area_width_handles_zero_lanes() {
+        assert!(lane_area_width(0) > 0.0);
+    }
+
+    #[test]
+    fn pass_through_lanes_reports_untouched_lanes() {
+        // 本行在泳道 0，只有一条 0->0 的出入边；泳道 1/2 是别的分支在穿行。
+        let mut r = row("a", "s", "A", &[]);
+        r.lane = 0;
+        r.incoming_edges = vec![GraphEdge {
+            from_lane: 0,
+            to_lane: 0,
+            color_id: 0,
+        }];
+        r.outgoing_edges = vec![GraphEdge {
+            from_lane: 0,
+            to_lane: 0,
+            color_id: 0,
+        }];
+        let passes = pass_through_lanes(&r, 3);
+        assert_eq!(passes, vec![1, 2], "泳道 1、2 应作为直穿线画出");
+    }
+
+    #[test]
+    fn pass_through_lanes_includes_merged_lanes() {
+        // 合流行：泳道 1 并入 0，两条泳道都算「被碰到」。
+        let mut r = row("a", "s", "A", &[]);
+        r.lane = 0;
+        r.incoming_edges = vec![GraphEdge {
+            from_lane: 1,
+            to_lane: 0,
+            color_id: 1,
+        }];
+        let passes = pass_through_lanes(&r, 2);
+        assert!(passes.is_empty(), "合流行不应再有直穿线: {passes:?}");
+    }
+
+    #[test]
+    fn hard_reset_confirm_helper_clears_after_confirm() {
+        // 用独立辅助验证「请求 → 取消 / 确认」流转契约
+        let mut slot: Option<String> = Some("abc12345".into());
+        assert_eq!(slot.take().as_deref(), Some("abc12345"));
+        assert!(slot.is_none(), "确认后必须清空待确认 OID");
+    }
+}

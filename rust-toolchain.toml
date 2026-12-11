@@ -1,0 +1,7 @@
+[toolchain]
+# FlintEdit 是纯 Rust workspace，不再依赖 Tauri / wry 工具链要求。
+# JetGit 时代的 MSRV 1.92 约束来自 Tauri 2.13 / wry 0.58 / tauri-plugin-dialog 2.9
+# 的依赖树，随旧 Tauri 壳（`src/`、`src-tauri/`）留在 JetGit 归档，不迁入本仓。
+# 固定 channel 为 stable，让全新检出与 CI 使用同一编译器。
+channel = "stable"
+components = ["rustfmt", "clippy"]

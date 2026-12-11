@@ -1,0 +1,94 @@
+[package]
+name = "flint-app"
+version.workspace = true
+edition.workspace = true
+
+# CLI 入口名 `flint`（RFC-001 §2.2：`flint <file>` / `flint <dir>` / `flint` 空跑）。
+# 源仓无 [[bin]]，默认二进制名会是包名 `flint-app`；显式声明后产物为 `flint`。
+# 启动逻辑不变：`src/main.rs` 仍取 `std::env::args().nth(1)` 当作打开路径。
+[[bin]]
+name = "flint"
+path = "src/main.rs"
+
+[dependencies]
+# `symbols`：Tree-sitter 符号索引（`flint_core::symbols`），供 F12 / Cmd+Click
+# 跳转到定义使用。内核默认关闭该 feature 以保住纯内核测试的秒级编译；
+# UI 侧必须显式开启，否则 `flint_core::symbols` 模块根本不存在。
+flint-core = { path = "../flint-core", features = ["symbols"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# GPUI 门禁已实测通过（2026-12-09，rustc 1.100.1）：gpui-kit 0.13.0 在本机
+# 完整编译成功（dev profile 约 2m34s），三条前置疑虑的结论如下：
+#
+# 2. edition 为 2024，但本机 stable 1.100.1 可正常编译，无需固定更老工具链。
+# 3. 默认 backend 是 `gpui-pre`（upstream GPUI）；`gpui-fast` 作为 Stage C 的
+#    A/B 压测选项保留，通过 `--features gpui-fast` 切换。
+#
+# 只启用实际用到的树语法：`.json` 走 `tree-sitter` 自带的 `tree-sitter-json`，
+# `.jsonc` / `.ets` 在 `ui_kit/editor_host.rs` 显式映射至 js/ts。
+#
+# RFC-004 P1 的两批语言扩展（决策 #7 / #8 / #9）。这里有一个**必须分清**的
+# 区别：gpui-kit 的 feature 只负责**高亮**，`flint-core` 的 `symbols` feature
+# 才负责**符号索引**，两者是独立的账：
+#
+# - 第一批（决策 #7）：python / yaml / bash / markdown。其中 python 的 grammar
+#   带 `tags.scm`，因此同时进符号索引；yaml / bash / markdown 只有
+#   `highlights.scm`，仅做高亮。
+# - 第二批（决策 #8）：java / swift / kotlin。java 与 swift 带 `tags.scm`
+#   （符号索引侧已在 `flint-core` 对应 feature 中开启）。
+#
+# **kotlin 实测超出门禁，已移入可选 feature `kotlin-highlight`**（决策 #56）。
+# 逐 grammar 量 release 二进制增量（详见 docs/BENCHMARKS.md 第九节）：
+#   python+yaml+bash+markdown 合计 +9.10 MB
+#   swift                     +0.02 MB
+#   kotlin                    **+5.54 MB**  <- 单 grammar 超 400 KB 门禁 13 倍
+# kotlin 只做高亮（无 tags.scm）、不带来跳转能力，为它付 5.5 MB 不划算。
+# 需要时用 `--features kotlin-highlight` 打开。
+# - `dart` 暂缓（决策 #9）：gpui-kit 0.13.0 **没有** `tree-sitter-dart`
+#   feature，且上游 grammar 与本套 ABI 未验证，不能凭想象写进这里。
+#
+# feature 名已核对 `~/.cargo/registry/src/*/gpui-kit-0.13.0/Cargo.toml` 的
+# `[features]` 段，7 个全部存在。
+[dependencies.gpui-kit]
+version = "0.13"
+features = [
+    "tree-sitter",
+    "tree-sitter-rust",
+    "tree-sitter-typescript",
+    "tree-sitter-javascript",
+    "tree-sitter-toml",
+    # 第一批（决策 #7）
+    "tree-sitter-python",
+    "tree-sitter-yaml",
+    "tree-sitter-bash",
+    "tree-sitter-markdown",
+    # 第二批（决策 #8）
+    "tree-sitter-java",
+    "tree-sitter-swift",
+]
+
+# `gpui-fast` 是可选后端：`cargo build -p flint-app --features gpui-fast`。
+# 它替换整条 GPUI 实现，application imports 不变（见 gpui-kit README）。
+[features]
+gpui-fast = ["gpui-kit/gpui-fast"]
+# Kotlin 高亮是可选的：单一 grammar 实测 +5.54 MB，超出门禁 13 倍，
+# 而它只提供高亮、不提供符号跳转（`tree-sitter-kotlin-sg 0.4.0` 无 tags.scm）。
+# 默认关闭以守住包体；需要 Kotlin 上色时显式开启。
+kotlin-highlight = ["gpui-kit/tree-sitter-kotlin"]
+
+# 默认后端仍是 `gpui-pre`（无 `default` 特性 = 不启用 `gpui-fast`）。
+#
+# RFC-003 要求「根据实测决定是否设 default = ["gpui-fast"]」。2026-12-10
+# 双后端 A/B 实测（见 `docs/BENCHMARKS.md` 第七节）后结论是**不切换**：
+# 1. 冷启动无优势（热启动均值 `206 ms` vs `203 ms`，落在轮间抖动内）；
+# 2. 10 Tab 内存与包体无优势（`41–45 MB` vs `41 MB`；`.dmg` `7.9 MB` vs `8.7 MB`，
+#    裸二进制 `18.55 MB` vs `20.09 MB`，`gpui-fast` 反而更大）；
+# 3. `gpui-fast` 为替代实现，且 `IME-1..4` 中文输入法一票否决项尚未实测。
+#
+# 后续若考虑切到 `gpui-fast`，须同时满足：
+# 1. 在 `gpui-fast` 上完成全部 `IME-1..4` 人工验收；
+# 2. 在关键指标上稳定优于 `gpui-pre` 10% 以上。
+
+# 注意：`[profile.*]` 只能在 workspace 根 manifest 里声明，
+# 因此 opt-level 局部优化配置放在根 `Cargo.toml`，不在本文件。
