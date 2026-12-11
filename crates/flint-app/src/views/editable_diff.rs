@@ -1166,7 +1166,8 @@ impl Render for EditableDiff {
                         out
                     }),
                 )
-                .track_scroll(&self.scroll_handle),
+                .track_scroll(&self.scroll_handle)
+                .size_full(),
             )
         };
 
@@ -1265,7 +1266,10 @@ impl Render for EditableDiff {
 
         // 编辑态：左侧保留对齐 Diff 预览（实时反映右侧编辑），右侧是可编辑正文。
         let body = if self.editing_right {
-            let editor = self.edit_editor.clone().map(|e| Editor::new(&e).into_any_element());
+            let editor = self
+                .edit_editor
+                .clone()
+                .map(|e| Editor::new(&e).size_full().into_any_element());
             let mut right = div()
                 .flex()
                 .flex_col()

@@ -642,7 +642,8 @@ impl Render for MergeView {
                 out
             }),
         )
-        .track_scroll(&self.scroll_handle);
+        .track_scroll(&self.scroll_handle)
+        .size_full();
 
         let custom_editor_bar = self
             .editing_region

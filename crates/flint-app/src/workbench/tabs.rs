@@ -1509,7 +1509,7 @@ impl Render for TabHost {
                             }
                         }),
                     )
-                    .child(Editor::new(&editor));
+                    .child(Editor::new(&editor).size_full());
                 // Blame 栏：固定在左侧的窄列，使用 `uniform_list` 虚拟化渲染，
                 // 只显示「短 oid · 作者」，大文件也能无上限展示。
                 if self.blame_visible {
@@ -1565,7 +1565,8 @@ impl Render for TabHost {
                                         },
                                     ),
                                 )
-                                .track_scroll(&self.blame_scroll),
+                                .track_scroll(&self.blame_scroll)
+                                .size_full(),
                             )
                     };
                     div()
@@ -1579,6 +1580,8 @@ impl Render for TabHost {
                         .into_any_element()
                 } else {
                     div()
+                        .flex()
+                        .flex_row()
                         .flex_1()
                         .min_h_0()
                         .w_full()

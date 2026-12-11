@@ -386,7 +386,8 @@ impl Render for GitGraphView {
                 out
             }),
         )
-        .track_scroll(&self.scroll_handle);
+        .track_scroll(&self.scroll_handle)
+        .size_full();
 
         // 选中提交的文件列表。
         let mut files = div()

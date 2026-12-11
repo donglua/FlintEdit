@@ -478,6 +478,7 @@ impl Render for FileTreePanel {
                 ),
             )
             .track_scroll(&self.scroll_handle)
+            .size_full()
             .into_any_element()
         };
 
