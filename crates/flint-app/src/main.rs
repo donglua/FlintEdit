@@ -70,7 +70,7 @@ fn main() {
     startup_trace::mark(stage::MAIN_ENTER);
 
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(AppAssets)
         .run(|cx| {
             startup_trace::mark(stage::APP_RUN_ENTER);
 

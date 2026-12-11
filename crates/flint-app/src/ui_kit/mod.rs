@@ -8,6 +8,7 @@
 //! 初始化图层，这两处直接引用是必要的——它们是**入口**而非业务渲染代码。
 
 pub mod editor_host;
+pub mod icons;
 pub mod theme;
 
 /// 业务代码统一从这里拿 GPUI 类型。
@@ -72,6 +73,9 @@ pub mod prelude {
     pub use gpui_kit::{ScrollStrategy, UniformListScrollHandle};
 
     pub use crate::ui_kit::theme::FlintEditColors;
+
+    // 图标（Phase 1）：业务代码经这里消费，不直接 `use gpui_kit`。
+    pub use crate::ui_kit::icons::{icon, AppAssets, FlintIconName, FlintIcons};
     // 条件链式构造扩展（本文件自己实现的，见下方 `FluentView`）。
     pub use crate::ui_kit::FluentView as _;
 }
