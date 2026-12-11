@@ -324,3 +324,19 @@ flowchart TB
 - **未验证（实机待办）**：模态窗的编译、焦点往返、Esc / 回车 / 点击遮罩
   关闭、关闭按钮、字号即时生效、遮罩下编辑器不可交互，均待 Mac / Linux
   实机验证。
+- **Linux 编译修复（与模态窗同批推送，用户实机 patch）**：用户在 Linux
+  上编译 Phase 4 的 head 失败，patch 覆盖 8 个文件，逐项落实如下——
+  (1) `theme.rs` 删掉一处重复粘贴的残行（函数结尾后多了一行
+  `Hsla { h, s: s_, l, a: 1.0 }` 和一个多余的 `}`），这是语法错误；
+  (2) `icon_assets!` 里三个名字与 gpui-kit 内置的 Lucide 集对不上，
+  改名：`History`→`ClockArrowUp`、`Trash2`→`Trash`、`Filter`→`Funnel`
+  （图标总数仍为 47；`nav_rail.rs` 的 GitLog 映射与图标断言同步改，
+  patch 漏了测试断言里的 `"history"`，一并改掉）；
+  (3) 返回 `div().id(...)` 的函数返回类型从 `Div` 改为 `Stateful<Div>`
+  （`.id()` 返回的就是 `Stateful`）：`dock.rs` 的 NavRail 按钮、
+  `settings.rs` 的主题选项行（模态窗后的新代码）；
+  (4) `window.is_focused()` 不存在，改为 `window.is_window_active()`
+  （`dock.rs` / `tabs.rs` / `status_bar.rs`），相关注释里“`is_focused`
+  是公开 API”的说法一并改掉——附录 D 里同一说法是错的，附录 D 正文
+  不改写，在此纠正；
+  (5) `impl EventEmitter<SettingsEvent>` 已在模态窗改动里随改名补上。

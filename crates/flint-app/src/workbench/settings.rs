@@ -189,13 +189,16 @@ impl SettingsModal {
     }
 
     /// 主题选项行：6px 实心圆点 + 名称；选中时圆点为强调色。
+    ///
+    /// 返回 `Stateful<Div>` 而不是 `Div`：行首调了 `.id()`，而 `.id()`
+    /// 返回的就是 `Stateful`（Linux 编译失败后纠正）。
     fn theme_row(
         &self,
         pref: ThemePreference,
         label: &str,
         colors: &theme::FlintEditColors,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let selected = self.settings.theme == pref;
         div()
             .id(ElementId::Name(SharedString::from(format!(

@@ -54,9 +54,9 @@ pub const FLINT_ICON_COUNT: usize = 47;
 ///   `Plus` `Minus` `ChevronDown` `ChevronRight` `ChevronUp`
 ///   `ChevronLeft` `ChevronsUpDown`
 /// - 设置与版本控制：`Settings` `GitBranch` `GitMerge`
-///   `GitPullRequest` `GitFork` `History` `Clock`
-/// - 编辑操作：`Save` `Trash2` `Copy` `Undo2` `Redo2` `RefreshCw`
-///   `Download` `Upload` `Eye` `EyeOff` `Filter` `Ban`
+///   `GitPullRequest` `GitFork` `ClockArrowUp` `Clock`
+/// - 编辑操作：`Save` `Trash` `Copy` `Undo2` `Redo2` `RefreshCw`
+///   `Download` `Upload` `Eye` `EyeOff` `Funnel` `Ban`
 ///   `ArrowDownToLine` `ArrowUpFromLine`
 /// - 状态与面板：`CircleDot` `TriangleAlert` `Info` `Terminal`
 ///   `StickyNote` `PanelLeft`
@@ -88,10 +88,10 @@ icon_assets!(
         GitMerge,
         GitPullRequest,
         GitFork,
-        History,
+        ClockArrowUp,
         Clock,
         Save,
-        Trash2,
+        Trash,
         Copy,
         Undo2,
         Redo2,
@@ -100,7 +100,7 @@ icon_assets!(
         Upload,
         Eye,
         EyeOff,
-        Filter,
+        Funnel,
         Ban,
         ArrowDownToLine,
         ArrowUpFromLine,

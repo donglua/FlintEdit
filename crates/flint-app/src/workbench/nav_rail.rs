@@ -91,14 +91,14 @@ impl NavRailItem {
     ///
     /// 映射只用已选的 47 个图标，不新增：Files 用 `Folder`（项目目录），
     /// Changes 用 `GitBranch`（Git 工作区），Stash 用 `Clock`（带时间戳
-    /// 的快照——与 Git Log 的 `History` 区分开），Git Log 用 `History`
-    ///（提交历史），Settings 用 `Settings`。
+    /// 的快照——与 Git Log 的 `ClockArrowUp` 区分开），Git Log 用
+    /// `ClockArrowUp`（提交历史），Settings 用 `Settings`。
     pub const fn icon(self) -> FlintIconName {
         match self {
             Self::Files => FlintIconName::Folder,
             Self::Changes => FlintIconName::GitBranch,
             Self::Stash => FlintIconName::Clock,
-            Self::GitLog => FlintIconName::History,
+            Self::GitLog => FlintIconName::ClockArrowUp,
             Self::Settings => FlintIconName::Settings,
         }
     }
@@ -188,7 +188,7 @@ mod tests {
         assert!(path(NavRailItem::Files).contains("folder"), "Files 应为 Folder");
         assert!(path(NavRailItem::Changes).contains("git-branch"), "Changes 应为 GitBranch");
         assert!(path(NavRailItem::Stash).contains("clock"), "Stash 应为 Clock");
-        assert!(path(NavRailItem::GitLog).contains("history"), "GitLog 应为 History");
+        assert!(path(NavRailItem::GitLog).contains("clock-arrow-up"), "GitLog 应为 ClockArrowUp");
         assert!(path(NavRailItem::Settings).contains("settings"), "Settings 应为 Settings");
         // 五项图标互不相同，否则轨上两项长得一样、无法区分。
         let icons: Vec<FlintIconName> =

@@ -2518,7 +2518,7 @@ impl Workbench {
         focused: bool,
         colors: &theme::FlintEditColors,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let is_active = item == active;
         let bg = if is_active && focused {
             colors.selection_bg
@@ -2734,7 +2734,7 @@ impl Render for Workbench {
         let qo_open = self.quick_open.as_ref().is_some_and(|qo| qo.read(cx).open);
         // 48px NavRail（RFC-001 §4.3）：渲染在主体行最左侧，DockArea 之外。
         // 失焦态弱化（Phase 4）：把窗口聚焦态传进去，失焦时激活项退平。
-        let nav_rail = self.render_nav_rail(window.is_focused(), cx);
+        let nav_rail = self.render_nav_rail(window.is_window_active(), cx);
 
         // 非 Git 目录的提示横幅（决策 #50 的后续）。
         //

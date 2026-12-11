@@ -167,7 +167,7 @@ impl Render for StatusBar {
         let colors = theme::colors(cx);
         // 失焦态弱化（Phase 4）：分支徽标的强调色退为次要文字色；
         // 失败入口保持危险色不变——报错不该随失焦一起变淡。
-        let focused = window.is_focused();
+        let focused = window.is_window_active();
 
         let mut left = div().flex().flex_row().items_center().gap_3();
 

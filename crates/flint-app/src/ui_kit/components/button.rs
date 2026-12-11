@@ -208,7 +208,7 @@ mod tests {
         let _ = FlintButton::new("删除")
             .variant(ButtonVariant::Danger)
             .size(ButtonSize::Md)
-            .icon(FlintIconName::Trash2)
+            .icon(FlintIconName::Trash)
             .render(&palette);
         let _ = FlintButton::new("已禁用")
             .variant(ButtonVariant::Ghost)

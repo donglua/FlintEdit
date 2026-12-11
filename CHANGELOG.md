@@ -62,6 +62,15 @@
   （`flint-core` / `flint-app`），66 个文件；旧 Tauri 壳留在 JetGit
   归档，不迁移。
 
+### Fixed
+
+- **Linux 编译修复（用户实机 patch，8 个文件）**：`theme.rs` 删掉重复
+  粘贴的残行（语法错误）；图标改名 `History`→`ClockArrowUp`、
+  `Trash2`→`Trash`、`Filter`→`Funnel`（与 gpui-kit 内置 Lucide 集对齐，
+  图标总数仍为 47）；`div().id(...)` 的函数返回类型改为 `Stateful<Div>`；
+  `window.is_focused()`（不存在）改为 `window.is_window_active()`；
+  补上 Phase 4 漏掉的 `impl EventEmitter<SettingsEvent>`。
+
 ### Known gaps — 待实机验证（未验证，不谎称通过）
 
 - 本机无 cargo/rustc：`cargo test`、编译、性能门禁（热启动 ≤220ms、
