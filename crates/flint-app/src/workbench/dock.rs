@@ -357,7 +357,7 @@ impl Workbench {
             };
 
             if !root.is_empty() {
-                window.set_window_title(&format!("FlintEdit — {root} ({branch})"));
+                window.set_window_title(&window_title(&root, &branch));
             }
 
             if diff_gen != this.last_diff_gen || viewing_staged != this.last_viewing_staged {
@@ -889,6 +889,15 @@ impl Workbench {
                 let handle = StoreHandle::from_store(store_entity.read(cx));
                 store_entity.update(cx, |_, cx| {
                     handle.load_blame(path, cx);
+                });
+            }
+            TabHostEvent::CursorChanged(cursor) => {
+                let cursor = *cursor;
+                this.status_bar.update(cx, |sb, cx| {
+                    if sb.cursor != cursor {
+                        sb.cursor = cursor;
+                        cx.notify();
+                    }
                 });
             }
             TabHostEvent::Toast(msg) => {
@@ -2017,8 +2026,7 @@ impl Workbench {
         });
 
         // 窗口标题带上仓库名，多窗口时靠它区分。
-        let title = format!("FlintEdit — {} ({})", root, branch);
-        window.set_window_title(&title);
+        window.set_window_title(&window_title(&root, &branch));
 
         // 有仓库就是 Git 模式；非 Git 窗口不走这里（见 `attach_plain_directory`）。
         self.apply_workspace_mode(window, cx);
@@ -2589,6 +2597,16 @@ fn this_tab_id(tab_host: &Entity<TabHost>) -> EntityId {
 /// 文案必须把 Linux 的具体依赖说清楚：缺 `xdg-desktop-portal` 时
 /// `prompt_for_paths` 返回错误，原来的 `if let Ok(Ok(Some(..)))` 会把它吞掉，
 /// 用户按 `Ctrl+O` 毫无反应，无法判断是坏了还是自己没按对。
+/// 窗口标题。非 Git / 单文件模式没有分支，只显示根路径，避免空的 `()`；
+/// Git 模式分支未读到时 `branch_name()` 给 `(未知)`，标题保留该占位。
+fn window_title(root: &str, branch: &str) -> String {
+    if branch.is_empty() {
+        format!("FlintEdit — {root}")
+    } else {
+        format!("FlintEdit — {root} ({branch})")
+    }
+}
+
 fn path_picker_failure_message(reason: &str) -> String {
     format!(
         "无法打开目录选择器：{reason}（Linux 需安装 xdg-desktop-portal \

@@ -89,6 +89,8 @@ pub struct StatusBar {
     pub toast: Option<String>,
     /// 撤销栈是否非空（非空时在状态栏显示「撤销回滚」）。
     pub can_undo_discard: bool,
+    /// 活动编辑器光标（1-based 行/列）；无活动编辑器时隐藏 Ln/Col。
+    pub cursor: Option<(usize, usize)>,
     /// 是否正在加载状态。
     pub loading: bool,
     /// 编码选择器是否展开。
@@ -111,6 +113,7 @@ impl StatusBar {
             last_failure: None,
             toast: None,
             can_undo_discard: false,
+            cursor: None,
             loading: false,
             encoding_menu_open: false,
             pending_convert: None,
@@ -151,6 +154,11 @@ pub fn encoding_label(encoding: &str, large_file: bool) -> String {
     encoding.to_string()
 }
 
+/// 光标位置标签（1-based）。
+pub fn cursor_label(cursor: Option<(usize, usize)>) -> Option<String> {
+    cursor.map(|(line, col)| format!("Ln {line}, Col {col}"))
+}
+
 /// EOL 标签。`Mixed` 必须显式提示——混行是很多补丁冲突的根因。
 pub fn eol_label(line_ending: &str) -> String {
     match line_ending {
@@ -171,14 +179,12 @@ impl Render for StatusBar {
 
         let mut left = div().flex().flex_row().items_center().gap_3();
 
-        if self.loading {
-            left = left.child(
-                div()
-                    .text_xs()
-                    .text_color(colors.text_muted)
-                    .child("读取中…"),
-            );
-        }
+        left = left.child(
+            div()
+                .text_xs()
+                .text_color(colors.text_muted)
+                .child(if self.loading { "读取中…" } else { "就绪" }),
+        );
 
         if !self.branch.is_empty() {
             // 分支 + ahead/behind 合并成一个徽标，节省横向空间。
@@ -268,6 +274,18 @@ impl Render for StatusBar {
         }
 
         let mut right = div().flex().flex_row().items_center().gap_3();
+
+        if let Some(label) = cursor_label(self.cursor) {
+            right = right.child(
+                div()
+                    .px_2()
+                    .rounded_sm()
+                    .bg(colors.chrome_bg)
+                    .text_xs()
+                    .text_color(colors.text_muted)
+                    .child(SharedString::from(label)),
+            );
+        }
 
         let enc = encoding_label(&self.encoding, self.degrade_reason.is_some());
         if !enc.is_empty() {
@@ -512,6 +530,12 @@ mod tests {
     fn encoding_label_reports_plain_text_in_large_file_mode() {
         // 关键：大文件模式下必须显示"纯文本"，否则用户会以为高亮坏了。
         assert_eq!(encoding_label("UTF-8", true), "纯文本（大文件）");
+    }
+
+    #[test]
+    fn cursor_label_is_one_based_and_hidden_without_editor() {
+        assert_eq!(cursor_label(Some((3, 7))).as_deref(), Some("Ln 3, Col 7"));
+        assert_eq!(cursor_label(None), None);
     }
 
     #[test]

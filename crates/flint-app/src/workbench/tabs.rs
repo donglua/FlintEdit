@@ -42,6 +42,8 @@ pub enum TabHostEvent {
     /// 消费左键以设置光标），因此外层的处理器读到的光标位置已经是点击后的
     /// 位置 —— 这正是 `Cmd+Click` 需要的位置。
     GotoDefinitionAtCursor,
+    /// 活动编辑器光标变化（1-based 行/列），供状态栏显示 Ln/Col。
+    CursorChanged(Option<(usize, usize)>),
     Toast(String),
 }
 
@@ -511,6 +513,20 @@ impl TabHost {
         })
         .detach();
 
+        // `InputEvent` 没有光标移动事件；观察编辑器实体本身，活动 Tab 的
+        // 光标变化转发给状态栏。非活动 Tab 的通知直接忽略。
+        cx.observe(&editor, |host, editor, cx| {
+            let is_active = host
+                .tabs
+                .active_tab()
+                .and_then(|tab| tab.editor.as_ref())
+                .is_some_and(|active| active.entity_id() == editor.entity_id());
+            if is_active {
+                cx.emit(TabHostEvent::CursorChanged(host.active_cursor_position(cx)));
+            }
+        })
+        .detach();
+
         // 决策 #42：`open_path` 成功后**统一**在这里记录 recent_files。
         // 单一写入点覆盖 QuickOpen / FindInFiles / FileTree / 定义跳转四条
         // 路径；分散写会在「新增一条打开路径但忘了记录」时静默漏掉。
@@ -718,6 +734,20 @@ impl TabHost {
             if matches!(event, InputEvent::Change) {
                 host.draft_debounce.touch();
                 cx.notify();
+            }
+        })
+        .detach();
+
+        // `InputEvent` 没有光标移动事件；观察编辑器实体本身，活动 Tab 的
+        // 光标变化转发给状态栏。非活动 Tab 的通知直接忽略。
+        cx.observe(&editor, |host, editor, cx| {
+            let is_active = host
+                .tabs
+                .active_tab()
+                .and_then(|tab| tab.editor.as_ref())
+                .is_some_and(|active| active.entity_id() == editor.entity_id());
+            if is_active {
+                cx.emit(TabHostEvent::CursorChanged(host.active_cursor_position(cx)));
             }
         })
         .detach();
@@ -1114,6 +1144,20 @@ impl TabHost {
         })
         .detach();
 
+        // `InputEvent` 没有光标移动事件；观察编辑器实体本身，活动 Tab 的
+        // 光标变化转发给状态栏。非活动 Tab 的通知直接忽略。
+        cx.observe(&editor, |host, editor, cx| {
+            let is_active = host
+                .tabs
+                .active_tab()
+                .and_then(|tab| tab.editor.as_ref())
+                .is_some_and(|active| active.entity_id() == editor.entity_id());
+            if is_active {
+                cx.emit(TabHostEvent::CursorChanged(host.active_cursor_position(cx)));
+            }
+        })
+        .detach();
+
         let display = path
             .strip_prefix("scratch:")
             .unwrap_or(&path)
@@ -1203,7 +1247,15 @@ impl TabHost {
         self.tabs.active_tab().map(|t| t.path.clone())
     }
 
+    /// 活动编辑器的光标位置（1-based 行/列）；无活动编辑器时为 `None`。
+    pub fn active_cursor_position(&self, cx: &App) -> Option<(usize, usize)> {
+        let editor = self.tabs.active_tab()?.editor.as_ref()?;
+        let pos = editor.read(cx).cursor_position();
+        Some((pos.line as usize + 1, pos.character as usize + 1))
+    }
+
     fn emit_active_tab(&self, cx: &mut Context<Self>) {
+        cx.emit(TabHostEvent::CursorChanged(self.active_cursor_position(cx)));
         if let Some(tab) = self.tabs.active_tab() {
             // 惰性 Tab 的编码/EOL 还没解码过（`encoding` 为空串）。
             // 此时发 `None` 而不是空串：状态栏对 `None` 会隐藏该区块，
