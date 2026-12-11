@@ -25,7 +25,7 @@ use flint_app::state::RepoStore;
 use flint_app::ui_kit::prelude::*;
 use flint_app::ui_kit::{self, app_data_dir};
 use flint_app::window_manager::{WindowEntry, WindowManager};
-use flint_app::workbench::{Workbench, WorkbenchEvent};
+use flint_app::workbench::{Workbench, WorkbenchEvent, WorkspaceMode};
 use flint_core::session::{SessionStore, WindowBoundsSnapshot};
 use flint_core::RepoWriteQueue;
 
@@ -105,26 +105,58 @@ fn main() {
             })
             .detach();
 
-            // 命令行首个参数当作仓库路径；没有就从 cwd 推断。
-            let repo_path = std::env::args()
-                .nth(1)
-                .map(PathBuf::from)
-                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ".".into()));
-
-            open_repo_window(repo_path, runtime, cx);
+            // 命令行分流（RFC-001 §2.2 CLI 一体化入口，Phase 2 落地）：
+            //
+            // - `flint <file>`：单文件秒开（不依赖 Git 仓库）；
+            // - `flint <dir>`：按目录打开（是仓库则走 Git 工作台，否则走
+            //   纯编辑模式 + 初始化横幅）；
+            // - `flint`（无参数）：cwd 是仓库则打开它，否则以 cwd 为目录
+            //   开一个带空草稿的窗口（恢复上次窗口是 Phase 4 会话恢复的事，
+            //   这里不假装已实现）。
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            match args.first() {
+                Some(first) => {
+                    let path = PathBuf::from(first);
+                    if path.is_file() {
+                        open_single_file_window(path, runtime, cx);
+                    } else {
+                        open_repo_window(path, runtime, cx, false);
+                    }
+                }
+                None => {
+                    let cwd =
+                        std::env::current_dir().unwrap_or_else(|_| ".".into());
+                    open_repo_window(cwd, runtime, cx, true);
+                }
+            }
         });
 }
 
 /// 打开一个仓库窗口。若该仓库已有窗口，直接激活已有窗口而不重复创建。
-fn open_repo_window(repo_path: PathBuf, runtime: Rc<AppRuntime>, cx: &mut App) {
+///
+/// `open_untitled`：仓库打不开、且路径是个真实目录时，是否顺带开一个
+/// 空草稿 Tab。无参数启动（cwd 不是仓库）时为 true；其它入口为 false。
+fn open_repo_window(
+    repo_path: PathBuf,
+    runtime: Rc<AppRuntime>,
+    cx: &mut App,
+    open_untitled: bool,
+) {
     let store = match RepoStore::open(&repo_path, runtime.write_queue.clone()) {
         Ok(store) => store,
         Err(err) => {
-            // 打不开仓库不是致命错误：仍然开一个空窗口让用户去选别的目录。
-            // 决策 #50：不要只 eprintln 然后开个空窗口。把路径带进空状态，
-            // 让用户能一键初始化成 Git 仓库。
+            // 打不开仓库不是致命错误。Phase 2 之前这里一律开空窗口 +
+            // 全屏初始化遮罩；现在分两种：
+            //
+            // - 是真实目录：按普通目录打开（纯编辑模式 + 顶部初始化横幅），
+            //   编辑不被挡住；
+            // - 不是目录（如路径不存在）：仍开空窗口让用户去选别的目录。
             eprintln!("无法打开仓库 {}：{err}", repo_path.display());
-            open_empty_window_for(Some(repo_path), runtime, cx);
+            if repo_path.is_dir() {
+                open_plain_directory_window(repo_path, runtime, cx, open_untitled);
+            } else {
+                open_empty_window_for(Some(repo_path), runtime, cx);
+            }
             return;
         }
     };
@@ -255,7 +287,7 @@ fn open_repo_window(repo_path: PathBuf, runtime: Rc<AppRuntime>, cx: &mut App) {
             .subscribe(&view, cx, move |_, event: &WorkbenchEvent, _window, cx| {
                 match event {
                     WorkbenchEvent::OpenRepo(path) => {
-                        open_repo_window(path.clone(), rt_ev.clone(), cx);
+                        open_repo_window(path.clone(), rt_ev.clone(), cx, false);
                     }
                     WorkbenchEvent::InitRepo(path) => {
                         init_repo_then_open(path.clone(), rt_ev.clone(), cx);
@@ -313,7 +345,7 @@ fn open_empty_window_for(
             .subscribe(&view, cx, move |_, event: &WorkbenchEvent, _window, cx| {
                 match event {
                     WorkbenchEvent::OpenRepo(path) => {
-                        open_repo_window(path.clone(), rt_ev.clone(), cx);
+                        open_repo_window(path.clone(), rt_ev.clone(), cx, false);
                     }
                     WorkbenchEvent::InitRepo(path) => {
                         init_repo_then_open(path.clone(), rt_ev.clone(), cx);
@@ -325,6 +357,141 @@ fn open_empty_window_for(
                 }
             })
             .detach();
+        startup_trace::mark(stage::WINDOW_OPENED);
+        view
+    })
+    .detach_and_log_err(cx);
+}
+
+/// 给非仓库窗口（单文件 / 草稿 / 普通目录）挂上统一的收尾：
+/// 工作台事件订阅 + 关窗刷盘。
+///
+/// 仓库窗口走 `open_repo_window` 自己的那一套（它还要登记窗口几何与
+/// 去重），不共用。非仓库窗口不进 `WindowManager` 注册表：它的键是
+/// 目录路径，与之后打开的同目录仓库窗口会撞键；关窗刷盘只走本窗口
+/// 自己的 `flush_session`（草稿与 Tab 经 `bind_plain_directory` 的
+/// 会话键落盘），不经过 `flush_all`。
+fn finish_plain_window(
+    view: Entity<Workbench>,
+    runtime: Rc<AppRuntime>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let rt_ev = runtime.clone();
+    let view_quit = view.clone();
+    window
+        .subscribe(&view, cx, move |_, event: &WorkbenchEvent, _window, cx| {
+            match event {
+                WorkbenchEvent::OpenRepo(path) => {
+                    open_repo_window(path.clone(), rt_ev.clone(), cx, false);
+                }
+                WorkbenchEvent::InitRepo(path) => {
+                    init_repo_then_open(path.clone(), rt_ev.clone(), cx);
+                }
+                WorkbenchEvent::QuitApp => {
+                    // 先刷本窗口，再刷已登记的仓库窗口，最后退出。
+                    let failures =
+                        view_quit.read(cx).flush_session(&rt_ev.session_store, cx);
+                    for f in failures {
+                        eprintln!("[FlintEdit 退出刷盘] {f}");
+                    }
+                    rt_ev.flush_all(cx);
+                    cx.quit();
+                }
+            }
+        })
+        .detach();
+    let rt_close = runtime.clone();
+    let view_close = view.clone();
+    window.on_window_should_close(cx, move |_, cx| {
+        let failures = view_close.read(cx).flush_session(&rt_close.session_store, cx);
+        for f in failures {
+            eprintln!("[FlintEdit 关窗刷盘] {f}");
+        }
+        true
+    });
+}
+
+/// 打开一个非 Git 目录窗口（纯编辑模式，不阻塞）。
+///
+/// 决策 #50 的后续：旧行为是全屏遮罩 + 只能「初始化或换目录」，编辑被
+/// 完全挡住；Phase 2 改为普通工作区 + 顶部一条可关闭的横幅（初始化按钮
+/// 还在横幅里），文件树与编辑器立即可用。`untitled` 为 true 时顺带开
+/// 一个空草稿 Tab（无参数启动、cwd 不是仓库时）。
+fn open_plain_directory_window(
+    dir: PathBuf,
+    runtime: Rc<AppRuntime>,
+    cx: &mut App,
+    untitled: bool,
+) {
+    let options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some(SharedString::from("FlintEdit")),
+            ..Default::default()
+        }),
+        app_id: Some(APP_ID.to_string()),
+        ..Default::default()
+    };
+    let dir_for_win = dir.clone();
+    gpui_kit::open_window(options, cx, move |window, cx| {
+        let session_store = runtime.session_store.clone();
+        let view = cx.new(|cx| {
+            let mut wb = Workbench::new(window, cx);
+            wb.workspace_mode = WorkspaceMode::Directory;
+            wb.pending_init_root = Some(dir_for_win.clone());
+            wb.attach_plain_directory(dir_for_win.clone(), session_store, window, cx);
+            if untitled {
+                wb.workspace_mode = WorkspaceMode::Scratchpad;
+                wb.open_untitled(window, cx);
+            }
+            wb
+        });
+        finish_plain_window(view.clone(), runtime.clone(), window, cx);
+        startup_trace::mark(stage::WINDOW_OPENED);
+        view
+    })
+    .detach_and_log_err(cx);
+}
+
+/// 打开单个文件窗口（`flint <file>`，不依赖 Git 仓库）。
+///
+/// 父目录作为纯编辑工作区接入（文件树可用），文件本身在 Tab 里打开；
+/// 标题显示文件名而不是目录名。
+fn open_single_file_window(path: PathBuf, runtime: Rc<AppRuntime>, cx: &mut App) {
+    let Some(mut parent) = path.parent().map(|p| p.to_path_buf()) else {
+        eprintln!("无法打开文件 {}：没有父目录", path.display());
+        return;
+    };
+    // 相对路径的文件（如 `flint README.md`）：`parent()` 是空路径，
+    // 此时父目录就是 cwd，不能拿空串当工作区根。
+    if parent.as_os_str().is_empty() {
+        parent = std::env::current_dir().unwrap_or_else(|_| ".".into());
+    }
+    let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        eprintln!("无法打开文件 {}：没有文件名", path.display());
+        return;
+    };
+    let options = WindowOptions {
+        titlebar: Some(TitlebarOptions {
+            title: Some(SharedString::from(format!("FlintEdit — {name}"))),
+            ..Default::default()
+        }),
+        app_id: Some(APP_ID.to_string()),
+        ..Default::default()
+    };
+    let parent_for_win = parent.clone();
+    let name_for_win = name.clone();
+    gpui_kit::open_window(options, cx, move |window, cx| {
+        let session_store = runtime.session_store.clone();
+        let view = cx.new(|cx| {
+            let mut wb = Workbench::new(window, cx);
+            wb.workspace_mode = WorkspaceMode::SingleFile;
+            wb.attach_plain_directory(parent_for_win.clone(), session_store, window, cx);
+            wb.open_single_file(name_for_win.clone(), parent_for_win.clone(), window, cx);
+            window.set_window_title(&format!("FlintEdit — {name_for_win}"));
+            wb
+        });
+        finish_plain_window(view.clone(), runtime.clone(), window, cx);
         startup_trace::mark(stage::WINDOW_OPENED);
         view
     })
@@ -349,7 +516,7 @@ fn init_repo_then_open(dir: PathBuf, runtime: Rc<AppRuntime>, cx: &mut App) {
                 // 用 `open_repo_window` 而不是就地复用当前 `Workbench`：
                 // `RepoStore` 需要从头构建（写队列、watcher、会话都要重来），
                 // 复用空 store 会漏掉那些初始化步骤。
-                cx.update(|cx| open_repo_window(dir, runtime, cx));
+                cx.update(|cx| open_repo_window(dir, runtime, cx, false));
             }
             Err(e) => {
                 eprintln!("初始化仓库失败 {}：{e}", dir_for_err.display());

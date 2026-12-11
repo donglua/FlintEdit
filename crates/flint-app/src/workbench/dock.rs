@@ -1942,6 +1942,78 @@ impl Workbench {
         self.apply_workspace_mode(window, cx);
     }
 
+    /// 接入一个非 Git 目录（或单文件的父目录）作为纯编辑工作区。
+    ///
+    /// 与 `attach_repo` 的区别：不建 `RepoStore`、不启动 watcher、不拉取
+    /// 任何 Git 状态——占位 store 原样保留（`has_repo()` 为 false）。
+    /// 只做编辑必需的事：绑定会话目录键（关窗时草稿与 Tab 才能落盘）、
+    /// 加载文件树（`list_tracked_files` 是纯文件遍历，不依赖 git）、
+    /// 关掉底栏 Git 日志。模式由调用方在调用前写入 `workspace_mode`
+    ///（单文件 / 草稿 / 普通目录）；调用后按模式收起 Git 面板。
+    pub fn attach_plain_directory(
+        &mut self,
+        root: PathBuf,
+        session_store: Arc<SessionStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.repo_store.update(cx, |s, _| {
+            s.bind_plain_directory(&root);
+        });
+        self.tab_host.update(cx, |host, _| {
+            host.bind_session(root.clone(), session_store);
+        });
+        self.left_panel.update(cx, |tree, _| {
+            tree.load_files(&root);
+        });
+        let title = format!("FlintEdit — {}", root.to_string_lossy());
+        window.set_window_title(&title);
+        // 非 Git 窗口默认不展开底栏 Git 日志：里面没有可看的命令。
+        if self.bottom_open {
+            self.toggle_bottom(window, cx);
+        }
+        self.apply_workspace_mode(window, cx);
+    }
+
+    /// 在非 Git 工作区里打开单个文件（`flint <file>` 的入口）。
+    ///
+    /// `path` 是相对 `root`（父目录）的路径，`root` 是父目录。
+    /// 打开后切到编辑器面板。
+    pub fn open_single_file(
+        &mut self,
+        path: String,
+        root: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.tab_host.update(cx, |host, cx| {
+            host.open_path(&path, &root, window, cx);
+        });
+        let tab_id = PanelId::from(this_tab_id(&self.tab_host));
+        self.dock_area.update(cx, |area, cx| {
+            area.select_panel(tab_id, window, cx);
+        });
+    }
+
+    /// 打开一个无标题草稿 Tab（`scratch:untitled-1`，空内容）。
+    ///
+    /// 已有同名草稿时直接切过去，不重复建。内容为空；保存走 `save_active`
+    /// 的 scratch 短路（仍需另存流程，Phase 2 不新造保存对话框）。
+    pub fn open_untitled(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab_host.update(cx, |host, cx| {
+            host.open_scratch_with_content(
+                "scratch:untitled-1".to_string(),
+                String::new(),
+                window,
+                cx,
+            );
+        });
+        let tab_id = PanelId::from(this_tab_id(&self.tab_host));
+        self.dock_area.update(cx, |area, cx| {
+            area.select_panel(tab_id, window, cx);
+        });
+    }
+
     /// 启动后台 `RepoWatcher` 循环：外部 `git checkout` / 文件改动 500ms 内触发增量刷新。
     fn start_watcher(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         let stop = Arc::new(AtomicBool::new(false));
@@ -2523,6 +2595,68 @@ impl Render for Workbench {
         // 48px NavRail（RFC-001 §4.3）：渲染在主体行最左侧，DockArea 之外。
         let nav_rail = self.render_nav_rail(cx);
 
+        // 非 Git 目录的提示横幅（决策 #50 的后续）。
+        //
+        // Phase 2 之前这里是一块全屏遮罩：用户只能「初始化或换目录」，
+        // 编辑被完全挡住。现在目录已作为普通工作区接入（文件树与编辑器
+        // 立即可用），提示降级为顶部一条可关闭的横幅，初始化按钮还在这里。
+        let init_banner = self.pending_init_root.clone().map(|dir| {
+            let colors = theme::colors(cx);
+            let dir_label = dir.display().to_string();
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .w_full()
+                .px_3()
+                .py_2()
+                .bg(colors.sidebar_bg)
+                .border_b_1()
+                .border_color(colors.border)
+                .child(
+                    div()
+                        .flex_1()
+                        .text_sm()
+                        .text_color(colors.text_muted)
+                        .child(SharedString::from(format!(
+                            "这个目录还不是 Git 仓库：{dir_label}"
+                        ))),
+                )
+                .child(
+                    div()
+                        .id("init-repo-button")
+                        .px_3()
+                        .py_1()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .bg(colors.accent)
+                        .text_sm()
+                        .text_color(colors.accent_fg)
+                        .child("初始化 Git 仓库")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(dir) = this.pending_init_root.clone() {
+                                this.pending_init_root = None;
+                                cx.emit(WorkbenchEvent::InitRepo(dir));
+                            }
+                        })),
+                )
+                .child(
+                    div()
+                        .id("dismiss-init-banner")
+                        .px_2()
+                        .py_1()
+                        .cursor_pointer()
+                        .text_sm()
+                        .text_color(colors.text_muted)
+                        .child("×")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pending_init_root = None;
+                            cx.notify();
+                        })),
+                )
+        });
+
         let mut root = div()
             .track_focus(&self.focus)
             .flex()
@@ -2913,15 +3047,29 @@ impl Render for Workbench {
                 store_entity.update(cx, |_, cx| handle.refresh_stashes(cx));
             }))
             .child(
-                // 主体行：48px NavRail + DockArea 吃掉剩余宽度与高度，
-                // 状态栏固定 24px 贴在底部。
+                // 主体列：初始化横幅（有才画）+ 主体行（48px NavRail +
+                // DockArea 吃掉剩余宽度与高度），状态栏固定 24px 贴在底部。
                 div()
                     .flex()
-                    .flex_row()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(nav_rail)
-                    .child(div().flex_1().min_w_0().min_h_0().child(self.dock_area.clone())),
+                    .when_some(init_banner, |d, banner| d.child(banner))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_1()
+                            .min_h_0()
+                            .child(nav_rail)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .child(self.dock_area.clone()),
+                            ),
+                    ),
             )
             .child(self.status_bar.clone());
 
@@ -2974,65 +3122,6 @@ impl Render for Workbench {
         .flatten()
         {
             root = root.child(modal.into_overlay());
-        }
-
-        // 非 Git 目录的空状态（决策 #50）。叠在最上层是因为此时 Dock 里
-        // 什么都没有，不叠上去用户看到的就是一片空白。
-        if let Some(dir) = self.pending_init_root.clone() {
-            let colors = theme::colors(cx);
-            let dir_label = dir.display().to_string();
-            root = root.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_3()
-                    .bg(colors.editor_bg)
-                    .child(
-                        div()
-                            .text_lg()
-                            .text_color(colors.text)
-                            .child("这个目录还不是 Git 仓库"),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(colors.text_muted)
-                            .child(SharedString::from(dir_label)),
-                    )
-                    .child(
-                        div()
-                            .id("init-repo-button")
-                            .px_3()
-                            .py_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .bg(colors.accent)
-                            .text_sm()
-                            .text_color(colors.accent_fg)
-                            .child("初始化 Git 仓库")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(dir) = this.pending_init_root.clone() {
-                                    this.pending_init_root = None;
-                                    cx.emit(WorkbenchEvent::InitRepo(dir));
-                                }
-                            })),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(colors.text_muted)
-                            .child(format!(
-                                "或按 {}+O 选择其它目录",
-                                crate::platform::shortcut_hint_name()
-                            )),
-                    ),
-            );
         }
 
         root

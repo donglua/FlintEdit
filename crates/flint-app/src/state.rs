@@ -385,6 +385,15 @@ impl RepoStore {
         &self.root_key
     }
 
+    /// 非 Git 工作区绑定会话目录键（`Workbench::attach_plain_directory` 用）。
+    ///
+    /// 只写 `root_key`：`repo` 保持 `None`（`has_repo()` 仍为 false），
+    /// 不触发任何 Git 刷新。没有它，`flush_session` 会因 `root_key` 为空
+    /// 直接返回，草稿与 Tab 在关窗时丢掉。
+    pub fn bind_plain_directory(&mut self, root: &Path) {
+        self.root_key = root.to_string_lossy().into_owned();
+    }
+
     pub fn ids(&self) -> Arc<RequestIds> {
         self.ids.clone()
     }
@@ -394,8 +403,14 @@ impl RepoStore {
         self.repo.as_ref()
     }
 
-    /// 当前分支名，未加载状态时给占位。
+    /// 当前分支名；未打开仓库时为空（状态栏据此隐藏分支徽标）。
+    ///
+    /// 有仓库但状态尚未加载时给 `(未知)` 占位——那是「仓库已开、分支未读到」
+    /// 与「根本没有仓库」的区别，后者在非 Git 模式下不能显示成一个分支。
     pub fn branch_name(&self) -> &str {
+        if self.repo.is_none() {
+            return "";
+        }
         self.status
             .as_ref()
             .map(|s| s.branch.head.as_str())

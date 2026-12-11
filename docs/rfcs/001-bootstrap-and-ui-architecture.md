@@ -167,3 +167,42 @@ flowchart TB
   工具链的 Linux 环境可验证，与 macOS 实机探针分开记录；
   Phase 1 本轮因本机无 cargo 工具链且禁止运行构建脚本，Linux
   实测尚未跑出，只落规划与脚本，不谎称已验证。
+
+## 附录 B：Phase 2 落地记录（2026-12-11）
+
+- **防腐隔离收口**：`workbench/` 与 `views/` 不再有任何 `gpui_kit::` 代码
+  引用（全仓 grep 核查通过）；`MouseDownEvent`、`BoxShadow`、
+  `WindowAppearance`、`Subscription` 一律经 `ui_kit::prelude` 中转。
+  `theme.rs` 的 `status_color` / `status_glyph` 改收 `ui_kit` 本地枚举
+  `UiFileStatus`，内核 `FileStatusKind` → UI 的转换只落在
+  `workbench::ui_file_status`（穷尽匹配）；泳道色板长度改由本地常量
+  `LANE_PALETTE_LEN = 8` 锁住。`ui_kit/editor_host.rs` 仍 `use flint-core`
+  的文本编码/符号类型（Phase 1 既有状态，非 Git 业务类型，本阶段未动）。
+- **NavRail**：`workbench/nav_rail.rs`（`WorkspaceMode` / `NavRailItem`，
+  顺序 Files ⌘1 / Changes ⌘0 / Stash ⌘2 / Git Log ⌘9 / Settings ⌘,
+  顶部三项、底部两项）；非 Git 模式下 Git 专属三项自动收起，快捷键走
+  进来时给提示而不切面板；图标未定稿，轨上暂用文字标签 + 快捷键提示。
+- **单层统一 TabBar**：`TAB_BAR_HEIGHT_PX = 40.0`（原 28px），
+  source/text 与 WorkingDiff / CommitDiff / Merge 共用同一条。
+  注：Dock 中心组的分组条（`PanelStyle::Auto`）是 gpui-kit Dock 自带，
+  与这条 40px TabBar 是两层东西，Phase 2 未动它。
+- **非 Git 模式**：`flint <file>` 单文件秒开（父目录作纯编辑工作区）、
+  `flint` 无参数且 cwd 不是仓库时开空草稿（`scratch:untitled-1`）、
+  非 Git 目录按普通目录打开（文件树走纯文件遍历，不依赖 git）。
+  决策 #50 的全屏初始化遮罩降级为顶部可关闭横幅（初始化按钮仍在）。
+  状态栏分支在无仓库时不再显示 `(未知)`（`branch_name` 无仓库返回空）。
+  非 Git 窗口默认收起底栏 Git 日志；左 Dock 组里仍留有 Changes 面板
+  Tab（Dock 布局在 `new()` 时定死，Phase 2 只做到默认切到文件树，
+  彻底移出面板是 Phase 3 的事）。
+- **Overlay 与系统外观**：`overlay_card` 接 `theme::overlay_shadow`
+  （`BoxShadow` 单层：下偏 8px / 模糊 12px / 颜色取色板 `shadow`；
+  模糊取 CSS 24px 的一半，因 GPUI 的 `blur_radius` 是高斯 σ）。
+  `Workbench::new` 里挂 `cx.observe_window_appearance` 订阅，开窗当下
+  按真实外观纠正一次主题；偏好非 `System` 时不跟随。
+  焦点往返仍用 `window.focused(cx)` / `window.focus(&handle, cx)`，
+  未发明 `remember_focus`。
+- **未验证（Mac 实机待办）**：本轮无 cargo 工具链，未跑任何构建与测试；
+  `cargo test -p flint-app`（含新增的 `nav_rail` / `overlay_shadow` /
+  `UiFileStatus` 单测）、单文件秒开、草稿落盘恢复、NavRail 切换、
+  外观跟随、阴影视觉、⌘0/1/2/9/, 快捷键、40px TabBar 观感均待 Mac
+  实机验证。`assets/icons/128x128.png` 仍缺失（首次 Linux 打包前须补）。
