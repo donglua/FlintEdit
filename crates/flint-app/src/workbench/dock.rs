@@ -695,13 +695,6 @@ impl Workbench {
                         handle.abort_operation(cx);
                     });
                 }
-                ChangesEvent::SwitchBranch(name) => {
-                    let handle = StoreHandle::from_store(store_entity.read(cx));
-                    store_entity.update(cx, |s, cx| {
-                        s.pending_writes += 1;
-                        handle.switch_branch(name, false, cx);
-                    });
-                }
                 ChangesEvent::MessageDraftChanged(draft) => {
                     store_entity.update(cx, |s, _| {
                         s.commit_draft = draft;
@@ -2587,6 +2580,27 @@ fn count_lazy_panels(
         .count()
 }
 
+/// 顶部支胶囊文案：`main ↑2 ↓0`（效果图样式，两个计数都显示）。
+///
+/// - 分支名为空（非 Git / 状态未读到）→ `None`，不画胶囊；
+/// - 无上游 → 只显示分支名：ahead/behind 无从谈起，画 `↑0 ↓0`
+///   会误导用户以为已与远程同步；
+/// - 有上游 → 分支名 + `↑ahead ↓behind`，为 0 也显示，与效果图一致。
+fn branch_pill_label(
+    branch: &str,
+    upstream: Option<&str>,
+    ahead: usize,
+    behind: usize,
+) -> Option<String> {
+    if branch.is_empty() {
+        return None;
+    }
+    match upstream {
+        Some(_) => Some(format!("{branch} ↑{ahead} ↓{behind}")),
+        None => Some(branch.to_string()),
+    }
+}
+
 /// NavRail 角标文案：0 不画，超过 99 显示 `99+`，避免撑宽 48px 轨。
 fn badge_label(count: usize) -> Option<String> {
     match count {
@@ -2834,6 +2848,53 @@ impl Render for Workbench {
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.pending_init_root = None;
                             cx.notify();
+                        })),
+                )
+        });
+
+        // 顶部 chrome 条：分支胶囊（效果图标题栏位置；Linux 原生标题栏
+        // 之下、内容区顶部）。非 Git 或分支未读到时整条不画，不留空带。
+        // 点击沿用 BranchPopover（与 ⌘B / 菜单同一入口）。
+        let branch_pill = {
+            let store = self.repo_store.read(cx);
+            store.status.as_ref().and_then(|status| {
+                branch_pill_label(
+                    &status.branch.head,
+                    status.branch.upstream.as_deref(),
+                    status.branch.ahead,
+                    status.branch.behind,
+                )
+            })
+        };
+        let top_bar = branch_pill.map(|label| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .h(px(40.))
+                .flex_shrink_0()
+                .px_3()
+                .bg(colors.chrome_bg)
+                .border_b_1()
+                .border_color(colors.border)
+                .child(
+                    div()
+                        .id("branch-pill")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .py_0p5()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .bg(colors.selection_bg)
+                        .text_sm()
+                        .text_color(colors.accent)
+                        .child(icon(FlintIconName::GitBranch))
+                        .child(SharedString::from(label))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_branch_popover(window, cx);
                         })),
                 )
         });
@@ -3225,6 +3286,7 @@ impl Render for Workbench {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    .when_some(top_bar, |d, bar| d.child(bar))
                     .when_some(init_banner, |d, banner| d.child(banner))
                     .child(
                         div()
@@ -3400,6 +3462,25 @@ mod tests {
         assert_eq!(count_lazy_panels(false, false, false, false), 4);
         assert_eq!(count_lazy_panels(true, false, false, false), 3);
         assert_eq!(count_lazy_panels(true, true, true, true), 0);
+    }
+
+    /// 分支胶囊文案：有上游双计数都显示，无上游只显示分支名，
+    /// 分支名为空不画。
+    #[test]
+    fn branch_pill_label_cases() {
+        assert_eq!(
+            branch_pill_label("main", Some("origin/main"), 2, 0).as_deref(),
+            Some("main ↑2 ↓0")
+        );
+        assert_eq!(
+            branch_pill_label("main", Some("origin/main"), 0, 0).as_deref(),
+            Some("main ↑0 ↓0")
+        );
+        assert_eq!(
+            branch_pill_label("feature/x", None, 0, 0).as_deref(),
+            Some("feature/x")
+        );
+        assert_eq!(branch_pill_label("", Some("origin/main"), 1, 1), None);
     }
 
     /// 单面板组切换判定：同面板不重建，异面板重建，强制必重建。

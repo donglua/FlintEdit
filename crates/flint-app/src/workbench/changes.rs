@@ -327,7 +327,6 @@ pub enum ChangesEvent {
     Fetch,
     ContinueOperation,
     AbortOperation,
-    SwitchBranch(String),
     /// 把某个未跟踪路径加进 `.gitignore`（决策 #11 / #50）。
     ///
     /// 只对未跟踪文件开放：已跟踪文件加 ignore 不会让它从变更里消失，
@@ -352,8 +351,6 @@ pub struct ChangesPanel {
     message_input: Option<Entity<TextareaState>>,
     pub amend: bool,
     pub commit_all: bool,
-    /// 是否展开分支切换下拉列表。
-    pub show_branches: bool,
     /// 最近一次操作的错误提示。
     pub error: Option<String>,
 }
@@ -369,7 +366,6 @@ impl ChangesPanel {
             message_input: None,
             amend: false,
             commit_all: false,
-            show_branches: false,
             error: None,
         }
     }
@@ -488,7 +484,7 @@ pub fn discard_confirm_text(path: &str) -> String {
 impl Render for ChangesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
-        let (staged, unstaged, branches, current_branch, has_conflicts, in_progress_op) = {
+        let (staged, unstaged, has_conflicts, in_progress_op) = {
             let store = self.repo_store.read(cx);
             let (s, u) = store.grouped();
             let conflicts = store
@@ -500,8 +496,6 @@ impl Render for ChangesPanel {
             (
                 s.into_iter().cloned().collect::<Vec<_>>(),
                 u.into_iter().cloned().collect::<Vec<_>>(),
-                store.branches.clone(),
-                store.branch_name().to_string(),
                 conflicts,
                 op,
             )
@@ -513,7 +507,8 @@ impl Render for ChangesPanel {
         // `FILES · PROJECT`）。工具条在面板头之下，互不挤占。
         root = root.child(panel_header("CHANGES · LOCAL", vec![], &colors));
 
-        // 顶部工具条：视图切换 + 分支切换 + 远程操作 + 冲突提示。
+        // 顶部工具条：视图切换 + 远程操作 + 冲突提示。分支胶囊已移
+        // 到窗口顶部 chrome 条（点击开 BranchPopover），不在这里重复。
         let mut header = div()
             .flex()
             .flex_row()
@@ -549,26 +544,6 @@ impl Render for ChangesPanel {
                                 this.toggle_mode(cx);
                             })),
                     )
-                    .child(
-                        div()
-                            .id("changes-branch-toggle")
-                            .px_1()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .bg(colors.selection_bg)
-                            .text_xs()
-                            .text_color(colors.accent)
-                            .child(icon(FlintIconName::GitBranch))
-                            .child(SharedString::from(current_branch))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.show_branches = !this.show_branches;
-                                cx.notify();
-                            })),
-                    ),
             )
             .child(
                 div()
@@ -713,62 +688,6 @@ impl Render for ChangesPanel {
                     .text_color(colors.status_conflicted)
                     .child("存在未解决冲突"),
             );
-        }
-
-        if self.show_branches && !branches.is_empty() {
-            let mut branch_list = div()
-                .flex()
-                .flex_col()
-                .max_h(px(140.))
-                .overflow_hidden()
-                .bg(colors.chrome_bg)
-                .border_b_1()
-                .border_color(colors.border);
-            for (bi, br) in branches.iter().enumerate() {
-                let name = br.name.clone();
-                let is_head = br.is_head;
-                branch_list = branch_list.child(
-                    div()
-                        .id(ElementId::Name(SharedString::from(format!("br-{bi}"))))
-                        .px_2()
-                        .py_0p5()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .cursor_pointer()
-                        .bg(if is_head {
-                            colors.selection_bg
-                        } else {
-                            colors.chrome_bg
-                        })
-                        .hover(|s| s.bg(colors.diff_hunk_bg))
-                        .text_xs()
-                        .text_color(if is_head {
-                            colors.accent
-                        } else {
-                            colors.text_muted
-                        })
-                        // Phase 3：当前分支用 6px 实心圆点标记（`rounded_full`
-                        // 形状），非当前分支留同宽空白对齐，**不用 Unicode「●」**。
-                        .child(
-                            div().w(px(6.)).h(px(6.)).rounded_full().bg(if is_head {
-                                colors.accent
-                            } else {
-                                colors.chrome_bg
-                            }),
-                        )
-                        .child(SharedString::from(br.name.clone()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.show_branches = false;
-                            if !is_head {
-                                cx.emit(ChangesEvent::SwitchBranch(name.clone()));
-                            }
-                            cx.notify();
-                        })),
-                );
-            }
-            root = root.child(branch_list);
         }
 
         // 两个分组（滚动列表区占据剩余高度）。
