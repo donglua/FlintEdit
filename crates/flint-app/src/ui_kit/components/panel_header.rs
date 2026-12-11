@@ -1,8 +1,9 @@
 //! 面板头原语（Phase 1）。
 //!
-//! 32px 高的面板标题栏：左标题、右操作区（按钮/徽标等任意元素）。
+//! 40px 高的面板标题栏：左标题、右操作区（按钮/徽标等任意元素）。
 //! 文件树、变更列表、搜索结果、Blame 等面板共用同一高度与底色，
-//! 不再各写一套 `h(px(32.)) + chrome_bg + border_b_1`。
+//! 不再各写一套 `h(px(40.)) + chrome_bg + border_b_1`。高度与中心
+//! 统一 TabBar 齐平，避免左右标题行错位。
 //!
 //! 零业务依赖：只读 [`FlintEditColors`]，不 `use` 任何 `flint-core`
 //! 或 Git 类型。返回 `Div`，操作区元素的行为由调用方挂接。
@@ -10,8 +11,8 @@
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme::FlintEditColors;
 
-/// 面板头的固定高度（与 RFC 顶栏 40px、行高 28px 区分开）。
-pub const PANEL_HEADER_HEIGHT: f32 = 32.;
+/// 面板头的固定高度，与中心统一 TabBar 的 40px 齐平。
+pub const PANEL_HEADER_HEIGHT: f32 = 40.;
 
 /// 渲染面板头：`panel_header("文件", vec![...], &palette)`。
 ///
@@ -58,6 +59,6 @@ mod tests {
             .into_any_element()],
             &palette,
         );
-        assert_eq!(PANEL_HEADER_HEIGHT, 32.);
+        assert_eq!(PANEL_HEADER_HEIGHT, 40.);
     }
 }

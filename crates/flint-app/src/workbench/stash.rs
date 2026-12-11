@@ -190,7 +190,7 @@ impl Render for StashPanel {
             .map(|store| store.read(cx).stashes.clone())
             .unwrap_or_default();
 
-        // 面板头（32px 原语）：标题带计数，右侧刷新 / 新建操作。
+        // 面板头（40px 原语，与 TabBar 齐平）：标题带计数，右侧刷新 / 新建操作。
         // Dock 分组条已消掉，面板标题由这里承担。
         let header = panel_header(
             format!("STASH · {}", stashes.len()),
