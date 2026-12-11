@@ -20,10 +20,10 @@ FlintEdit 源自用户自己的 [`donglua/JetGit`](https://github.com/donglua/Je
 | :--- | :--- |
 | 热启动 | ≤ 220 ms（JetGit 基线 206 ms） |
 | 10 Tab 稳态内存 | ≤ 50 MB（JetGit 基线 41 MB） |
-| Release `.dmg`（macOS） | < 8.5 MB（JetGit 基线 7.9 MB） |
-| Release `.tar.gz`（Linux） | < 8.5 MB（另立 Linux 基线，待首次 Linux 实测回填） |
+| Release `.dmg`（macOS） | ≤ 11 MiB（语法包后实测约 9.92 MiB；旧 < 8.5 MB 门禁已 superseded，见 RFC-001 附录 H） |
+| Release `.tar.xz`（Linux） | ≤ 11 MiB（xz -6 实测约 10.3 MiB；2026-12-12 按平台重定，见 RFC-001 附录 H） |
 
-门禁脚本：`scripts/bench_gpui.sh`（启动耗时、10 Tab 内存与 `.dmg` 包体；`--linux` 变体改测 `.tar.gz` 体积门禁）。
+门禁脚本：`scripts/bench_gpui.sh`（启动耗时、10 Tab 内存与 `.dmg` 包体；`--linux` 变体改测 `.tar.xz` 体积门禁）。
 
 ## Workspace 结构
 
@@ -39,8 +39,8 @@ FlintEdit/
 │   ├── linux.md                     # Linux 兼容规划（Phase 1）
 │   └── screenshots/               # 固定 Demo 仓库 5 张视觉对照基线（待补）
 ├── scripts/
-│   ├── bench_gpui.sh              # 启动耗时、10 Tab 内存与 .dmg 包体门禁（--linux 改测 .tar.gz）
-│   └── package_linux.sh           # Linux .tar.gz 打包（Phase 1 从 JetGit 适配）
+│   ├── bench_gpui.sh              # 启动耗时、10 Tab 内存与 .dmg 包体门禁（--linux 改测 .tar.xz）
+│   └── package_linux.sh           # Linux .tar.xz 打包（Phase 1 从 JetGit 适配，2026-12-12 改 xz）
 ├── packaging/
 │   └── linux/
 │       └── io.github.donglua.flintedit.desktop
@@ -57,15 +57,15 @@ FlintEdit/
 
 - [ ] `cargo build -p flint-app --release` 通过；`flint` 可启动、打开文件 / 目录 / 空草稿
 - [ ] `cargo test -p flint-core` 与 `cargo test -p flint-app` 全绿（含 Phase 1 的 WCAG AA 与原语单测）
-- [ ] `./scripts/bench_gpui.sh --linux`：热启动 ≤ 220 ms、10 Tab 内存 ≤ 50 MB、`.tar.gz` < 8.5 MB（内存 RSS 采样是后续项，先落地采样再报数）
-- [ ] `./scripts/package_linux.sh` 产出 `.tar.gz`（须先补 `assets/icons/128x128.png`）；桌面入口三处 app_id 一致，任务栏显示 FlintEdit 图标
+- [ ] `./scripts/bench_gpui.sh --linux`：热启动 ≤ 220 ms、10 Tab 内存 ≤ 50 MB、`.tar.xz` ≤ 11 MiB
+- [ ] `./scripts/package_linux.sh` 产出 `.tar.xz` ≤ 11 MiB；桌面入口三处 app_id 一致，任务栏显示 FlintEdit 图标
 - [ ] 字体 / IME / xdg-desktop-portal / Vulkan / inotify / WM 快捷键验收（Wayland 与 X11 各一遍，清单见 [docs/linux.md](docs/linux.md) §6）
 
 ### macOS（实机验证）
 
 - [ ] `cargo test` 全绿
 - [ ] `flint` 可编译运行（`flint <file>` / `flint <dir>` / 空启动）
-- [ ] 热启动 ≤ 220 ms、10 Tab 内存 ≤ 50 MB、Release `.dmg` < 8.5 MB（执行 `scripts/bench_gpui.sh` 实测回填）
+- [ ] 热启动 ≤ 220 ms、10 Tab 内存 ≤ 50 MB、Release `.dmg` ≤ 11 MiB（执行 `scripts/bench_gpui.sh` 实测回填）
 - [ ] 实机探针：`appears_transparent` + 红绿灯定位 + 毛玻璃（`Blurred`）稳定性、`FlintIcons` 组合 `AssetSource` 与体积增量（< 100 KB）
 - [ ] 5 张视觉对照基线（`docs/screenshots/`，JetGit 原仓的 `blame.png` / `workbench.png` 未迁移，待在 Mac 上另行处理）
 - [ ] `ui_kit/theme.rs` 的 WCAG AA（≥ 4.5:1）`#[test]`（Phase 1 已把 `text_muted` 调到达标，单测待跑）

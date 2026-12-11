@@ -404,3 +404,24 @@ flowchart TB
 - **仍剩差距**：Linux 顶部仍有独立 40px chrome 条，macOS
   Overlay Titlebar 与毛玻璃仍待实机探针；性能门禁、IME 与
   macOS 视觉基线未在本轮验证。
+
+## 附录 H：包体门禁按平台重定（2026-12-12）
+
+- **背景**：正文与附录 A 的双平台 < 8.5 MB 包体门禁是 tree-sitter
+  语法包之前的基线。语法包之后 macOS `.dmg` 实测约 9.92 MiB、
+  Linux `.tar.gz` 实测 15,768,683 B（约 15.0 MiB，裸二进制
+  44.7 MiB，Linux 侧多 wgpu + Vulkan + Wayland/X11 双会话栈），
+  两个平台都超 8.5 MB；同一 Linux 二进制 xz -6 压缩约 10.3 MiB。
+  实测记录见 `docs/BENCHMARKS.md` 第十一节。
+- **决策（2026-12-12 用户拍板，方案 B 按平台重定）**：macOS
+  `.dmg` 门禁 ≤ 11 MiB；Linux 打包格式由 `.tar.gz` 改为
+  `.tar.xz`（xz -6，解包需 xz），门禁 ≤ 11 MiB。双平台
+  < 8.5 MB 门禁 **superseded**，正文与附录 A 的旧数字保留为
+  历史记录，以本附录为准。
+- **落地**：`scripts/package_linux.sh` 产出 `.tar.xz`；
+  `scripts/bench_gpui.sh` 的 `.dmg` 与 `--linux` 包体判定改为
+  ≤ 11 MiB；README、`docs/linux.md`、`docs/BENCHMARKS.md`、
+  CHANGELOG 口径同步。BENCHMARKS 第一至十节的旧 `.dmg ≤ 15 MB`
+  是 JetGit 时代门禁，保留为历史基线记录。
+- **未动**：热启动 ≤ 220 ms 与 10 Tab 内存 ≤ 50 MB 门禁不变
+  （内存口径 2026-12-12 决定先不动、维持现状）。

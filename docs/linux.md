@@ -66,7 +66,7 @@ cargo test -p flint-app                    # 含 ui_kit 的 WCAG AA 与原语单
 
 ```sh
 ./scripts/package_linux.sh [--version <v>] [--skip-appimage]
-# 产出：release-assets/FlintEdit-<ver>-linux-<arch>.tar.gz
+# 产出：release-assets/FlintEdit-<ver>-linux-<arch>.tar.xz（xz -6 压缩，解包需 xz）
 #   内容：flint / io.github.donglua.flintedit.desktop / flint.png / install.sh
 # AppImage 仅在装有 appimagetool 时额外生成。
 ```
@@ -100,9 +100,11 @@ macOS Bundle ID 同样用此值（仓库里目前没有 `packaging/macos/Info.pl
 
 `scripts/bench_gpui.sh` 增加 `--linux` 变体（Phase 1 落地包体门禁）：
 
-- `.dmg` 门禁改为 `.tar.gz` 体积门禁（同值 < 8.5 MB，另立 Linux
-  基线，待首次 Linux 实测回填；AppImage 体积暂不设门禁，只在
-  `package_linux.sh` 里可选产出）；
+- 包体门禁按平台重定（2026-12-12 拍板，RFC-001 附录 H）：macOS
+  `.dmg` ≤ 11 MiB，Linux `.tar.xz` ≤ 11 MiB（xz -6 实测约
+  10.3 MiB，gzip 约 15.0 MiB 故改 xz）；双平台 < 8.5 MB 是语法包
+  之前的基线、两平台都已超，superseded。AppImage 体积暂不设门禁，
+  只在 `package_linux.sh` 里可选产出；
 - 内存 Linux 口径（RSS / `/proc/<pid>/status`，不用 macOS 的
   `footprint` / `sample`）是 `--linux` 的**后续项**，Phase 1 未实现：
   现有内存采样在 Linux 上采不到会记 `n/a`，不编数字；
@@ -110,7 +112,7 @@ macOS Bundle ID 同样用此值（仓库里目前没有 `packaging/macos/Info.pl
   首次 Linux 实测时验证窗口出现检测在 Linux 下是否可用。
 
 ```sh
-./scripts/bench_gpui.sh --linux   # Linux：构建 + 启动/内存 + .tar.gz 体积
+./scripts/bench_gpui.sh --linux   # Linux：构建 + 启动/内存 + .tar.xz 体积
 ```
 
 ## 6. 验收清单（Wayland 与 X11 各跑一遍）
@@ -118,7 +120,7 @@ macOS Bundle ID 同样用此值（仓库里目前没有 `packaging/macos/Info.pl
 - [ ] `cargo build -p flint-app --release` 通过；`flint` 可启动、
       打开文件 / 目录 / 空草稿；
 - [ ] `cargo test -p flint-core` 与 `cargo test -p flint-app` 全绿；
-- [ ] 热启动 ≤ 220 ms、10 Tab 内存 ≤ 50 MB、`.tar.gz` < 8.5 MB
+- [ ] 热启动 ≤ 220 ms、10 Tab 内存 ≤ 50 MB、`.tar.xz` ≤ 11 MiB
       （`bench_gpui.sh --linux` 实测回填；其中内存 RSS 采样是
       Phase 1 之后的后续项，首次实测前先落地采样再报数）；
 - [ ] 等宽字体：候选 DejaVu Sans Mono → Noto Sans Mono →
@@ -152,7 +154,7 @@ JetGit Linux CI 固定 ubuntu-22.04（glibc 2.35），但该镜像将于
 | :--- | :--- | :--- |
 | `cargo test -p flint-core` / `-p flint-app` | 本机 Linux 环境可验证（需装 Rust 工具链） | 实机验证 |
 | `cargo build -p flint-app --release` / `flint` 运行 | 本机 Linux 环境可验证 | 实机验证 |
-| `bench_gpui.sh --linux`（.tar.gz 门禁） | 本机 Linux 环境可验证 | — |
+| `bench_gpui.sh --linux`（.tar.xz 门禁） | 本机 Linux 环境可验证 | — |
 | `bench_gpui.sh`（`.dmg` 门禁、热启动、10 Tab 内存） | — | 实机验证 |
 | Overlay 顶栏 / 红绿灯 / 毛玻璃探针 | —（macOS 专属） | 实机验证 |
 

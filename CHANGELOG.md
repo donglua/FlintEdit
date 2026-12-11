@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 > v0.1.0 尚未发布。本文件只记录已落地的改动与待验证项；发布标签
-> （`v0.1.0`）与 `.dmg` / `.tar.gz` 打包发布在 Mac / Linux 实机验证
+> （`v0.1.0`）与 `.dmg` / `.tar.xz` 打包发布在 Mac / Linux 实机验证
 > 通过后才打，不要提前打标签、不要谎称已发布。
 
 ### Added
@@ -38,6 +38,9 @@
   （用户定稿的三片火花矢量版）。
 
 ### Changed
+- **包体门禁按平台重定（2026-12-12）**：macOS `.dmg` ≤ 11 MiB，
+  Linux 打包改 `.tar.xz`（xz -6）且 ≤ 11 MiB；双平台 < 8.5 MB
+  是语法包之前的基线、两平台都已超，superseded（RFC-001 附录 H）。
 
 - **Settings 改为模态窗**：设置从左栏 Dock 面板移出，不再占面板位置；
   NavRail 底部 Settings 图标（`⌘,`）与菜单“设置…”改为打开模态窗
@@ -77,7 +80,7 @@
 ### Known gaps — 待实机验证（未验证，不谎称通过）
 
 - 本机无 cargo/rustc：`cargo test`、编译、性能门禁（热启动 ≤220ms、
-  10 Tab 内存 ≤50MB、`.dmg` / `.tar.gz` <8.5MB）、中英文 IME 人工验收、
+  10 Tab 内存 ≤50MB、`.dmg` / `.tar.xz` ≤11MiB）、中英文 IME 人工验收、
   5 张视觉基线全部待 Mac / Linux 实机验证。
 - 用户 Linux 实机截图（2026-12-11，`/home/user/1765000/demo-repo`）
   已证明应用能在 Linux 上跑起来（开仓、变更面板、分支与同步控件
