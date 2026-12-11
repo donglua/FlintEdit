@@ -1328,8 +1328,12 @@ impl Workbench {
     }
 
     /// 切回编辑器（TabHost）。打开文件、看 Diff 等路径共用；
-    /// 已在编辑器时是空操作，不扰动焦点。
+    /// 已在编辑器时不重建中心面板，不扰动焦点。
+    ///
+    /// 若当前高亮是 GitLog，说明中心正显示拓扑图；切回编辑器后
+    /// 高亮必须回到左栏实际显示的面板，否则轨与左栏会对不上。
     fn show_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.nav_rail_active = nav_active_after_show_editor(self.nav_rail_active, self.left_shown);
         let tab_host = self.tab_host.clone();
         self.show_center_panel(CenterKind::Editor, tab_host, window, cx);
     }
@@ -2601,6 +2605,18 @@ fn branch_pill_label(
     }
 }
 
+/// 切回编辑器后的 NavRail 高亮。
+///
+/// GitLog 高亮对应的是中心拓扑图，不是左栏面板；离开拓扑图后
+/// 回到左栏当前面板。其它高亮本来就与左栏一致，保持不变。
+fn nav_active_after_show_editor(active: NavRailItem, left_shown: NavRailItem) -> NavRailItem {
+    if active == NavRailItem::GitLog {
+        left_shown
+    } else {
+        active
+    }
+}
+
 /// NavRail 角标文案：0 不画，超过 99 显示 `99+`，避免撑宽 48px 轨。
 fn badge_label(count: usize) -> Option<String> {
     match count {
@@ -3491,6 +3507,24 @@ mod tests {
         assert!(needs_rebuild(NavRailItem::Files, NavRailItem::Files, true));
         assert!(!needs_rebuild(CenterKind::Editor, CenterKind::Editor, false));
         assert!(needs_rebuild(CenterKind::Editor, CenterKind::Graph, false));
+    }
+
+    /// 从拓扑图切回编辑器时，GitLog 高亮回到左栏当前面板；
+    /// 本来就在左栏面板上时不乱跳。
+    #[test]
+    fn nav_highlight_falls_back_from_git_log_to_left_panel() {
+        assert_eq!(
+            nav_active_after_show_editor(NavRailItem::GitLog, NavRailItem::Files),
+            NavRailItem::Files
+        );
+        assert_eq!(
+            nav_active_after_show_editor(NavRailItem::GitLog, NavRailItem::Changes),
+            NavRailItem::Changes
+        );
+        assert_eq!(
+            nav_active_after_show_editor(NavRailItem::Stash, NavRailItem::Files),
+            NavRailItem::Stash
+        );
     }
 
     /// 布局常量必须为正且落在合理区间——写反会导致 dock 尺寸为 0 直接不可见。
