@@ -2503,6 +2503,19 @@ impl Workbench {
             .filter(|i| matches!(i, NavRailItem::GitLog | NavRailItem::Settings))
             .collect();
 
+        // 角标计数：Changes 显示变更文件数，Stash 显示 stash 数；为 0 不画。
+        let (change_count, stash_count) = {
+            let store = self.repo_store.read(cx);
+            (
+                store.status.as_ref().map(|status| status.entries.len()).unwrap_or(0),
+                store.stashes.len(),
+            )
+        };
+        let badge_for = |item: NavRailItem| match item {
+            NavRailItem::Changes => badge_label(change_count),
+            NavRailItem::Stash => badge_label(stash_count),
+            _ => None,
+        };
         let mut rail = div()
             .flex()
             .flex_col()
@@ -2514,12 +2527,14 @@ impl Workbench {
             .border_r_1()
             .border_color(colors.border);
         for item in top {
-            let button = self.nav_rail_button(item, active, focused, &colors, cx);
+            let button =
+                self.nav_rail_button(item, active, focused, badge_for(item), &colors, cx);
             rail = rail.child(button);
         }
         rail = rail.child(div().flex_1());
         for item in bottom {
-            let button = self.nav_rail_button(item, active, focused, &colors, cx);
+            let button =
+                self.nav_rail_button(item, active, focused, badge_for(item), &colors, cx);
             rail = rail.child(button);
         }
         rail
@@ -2536,6 +2551,7 @@ impl Workbench {
         item: NavRailItem,
         active: NavRailItem,
         focused: bool,
+        badge: Option<String>,
         colors: &theme::FlintEditColors,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -2554,6 +2570,7 @@ impl Workbench {
             .id(ElementId::Name(SharedString::from(format!(
                 "nav-rail-{item:?}"
             ))))
+            .relative()
             .flex()
             .flex_col()
             .items_center()
@@ -2578,6 +2595,25 @@ impl Workbench {
                     .text_color(colors.text_muted)
                     .child(item.shortcut()),
             )
+            .when_some(badge, |d, badge| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(2.))
+                        .right(px(4.))
+                        .min_w(px(16.))
+                        .h(px(16.))
+                        .px_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(colors.accent)
+                        .text_xs()
+                        .text_color(colors.accent_fg)
+                        .child(SharedString::from(badge)),
+                )
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.select_nav_item(item, window, cx);
             }))
@@ -2595,6 +2631,15 @@ fn count_lazy_panels(
         .into_iter()
         .filter(|unbuilt| *unbuilt)
         .count()
+}
+
+/// NavRail 角标文案：0 不画，超过 99 显示 `99+`，避免撑宽 48px 轨。
+fn badge_label(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1..=99 => Some(count.to_string()),
+        _ => Some("99+".to_string()),
+    }
 }
 
 fn this_tab_id(tab_host: &Entity<TabHost>) -> EntityId {
