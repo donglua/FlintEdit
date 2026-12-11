@@ -3376,9 +3376,9 @@ mod tests {
     /// 不是「收起」也不是「默认切走」（Phase 3 收 Phase 2 遗留）。
     #[test]
     fn left_dock_has_no_changes_panel_without_git() {
-        assert_eq!(left_dock_panel_names(false, false), vec!["文件"]);
+        assert_eq!(Workbench::left_dock_panel_names(false, false), vec!["文件"]);
         assert_eq!(
-            left_dock_panel_names(false, true),
+            Workbench::left_dock_panel_names(false, true),
             vec!["文件"],
             "Stash 未构造也不该出现在非 Git 左栏"
         );
@@ -3387,11 +3387,11 @@ mod tests {
     #[test]
     fn left_dock_keeps_git_panels_in_git_mode() {
         assert_eq!(
-            left_dock_panel_names(true, false),
+            Workbench::left_dock_panel_names(true, false),
             vec!["变更", "文件"]
         );
         assert_eq!(
-            left_dock_panel_names(true, true),
+            Workbench::left_dock_panel_names(true, true),
             vec!["变更", "文件", "Stash"]
         );
     }
