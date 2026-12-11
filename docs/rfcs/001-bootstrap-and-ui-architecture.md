@@ -340,3 +340,32 @@ flowchart TB
   是公开 API”的说法一并改掉——附录 D 里同一说法是错的，附录 D 正文
   不改写，在此纠正；
   (5) `impl EventEmitter<SettingsEvent>` 已在模态窗改动里随改名补上。
+
+## 附录 F：布局对齐效果图——单面板组、面板头、分支胶囊（2026-12-11）
+
+- **两层 tab 消掉**：左栏与中心改为**单面板组**——同一时刻只挂一个
+  面板，NavRail / 动作切换时经 `show_left_panel` / `show_center_panel`
+  整体替换布局（`set_dock` / `set_center`），各面板
+  `Panel::title_bar() -> false`。gpui-kit 的 `PanelStyle` 只有
+  `Auto` / `TabBar` 两档、没有隐藏档，但单面板组 + `title_bar`
+  为 false 时分组条与朴素标题都不画。拓扑图 / 合并解决器 / 全局搜索
+  打开时替换中心单面板，不再与编辑器同组，分组条不会回来；
+  点文件 / 看 Diff 经 `show_editor` 切回 TabHost。`set_dock` 保留
+  被替换 dock 的尺寸与开关状态，用户拖过的栏宽不丢；代价是用户
+  手工拖拽重排的 Dock 布局在切面板时会被重置为单面板（固定壳子
+  是本应用的预期形态，NavRail 是唯一的面板切换器）。
+- **面板头**：左面板自带 32px `panel_header`——文件树
+  `FILES · PROJECT`、变更 `CHANGES · LOCAL`、Stash `STASH · N`
+  （刷新 / 新建操作在面板头右侧）。
+- **分支胶囊移到顶部**：窗口内容顶部 40px chrome 条显示
+  `分支名 ↑ahead ↓behind`（有上游时双计数都显示；无上游只显示
+  分支名，避免 `↑0 ↓0` 误导；非 Git 不画整条）。点击沿用
+  `BranchPopover`。变更面板内的分支切换下拉随之移除
+  （`ChangesEvent::SwitchBranch` 一并删除，切换统一走弹窗）。
+  Linux 为原生标题栏，胶囊在内容区顶部；macOS Overlay Titlebar
+  仍是后续实机探针的事。
+- **验证（instabox Linux 实机）**：`cargo test -p flint-core`
+  229 passed、`cargo test -p flint-app` 369 passed；深色主题
+  截图确认左栏 / 中心无 Dock 分组条、面板头在位、顶部胶囊带
+  ahead/behind 计数、点胶囊打开 BranchPopover、拓扑图替换中心
+  且无分组条、点文件切回编辑器。
