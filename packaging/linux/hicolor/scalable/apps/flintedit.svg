@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
+  <defs>
+    <!-- Matte dark charcoal macOS squircle -->
+    <linearGradient id="bg-grad" x1="120" y1="900" x2="904" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#191b22"/>
+      <stop offset="55%" stop-color="#1e2128"/>
+      <stop offset="100%" stop-color="#252933"/>
+    </linearGradient>
+
+    <!-- Signature JetGit -> FlintEdit amber -> coral -> electric-violet gradient -->
+    <linearGradient id="flint-grad" x1="276" y1="804" x2="654" y2="224" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6866ff"/>
+      <stop offset="32%" stop-color="#c645c8"/>
+      <stop offset="58%" stop-color="#ff4b7c"/>
+      <stop offset="84%" stop-color="#ff8c3e"/>
+      <stop offset="100%" stop-color="#ffad42"/>
+    </linearGradient>
+
+    <!-- Warm amber-orange spark gradient -->
+    <linearGradient id="spark-grad" x1="688" y1="390" x2="801" y2="254" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff8a36"/>
+      <stop offset="100%" stop-color="#ffa940"/>
+    </linearGradient>
+
+    <!-- Soft Apple macOS squircle drop shadow -->
+    <filter id="squircle-shadow" x="48" y="60" width="928" height="928" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#080a0e" flood-opacity="0.30"/>
+    </filter>
+  </defs>
+
+  <!-- macOS Squircle Base (824x824 centered on 1024x1024 grid) -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg-grad)" filter="url(#squircle-shadow)"/>
+
+  <!-- Flat Dark-Charcoal Geometric Flint Facets -->
+  <g>
+    <!-- Upper-left narrow facet -->
+    <polygon points="654,224 348,418 274,540 362,502" fill="#2a2732"/>
+    <!-- Center hero facet -->
+    <polygon points="654,224 362,502 384,666 556,594" fill="#2d323f"/>
+    <!-- Mid-left facet -->
+    <polygon points="274,540 362,502 384,666 276,804" fill="#292a37"/>
+    <!-- Bottom facet -->
+    <polygon points="276,804 384,666 556,594 594,688 514,740" fill="#1f212b"/>
+    <!-- Right facet -->
+    <polygon points="654,224 556,594 594,688 684,496" fill="#202129"/>
+  </g>
+
+  <!-- Crisp Luminous Gradient Ridge Strokes -->
+  <g stroke="url(#flint-grad)" stroke-width="18" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <!-- Outer flint perimeter -->
+    <polygon points="654,224 348,418 274,540 276,804 514,740 594,688 684,496"/>
+    <!-- Inner geometric ridges -->
+    <polyline points="274,540 362,502 654,224"/>
+    <polyline points="362,502 384,666 276,804"/>
+    <polyline points="384,666 556,594 654,224"/>
+    <line x1="556" y1="594" x2="594" y2="688"/>
+  </g>
+
+  <!-- Three Compact Tapered Amber-Orange Geometric Spark Wedges -->
+  <g fill="url(#spark-grad)">
+    <polygon points="688,307 716,254 732,268"/>
+    <polygon points="700,332 792,285 801,318"/>
+    <polygon points="701,359 762,368 756,390"/>
+  </g>
+</svg>
