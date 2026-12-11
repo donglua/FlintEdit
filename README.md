@@ -70,6 +70,33 @@ FlintEdit/
 - [ ] 5 张视觉对照基线（`docs/screenshots/`，JetGit 原仓的 `blame.png` / `workbench.png` 未迁移，待在 Mac 上另行处理）
 - [ ] `ui_kit/theme.rs` 的 WCAG AA（≥ 4.5:1）`#[test]`（Phase 1 已把 `text_muted` 调到达标，单测待跑）
 
+## 后续清理：FlintEdit 独立化（现在不删，只记清单）
+
+FlintEdit 要独立：带日期的文档与 JetGit 来源说明以后可以删除，
+JetGit 后续由用户自己删除，我方不删 `donglua/JetGit` 仓库；
+FlintEdit 聚焦，不要让用户去翻其他仓库。
+
+**触发条件（两个都满足才动手）：** FlintEdit 有了自己的实测基准数据
+并回填 `docs/BENCHMARKS.md`；且用户已删除 JetGit 仓库。
+
+**到时可删除 / 改写的项（只动文档与链接，不动代码逻辑与测试）：**
+
+- `docs/BENCHMARKS.md` 开头的 JetGit 来源说明与旧测量日期
+  （2026-12-09 / 2026-12-10 的 JetGit 实测基线数据）；
+- `docs/rfcs/001-bootstrap-and-ui-architecture.md` 里的创建日期与
+  JetGit 溯源表述；
+- `README.md`、`NOTICE`、`rust-toolchain.toml` 里的 JetGit 链接与
+  溯源表述；
+- FlintEdit 空间（web artifact）里链向 JetGit 的链接。
+
+**现状（2026-12-11 核查，提及 JetGit 的文件只有 5 个）：**
+RFC 10 处、`docs/BENCHMARKS.md` 1 处（但全文数据与日期都是 JetGit
+实测基线）、`NOTICE` 3 处、`rust-toolchain.toml` 2 处、`README.md` 9 处。
+
+**现在不删的理由：** `BENCHMARKS` 的实测数据目前仍是 JetGit 基线，
+FlintEdit 自己的实测尚未在 Mac/Linux 上跑出；删了来源说明会让
+数据来源不明，也会丢掉 RFC 的架构决策记录。
+
 ## 许可证
 
 **源仓无 LICENSE，新仓 LICENSE 待用户决定。**JetGit 仓库中不存在 `LICENSE`（亦无 `LICENSE.md`），本次迁移未编造任何许可证全文，未写入 `LICENSE` 文件。
