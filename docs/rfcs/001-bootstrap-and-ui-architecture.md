@@ -369,3 +369,38 @@ flowchart TB
   截图确认左栏 / 中心无 Dock 分组条、面板头在位、顶部胶囊带
   ahead/behind 计数、点胶囊打开 BranchPopover、拓扑图替换中心
   且无分组条、点文件切回编辑器。
+
+## 附录 G：布局小差距收尾（2026-12-11）
+
+- **面板头与 TabBar 齐平**：`panel_header` 从 32px 提到 40px，
+  与中心统一 TabBar 同高；`FILES · PROJECT`、`CHANGES · LOCAL`、
+  `STASH · N` 三个左面板一致。附录 F 中 32px 的记录保留为历史，
+  以本附录为准。
+- **状态栏去重**：分支与 ahead/behind 只在顶部胶囊显示一次；
+  状态栏保留「就绪 / 读取中」、失败入口、撤销回滚、大文件提示、
+  Toast、Ln/Col、编码与 EOL。
+- **NavRail 高亮回落**：从拓扑图经 `show_editor` 切回编辑器 /
+  Diff 时，若高亮是 GitLog，回到左栏实际显示的面板；其它高亮
+  不乱跳。纯函数 `nav_active_after_show_editor` 有单测锁定。
+- **NavRail 标签与选中态**：图标下改为英文标签
+  Files / Commit / Stash / Log / Settings，快捷键以 8px 小字
+  保留在标签下方；选中态改为 42px 内缩圆角柔和高亮
+  （`surface_active`），不再整轨宽亮蓝，悬停用 `surface_hover`。
+- **Settings 模态窗居中**：选择窗口内垂直居中（不是上三分之一）；
+  其它弹窗仍沿用 `pt(64.)` 顶部基线。遮罩与焦点往返不变。
+- **合并解决器与全局搜索验证**：演示仓库合并 `origin/main`
+  造出 README 冲突，变更面板显示 Merge 进行中与冲突标记；
+  点冲突文件打开三方合并解决器，Ours / Result / Theirs 与
+  冲突操作完整渲染，中心单面板无分组条。验证后 `git merge
+  --abort` 恢复演示仓库（ahead 2 / behind 1、本地修改、未跟踪
+  文件与 stash 均保留）。全局搜索 `Ctrl+Shift+F` 输入 `hello`
+  命中 `src/main.rs:2`，替换中心单面板且无分组条。
+- **验证（instabox Linux 实机）**：`cargo test -p flint-core`
+  229 passed、`cargo test -p flint-app` 371 passed（新增
+  NavRail 标签与高亮回落单测）、`cargo build -p flint-app`
+  通过（仅既有 `icons.rs` unused doc comment warning）。
+  深色主题截图确认主界面、编辑器、变更面板、Settings 居中、
+  全局搜索、拓扑图与切回编辑器后的 Commit 高亮、合并解决器。
+- **仍剩差距**：Linux 顶部仍有独立 40px chrome 条，macOS
+  Overlay Titlebar 与毛玻璃仍待实机探针；性能门禁、IME 与
+  macOS 视觉基线未在本轮验证。
