@@ -65,6 +65,8 @@ pub struct BranchPopover {
     pub intent: BranchIntent,
     input: Option<Entity<InputState>>,
     focus: Option<FocusHandle>,
+    /// 打开前焦点的往返状态机（Phase 3：关闭时把焦点还给触发弹窗的控件）。
+    overlay_focus: OverlayFocus,
 }
 
 impl BranchPopover {
@@ -78,6 +80,7 @@ impl BranchPopover {
             intent: BranchIntent::None,
             input: None,
             focus: None,
+            overlay_focus: OverlayFocus::new(),
         }
     }
 
@@ -120,6 +123,8 @@ impl BranchPopover {
         self.creating = false;
         self.intent = BranchIntent::None;
         self.open = true;
+        // Phase 3：打开前记住当前焦点，关闭时由 `hide_and_restore` 还回去。
+        self.overlay_focus.capture_from(window, &*cx);
         if let Some(input) = self.input.clone() {
             input.update(cx, |state, cx| {
                 state.set_value("", window, cx);
@@ -134,6 +139,16 @@ impl BranchPopover {
         self.query.clear();
         self.creating = false;
         self.intent = BranchIntent::None;
+    }
+
+    /// 关闭并把焦点还给打开前的句柄（Phase 3）。
+    ///
+    /// 有 `window` 的关闭路径（键盘 Esc/回车/确认、行内按钮点击）都走这里；
+    /// `InputEvent::PressEnter` 的订阅回调没有 `window`，仍走 `hide()`，
+    /// 焦点恢复由同一按键冒泡到卡片 `on_key_down` 的回车分支补上。
+    pub fn hide_and_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hide();
+        self.overlay_focus.restore_to(window, cx);
     }
 
     /// 用最新数据替换分支列表，**保留用户当前的筛选与高亮**。
@@ -387,7 +402,28 @@ impl Render for BranchPopover {
             list = list.child(row);
         }
 
-        let mut card = shell::card("branch-popover-card", shell::DIALOG_WIDTH, cx);
+        // Phase 3：卡片改用 `ui_kit` 的 `overlay_card`（`surface_overlay` 底 +
+        // `BoxShadow` 投影），不再用 `dialog_shell::card` 的平色卡片；
+        // 定位仍走 Dock 的居中遮罩（与其它弹窗同一 `pt(64.)` 基线），
+        // 真正锚定到分支按钮的触发点定位是后续工作，不在这里假装。
+        // `overlay_card` 在构造时收一部分 children，剩余内容用 `Div::child`
+        // 继续追加；随后挂 `track_focus` 与 `on_key_down`。
+        let mut children: Vec<AnyElement> = vec![shell::header(
+            "分支",
+            "↑↓ 选择 · 回车切换 · Del 删除 · Esc 关闭",
+            cx,
+        )
+        .into_any_element()];
+
+        if let Some(input) = &self.input {
+            children.push(Input::new(input).into_any_element());
+        }
+
+        let mut card = overlay_card(children, &colors)
+            .id("branch-popover-card")
+            .w(px(shell::DIALOG_WIDTH))
+            .p_2()
+            .gap_1();
         if let Some(focus) = &self.focus {
             card = card.track_focus(focus);
         }
@@ -399,7 +435,7 @@ impl Render for BranchPopover {
                     match key {
                         "y" => {
                             if let Some(ev) = this.confirm_intent() {
-                                this.hide();
+                                this.hide_and_restore(window, cx);
                                 cx.emit(ev);
                             }
                             cx.notify();
@@ -423,13 +459,13 @@ impl Render for BranchPopover {
                         cx.notify();
                     }
                     "escape" => {
-                        this.hide();
+                        this.hide_and_restore(window, cx);
                         cx.emit(BranchPopoverEvent::Dismiss);
                         cx.notify();
                     }
                     "enter" => {
                         if let Some(ev) = this.accept() {
-                            this.hide();
+                            this.hide_and_restore(window, cx);
                             cx.emit(ev);
                             cx.notify();
                         }
@@ -443,16 +479,7 @@ impl Render for BranchPopover {
                     }
                     _ => {}
                 }
-            }))
-            .child(shell::header(
-                "分支",
-                "↑↓ 选择 · 回车切换 · Del 删除 · Esc 关闭",
-                cx,
-            ));
-
-        if let Some(input) = &self.input {
-            card = card.child(Input::new(input));
-        }
+            }));
 
         if let Some(prompt) = confirm {
             card = card.child(
@@ -482,9 +509,9 @@ impl Render for BranchPopover {
                                     .bg(colors.log_error)
                                     .text_color(colors.text)
                                     .child("确认")
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                    .on_click(cx.listener(|this, _, window, cx| {
                                         if let Some(ev) = this.confirm_intent() {
-                                            this.hide();
+                                            this.hide_and_restore(window, cx);
                                             cx.emit(ev);
                                         }
                                         cx.notify();
@@ -590,10 +617,10 @@ fn action_chip(
         .text_color(colors.text_muted)
         .hover(|s| s.bg(colors.border))
         .child(label)
-        .on_click(cx.listener(move |this, _, _, cx| {
+        .on_click(cx.listener(move |this, _, window, cx| {
             // 切换/合并都是「点一下就发生」的：先关弹窗再发事件，
-            // 避免操作完成后弹窗还盖在结果上面。
-            this.hide();
+            // 避免操作完成后弹窗还盖在结果上面；关闭时焦点还给触发者。
+            this.hide_and_restore(window, cx);
             cx.emit(event.clone());
             cx.notify();
         }))
@@ -767,6 +794,26 @@ mod tests {
         assert!(!p.open);
         assert!(p.query.is_empty());
         assert_eq!(p.intent, BranchIntent::None);
+    }
+
+    /// 焦点往返状态机（Phase 3）：打开时记住、关闭时取出且只取一次；
+    /// 真实句柄的往返（`capture_from` → `restore_to`）走 Mac UI 集成测试。
+    #[test]
+    fn overlay_focus_round_trip_state() {
+        let mut p = BranchPopover::new();
+        assert!(!p.overlay_focus.is_open());
+        p.overlay_focus.capture(None);
+        assert!(p.overlay_focus.is_open());
+        assert_eq!(p.overlay_focus.restore(), None);
+        assert!(!p.overlay_focus.is_open());
+        assert_eq!(p.overlay_focus.restore(), None, "未打开时不应再取焦点");
+    }
+
+    /// `overlay_card` 不依赖 App 上下文即可构造（卡片底色 + 投影来自色板）。
+    #[test]
+    fn overlay_card_constructs_without_app() {
+        let palette = FlintEditColors::darcula();
+        let _ = overlay_card(vec![], &palette);
     }
 
     #[test]
