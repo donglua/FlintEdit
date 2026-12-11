@@ -453,8 +453,7 @@ impl Render for SettingsModal {
         // 2. 点击遮罩关闭：设置是确认式模态窗，点遮罩即视为放弃并关闭。
         //
         // 遮罩是 `absolute` 的，不占 flex 布局位置；卡片由外层
-        // `Modal::into_overlay` 的居中容器（`pt(64.)` 基线，与分支弹窗
-        // 同一视觉基线）定位。
+        // `Modal::into_overlay` 在窗口内垂直居中定位。
         div()
             .child(
                 overlay_backdrop(&colors)

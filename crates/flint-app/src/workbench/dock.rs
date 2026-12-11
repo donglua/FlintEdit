@@ -3400,9 +3400,8 @@ impl Render for Workbench {
 /// 做统一挂载。用枚举把「类型差异」收敛到一个地方，`render` 里就不必为
 /// 每个弹窗重复一遍 backdrop 的构造。
 ///
-/// 遮罩的布局与 QuickOpen 完全一致（`pt(64.)` 视觉基线），刻意复用同一组
-/// 数值 —— 弹窗位置不一致是那种只有肉眼才看得出来、却会让人隐隐觉得
-/// 「界面不稳」的偏差。
+/// 多数弹窗沿用 QuickOpen 的 `pt(64.)` 顶部视觉基线；Settings 是
+/// 确认式模态窗，内容高度固定，改为窗口内垂直居中，避免显得悬在上方。
 enum Modal {
     Branch(Entity<BranchPopoverDialog>),
     Tag(Entity<TagDialogModal>),
@@ -3415,26 +3414,28 @@ enum Modal {
 
 impl Modal {
     fn into_overlay(self) -> AnyElement {
-        let (id, entity): (&'static str, AnyElement) = match self {
-            Modal::Branch(e) => ("branch-popover-backdrop", e.into_any_element()),
-            Modal::Tag(e) => ("tag-dialog-backdrop", e.into_any_element()),
-            Modal::Push(e) => ("push-dialog-backdrop", e.into_any_element()),
-            Modal::RecentFiles(e) => ("recent-files-backdrop", e.into_any_element()),
-            Modal::Definition(e) => ("definition-picker-backdrop", e.into_any_element()),
-            Modal::Settings(e) => ("settings-backdrop", e.into_any_element()),
+        let (id, entity, centered): (&'static str, AnyElement, bool) = match self {
+            Modal::Branch(e) => ("branch-popover-backdrop", e.into_any_element(), false),
+            Modal::Tag(e) => ("tag-dialog-backdrop", e.into_any_element(), false),
+            Modal::Push(e) => ("push-dialog-backdrop", e.into_any_element(), false),
+            Modal::RecentFiles(e) => ("recent-files-backdrop", e.into_any_element(), false),
+            Modal::Definition(e) => ("definition-picker-backdrop", e.into_any_element(), false),
+            Modal::Settings(e) => ("settings-backdrop", e.into_any_element(), true),
         };
-        div()
+        let mut overlay = div()
             .id(id)
             .absolute()
             .top_0()
             .left_0()
             .size_full()
             .flex()
-            .items_start()
-            .justify_center()
-            .pt(px(64.))
-            .child(entity)
-            .into_any_element()
+            .justify_center();
+        overlay = if centered {
+            overlay.items_center()
+        } else {
+            overlay.items_start().pt(px(64.))
+        };
+        overlay.child(entity).into_any_element()
     }
 }
 
