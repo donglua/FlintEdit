@@ -225,7 +225,7 @@ impl FlintEditColors {
             status_conflicted: c(0xc77dd6),
             status_renamed: c(0x6aa9de),
 
-            accent: c(0x3574f0),
+            accent: c(0x2f66d0),
             accent_fg: c(0xffffff),
             danger: c(0xd1685f),
             success: c(0x6fb37a),
@@ -253,13 +253,20 @@ impl FlintEditColors {
 
     /// RFC §4.2 Light 色板（Paper on Desk 模型：编辑器最亮，逐级变暗）。
     ///
-    /// **暂定（provisional）**：RFC 只定义了 Light 的表面与 VCS 色，
-    /// 未定义 Light 正文色与 Diff/Merge 底色。本函数的正文色
-    /// `#1e2026`（取 Dark 编辑器表面色作最深中性色）与次要文字
-    /// `#575e68`（取 Light VCS deleted 灰）是 Phase 1 的占位选择，
-    /// 在全部 6 个 Light 表面上均 ≥ 4.5:1（正文最小 13.52，次要文字
-    /// 最小 5.44，见测试），但**不是 RFC 定义值**，Phase 4 补齐 Light
-    /// 主题时以视觉定稿为准。Diff/Merge/泳道底色同样为暂定浅色近似值。
+    /// **Phase 4 定稿**：表面与 VCS 色逐字取自 RFC §4.2；RFC 未定义
+    /// 的正文色、Diff/Merge 底色与泳道色是 FlintEdit 的定稿选择，
+    /// 不再是占位：正文 `#1e2026`（取 Dark 编辑器表面色作最深中性色）
+    /// 与次要文字 `#575e68`（取 Light VCS deleted 灰）在全部 6 个
+    /// Light 表面上均 ≥ 4.5:1（正文最小 13.52，次要文字最小 5.44，
+    /// 见测试 `wcag_aa_light_text_on_all_light_surfaces`）；Diff/Merge
+    /// 底色为浅色近似值，正文在其上最小 13.34；泳道色在编辑器白底上
+    /// 最小 4.99（`#4d7c0f`），在面板底上最小 4.54，全部 ≥ 4.5:1
+    ///（泳道线按文本 AA 要求是偏严的，图形本身只要求 3:1）。
+    /// 强调色 `#2f66d0`（深浅共用）配白字 5.34，见测试
+    /// `wcag_aa_accent_fg_on_accent`；旧值 `#3574f0` 配白字仅 4.28，
+    /// 低于 AA，Phase 4 已替换。默认偏好仍是跟随系统
+    ///（`ThemePreference::System`，用户 2026-12-11 决定），深浅两套
+    /// 按系统外观切换。
     pub const fn light() -> Self {
         Self {
             editor_bg: c(0xffffff),
@@ -300,7 +307,7 @@ impl FlintEditColors {
             status_conflicted: c(0xa93140),
             status_renamed: c(0x275c9e),
 
-            accent: c(0x3574f0),
+            accent: c(0x2f66d0),
             accent_fg: c(0xffffff),
             danger: c(0xa93140),
             success: c(0x2c6739),
@@ -701,9 +708,10 @@ pub fn status_glyph(kind: UiFileStatus) -> &'static str {
 ///
 /// 取值逐字来自 RFC 表格。当前运行期仍用 [`FlintEditColors::darcula()`]
 ///（Darcula 深色）；这些常量是 Phase 1 重写主题时的目标令牌与 WCAG AA
-/// 单测的输入，`install()` 暂不消费它们。Light 正文色在 RFC 与源仓中均未
-/// 定义，故 Light 正文组合的断言以 VCS 色（即 Light 下的文本色）覆盖，
-/// 见下方 `wcag_aa_*` 测试的注释。
+/// 单测的输入，`install()` 暂不消费它们。Light 正文色 `#1e2026` /
+/// `#575e68` 在 RFC 与源仓中均未定义，是 Phase 4 的定稿选择（见
+/// [`FlintEditColors::light`] 的注释与下方 `wcag_aa_light_*` 测试），
+/// 不再是占位值。
 pub const SURFACE_EDITOR_DARK: &str = "#1e2026";
 pub const SURFACE_EDITOR_LIGHT: &str = "#ffffff";
 pub const SURFACE_RAIL_DARK: &str = "#23252a";
@@ -1129,11 +1137,12 @@ mod tests {
         assert_eq!(light.vcs_conflict, c(0xa93140));
     }
 
-    /// Light 正文色是 Phase 1 占位值（RFC 未定义），但占位值本身必须
-    /// 满足 AA：正文 `#1e2026` 最小 13.52（rail），次要文字 `#575e68`
-    /// 最小 5.44（rail）。Phase 4 定稿 Light 主题时以视觉验收为准。
+    /// Phase 4 定稿：Light 正文色 `#1e2026` 与次要文字 `#575e68`
+    /// 是 FlintEdit 的定稿选择（RFC 未定义，见 `light()` 的注释），
+    /// 在全部 6 个 Light 表面上均 ≥ 4.5:1：正文最小 13.52（rail），
+    /// 次要文字最小 5.44（rail）。数值断言的期望值是用同一算法实算的。
     #[test]
-    fn wcag_aa_light_text_on_all_light_surfaces_provisional() {
+    fn wcag_aa_light_text_on_all_light_surfaces() {
         for surface in rfc_surfaces_light() {
             assert!(
                 contrast_ratio("#1e2026", surface.1) >= 4.5,
@@ -1148,6 +1157,32 @@ mod tests {
                 surface.1
             );
         }
+        assert!((contrast_ratio("#1e2026", SURFACE_RAIL_LIGHT) - 13.52).abs() < 0.05);
+        assert!((contrast_ratio("#575e68", SURFACE_RAIL_LIGHT) - 5.44).abs() < 0.05);
+        // 正文在 Diff / Merge 底色上同样 ≥ 4.5:1（最小为合并对方底色上的 13.34）。
+        for bg in ["#e2f0e4", "#fbe4e1", "#e8eaee", "#dbeafe"] {
+            assert!(
+                contrast_ratio("#1e2026", bg) >= 4.5,
+                "Light 正文 #1e2026 在 Diff/Merge 底色 {bg} 上低于 AA"
+            );
+        }
+    }
+
+    /// 强调色上的白字必须过 AA：旧值 `#3574f0` 配白字仅 4.28，
+    /// 低于 4.5:1——强调按钮（`accent` 底 + `accent_fg` 字）与当前
+    /// 分支徽标在深浅两套下都不达标。Phase 4 把深浅共用的强调色
+    /// 加深为 `#2f66d0`，白字对比度 5.34。
+    #[test]
+    fn wcag_aa_accent_fg_on_accent() {
+        for palette in [FlintEditColors::darcula(), FlintEditColors::light()] {
+            assert_eq!(palette.accent, c(0x2f66d0), "强调色应为定稿值 #2f66d0");
+            assert_eq!(palette.accent_fg, c(0xffffff), "强调前景应为白色");
+        }
+        assert!((contrast_ratio("#ffffff", "#2f66d0") - 5.34).abs() < 0.05);
+        assert!(
+            contrast_ratio("#ffffff", "#2f66d0") >= 4.5,
+            "强调色 #2f66d0 配白字应 ≥ AA 4.5:1"
+        );
     }
 
     /// 偏好解析是纯函数：`System` 跟随系统外观，`Dark` / `Light` 强制。
