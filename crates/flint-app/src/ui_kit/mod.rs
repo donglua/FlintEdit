@@ -26,12 +26,12 @@ pub mod theme;
 pub mod prelude {
     pub use gpui_kit::{
         div, img, px, rgb, rgba, relative, size, transparent_black, white, AnyElement, AnyView,
-        App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId, Entity, EntityId,
-        EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement, KeyBinding,
-        KeyDownEvent, Menu, MenuItem, MouseButton, ParentElement as _, PathPromptOptions, Pixels, Point, Render,
-        RenderOnce, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Task,
-        WeakEntity,
-        Window, WindowOptions,
+        App, AppContext as _, Bounds, BoxShadow, ClickEvent, Context, Div, ElementId, Entity,
+        EntityId, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement,
+        KeyBinding, KeyDownEvent, Menu, MenuItem, MouseButton, MouseDownEvent, ParentElement as _,
+        PathPromptOptions, Pixels, Point, Render, RenderOnce, SharedString, Stateful,
+        StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,
+        WindowAppearance, WindowOptions,
     };
 
     // Canvas 与路径绘制。目前只有 Commit 拓扑图（`views/git_graph.rs`）用到，

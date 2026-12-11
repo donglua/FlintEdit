@@ -1137,7 +1137,7 @@ impl Render for EditableDiff {
                 .border_color(colors.border)
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, ev: &gpui_kit::MouseDownEvent, _, cx| {
+                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                         // 点击换算成「比例 → 行号 → scroll_to_item」。
                         //
                         // `MouseDownEvent::position` 是**窗口坐标**（见

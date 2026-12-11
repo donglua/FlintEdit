@@ -370,8 +370,8 @@ impl Render for FileTreePanel {
         }
 
         for row in rows {
-            let status_color = theme::status_color(&colors, row.status);
-            let glyph = theme::status_glyph(row.status);
+            let status_color = theme::status_color(&colors, super::ui_file_status(row.status));
+            let glyph = theme::status_glyph(super::ui_file_status(row.status));
             let indent = px(8. + row.depth as f32 * 12.);
             let is_dir = row.is_dir;
             let row_path = row.path.clone();
@@ -540,7 +540,10 @@ mod tests {
         let files = vec!["src/main.rs".to_string()];
         let rows = flatten_tree(&files, &HashSet::new(), &HashMap::new());
         assert_eq!(rows[0].status, FileStatusKind::Unmodified);
-        assert_eq!(theme::status_glyph(rows[0].status), " ");
+        assert_eq!(
+            theme::status_glyph(crate::workbench::ui_file_status(rows[0].status)),
+            " "
+        );
     }
 
     // ---- 状态合并 ----

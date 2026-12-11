@@ -1372,7 +1372,7 @@ impl Render for TabHost {
                     .min_h_0()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|_, ev: &gpui_kit::MouseDownEvent, _, cx| {
+                        cx.listener(|_, ev: &MouseDownEvent, _, cx| {
                             // 主修饰键：macOS 是 Cmd（`platform` 位），
                             // 其它平台是 Ctrl。只认主修饰键，不带 Shift/Alt，
                             // 避免与「Shift+点击扩选」等既有交互抢事件。

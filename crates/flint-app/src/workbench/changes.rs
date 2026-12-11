@@ -828,8 +828,8 @@ impl Render for ChangesPanel {
 
             let rows_snapshot = rows.clone();
             for (row_idx, row) in rows.into_iter().enumerate() {
-                let status_color = theme::status_color(&colors, row.status);
-                let glyph = theme::status_glyph(row.status);
+                let status_color = theme::status_color(&colors, super::ui_file_status(row.status));
+                let glyph = theme::status_glyph(super::ui_file_status(row.status));
                 let indent = px(8. + row.depth as f32 * 12.);
                 let label = if row.is_dir {
                     format!("{}/ ({})", row.label, row.count)

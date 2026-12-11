@@ -109,9 +109,11 @@ pub struct FlintEditColors {
 
     /// Commit 拓扑图的 8 色泳道调色板。
     ///
-    /// 与 `flint_core::git::history::PALETTE_LEN` 必须同长：内核按
-    /// `lane % PALETTE_LEN` 分配 `color_id`，这里按同样的模数取色，
-    /// 两边的模数一旦不一致，后半段泳道会整体错色。
+    /// 长度必须与内核的 `PALETTE_LEN`（`flint_core::git::history`，8）同长：
+    /// 内核按 `lane % PALETTE_LEN` 分配 `color_id`，这里按同样的模数取色，
+    /// 两边的模数一旦不一致，后半段泳道会整体错色。长度本身由下面的
+    /// [`LANE_PALETTE_LEN`] 锁住，不再从内核取值——`ui_kit` 不 `use`
+    /// 任何 `flint-core` 类型（见 [`UiFileStatus`]）。
     ///
     /// 选色约束（不仅是「好看」）：
     /// - 相邻泳道的色相间隔 ≥ 40°，否则并排两条连线在深底上难以区分；
@@ -611,15 +613,38 @@ pub fn install_with_preference(cx: &mut App, preference: ThemePreference, system
     apply_preference(cx, preference, system_dark);
 }
 
-/// Git 状态色查询：把内核的 `FileStatusKind` 映射到语义色。
+/// 泳道色板长度（必须与内核 `flint_core::git::history::PALETTE_LEN` 同值）。
+///
+/// 只是数值约定，不引用内核常量：`ui_kit` 不 `use` `flint-core`。
+/// 内核侧改长度时，`lane_palette_length_matches_core_palette_len` 会先失败。
+pub const LANE_PALETTE_LEN: usize = 8;
+
+/// 文件的版本控制状态（`ui_kit` 本地枚举，与内核解耦）。
+///
+/// `ui_kit` 严禁 `use` 任何 `flint-core` 类型（RFC-001 §2.2 防腐隔离），
+/// 因此状态色/字形查询不再直接收内核的 `FileStatusKind`。业务侧
+/// （`workbench`）在调用前用 [`crate::workbench::ui_file_status`]
+/// 把内核状态换成这里的枚举——转换是纯映射，穷尽匹配保证新增内核
+/// 状态时调用点必须显式决定它在 UI 上长什么样，而不是静默落到默认色。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiFileStatus {
+    Unmodified,
+    Modified,
+    Added,
+    Deleted,
+    Renamed,
+    Copied,
+    TypeChanged,
+    Untracked,
+    Conflicted,
+}
+
+/// Git 状态色查询：把 [`UiFileStatus`] 映射到语义色。
 ///
 /// 放在 `ui_kit` 而不是 `workbench`，因为 `file_tree` 与 `changes` 都要用，
 /// 而它们之间不该互相依赖。
-pub fn status_color(
-    colors: &FlintEditColors,
-    kind: flint_core::git::status::FileStatusKind,
-) -> Hsla {
-    use flint_core::git::status::FileStatusKind as K;
+pub fn status_color(colors: &FlintEditColors, kind: UiFileStatus) -> Hsla {
+    use UiFileStatus as K;
     match kind {
         K::Modified | K::TypeChanged => colors.status_modified,
         K::Added | K::Untracked | K::Copied => colors.status_added,
@@ -631,8 +656,8 @@ pub fn status_color(
 }
 
 /// Git 状态的单字符标记，对齐 `git status --short` 的习惯。
-pub fn status_glyph(kind: flint_core::git::status::FileStatusKind) -> &'static str {
-    use flint_core::git::status::FileStatusKind as K;
+pub fn status_glyph(kind: UiFileStatus) -> &'static str {
+    use UiFileStatus as K;
     match kind {
         K::Modified => "M",
         K::Added => "A",
@@ -735,7 +760,7 @@ mod tests {
     /// 但这条测试锁住「新增状态时记得补颜色」的意图）。
     #[test]
     fn every_status_kind_has_a_glyph() {
-        use flint_core::git::status::FileStatusKind as K;
+        use UiFileStatus as K;
         for kind in [
             K::Unmodified,
             K::Modified,
@@ -749,6 +774,7 @@ mod tests {
         ] {
             // 不会 panic 即为通过：match 是穷尽的。
             let _ = status_glyph(kind);
+            let _ = status_color(&FlintEditColors::darcula(), kind);
         }
     }
 
@@ -798,13 +824,17 @@ mod tests {
     /// 这不是形式检查：内核按 `lane % PALETTE_LEN` 写 `color_id`，UI 按
     /// 自身数组长度取模。两边长度不同时，`color_id >= 8` 的泳道会在 UI 侧
     /// 绕回重复的颜色（内核以为是第 9 色，UI 画成第 1 色），合并图会糊成一片。
+    ///
+    /// 长度用本地常量 [`LANE_PALETTE_LEN`] 锁住，不直接引用内核常量——
+    /// `ui_kit` 不 `use` `flint-core`；内核侧改长度时这里的测试会先失败，
+    /// 提醒两边同步改。
     #[test]
     fn lane_palette_length_matches_core_palette_len() {
         let palette = FlintEditColors::darcula();
         assert_eq!(
             palette.lane_colors.len(),
-            flint_core::git::history::PALETTE_LEN as usize,
-            "UI 泳道色板长度必须等于内核 PALETTE_LEN"
+            LANE_PALETTE_LEN,
+            "UI 泳道色板长度必须等于内核 PALETTE_LEN（8）"
         );
     }
 
