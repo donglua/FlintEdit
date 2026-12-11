@@ -12,9 +12,9 @@
 //! 非 Git 模式（单文件 / 草稿 / 普通目录）下，Git 专属项
 //! （`Changes`、`Stash`、`Git Log`）自动收起，只留 `Files` 与 `Settings`。
 //!
-//! 图标（Phase 4）：轨上画 `FlintIcons` 图标 + 快捷键小字，不再画中文
-//! 标签——用户 2026-12-11 在 Linux 实机截图里指出文字轨是“JetGit 老皮”
-//! 的一处。`label()` 留作图标的文字等价（面板标题 / 未来 tooltip 用）。
+//! 图标（Phase 4）：轨上画 `FlintIcons` 图标 + 英文标签，快捷键以
+//! 更小的字保留在标签下方——与效果图的 Files / Commit / Stash / Log /
+//! Settings 一致，也不丢快捷键信息。
 
 use crate::ui_kit::icons::FlintIconName;
 
@@ -75,15 +75,14 @@ impl NavRailItem {
         Self::Settings,
     ];
 
-    /// 图标的文字等价（面板标题 / 未来 tooltip 用）；轨上不再画它，
-    /// 只画 [`Self::icon`] + 快捷键小字（Phase 4）。
+    /// 轨上图标下方的英文标签（与效果图一致）。
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Files => "文件",
-            Self::Changes => "变更",
-            Self::Stash => "储藏",
-            Self::GitLog => "日志",
-            Self::Settings => "设置",
+            Self::Files => "Files",
+            Self::Changes => "Commit",
+            Self::Stash => "Stash",
+            Self::GitLog => "Log",
+            Self::Settings => "Settings",
         }
     }
 
@@ -169,6 +168,15 @@ mod tests {
                 "{mode:?} 下只应留 Files 与 Settings"
             );
         }
+    }
+
+    #[test]
+    fn labels_match_mockup() {
+        assert_eq!(NavRailItem::Files.label(), "Files");
+        assert_eq!(NavRailItem::Changes.label(), "Commit");
+        assert_eq!(NavRailItem::Stash.label(), "Stash");
+        assert_eq!(NavRailItem::GitLog.label(), "Log");
+        assert_eq!(NavRailItem::Settings.label(), "Settings");
     }
 
     #[test]

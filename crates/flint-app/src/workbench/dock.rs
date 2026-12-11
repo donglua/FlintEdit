@@ -2431,10 +2431,9 @@ impl Workbench {
 
     /// 渲染 48px NavRail（RFC-001 §4.3）。
     ///
-    /// 顶部 Files / Changes / Stash，底部 Git Log / Settings；非 Git 模式
-    /// 下 Git 专属项不画（`NavRailItem::visible_items`）。Phase 4 起画
-    /// `FlintIcons` 图标 + 快捷键小字，不再画中文标签（`label()` 只留作
-    /// 图标的文字等价）。
+    /// 顶部 Files / Commit / Stash，底部 Log / Settings；非 Git 模式
+    /// 下 Git 专属项不画（`NavRailItem::visible_items`）。轨上画
+    /// `FlintIcons` 图标 + 英文标签，快捷键以更小字保留在标签下方。
     ///
     /// `focused` 为 false（窗口失焦）时激活项退平：背景与未激活项相同、
     /// 图标用次要文字色——macOS 非激活侧栏的常规做法。
@@ -2491,12 +2490,12 @@ impl Workbench {
         rail
     }
 
-    /// NavRail 上的一项按钮（图标 + 快捷键小字）。
+    /// NavRail 上的一项按钮（图标 + 英文标签 + 快捷键小字）。
     ///
     /// 图标继承父级的 `text_color`（与 Changes 面板的图标按钮同一写法）；
-    /// 尺寸走 `Icon` 默认值，外层 20px 框只负责居中约束。GPUI 侧没有已
-    /// 验证过的 tooltip API（本仓库与源仓均无 `.tooltip()` 用法），
-    /// 文字提示暂用快捷键小字 + 面板标题承担，不发明调用。
+    /// 尺寸走 `Icon` 默认值，外层 20px 框只负责居中约束。选中态是
+    /// 内缩圆角的柔和高亮，不再整轨宽亮蓝；GPUI 侧没有已验证过的
+    /// tooltip API，快捷键直接以小字保留在标签下方，不发明调用。
     fn nav_rail_button(
         &mut self,
         item: NavRailItem,
@@ -2508,9 +2507,14 @@ impl Workbench {
     ) -> Stateful<Div> {
         let is_active = item == active;
         let bg = if is_active && focused {
-            colors.selection_bg
+            colors.surface_active
         } else {
             colors.surface_rail
+        };
+        let hover_bg = if is_active && focused {
+            colors.surface_active
+        } else {
+            colors.surface_hover
         };
         let fg = if is_active && focused {
             colors.text
@@ -2526,10 +2530,13 @@ impl Workbench {
             .flex_col()
             .items_center()
             .justify_center()
-            .w_full()
-            .py_2()
+            .w(px(42.))
+            .my_1()
+            .py_1()
+            .rounded_md()
             .cursor_pointer()
             .bg(bg)
+            .hover(move |style| style.bg(hover_bg))
             .text_color(fg)
             .child(
                 div()
@@ -2542,7 +2549,13 @@ impl Workbench {
             )
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(9.))
+                    .text_color(fg)
+                    .child(item.label()),
+            )
+            .child(
+                div()
+                    .text_size(px(8.))
                     .text_color(colors.text_muted)
                     .child(item.shortcut()),
             )
