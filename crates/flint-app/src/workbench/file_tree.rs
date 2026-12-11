@@ -515,8 +515,12 @@ mod tests {
         let files: Vec<String> = (0..10_000)
             .map(|i| format!("src/mod_{i:04}/file.rs"))
             .collect();
-        let rows = flatten_tree(&files, &HashSet::new(), &HashMap::new());
-        // 顶层 src（收起）+ 10_000 个子目录（收起）：目录行即全部可见行。
+        // 只展开顶层 src：其下 10_000 个子目录仍收起，文件行不出现。
+        // src 若不展开，按折叠语义只会看到 src 一行（见
+        // `collapsed_dir_hides_children`），子目录不会被摊出来。
+        let expanded = HashSet::from(["src".to_string()]);
+        let rows = flatten_tree(&files, &expanded, &HashMap::new());
+        // 顶层 src（展开）+ 10_000 个子目录（收起）：目录行即全部可见行。
         assert_eq!(rows.len(), 10_001);
         assert!(rows.iter().all(|r| r.is_dir));
     }
