@@ -709,11 +709,14 @@ pub enum UiFileStatus {
 pub fn status_color(colors: &FlintEditColors, kind: UiFileStatus) -> Hsla {
     use UiFileStatus as K;
     match kind {
-        K::Modified | K::TypeChanged => colors.status_modified,
-        K::Added | K::Untracked | K::Copied => colors.status_added,
-        K::Deleted => colors.status_deleted,
-        K::Renamed => colors.status_renamed,
-        K::Conflicted => colors.status_conflicted,
+        // 状态字形直接使用 RFC §4.2 的 VCS 语义色：M 蓝、A 绿、U 橙、
+        // D 灰。旧 `status_*` 色把 M 画成黄色、U 与 A 同为绿色，与效果图
+        // 和已定稿的 `vcs_*` 令牌不一致。
+        K::Modified | K::TypeChanged | K::Renamed => colors.vcs_modified,
+        K::Added | K::Copied => colors.vcs_added,
+        K::Untracked => colors.vcs_untracked,
+        K::Deleted => colors.vcs_deleted,
+        K::Conflicted => colors.vcs_conflict,
         K::Unmodified => colors.text_muted,
     }
 }
