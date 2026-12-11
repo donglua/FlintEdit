@@ -39,8 +39,17 @@ Linux 用原生标题栏与窗口控件（合成器自带关闭/最大化/最小
 # Debian / Ubuntu
 sudo apt install libfontconfig1-dev libfreetype6-dev libwayland-dev \
   libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libdbus-1-dev \
-  libssl-dev libvulkan-dev
+  libssl-dev libvulkan-dev mesa-vulkan-drivers libgl1-mesa-dri
 ```
+
+> **运行时 GPU 依赖（2026-12-11 instabox 实机发现）：** FlintEdit
+> 的渲染走 wgpu / Vulkan，运行时必须能找到 GPU 适配器。无 GPU 的
+> VM / 容器里如果没装 Mesa 软件渲染驱动（`mesa-vulkan-drivers`
+> 含 lavapipe 软件 Vulkan、`libgl1-mesa-dri`），wgpu 初始化会
+> **无声挂死**：进程活着、窗口永远不出来、stderr 没有任何日志，
+> 前台跑也无输出。补装这两个包后窗口立刻正常出现。真 GPU
+> 环境一般自带厂商驱动，不受影响；纯 SSH 无图形会话起不来 GUI
+> 是另一回事，属预期行为。
 
 构建与内核验证：
 
