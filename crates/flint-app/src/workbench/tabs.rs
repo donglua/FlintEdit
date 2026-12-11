@@ -83,6 +83,14 @@ pub struct TabHost {
     blame_path: Option<String>,
     /// Blame 虚拟列表滚动句柄（消除 400 行静态上限）。
     blame_scroll: UniformListScrollHandle,
+    /// Diff 视图（`EditableDiff`），由 `Workbench` 在构造后注入。
+    ///
+    /// Phase 4：Diff 不再是中心 Dock 组里的独立面板，改做 TabHost 里
+    /// 的一个 Tab——中心组只剩 TabHost 一个面板，gpui-kit 不再画分组条，
+    /// 40px TabBar 是唯一 Tab 条（RFC §4.3 原意）。
+    diff_view: Option<Entity<crate::views::EditableDiff>>,
+    /// 当前是否正在显示 Diff Tab（而不是编辑器 Tab）。
+    showing_diff: bool,
     /// 待 materialize 的惰性 Tab 下标。
     ///
     /// `activate()` 在 Dock 的点选回调里被调用，那条路径拿不到 `&mut Window`，
@@ -164,7 +172,38 @@ impl TabHost {
             blame_path: None,
             blame_scroll: UniformListScrollHandle::new(),
             pending_materialize: None,
+            diff_view: None,
+            showing_diff: false,
         }
+    }
+
+    /// 注入 Diff 视图（`Workbench::new` 在 `diff_view` 建好后调用一次）。
+    pub fn set_diff_view(&mut self, diff: Entity<crate::views::EditableDiff>) {
+        self.diff_view = Some(diff);
+    }
+
+    /// 切到 Diff Tab（Changes 面板「打开 Diff」/ Stash 预览共用）。
+    ///
+    /// 未注入 Diff 视图时是空操作：`set_diff_view` 之前没有任何入口
+    /// 能走到这里（Diff 芯片只在 `diff_view.is_some()` 时才画）。
+    pub fn show_diff(&mut self, cx: &mut Context<Self>) {
+        if self.diff_view.is_some() {
+            self.showing_diff = true;
+            cx.notify();
+        }
+    }
+
+    /// 回到编辑器 Tab。
+    pub fn show_editor(&mut self, cx: &mut Context<Self>) {
+        if self.showing_diff {
+            self.showing_diff = false;
+            cx.notify();
+        }
+    }
+
+    /// 当前是否正在显示 Diff Tab。
+    pub fn is_showing_diff(&self) -> bool {
+        self.showing_diff
     }
 
     pub fn bind_session(&mut self, root: PathBuf, store: Arc<SessionStore>) {
@@ -513,6 +552,9 @@ impl TabHost {
         if index >= self.tabs.tabs.len() {
             return;
         }
+        // 激活文件 Tab 即离开 Diff Tab：Diff 只是 TabHost 里的一页，
+        // 不是与编辑器并列的面板。
+        self.showing_diff = false;
         self.tabs.active = index;
         if self.tabs.tabs[index].editor.is_none() {
             match window {
@@ -1268,7 +1310,9 @@ impl Render for TabHost {
         self.maybe_flush_debounced_drafts(cx);
         let colors = theme::colors(cx);
 
-        if self.tabs.tabs.is_empty() {
+        // 没有文件 Tab 且不在 Diff 页时才是空状态；Diff 页本身就是
+        // 内容，不需要文件 Tab 才能进。
+        if self.tabs.tabs.is_empty() && !self.showing_diff {
             return div()
                 .flex()
                 .flex_col()
@@ -1294,7 +1338,9 @@ impl Render for TabHost {
                 );
         }
 
-        // Tab 条（单层统一 40px，见 `TAB_BAR_HEIGHT_PX`）。
+        // Tab 条（单层统一 40px，见 `TAB_BAR_HEIGHT_PX`）：首位是 Diff
+        // Tab（Phase 4），其后是文件 Tab。中心 Dock 组里只有 TabHost
+        // 一个面板，gpui-kit 的分组条不会出现。
         let mut bar = div()
             .flex()
             .flex_row()
@@ -1305,6 +1351,39 @@ impl Render for TabHost {
             .border_b_1()
             .border_color(colors.border)
             .overflow_hidden();
+
+        // Diff 芯片：与文件 Tab 同一条、同一高度，是 TabHost 里的一页，
+        // 不是 Dock 面板。未注入 Diff 视图时不画（`set_diff_view` 之前）。
+        if self.diff_view.is_some() {
+            let diff_bg = if self.showing_diff {
+                colors.editor_bg
+            } else {
+                colors.chrome_bg
+            };
+            let diff_fg = if self.showing_diff {
+                colors.text
+            } else {
+                colors.text_muted
+            };
+            bar = bar.child(
+                div()
+                    .id("tab-diff")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .h_full()
+                    .cursor_pointer()
+                    .bg(diff_bg)
+                    .border_r_1()
+                    .border_color(colors.border)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_diff(cx);
+                    }))
+                    .child(div().text_sm().text_color(diff_fg).child("Diff")),
+            );
+        }
 
         for (i, tab) in self.tabs.tabs.iter().enumerate() {
             let is_active = i == self.tabs.active;
@@ -1369,6 +1448,27 @@ impl Render for TabHost {
                             })),
                     ),
             );
+        }
+
+        // Diff 页：直接画注入的 Diff 视图，不走下面的编辑器体。
+        // `showing_diff` 为真时 `diff_view` 一定存在（芯片只在注入后
+        // 才画，`show_diff` 也守了同一条件），`None` 分支只是兜底。
+        if self.showing_diff {
+            if let Some(diff) = self.diff_view.clone() {
+                let body = div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(diff)
+                    .into_any_element();
+                return div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .bg(colors.editor_bg)
+                    .child(bar)
+                    .child(body);
+            }
         }
 
         // 当前 Tab 的编辑器。惰性 Tab 在 `pending_materialize` 被消费前

@@ -249,8 +249,12 @@ impl Workbench {
             watcher_stop: None,
         };
 
-        workbench.install_layout(window, cx);
-        // 只有 eager 路径会在此刻挂上非首屏面板；惰性路径等 `ensure_*`。
+        // Phase 4：Diff 进 TabHost（单层 TabBar），而不是中心 Dock 组的
+        // 独立面板。注入必须在 `install_layout` 之前：布局一旦装好，
+        // 中心组就不该再出现第二个面板。
+        tab_host.update(cx, |host, _| host.set_diff_view(diff_view.clone()));
+
+        workbench.install_layout(window, cx);        // 只有 eager 路径会在此刻挂上非首屏面板；惰性路径等 `ensure_*`。
         workbench.attach_lazy_panels_if_eager(window, cx);
         workbench.bind_subscriptions(window, cx);
         // 系统外观订阅：`theme::install()` 在开窗前执行、当时尚无 `Window`，
@@ -568,9 +572,13 @@ impl Workbench {
                             handle.refresh_diff(path, cx);
                         });
                     }
-                    let diff_id = PanelId::from(this.diff_view.entity_id());
+                    // Phase 4：Diff 是 TabHost 里的一页，切页 + 切中心面板。
+                    this.tab_host.update(cx, |host, cx| {
+                        host.show_diff(cx);
+                    });
+                    let tab_id = PanelId::from(this_tab_id(&this.tab_host));
                     this.dock_area.update(cx, |area, cx| {
-                        area.select_panel(diff_id, window, cx);
+                        area.select_panel(tab_id, window, cx);
                     });
                 }
                 ChangesEvent::OpenMerge { path } => {
@@ -1220,7 +1228,7 @@ impl Workbench {
 
     /// 装配三栏。
     ///
-    /// 只装**首屏必可见**的六个面板，全部从 `self` 上取——不做参数传递是
+    /// 只装**首屏必可见**的四个面板，全部从 `self` 上取——不做参数传递是
     /// 刻意的：惰性化之后「装布局」与「已有哪些面板」必须严格一致，
     /// 若参数列表还留着一份实体，就多了一处可以传错的地方。
     ///
@@ -1232,7 +1240,6 @@ impl Workbench {
         let changes_panel = self.changes_panel.clone();
         let bottom_bar = self.bottom_bar.clone();
         let tab_host = self.tab_host.clone();
-        let diff_view = self.diff_view.clone();
 
         self.dock_area.update(cx, |area, cx| {
             // 面板一律经 `PanelHandle` 包装后再交给 dock。
@@ -1257,29 +1264,24 @@ impl Workbench {
             );
             area.set_dock_size(DockPlacement::Left, LEFT_DOCK_WIDTH, window, cx);
 
-            // 中栏：Diff / 编辑器共享中心 Dock。
-            // 拓扑图与合并解决器惰性构造后追加到这一组。
+            // 中栏：只有 TabHost 一个面板。Diff 是 TabHost 里的一个 Tab
+            //（Phase 4，见 `workbench/tabs.rs` 的 `diff_view` /
+            // `showing_diff`），不再占中心组的一个面板位，因此 gpui-kit
+            // 的分组条不会出现，40px TabBar 是唯一 Tab 条（RFC §4.3 原意）。
             //
-            // Phase 3 注（中心组两层 TabBar）：gpui-kit 的分组条与 40px
-            // TabBar 是两层东西，Phase 3 查了官方 API 后确认去不掉 ——
-            // `PanelStyle` 只有 `Auto` / `TabBar` 两档，没有隐藏档；
-            // `Panel::title_bar() -> false` 只对「组里只剩一个面板」生效，
-            // 多面板组一定画 Tabs（否则面板不可达）。中心组常驻 Diff +
-            // 编辑器两个面板，单靠样式开关消不掉分组条。真正的单层化
-            // 需要把 Diff 做成 TabHost 里的一个 Tab（RFC §4.3 的统一
-            // TabBar 原意），那是 Phase 4 的架构改动，不在 Phase 3 硬塞。
-            // 本阶段只保证两条 TabBar 各自正确：分组条切 Diff/编辑器，
-            // 40px TabBar 切编辑器 Tab。
+            // 拓扑图与合并解决器仍是中心组的 Dock 面板（惰性构造后追加）：
+            // 它们被打开时分组条会再次出现——那是 Phase 4 之后遗留的已知
+            // 限制，见 RFC 附录 D。Diff 之外的面板进 TabHost 是后续工作，
+            // 不在本阶段硬塞。
             //
-            // 默认激活编辑器而非 Diff：`open_editor_at` / `open_path` 打开
-            // 文件时都会 `select_panel(tab_id)` 主动切过来，因此这个初值只
-            // 影响「刚启动、还没打开文件」那一屏。旧版这一屏就是编辑器与
-            // 它的空状态提示，而不是空白的 Diff 面板。
+            // 默认显示编辑器（`showing_diff` 初值为 false）：`open_editor_at`
+            // / `open_path` 打开文件时都会 `select_panel(tab_id)` 主动切
+            // 过来，因此这个初值只影响「刚启动、还没打开文件」那一屏。
+            // 旧版这一屏就是编辑器与它的空状态提示，而不是空白的 Diff 面板。
             area.set_center(
                 DockLayout::tabs()
-                    .panel_view(Arc::new(PanelHandle::new(diff_view)), cx)
                     .panel_view(Arc::new(PanelHandle::new(tab_host)), cx)
-                    .active_index(1),
+                    .active_index(0),
                 window,
                 cx,
             );
@@ -1485,9 +1487,13 @@ impl Workbench {
                 }
                 StashEvent::Preview(index) => {
                     store_entity.update(cx, |_, cx| handle.load_stash_diff(index, cx));
-                    let diff_id = PanelId::from(this.diff_view.entity_id());
+                    // Phase 4：Diff 是 TabHost 里的一页，切页 + 切中心面板。
+                    this.tab_host.update(cx, |host, cx| {
+                        host.show_diff(cx);
+                    });
+                    let tab_id = PanelId::from(this_tab_id(&this.tab_host));
                     this.dock_area.update(cx, |area, cx| {
-                        area.select_panel(diff_id, window, cx);
+                        area.select_panel(tab_id, window, cx);
                     });
                 }
                 StashEvent::Apply { index, pop } => {
