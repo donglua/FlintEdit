@@ -44,6 +44,87 @@ pub enum FileTreeEvent {
 
 impl EventEmitter<FileTreeEvent> for FileTreePanel {}
 
+/// 文件树虚拟列表的行高（Phase 3：`uniform_list` 要求固定行高）。
+pub const TREE_ROW_HEIGHT_PX: f32 = 20.0;
+
+/// 渲染一行文件树（Phase 3：供 `uniform_list` 的 processor 回调逐行调用，
+/// 只渲染可视区间，万级文件树也不全量建元素）。
+fn render_tree_row(
+    row: &TreeRow,
+    colors: &theme::FlintEditColors,
+    cx: &mut Context<FileTreePanel>,
+) -> AnyElement {
+    let status_color = theme::status_color(colors, super::ui_file_status(row.status));
+    let glyph = theme::status_glyph(super::ui_file_status(row.status));
+    let indent = px(8. + row.depth as f32 * 12.);
+    let is_dir = row.is_dir;
+    let row_path = row.path.clone();
+
+    let mut line = div()
+        .id(ElementId::Name(SharedString::from(format!(
+            "tree-{}",
+            row.path
+        ))))
+        .flex()
+        .flex_row()
+        .items_center()
+        .w_full()
+        .h(px(TREE_ROW_HEIGHT_PX))
+        .pl(indent)
+        .pr_2()
+        .gap_1()
+        .cursor_pointer()
+        .hover(|s| s.bg(colors.diff_hunk_bg))
+        .on_click(cx.listener(move |this, _ev, _window, cx| {
+            if is_dir {
+                this.toggle(&row_path);
+                cx.notify();
+            } else {
+                cx.emit(FileTreeEvent::OpenFile(row_path.clone()));
+            }
+        }));
+
+    // 目录展开箭头 / 文件占位，保持左右对齐。
+    // 展开箭头用 `FlintIcons` 的 Chevron 图标（Phase 3：消灭 Unicode 替身）。
+    line = line.child(
+        div()
+            .w(px(12.))
+            .h(px(12.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(colors.text_muted)
+            .child(if is_dir {
+                if row.expanded {
+                    icon(FlintIconName::ChevronDown).into_any_element()
+                } else {
+                    icon(FlintIconName::ChevronRight).into_any_element()
+                }
+            } else {
+                // 文件占位：空元素保持与目录箭头同宽对齐。
+                div().w(px(12.)).h(px(12.)).into_any_element()
+            }),
+    );
+
+    line
+        .child(
+            div()
+                .flex_1()
+                .overflow_hidden()
+                .text_sm()
+                .text_color(if is_dir { colors.text } else { colors.text_muted })
+                .child(SharedString::from(row.label.clone())),
+        )
+        .child(
+            div()
+                .w(px(10.))
+                .text_xs()
+                .text_color(status_color)
+                .child(SharedString::from(glyph)),
+        )
+        .into_any_element()
+}
+
 /// 文件树面板。
 pub struct FileTreePanel {
     repo_store: Entity<RepoStore>,
@@ -63,6 +144,11 @@ pub struct FileTreePanel {
     last_status_gen: Option<u64>,
     /// 上一次加载的仓库根路径（切仓时自动重扫）。
     loaded_root: Option<PathBuf>,
+    /// 最近一次摊平的可见行（Phase 3：`uniform_list` 的 processor 从实体
+    /// 状态读行，而不是从 `render` 的局部变量借用）。
+    visible_rows: Vec<TreeRow>,
+    /// 虚拟列表滚动句柄（Phase 3）。
+    pub scroll_handle: UniformListScrollHandle,
 }
 
 impl FileTreePanel {
@@ -77,6 +163,8 @@ impl FileTreePanel {
             loading_files: false,
             last_status_gen: None,
             loaded_root: None,
+            visible_rows: Vec::new(),
+            scroll_handle: UniformListScrollHandle::new(),
         }
     }
 
@@ -350,88 +438,48 @@ impl Render for FileTreePanel {
         }
 
         let rows = flatten_tree(&self.all_files, &self.expanded, &self.statuses);
+        // 存进实体状态：`uniform_list` 的 processor 在布局期才回调，
+        // 只能从 `this.visible_rows` 读，不能借 `render` 的局部变量。
+        self.visible_rows = rows;
+        let row_count = self.visible_rows.len();
 
-        let mut list = div().flex().flex_col().size_full().overflow_hidden();
-
-        if rows.is_empty() {
-            list = list.child(
-                div()
-                    .p_2()
-                    .text_sm()
-                    .text_color(colors.text_muted)
-                    .child(if self.loading_files {
-                        "正在扫描仓库文件…"
-                    } else if self.repo_store.read(cx).has_repo() {
-                        "仓库为空或尚未加载文件"
-                    } else {
-                        "尚未打开仓库"
-                    }),
-            );
-        }
-
-        for row in rows {
-            let status_color = theme::status_color(&colors, super::ui_file_status(row.status));
-            let glyph = theme::status_glyph(super::ui_file_status(row.status));
-            let indent = px(8. + row.depth as f32 * 12.);
-            let is_dir = row.is_dir;
-            let row_path = row.path.clone();
-
-            let mut line = div()
-                .id(ElementId::Name(SharedString::from(format!(
-                    "tree-{}",
-                    row.path
-                ))))
-                .flex()
-                .flex_row()
-                .items_center()
-                .w_full()
-                .h(px(20.))
-                .pl(indent)
-                .pr_2()
-                .gap_1()
-                .cursor_pointer()
-                .hover(|s| s.bg(colors.diff_hunk_bg))
-                .on_click(cx.listener(move |this, _ev, _window, cx| {
-                    if is_dir {
-                        this.toggle(&row_path);
-                        cx.notify();
-                    } else {
-                        cx.emit(FileTreeEvent::OpenFile(row_path.clone()));
-                    }
-                }));
-
-            // 目录展开箭头 / 文件占位，保持左右对齐。
-            line = line.child(
-                div()
-                    .w(px(12.))
-                    .text_xs()
-                    .text_color(colors.text_muted)
-                    .child(if is_dir {
-                        if row.expanded { "▾" } else { "▸" }
-                    } else {
-                        ""
-                    }),
-            );
-
-            line = line
-                .child(
-                    div()
-                        .flex_1()
-                        .overflow_hidden()
-                        .text_sm()
-                        .text_color(if is_dir { colors.text } else { colors.text_muted })
-                        .child(SharedString::from(row.label)),
-                )
-                .child(
-                    div()
-                        .w(px(10.))
-                        .text_xs()
-                        .text_color(status_color)
-                        .child(SharedString::from(glyph)),
-                );
-
-            list = list.child(line);
-        }
+        // Phase 3 虚拟滚动：`uniform_list` 只渲染可视区间，万级文件树
+        // 也不全量建元素；每行固定 `TREE_ROW_HEIGHT_PX`（20px），与
+        // `render_tree_row` 的行高一致。
+        let list: AnyElement = if row_count == 0 {
+            div()
+                .p_2()
+                .text_sm()
+                .text_color(colors.text_muted)
+                .child(if self.loading_files {
+                    "正在扫描仓库文件…"
+                } else if self.repo_store.read(cx).has_repo() {
+                    "仓库为空或尚未加载文件"
+                } else {
+                    "尚未打开仓库"
+                })
+                .into_any_element()
+        } else {
+            uniform_list(
+                "file-tree-rows",
+                row_count,
+                cx.processor(
+                    |this, range: std::ops::Range<usize>, _window, cx| {
+                        let colors = theme::colors(cx);
+                        let mut out = Vec::with_capacity(range.len());
+                        for idx in range {
+                            let Some(row) = this.visible_rows.get(idx) else {
+                                continue;
+                            };
+                            out.push(render_tree_row(row, &colors, cx));
+                        }
+                        out
+                    },
+                ),
+            )
+            .track_scroll(&self.scroll_handle)
+            .into_any_element()
+        };
 
         div()
             .flex()
@@ -451,6 +499,26 @@ mod tests {
             .iter()
             .map(|(p, s)| (p.to_string(), *s))
             .collect()
+    }
+
+    #[test]
+    fn tree_row_height_is_20() {
+        // `uniform_list` 要求固定行高：常量与 `render_tree_row` 的
+        // `h(px(TREE_ROW_HEIGHT_PX))` 必须是同一个值。
+        assert_eq!(TREE_ROW_HEIGHT_PX, 20.0);
+    }
+
+    #[test]
+    fn flatten_handles_10k_files() {
+        // 万级文件树：摊平本身是纯函数，不依赖渲染；虚拟滚动的意义
+        // 在于渲染侧只建可视行，这里只断言摊平结果正确且不丢文件。
+        let files: Vec<String> = (0..10_000)
+            .map(|i| format!("src/mod_{i:04}/file.rs"))
+            .collect();
+        let rows = flatten_tree(&files, &HashSet::new(), &HashMap::new());
+        // 顶层 src（收起）+ 10_000 个子目录（收起）：目录行即全部可见行。
+        assert_eq!(rows.len(), 10_001);
+        assert!(rows.iter().all(|r| r.is_dir));
     }
 
     #[test]
