@@ -37,10 +37,10 @@
 #   ./scripts/bench_gpui.sh --no-dmg     # 跳过 dmg（无 hdiutil 或只想看二进制）
 #   ./scripts/bench_gpui.sh --bin-only   # 只测二进制体积与冷/热启动（不测内存）
 #   ./scripts/bench_gpui.sh --fixture-only  # 只造夹具并打印路径（不需要 6GB 磁盘）
-#   ./scripts/bench_gpui.sh --linux        # Linux 变体：两个后端 + 3 轮启动 + 10 Tab + .tar.gz
-#                                           # 体积门禁（跳过 .dmg；内存 Linux 口径 RSS 采样
-#                                           # 是后续项，Phase 1 的 --linux 只落包体门禁，
-#                                           # 启动/内存沿用现有口径，采不到记 n/a）
+#   ./scripts/bench_gpui.sh --linux        # Linux 变体：默认后端 gpui-pre + 3 轮启动 + 10 Tab
+#                                           # + .tar.gz 体积门禁（跳过 .dmg 与 gpui-fast A/B；
+#                                           # 窗口出现用 xdotool 轮询，内存用 PSS 口径，
+#                                           # 见 phys_footprint_mb 的 Linux 分支）
 #
 # 环境变量（都有合理默认，仅调试/冒烟时才需要动）：
 #   BENCH_MIN_FREE_KB         磁盘守卫阈值（KB）。默认：全量 6*1024*1024，仅夹具 64*1024
@@ -589,7 +589,14 @@ verify_fixture_repo() {
 # target/bench-home，于是会话、窗口几何、草稿全部落在 target/ 里，
 # 真实 ~/Library/Application Support/FlintEdit 一个字节都不会被动到。
 isolated_app_data_dir() {
-  printf '%s/Library/Application Support/FlintEdit' "$BENCH_HOME"
+  # 必须与 ui_kit::app_data_dir() 同口径：macOS 走 Library/Application Support，
+  # Linux 走 XDG（$HOME/.local/share/flintedit；启动时另行 unset XDG_DATA_HOME，
+  # 保证隔离 HOME 决定落点）。口径不一致则会话播种静默失效、10 Tab 不恢复。
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    printf '%s/Library/Application Support/FlintEdit' "$BENCH_HOME"
+  else
+    printf '%s/.local/share/flintedit' "$BENCH_HOME"
+  fi
 }
 
 bench_session_dir() {
@@ -709,9 +716,26 @@ prepare_fixture() {
 # §3.3 需求 2：冷/热启动双口径采集
 # ---------------------------------------------------------------------------
 
-# 读取进程的 phys_footprint（KB → MB）。
+# 读取进程的物理内存占用（MB）。macOS 用 footprint 的 phys_footprint；
+# Linux 用 /proc/<pid>/smaps_rollup 的 Pss（共享页按比例分摊，是
+# phys_footprint 最接近的对应口径；RSS 把共享页整份计入，只作兜底）。
+# 两个口径不可直接互比，回填 BENCHMARKS 时必须标注平台。
 phys_footprint_mb() {
   local pid="$1"
+  if [[ "$(uname -s)" != "Darwin" ]]; then
+    local pss_kb
+    pss_kb=$(awk '/^Pss:/ {print $2}' "/proc/$pid/smaps_rollup" 2>/dev/null || true)
+    case "$pss_kb" in
+      ''|*[!0-9]*)
+        pss_kb=$(awk '/^VmRSS:/ {print $2}' "/proc/$pid/status" 2>/dev/null || true)
+        ;;
+    esac
+    case "$pss_kb" in
+      ''|*[!0-9]*) echo "n/a" ;;
+      *) echo "$(( pss_kb / 1024 ))" ;;
+    esac
+    return
+  fi
   # `footprint` 在 macOS 上可用；无权限时返回空。
   local raw
   raw=$(footprint -p "$pid" 2>/dev/null | grep -i 'phys_footprint' | head -1 || true)
@@ -790,7 +814,7 @@ launch_and_wait_window() {
   : > "$logfile"
   t0=$(now_ms)
   # HOME 指到隔离目录：真实会话/几何/草稿绝不参与压测，也绝不被压测污染。
-  env HOME="$BENCH_HOME" FLINT_STARTUP_TRACE=1 "$@" "$bin" "$BENCH_REPO" \
+  env -u XDG_DATA_HOME HOME="$BENCH_HOME" FLINT_STARTUP_TRACE=1 "$@" "$bin" "$BENCH_REPO" \
     >/dev/null 2>"$logfile" &
   pid=$!
 
@@ -805,7 +829,15 @@ launch_and_wait_window() {
       # 进程已经退出（崩溃/仓库打不开），不必再空等到超时。
       break
     fi
-    out=$(osascript -e "$script" 2>/dev/null || true)
+    if command -v osascript >/dev/null 2>&1; then
+      out=$(osascript -e "$script" 2>/dev/null || true)
+    elif command -v xdotool >/dev/null 2>&1; then
+      # Linux：按 pid 查 X11 窗口。GPUI 在 Xvfb/X11 下建窗后即可见；
+      # Wayland 原生会话 xdotool 查不到，此时 extern 记 n/a、只看 trace。
+      out=$(xdotool search --pid "$pid" 2>/dev/null | wc -l | tr -d ' ' || true)
+    else
+      out=""
+    fi
     # **必须严格匹配纯整数**，不能 `tr -cd '0-9'`：osascript 失败时可能把
     # 错误文案里的数字（行号、AppleEvent 错误码 -1728 等）留在 stdout 上，
     # 剥出数字就会被当成「已有 N 个窗口」，冷启动数字随即变成假值。
@@ -1005,7 +1037,7 @@ bench_backend() {
 
   log "构建 $name（target-dir=$target_dir）"
   cargo build -p flint-app --release --target-dir "$target_dir" "$@"
-  local bin="$target_dir/release/flint-app"
+  local bin="$target_dir/release/flint"
   if [[ ! -x "$bin" ]]; then
     echo "构建产物缺失: $bin" >&2
     return 1
@@ -1036,7 +1068,7 @@ bench_dmg() {
   fi
   local backend local_bin stage dmg
   for backend in "$@"; do
-    local_bin="$REPO_ROOT/target/$backend/release/flint-app"
+    local_bin="$REPO_ROOT/target/$backend/release/flint"
     if [[ ! -x "$local_bin" ]]; then
       echo "$backend: 产物缺失，跳过"
       continue
@@ -1126,7 +1158,7 @@ main() {
 接下来手工复现 10 Tab 稳态时需要的全部路径。例如：
 
   HOME="$PWD/target/bench-home" FLINT_STARTUP_TRACE=1 FLINT_EAGER_RESTORE=1 \
-    ./target/pre/release/flint-app "$PWD/target/bench-repo"
+    ./target/release/flint "$PWD/target/bench-repo"
 
 注意：应用以 $HOME/Library/Application Support/FlintEdit 作数据目录；
 HOME 一旦指错，就恢复不到这 10 个 Tab（本脚本用隔离 HOME 正是为了不碰真实目录）。
@@ -1149,8 +1181,15 @@ NOTE
   uname -m
   df -h . 2>/dev/null || true
 
-  bench_backend "gpui-pre" "$REPO_ROOT/target/pre"
-  bench_backend "gpui-fast" "$REPO_ROOT/target/fast" --features gpui-fast
+  if (( DO_LINUX == 1 )); then
+    # Linux 门禁只测默认后端 gpui-pre（默认后端已锁定，见 BENCHMARKS 第七节；
+    # gpui-fast A/B 是 macOS 维度）。target-dir 用默认 target/，与
+    # package_linux.sh 共用同一份 release 产物，避免整棵依赖树重编两遍。
+    bench_backend "gpui-pre" "$REPO_ROOT/target"
+  else
+    bench_backend "gpui-pre" "$REPO_ROOT/target/pre"
+    bench_backend "gpui-fast" "$REPO_ROOT/target/fast" --features gpui-fast
+  fi
 
   if (( DO_DMG == 1 )); then
     bench_dmg pre fast

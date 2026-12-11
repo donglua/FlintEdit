@@ -14,9 +14,8 @@ set -euo pipefail
 # app_id com.donglua.jetgit → io.github.donglua.flintedit。
 # 版本缺省从根 Cargo.toml 的 workspace.package.version 提取。
 #
-# 前置缺口：本脚本要求 assets/icons/128x128.png 存在；FlintEdit 仓库里
-# 目前还没有 assets/icons/（图标在 JetGit 旧 Tauri 壳里，未迁移），
-# 首次打包前须补一张 128x128 图标，否则脚本明确报错退出。
+# 前置要求：assets/icons/128x128.png 须存在（已随图标二进制入仓），
+# 缺失时脚本明确报错退出。
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -122,7 +121,7 @@ fi
 printf '==> 构建 flint-app（release）\n'
 cargo build -p flint-app --release
 
-BIN_SRC="target/release/flint-app"
+BIN_SRC="target/release/flint"
 [[ -f "$BIN_SRC" ]] || die "构建产物不存在: $BIN_SRC"
 
 STAGE_DIR="$(mktemp -d)"
@@ -131,7 +130,7 @@ trap 'rm -rf "$STAGE_DIR"' EXIT
 PKG_DIR="$STAGE_DIR/flintedit"
 mkdir -p "$PKG_DIR"
 
-# 二进制重命名为 `flint`：与 CLI 名一致，也是 README 里让用户敲的命令名。
+# 二进制产物名即 `flint`（[[bin]] name = "flint"），与 CLI 名一致。
 cp "$BIN_SRC" "$PKG_DIR/flint"
 chmod +x "$PKG_DIR/flint"
 
