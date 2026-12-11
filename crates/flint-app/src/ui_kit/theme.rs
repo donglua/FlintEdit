@@ -8,6 +8,8 @@
 //! `Theme::update` 的语义（tokens/colors 双写、gradient 覆盖规则）都在变。
 //! 把所有映射收敛到一处后，上游改动只需要修这个文件。
 
+use serde::{Deserialize, Serialize};
+
 use gpui_kit::component::theme::{Theme, ThemeMode};
 use crate::ui_kit::prelude::*;
 
@@ -362,7 +364,12 @@ pub fn colors(_cx: &App) -> FlintEditColors {
 ///
 /// `System` 不直接对应一个色板：启动时与系统外观变更时，先经
 /// [`resolve_variant`] 解析为 [`ThemeVariant`] 再写入 `AtomicU8`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+///
+/// `Serialize` / `Deserialize`：设置文件（`settings.json`）里按
+/// 小写字面量存（`"system"` / `"dark"` / `"light"`），与
+/// [`ThemePreference::as_str`] / [`ThemePreference::from_str`] 一致。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ThemePreference {
     /// 跟随系统外观（`Window::appearance()`，见 RFC §4.1）。
     #[default]
@@ -457,6 +464,30 @@ fn set_variant(variant: ThemeVariant) {
     CURRENT_VARIANT.store(value, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// 界面 / 编辑器字号的进程级存储（Phase 4 设置面板）。
+///
+/// `apply_theme` 在每次主题应用时读它们；默认值 13px 与 Phase 1 的
+/// 硬编码一致。用 `AtomicU32` 存 `f32` 的位表示：无锁、读路径零成本。
+/// 设置面板改字号后调 [`set_font_sizes`] 再重应用主题即可生效。
+static UI_FONT_SIZE_BITS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(13f32.to_bits());
+static MONO_FONT_SIZE_BITS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(13f32.to_bits());
+
+/// 读当前字号（界面 / 编辑器等宽），单位 px。
+pub fn font_sizes() -> (f32, f32) {
+    (
+        f32::from_bits(UI_FONT_SIZE_BITS.load(std::sync::atomic::Ordering::Relaxed)),
+        f32::from_bits(MONO_FONT_SIZE_BITS.load(std::sync::atomic::Ordering::Relaxed)),
+    )
+}
+
+/// 写字号（调用方负责夹取到合法范围，见 `workbench::settings` 的常量）。
+pub fn set_font_sizes(ui_px: f32, mono_px: f32) {
+    UI_FONT_SIZE_BITS.store(ui_px.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    MONO_FONT_SIZE_BITS.store(mono_px.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
 /// 纯函数：把偏好 + 系统外观解析为变体（可单测，不依赖窗口）。
 pub const fn resolve_variant(preference: ThemePreference, system_dark: bool) -> ThemeVariant {
     preference.resolve(system_dark)
@@ -506,8 +537,10 @@ pub fn apply_theme(cx: &mut App, variant: ThemeVariant) {
         // 行号、拓扑泳道与 Blame 列全部错位）。候选表见
         // `platform::mono_font_families()`。
         theme.mono_font_family = mono_family.into();
-        theme.mono_font_size = px(13.);
-        theme.font_size = px(13.);
+        // 字号读进程级存储（Phase 4 设置面板可改，默认 13px）。
+        let (ui_font_size, mono_font_size) = font_sizes();
+        theme.mono_font_size = px(mono_font_size);
+        theme.font_size = px(ui_font_size);
     });
 }
 
@@ -1199,6 +1232,17 @@ mod tests {
         assert_eq!(ThemePreference::Dark.as_str(), "dark");
         assert_eq!(ThemeVariant::Dark.mode(), ThemeMode::Dark);
         assert_eq!(ThemeVariant::Light.mode(), ThemeMode::Light);
+    }
+
+    /// 字号存储默认 13px，写后读回一致（Phase 4 设置面板的底座）。
+    #[test]
+    fn font_sizes_default_to_13_and_roundtrip() {
+        // 其它测试不读这两个静态量，因此这里读写是安全的；用完恢复默认。
+        assert_eq!(font_sizes(), (13.0, 13.0));
+        set_font_sizes(15.0, 14.0);
+        assert_eq!(font_sizes(), (15.0, 14.0));
+        set_font_sizes(13.0, 13.0);
+        assert_eq!(font_sizes(), (13.0, 13.0));
     }
 
     /// 移植自 TS `orders surfaces by depth so panels separate without borders`。

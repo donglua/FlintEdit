@@ -29,6 +29,7 @@ use crate::workbench::branch_popover::{
 use crate::workbench::nav_rail::{NavRailItem, WorkspaceMode, NAV_RAIL_WIDTH_PX};
 use crate::workbench::push_dialog::{PushDialog as PushDialogModal, PushDialogEvent};
 use crate::workbench::quick_open::{QuickOpen as QuickOpenModal, QuickOpenEvent};
+use crate::workbench::settings::{AppSettings, SettingsEvent, SettingsPanel};
 use crate::workbench::tag_dialog::{TagDialog as TagDialogModal, TagDialogEvent};
 use crate::workbench::stash::{StashEvent, StashPanel};
 use crate::workbench::status_bar::{StatusBar, StatusBarEvent};
@@ -88,6 +89,8 @@ pub struct Workbench {
     pub graph_view: Option<Entity<GitGraphView>>,
     pub merge_view: Option<Entity<MergeView>>,
     pub stash_panel: Option<Entity<StashPanel>>,
+    /// 设置面板（Phase 4，左栏惰性构造，与 Stash 同组）。
+    pub settings_panel: Option<Entity<SettingsPanel>>,
     pub quick_open: Option<Entity<QuickOpenModal>>,
     pub branch_popover: Option<Entity<BranchPopoverDialog>>,
     pub tag_dialog: Option<Entity<TagDialogModal>>,
@@ -205,6 +208,11 @@ impl Workbench {
             (None, None, None, None)
         };
 
+        // Phase 4：设置持久化——启动时读 `settings.json`（不存在则默认），
+        // 主题偏好与字号由此生效；`install()` 的默认深色随后由外观订阅纠正。
+        let settings = AppSettings::load();
+        theme::set_font_sizes(settings.font_size_px, settings.mono_font_size_px);
+
         let mut workbench = Self {
             dock_area: dock_area.clone(),
             status_bar,
@@ -217,6 +225,7 @@ impl Workbench {
             graph_view,
             merge_view,
             stash_panel,
+            settings_panel: None,
             quick_open,
             // 三个弹窗一律惰性构造：它们只在用户显式触发时才需要，
             // eager 模式下也没有理由为它们付首帧代价。
@@ -234,7 +243,7 @@ impl Workbench {
             tag_target_oid: None,
             focus: cx.focus_handle(),
             bottom_open: true,
-            theme_preference: theme::ThemePreference::System,
+            theme_preference: settings.theme,
             appearance_subscription: None,
             workspace_mode: WorkspaceMode::Directory,
             nav_rail_active: NavRailItem::Files,
@@ -254,7 +263,8 @@ impl Workbench {
         // 中心组就不该再出现第二个面板。
         tab_host.update(cx, |host, _| host.set_diff_view(diff_view.clone()));
 
-        workbench.install_layout(window, cx);        // 只有 eager 路径会在此刻挂上非首屏面板；惰性路径等 `ensure_*`。
+        workbench.install_layout(window, cx);
+        // 只有 eager 路径会在此刻挂上非首屏面板；惰性路径等 `ensure_*`。
         workbench.attach_lazy_panels_if_eager(window, cx);
         workbench.bind_subscriptions(window, cx);
         // 系统外观订阅：`theme::install()` 在开窗前执行、当时尚无 `Window`，
@@ -1525,6 +1535,56 @@ impl Workbench {
         view
     }
 
+    /// 取（必要时构造）设置面板（Phase 4）。
+    ///
+    /// 与 `ensure_stash_panel` 同一套惰性契约：首次点 Settings（⌘,）
+    /// 时才构造并挂进左栏；重复调用返回同一实体。面板改动即保存
+    /// （`settings.json`），事件由这里订阅后应用到主题与字号。
+    fn ensure_settings_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<SettingsPanel> {
+        if let Some(existing) = &self.settings_panel {
+            return existing.clone();
+        }
+        let view = cx.new(|cx| SettingsPanel::new(AppSettings::load(), cx));
+
+        cx.subscribe_in(&view, window, |this, _, event: &SettingsEvent, window, cx| {
+            match event.clone() {
+                SettingsEvent::ThemeChanged(preference) => {
+                    // 偏好变更：记下新偏好、重应用主题、重订阅系统外观
+                    //（订阅闭包捕获的是旧偏好，不重订阅会一直跟旧值走——
+                    // 见 `subscribe_system_appearance` 的注释）。
+                    this.theme_preference = preference;
+                    theme::install_with_preference(cx, preference, theme::system_dark(window));
+                    this.subscribe_system_appearance(window, cx);
+                }
+                SettingsEvent::FontSizeChanged { ui, mono } => {
+                    theme::set_font_sizes(ui, mono);
+                    theme::apply_preference(
+                        cx,
+                        this.theme_preference,
+                        theme::system_dark(window),
+                    );
+                }
+            }
+        })
+        .detach();
+
+        self.settings_panel = Some(view.clone());
+        self.dock_area.update(cx, |area, cx| {
+            area.add_panel_view(
+                Arc::new(PanelHandle::new(view.clone())),
+                DockPlacement::Left,
+                None,
+                window,
+                cx,
+            );
+        });
+        view
+    }
+
     /// 取（必要时构造）Quick Open 弹窗。
     ///
     /// 构造并挂载全局搜索面板（`Cmd+Shift+F`）。
@@ -2383,9 +2443,10 @@ impl Workbench {
                 self.open_git_graph(window, cx);
             }
             NavRailItem::Settings => {
-                self.status_bar.update(cx, |sb, cx| {
-                    sb.toast = Some("设置面板尚未实现（Phase 4）".to_string());
-                    cx.notify();
+                let settings = self.ensure_settings_panel(window, cx);
+                let id = PanelId::from(settings.entity_id());
+                self.dock_area.update(cx, |area, cx| {
+                    area.select_panel(id, window, cx);
                 });
             }
         }
@@ -2616,6 +2677,7 @@ macro_rules! optional_focus_panel_impls {
 optional_focus_panel_impls!(GitGraphView, "flint-git-graph", "拓扑图");
 optional_focus_panel_impls!(MergeView, "flint-merge", "冲突解决");
 optional_focus_panel_impls!(StashPanel, "flint-stash", "Stash");
+optional_focus_panel_impls!(SettingsPanel, "flint-settings", "设置");
 
 impl EventEmitter<PanelEvent> for EditableDiff {}
 
