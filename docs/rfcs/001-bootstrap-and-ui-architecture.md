@@ -81,7 +81,7 @@ FlintEdit/
 | `uniform_list` | ✅ 存在 | `gpui-pre-0.3.16/src/elements/uniform_list.rs:22` | `FileTreePanel` 与变更列表虚拟滚动 |
 | `Window::appearance()` / `observe_window_appearance` | ✅ 存在 | `gpui-pre-0.3.16/src/window.rs:3546,2910` | `ThemePreference::System` 初始化与系统外观变更订阅（`ThemeMode` 仅 `Light`/`Dark`） |
 | `Theme::change` / `Theme::update` | ✅ 存在 | `gpui-kit-0.13.0/.../theme/mod.rs:419,308` | `AtomicU8` 无锁色板 + `gpui-kit` 全局 `Theme` 双轨同步 |
-| `remember_focus` | ❌ 不存在 | 仅有 `Window::focus(&FocusHandle)`（`window.rs:2994`） | 由 `ui_kit/components/overlay.rs` 自建焦点往返恢复与失效兜底状态机 |
+| `remember_focus` | ❌ 不存在 | 仅有 `window.focus(&handle, cx)` / `window.focused(cx)`（Focus Guide 核实，Phase 1 修正） | 由 `ui_kit/components/overlay.rs` 自建焦点往返恢复与失效兜底状态机 |
 
 ### 4.2 4 级表面深度与双轨主题（`ui_kit/theme.rs`）
 
@@ -142,3 +142,28 @@ flowchart TB
 | **Phase 3：核心视图精修与虚拟化** | 1.5 周 | 1. 精修 `FileTreePanel` 并切换 `uniform_list` 虚拟滚动<br>2. 精修 `EditableDiff`（紧凑图标栏、`DiffHunk` 范围条、斜线 Filler、圆角 Checkbox）<br>3. 精修 `ChangesPanel` + `CommitComposer`、锚点 `BranchPopover` 与带阴影/焦点恢复的 `OverlayCard`<br>4. *可选加分项*：Diff Overview Ruler、Commit 前缀胶囊 | 消除全部纯文本临时胶囊与 Unicode 替代图标；万级文件树滚动无掉帧 |
 | **Phase 4：Light 主题、原生打磨与 v0.1.0 发布** | 1 周 | 1. 补齐 Light 主题与 `ThemePreference::System` 外观跟随<br>2. 窗口失焦态弱化、按 Phase 0 结论决定是否开启毛玻璃<br>3. 执行 `scripts/bench_gpui.sh`（启动 `≤ 220 ms`、10 Tab 内存 `≤ 50 MB`、`.dmg < 8.5 MB`）与中英文 IME 人工验收<br>4. 打包发布 `FlintEdit v0.1.0` | 全部视觉、WCAG AA、性能与 IME 门禁通过 |
 
+## 附录 A：Linux 兼容规划（Phase 1 追加，2026-12-11）
+
+> 修正 RFC 正文的 macOS-only 定位：**macOS 优先、Linux 为一等兼容目标，
+> 不是事后移植。** 纯 Rust GPUI 壳在 Linux x86_64 上可运行。
+> 完整规划见 [docs/linux.md](../linux.md)，本附录只记决策点。
+
+- **app_id**：`io.github.donglua.flintedit`（2026-12-11 用户决定，替代
+  本文档示例的 `com.donglua.flintedit`）。三处逐字一致：`main.rs` 的
+  `APP_ID`、Linux 桌面文件名、同一文件里的 `StartupWMClass`；macOS
+  Bundle ID 同样用此值。
+- **平台分支**：macOS Overlay 顶栏 / 红绿灯 / 80px 留白 / 毛玻璃是
+  macOS 专属，Linux 用原生标题栏与窗口控件；不得把 macOS 假设写进
+  通用 `ui_kit`；主题 / 图标 / 原语保持平台无关。
+- **落地物（Phase 1）**：`docs/linux.md`、`scripts/package_linux.sh`、
+  `packaging/linux/io.github.donglua.flintedit.desktop`、
+  `bench_gpui.sh --linux`（`.dmg` 门禁改为 `.tar.gz` 体积门禁，另立
+  Linux 基线）。`assets/icons/128x128.png` 尚未补齐，首次 Linux
+  打包前须补，否则打包脚本明确报错。
+- **CI 决策待定**：JetGit Linux CI 固定 ubuntu-22.04（glibc 2.35），
+  该镜像 2027-04-17 完全停止支持；FlintEdit 接 CI 时三选一
+  （glibc 2.35 容器 / ubuntu-24.04 / musl），Phase 4 发布前决策。
+- **验证分工**：Linux 构建与 `cargo test -p flint-core` 在有 Rust
+  工具链的 Linux 环境可验证，与 macOS 实机探针分开记录；
+  Phase 1 本轮因本机无 cargo 工具链且禁止运行构建脚本，Linux
+  实测尚未跑出，只落规划与脚本，不谎称已验证。

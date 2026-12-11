@@ -3,7 +3,7 @@
 # gpui-pre vs gpui-fast 四维 A/B 压测（RFC-003 §3.3 增强版）。
 #
 # 四个维度（与 docs/BENCHMARKS.md 的门禁表一一对应）：
-#   1. 包体     —— 裸二进制与 .dmg 体积
+#   1. 包体     —— 裸二进制与 .dmg 体积（Linux 变体：.tar.gz 体积，见 --linux）
 #   2. 冷启动   —— 进程启动到窗口出现（外部口径）+ 应用内 first_render_done
 #   3. 内存     —— 10 Tab 稳态 phys_footprint（惰性恢复 / eager 恢复双口径）
 #   4. 滚动     —— 大 Diff（夹具实测 10,402 行变更）连续滚动的 CPU 与峰值内存
@@ -37,6 +37,10 @@
 #   ./scripts/bench_gpui.sh --no-dmg     # 跳过 dmg（无 hdiutil 或只想看二进制）
 #   ./scripts/bench_gpui.sh --bin-only   # 只测二进制体积与冷/热启动（不测内存）
 #   ./scripts/bench_gpui.sh --fixture-only  # 只造夹具并打印路径（不需要 6GB 磁盘）
+#   ./scripts/bench_gpui.sh --linux        # Linux 变体：两个后端 + 3 轮启动 + 10 Tab + .tar.gz
+#                                           # 体积门禁（跳过 .dmg；内存 Linux 口径 RSS 采样
+#                                           # 是后续项，Phase 1 的 --linux 只落包体门禁，
+#                                           # 启动/内存沿用现有口径，采不到记 n/a）
 #
 # 环境变量（都有合理默认，仅调试/冒烟时才需要动）：
 #   BENCH_MIN_FREE_KB         磁盘守卫阈值（KB）。默认：全量 6*1024*1024，仅夹具 64*1024
@@ -63,12 +67,16 @@ cd "$REPO_ROOT"
 DO_DMG=1
 BIN_ONLY=0
 FIXTURE_ONLY=0
+DO_LINUX=0
+# Linux .tar.gz 体积门禁：与 macOS .dmg 同值（< 8.5 MB），但另立 Linux 基线。
+TAR_GZ_MAX_BYTES=$(( 85 * 1024 * 1024 / 10 ))
 
 usage() {
   cat <<'EOF'
 用法: ./scripts/bench_gpui.sh [--no-dmg | --bin-only | --fixture-only]
 
   --no-dmg        只测二进制与启动/内存，不打包 .dmg
+  --linux         Linux 变体：跳过 .dmg，改测 .tar.gz 体积门禁（见 bench_linux_package）
   --bin-only      只测二进制体积与冷/热启动，不测内存与滚动
   --fixture-only  只造 10 Tab 夹具并打印路径（不跑 cargo，不需要 6GB 磁盘）
   -h, --help      显示本帮助
@@ -81,6 +89,7 @@ EOF
 for arg in "$@"; do
   case "$arg" in
     --no-dmg) DO_DMG=0 ;;
+    --linux) DO_LINUX=1; DO_DMG=0 ;;
     --bin-only) BIN_ONLY=1; DO_DMG=0 ;;
     --fixture-only) FIXTURE_ONLY=1; DO_DMG=0 ;;
     -h|--help) usage; exit 0 ;;
@@ -1045,6 +1054,41 @@ bench_dmg() {
 }
 
 # ---------------------------------------------------------------------------
+# 包体维度：Linux .tar.gz（Phase 1，--linux）
+# ---------------------------------------------------------------------------
+#
+# 与 macOS 的 .dmg 门禁同值（< 8.5 MB）但另立 Linux 基线：.tar.gz 与 .dmg
+# 的压缩方式不同，数字不互相回填。调用 scripts/package_linux.sh 走真实
+# 打包路径（构建 + 桌面入口 + install.sh），再对产物称重。
+bench_linux_package() {
+  log "打包 Linux .tar.gz"
+  if [[ ! -x "$REPO_ROOT/scripts/package_linux.sh" ]]; then
+    echo "n/a（scripts/package_linux.sh 缺失）"
+    return 0
+  fi
+  # 图标缺失时打包脚本会明确报错；这里不让它打断整轮压测，记 n/a。
+  if ! "$REPO_ROOT/scripts/package_linux.sh" --skip-appimage; then
+    echo "n/a（打包失败，原因见上；常见于 assets/icons/128x128.png 未补）"
+    return 0
+  fi
+  local tarball
+  tarball="$(ls -t "$REPO_ROOT"/release-assets/FlintEdit-*-linux-*.tar.gz 2>/dev/null | head -1 || true)"
+  if [[ -z "$tarball" ]]; then
+    echo "n/a（未找到 .tar.gz 产物）"
+    return 0
+  fi
+  local bytes
+  bytes="$(stat -c %s "$tarball" 2>/dev/null || stat -f %z "$tarball")"
+  local mb_int=$(( bytes / 1024 / 1024 ))
+  printf 'Linux .tar.gz: %s (%s bytes, 约 %s MB)\n' "$tarball" "$bytes" "$mb_int"
+  if (( bytes < TAR_GZ_MAX_BYTES )); then
+    printf 'Linux .tar.gz 门禁：通过（< 8.5 MB）\n'
+  else
+    printf 'Linux .tar.gz 门禁：未通过（≥ 8.5 MB）\n'
+  fi
+}
+
+# ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
 
@@ -1061,7 +1105,7 @@ main() {
   fi
 
   printf 'REPO_ROOT=%s\n' "$REPO_ROOT"
-  printf 'DO_DMG=%d BIN_ONLY=%d FIXTURE_ONLY=%d\n' "$DO_DMG" "$BIN_ONLY" "$FIXTURE_ONLY"
+  printf 'DO_DMG=%d BIN_ONLY=%d FIXTURE_ONLY=%d DO_LINUX=%d\n' "$DO_DMG" "$BIN_ONLY" "$FIXTURE_ONLY" "$DO_LINUX"
   printf 'RENDER_SETTLE_SECS=%s SCROLL_SECS=%s BENCH_ROUNDS=%s APPEAR_TIMEOUT_SECS=%s\n' \
     "$RENDER_SETTLE_SECS" "$SCROLL_SECS" "$BENCH_ROUNDS" "$APPEAR_TIMEOUT_SECS"
 
@@ -1110,6 +1154,10 @@ NOTE
 
   if (( DO_DMG == 1 )); then
     bench_dmg pre fast
+  fi
+
+  if (( DO_LINUX == 1 )); then
+    bench_linux_package
   fi
 
   log "完成"

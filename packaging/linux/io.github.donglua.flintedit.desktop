@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=FlintEdit
+GenericName=Text Editor
+Comment=Lightweight text/code editor with built-in Git workbench
+Exec=flint %f
+Icon=flint
+Terminal=false
+Categories=Development;TextEditor;RevisionControl;
+# 必须与 WindowOptions.app_id（crates/flint-app/src/main.rs 的 APP_ID）以及
+# 本文件名 io.github.donglua.flintedit.desktop 三者严格一致，否则 Wayland 合成器
+# 匹配不到应用身份，任务栏会显示占位图标而不是 FlintEdit 图标。
+StartupWMClass=io.github.donglua.flintedit
+# %f 传本地路径，%u 会传 file:// URI —— 后者直接当路径用打不开含空格的目录。
+MimeType=text/plain;inode/directory;
+Keywords=editor;text;code;git;vcs;scm;repository;diff;commit;
