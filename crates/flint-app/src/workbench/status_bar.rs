@@ -1,8 +1,8 @@
-//! 状态栏：分支、编码（Reopen / Convert）、EOL（LF / CRLF）。
+//! 状态栏：就绪状态、编码（Reopen / Convert）、EOL（LF / CRLF）。
 //!
-//! 单列一个模块而不是塞进 `dock.rs`，因为它是**唯一**一个
-//! 跨"仓库 + 当前文件"两个维度展示状态的地方：左边是仓库级信息（分支、
-//! ahead/behind），右边是文件级信息（编码、换行符、大文件降级）。
+//! 分支与 ahead/behind 只在顶部胶囊显示一次，状态栏不再重复；左边
+//! 放就绪 / 失败 / 撤销等操作状态，右边放当前文件信息（光标、编码、
+//! 换行符、大文件降级）。
 //!
 //! 编码的两个动作要区分清楚，这是最容易混淆的地方：
 //!
@@ -15,7 +15,7 @@ use crate::ui_kit::prelude::*;
 
 use flint_core::text::encoding::EncodingChoice;
 
-use crate::state::{sync_summary, RepoStore};
+use crate::state::RepoStore;
 use crate::ui_kit::theme;
 
 /// 编码选择器里的可选项。
@@ -77,8 +77,6 @@ impl EventEmitter<StatusBarEvent> for StatusBar {}
 /// 状态栏根视图。
 pub struct StatusBar {
     repo_store: Entity<RepoStore>,
-    /// 当前显示的分支（跨仓库保留最近一次），未打开仓库时为空。
-    pub branch: String,
     pub encoding: String,
     pub line_ending: String,
     /// 大文件降级提示；`None` 表示正常。
@@ -106,7 +104,6 @@ impl StatusBar {
     pub fn new(repo_store: Entity<RepoStore>) -> Self {
         Self {
             repo_store,
-            branch: String::new(),
             encoding: String::new(),
             line_ending: String::new(),
             degrade_reason: None,
@@ -127,7 +124,6 @@ impl StatusBar {
     /// 状态、当前文件、日志三处，拉取式同步比分三处推送更不容易漏。
     pub fn sync_from(&mut self, cx: &App) {
         let store = self.repo_store.read(cx);
-        self.branch = store.branch_name().to_string();
         self.encoding = store.active_encoding.clone().unwrap_or_default();
         self.line_ending = store.active_line_ending.unwrap_or("").to_string();
         self.loading = store.loading_status;
@@ -170,12 +166,9 @@ pub fn eol_label(line_ending: &str) -> String {
 }
 
 impl Render for StatusBar {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_from(cx);
         let colors = theme::colors(cx);
-        // 失焦态弱化（Phase 4）：分支徽标的强调色退为次要文字色；
-        // 失败入口保持危险色不变——报错不该随失焦一起变淡。
-        let focused = window.is_window_active();
 
         let mut left = div().flex().flex_row().items_center().gap_3();
 
@@ -185,31 +178,6 @@ impl Render for StatusBar {
                 .text_color(colors.text_muted)
                 .child(if self.loading { "读取中…" } else { "就绪" }),
         );
-
-        if !self.branch.is_empty() {
-            // 分支 + ahead/behind 合并成一个徽标，节省横向空间。
-            let sync = self
-                .repo_store
-                .read(cx)
-                .status
-                .as_ref()
-                .map(|s| sync_summary(s))
-                .unwrap_or_default();
-            let label = if sync.is_empty() {
-                self.branch.clone()
-            } else {
-                format!("{} {}", self.branch, sync)
-            };
-            left = left.child(
-                div()
-                    .px_2()
-                    .rounded_sm()
-                    .bg(colors.chrome_bg)
-                    .text_xs()
-                    .text_color(if focused { colors.accent } else { colors.text_muted })
-                    .child(SharedString::from(label)),
-            );
-        }
 
         if let Some(reason) = self.degrade_reason.clone() {
             left = left.child(
