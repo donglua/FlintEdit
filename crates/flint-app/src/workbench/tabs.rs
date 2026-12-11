@@ -1309,6 +1309,10 @@ impl Render for TabHost {
         }
         self.maybe_flush_debounced_drafts(cx);
         let colors = theme::colors(cx);
+        // 失焦态弱化（Phase 4）：窗口不被操作系统聚焦时，激活 Tab 的
+        // 文字退为次要文字色——GPUI 会在焦点变化时重绘窗口（`is_focused`
+        // 是 `Window` 的公开 API，见 gpui 0.3.x 文档“是否被操作系统聚焦”）。
+        let window_focused = window.is_focused();
 
         // 没有文件 Tab 且不在 Diff 页时才是空状态；Diff 页本身就是
         // 内容，不需要文件 Tab 才能进。
@@ -1360,7 +1364,7 @@ impl Render for TabHost {
             } else {
                 colors.chrome_bg
             };
-            let diff_fg = if self.showing_diff {
+            let diff_fg = if self.showing_diff && window_focused {
                 colors.text
             } else {
                 colors.text_muted
@@ -1392,7 +1396,7 @@ impl Render for TabHost {
             } else {
                 colors.chrome_bg
             };
-            let fg = if is_active {
+            let fg = if is_active && window_focused {
                 colors.text
             } else {
                 colors.text_muted

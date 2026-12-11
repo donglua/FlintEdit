@@ -162,9 +162,12 @@ pub fn eol_label(line_ending: &str) -> String {
 }
 
 impl Render for StatusBar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_from(cx);
         let colors = theme::colors(cx);
+        // 失焦态弱化（Phase 4）：分支徽标的强调色退为次要文字色；
+        // 失败入口保持危险色不变——报错不该随失焦一起变淡。
+        let focused = window.is_focused();
 
         let mut left = div().flex().flex_row().items_center().gap_3();
 
@@ -197,7 +200,7 @@ impl Render for StatusBar {
                     .rounded_sm()
                     .bg(colors.chrome_bg)
                     .text_xs()
-                    .text_color(colors.accent)
+                    .text_color(if focused { colors.accent } else { colors.text_muted })
                     .child(SharedString::from(label)),
             );
         }

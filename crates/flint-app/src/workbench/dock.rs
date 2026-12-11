@@ -2398,7 +2398,10 @@ impl Workbench {
     /// 下 Git 专属项不画（`NavRailItem::visible_items`）。Phase 4 起画
     /// `FlintIcons` 图标 + 快捷键小字，不再画中文标签（`label()` 只留作
     /// 图标的文字等价）。
-    fn render_nav_rail(&mut self, cx: &mut Context<Self>) -> Div {
+    ///
+    /// `focused` 为 false（窗口失焦）时激活项退平：背景与未激活项相同、
+    /// 图标用次要文字色——macOS 非激活侧栏的常规做法。
+    fn render_nav_rail(&mut self, focused: bool, cx: &mut Context<Self>) -> Div {
         let colors = theme::colors(cx);
         let mode = self.effective_mode(cx);
         let active = self.nav_rail_active;
@@ -2425,12 +2428,12 @@ impl Workbench {
             .border_r_1()
             .border_color(colors.border);
         for item in top {
-            let button = self.nav_rail_button(item, active, &colors, cx);
+            let button = self.nav_rail_button(item, active, focused, &colors, cx);
             rail = rail.child(button);
         }
         rail = rail.child(div().flex_1());
         for item in bottom {
-            let button = self.nav_rail_button(item, active, &colors, cx);
+            let button = self.nav_rail_button(item, active, focused, &colors, cx);
             rail = rail.child(button);
         }
         rail
@@ -2446,16 +2449,17 @@ impl Workbench {
         &mut self,
         item: NavRailItem,
         active: NavRailItem,
+        focused: bool,
         colors: &theme::FlintEditColors,
         cx: &mut Context<Self>,
     ) -> Div {
         let is_active = item == active;
-        let bg = if is_active {
+        let bg = if is_active && focused {
             colors.selection_bg
         } else {
             colors.surface_rail
         };
-        let fg = if is_active {
+        let fg = if is_active && focused {
             colors.text
         } else {
             colors.text_muted
@@ -2663,7 +2667,8 @@ impl Render for Workbench {
         // 弹窗未构造时不可能处于打开状态，因此 `None` 直接等价于「不画」。
         let qo_open = self.quick_open.as_ref().is_some_and(|qo| qo.read(cx).open);
         // 48px NavRail（RFC-001 §4.3）：渲染在主体行最左侧，DockArea 之外。
-        let nav_rail = self.render_nav_rail(cx);
+        // 失焦态弱化（Phase 4）：把窗口聚焦态传进去，失焦时激活项退平。
+        let nav_rail = self.render_nav_rail(window.is_focused(), cx);
 
         // 非 Git 目录的提示横幅（决策 #50 的后续）。
         //
