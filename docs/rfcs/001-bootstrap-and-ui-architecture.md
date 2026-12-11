@@ -301,3 +301,26 @@ flowchart TB
   已证明应用能在 Linux 上跑起来，但性能数字没有，不编造。
   `assets/icons/128x128.png` 仍缺失（首次 Linux 打包前须用户在 Mac
   上用 git 推一次原子提交补齐）。
+
+## 附录 E：Settings 改为模态窗（2026-12-11）
+
+- **背景**：Phase 4 把 Settings 落为左栏 Dock 面板；用户 2026-12-11 在
+  Linux 实机上跑了之后反馈面板形态“好怪”，要的就是模态窗交互。
+- **改动**：Settings 从左栏 Dock 面板移出，不再占面板位置；NavRail 底部
+  Settings 图标（`⌘,`）与菜单“设置…”改为打开模态窗。模态窗用已有的
+  `OverlayCard`（`BoxShadow` 投影）与 BranchPopover 同一套焦点往返写法：
+  打开时 `OverlayFocus.capture_from` 记住焦点，Esc / 回车确认 / 关闭按钮 /
+  点击遮罩关闭时经 `hide_and_restore` 把焦点还回去；遮罩盖住整个窗口，
+  打开时编辑器内容不可交互。打开时轨的高亮保持在当前面板上（模态窗不
+  切换左栏面板，关窗后高亮不应错位）。
+- **不变**：三项设置一个不少（主题偏好跟随系统 / 深色 / 浅色，默认跟随
+  系统不变；界面字号 11–18px；编辑器字号 11–20px，默认 13px）；持久化
+  仍是 `app_data_dir()/settings.json`，缺失 / 损坏 / 字段非法时整份回默认，
+  绝不 panic；改动即保存、即生效；每次打开从盘上重读一份快照。
+- **附带修复**：Phase 4 的 `SettingsPanel` 漏了
+  `impl EventEmitter<SettingsEvent>`（全仓其它发事件的实体都有），
+  `cx.emit` 与 `cx.subscribe_in` 都要求这个实现——此前无人跑过构建所以
+  没被发现；本次随改名补上。
+- **未验证（实机待办）**：模态窗的编译、焦点往返、Esc / 回车 / 点击遮罩
+  关闭、关闭按钮、字号即时生效、遮罩下编辑器不可交互，均待 Mac / Linux
+  实机验证。

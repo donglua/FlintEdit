@@ -1,4 +1,6 @@
-//! 设置面板与应用级设置持久化（Phase 4）。
+//! 设置模态窗与应用级设置持久化（Phase 4 落地为左栏 Dock 面板；
+//! 用户 2026-12-11 在 Linux 实机上反馈面板形态“好怪”，要的就是模态窗
+//! 交互，随后改为模态窗——见 RFC 附录 E）。
 //!
 //! 设置只有三项，全部是已存在的概念，不发明配置项：
 //!
@@ -11,7 +13,8 @@
 //! `~/.local/share/flintedit`）。文件缺失、损坏或字段非法时整份
 //! 回落到默认值，绝不 panic——设置文件坏了不能导致应用起不来。
 //!
-//! 面板是左栏 Dock 面板（与 Stash 同组，惰性构造），改动即保存、
+//! 模态窗用已有的 `OverlayCard`（`BoxShadow` 投影）与 BranchPopover
+//! 同一套焦点往返写法：打开时记住焦点，关闭时还回去。改动即保存、
 //! 即生效：主题变更发 `SettingsEvent::ThemeChanged`，由 `Workbench`
 //! 接住后调 `install_with_preference` + 重订阅系统外观；字号变更
 //! 发 `SettingsEvent::FontSizeChanged`，由 `Workbench` 经
@@ -24,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::ui_kit::app_data_dir;
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme::{self, ThemePreference};
+use crate::workbench::dialog_shell as shell;
 
 /// 界面字号范围（px）：小于 11 读着费劲，大于 18 会撑坏 40px TabBar 与面板头。
 pub const UI_FONT_SIZE_MIN: f32 = 11.0;
@@ -108,7 +112,7 @@ impl AppSettings {
     }
 }
 
-/// 设置面板发出的变更事件（`Workbench` 订阅后应用 + 重订阅外观）。
+/// 设置模态窗发出的变更事件（`Workbench` 订阅后应用 + 重订阅外观）。
 #[derive(Debug, Clone)]
 pub enum SettingsEvent {
     /// 主题偏好变更。
@@ -117,19 +121,66 @@ pub enum SettingsEvent {
     FontSizeChanged { ui: f32, mono: f32 },
 }
 
-/// 设置面板（左栏 Dock 面板，与 Stash 同组惰性构造）。
-pub struct SettingsPanel {
+// Phase 4 漏掉了这个实现（全仓其它发事件的实体都有）：`cx.emit` 与
+// `cx.subscribe_in` 都要求发事件的实体实现 `EventEmitter<SettingsEvent>`，
+// 缺了它编译不过。此前无人跑过构建所以没被发现，本次随改名补上。
+impl EventEmitter<SettingsEvent> for SettingsModal {}
+
+/// 设置模态窗（NavRail 底部 Settings 图标 / `⌘,` / 菜单“设置…”打开）。
+///
+/// 打开时 `show_and_focus` 从盘上重读一份设置快照、记住打开前焦点、
+///
+/// 把焦点移进卡片；关闭（Esc / 回车 / 关闭按钮 / 点击遮罩）时经
+/// `hide_and_restore` 把焦点还回去。改动即保存、即生效，与面板时代一致。
+pub struct SettingsModal {
+    pub open: bool,
     pub focus: Option<FocusHandle>,
     settings: AppSettings,
+    /// 打开前焦点的往返状态机（与 BranchPopover 同一套写法）。
+    overlay_focus: OverlayFocus,
 }
 
-impl SettingsPanel {
-    /// 用已加载的设置构造（`Workbench::ensure_settings_panel` 负责读盘）。
-    pub fn new(settings: AppSettings, cx: &mut Context<Self>) -> Self {
+impl SettingsModal {
+    pub fn new() -> Self {
         Self {
-            focus: Some(cx.focus_handle()),
-            settings,
+            open: false,
+            focus: None,
+            settings: AppSettings::default(),
+            overlay_focus: OverlayFocus::new(),
         }
+    }
+
+    /// 用已加载的设置构造（`Workbench::ensure_settings_modal` 负责读盘）。
+    pub fn with_window(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new();
+        this.settings = AppSettings::load();
+        this.focus = Some(cx.focus_handle());
+        this
+    }
+
+    /// 打开模态窗并把焦点移进卡片。
+    ///
+    /// 每次打开都从盘上重读设置：用户可能在应用运行时手改了
+    /// `settings.json`，打开时应看到最新值而不是构造时的旧快照。
+    pub fn show_and_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings = AppSettings::load();
+        self.open = true;
+        // 打开前记住当前焦点，关闭时由 `hide_and_restore` 还回去。
+        self.overlay_focus.capture_from(window, cx);
+        if let Some(focus) = &self.focus {
+            focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn hide(&mut self) {
+        self.open = false;
+    }
+
+    /// 关闭并把焦点还给打开前的句柄（与 BranchPopover 同一套写法）。
+    pub fn hide_and_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hide();
+        self.overlay_focus.restore_to(window, cx);
     }
 
     /// 当前设置快照（`Workbench` 应用变更后如需读取用）。
@@ -284,16 +335,69 @@ impl SettingsPanel {
     }
 }
 
-impl Render for SettingsPanel {
+impl Default for SettingsModal {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Render for SettingsModal {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
+        if !self.open {
+            return div().into_any_element();
+        }
         let settings = self.settings.clone();
-        div()
+
+        // 标题行：左侧“设置”，右侧提示 + 关闭按钮（`FlintIcons::X`，
+        // 不用 Unicode ×——全仓功能性 Unicode 替身图标已清零）。
+        let header = div()
             .flex()
-            .flex_col()
-            .size_full()
-            .bg(colors.sidebar_bg)
-            .child(panel_header("设置", vec![], &colors))
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .px_2()
+            .py_1()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(colors.text)
+                    .child("设置"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(colors.text_muted)
+                            .child("Esc 关闭"),
+                    )
+                    .child(
+                        div()
+                            .id("settings-modal-close")
+                            .px_1()
+                            .py_0p5()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_color(colors.text_muted)
+                            .hover(|s| s.bg(colors.border))
+                            .child(icon(FlintIconName::X))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.hide_and_restore(window, cx);
+                                cx.notify();
+                            })),
+                    ),
+            );
+
+        let mut card = overlay_card(vec![header.into_any_element()], &colors)
+            .id("settings-modal-card")
+            .w(px(shell::DIALOG_WIDTH))
+            .p_2()
+            .gap_1()
             .child(Self::section_title("主题", &colors))
             .child(self.theme_row(ThemePreference::System, "跟随系统", &colors, cx))
             .child(self.theme_row(ThemePreference::Dark, "深色", &colors, cx))
@@ -313,7 +417,6 @@ impl Render for SettingsPanel {
                 &colors,
                 cx,
             ))
-            .child(div().flex_1())
             .child(
                 div()
                     .px_2()
@@ -324,7 +427,45 @@ impl Render for SettingsPanel {
                         "设置保存在 {}",
                         AppSettings::path().display()
                     ))),
+            );
+        if let Some(focus) = &self.focus {
+            card = card.track_focus(focus);
+        }
+        card = card.on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+            match ev.keystroke.key.as_str() {
+                // 回车即确认关闭：三项设置改动时已即时保存生效，
+                // 回车不需要再做什么，只关窗并把焦点还回去。
+                "escape" | "enter" => {
+                    this.hide_and_restore(window, cx);
+                    cx.notify();
+                }
+                _ => {}
+            }
+        }));
+
+        // 模态语义：遮罩盖住整个窗口。
+        //
+        // 1. 编辑器内容不可交互：遮罩带 `on_click`，命中测试拦在遮罩层，
+        //    点编辑器既不会选中文字、也不会把焦点抢走；
+        // 2. 点击遮罩关闭：设置是确认式模态窗，点遮罩即视为放弃并关闭。
+        //
+        // 遮罩是 `absolute` 的，不占 flex 布局位置；卡片由外层
+        // `Modal::into_overlay` 的居中容器（`pt(64.)` 基线，与分支弹窗
+        // 同一视觉基线）定位。
+        div()
+            .child(
+                overlay_backdrop(&colors)
+                    .id("settings-modal-backdrop")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.hide_and_restore(window, cx);
+                        cx.notify();
+                    })),
             )
+            .child(card)
+            .into_any_element()
     }
 }
 
@@ -382,5 +523,41 @@ mod tests {
         let path = AppSettings::path();
         assert_eq!(path.file_name().and_then(|n| n.to_str()), Some("settings.json"));
         assert!(path.starts_with(app_data_dir()), "设置应在应用数据目录下");
+    }
+
+    #[test]
+    fn settings_modal_starts_closed() {
+        let modal = SettingsModal::new();
+        assert!(!modal.open);
+    }
+
+    #[test]
+    fn settings_modal_hide_keeps_it_closed() {
+        let mut modal = SettingsModal::new();
+        modal.hide();
+        assert!(!modal.open);
+    }
+
+    /// 焦点往返状态机（与 BranchPopover 同一套写法）：打开时记住、关闭时
+    /// 取出且只取一次；真实句柄的往返（`capture_from` → `restore_to`）
+    /// 走 Mac UI 集成测试。
+    #[test]
+    fn settings_modal_overlay_focus_round_trip_state() {
+        let mut modal = SettingsModal::new();
+        assert!(!modal.overlay_focus.is_open());
+        modal.overlay_focus.capture(None);
+        assert!(modal.overlay_focus.is_open());
+        assert_eq!(modal.overlay_focus.restore(), None);
+        assert!(!modal.overlay_focus.is_open());
+        assert_eq!(modal.overlay_focus.restore(), None, "未打开时不应再取焦点");
+    }
+
+    /// `overlay_card` 与 `overlay_backdrop` 不依赖 App 上下文即可构造
+    ///（卡片底色 + 投影、遮罩底色都来自色板）。
+    #[test]
+    fn settings_modal_card_and_backdrop_render_without_app() {
+        let palette = theme::FlintEditColors::darcula();
+        let _ = overlay_card(vec![], &palette);
+        let _ = overlay_backdrop(&palette);
     }
 }

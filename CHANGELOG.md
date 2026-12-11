@@ -24,9 +24,10 @@
   Git Log `History`、Settings `Settings`，不新增图标，仍为 47 个）。
 - **Phase 4 — 窗口失焦态弱化**：失焦时激活 Tab / Diff 芯片文字、
   NavRail 激活项、状态栏分支徽标退为次要文字色；失败入口保持危险色。
-- **Phase 4 — Settings 面板**：左栏 Dock 面板，主题偏好（跟随系统 /
-  深色 / 浅色）、界面字号（11–18px）、编辑器字号（11–20px），
-  持久化为 `app_data_dir()/settings.json`，改动即保存、即生效。
+- **Phase 4 — Settings 面板**：最初落为左栏 Dock 面板（后改为模态窗，见
+  Changed），主题偏好（跟随系统 / 深色 / 浅色）、界面字号（11–18px）、
+  编辑器字号（11–20px），持久化为 `app_data_dir()/settings.json`，
+  改动即保存、即生效。
 - **Phase 4 — 毛玻璃决策**：默认不开。Phase 0 的 macOS 实机探针从未
   跑过，无探针数据，不编造结论；探针通过后由后续 RFC 附录更新决策。
 - 图标 SVG 入仓：`assets/icons/icon.svg`、
@@ -35,6 +36,12 @@
 
 ### Changed
 
+- **Settings 改为模态窗**：设置从左栏 Dock 面板移出，不再占面板位置；
+  NavRail 底部 Settings 图标（`⌘,`）与菜单“设置…”改为打开模态窗
+  （`OverlayCard` + 全屏遮罩，Esc / 回车 / 关闭按钮 / 点击遮罩关闭，
+  焦点往返；打开时编辑器不可交互）。内容与持久化不变（主题偏好 /
+  界面字号 / 编辑器字号，`settings.json`）。附带补上 Phase 4 漏掉的
+  `impl EventEmitter<SettingsEvent>`（见 RFC 附录 E）。
 - **Phase 3 — 核心视图精修与虚拟化**：FileTree 换 `uniform_list`
   虚拟滚动；EditableDiff 精修（真实 hunk 范围、45° 斜线 Filler、
   图标栏、圆角 checkbox）；Changes 面板图标化（FlintIcons 44→47）；

@@ -49,7 +49,7 @@ pub use dialog_shell as dialog;
 pub use dock::{Workbench, WorkbenchEvent};
 pub use file_tree::FileTreePanel;
 pub use nav_rail::{NavRailItem, WorkspaceMode, NAV_RAIL_WIDTH_PX};
-pub use settings::{AppSettings, SettingsEvent, SettingsPanel};
+pub use settings::{AppSettings, SettingsEvent, SettingsModal};
 pub use find_in_files::{FindInFilesEvent, FindInFilesPanel};
 pub use quick_open::QuickOpen;
 pub use recent_files::{RecentFiles, RecentFilesEvent};

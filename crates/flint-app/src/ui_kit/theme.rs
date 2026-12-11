@@ -464,11 +464,11 @@ fn set_variant(variant: ThemeVariant) {
     CURRENT_VARIANT.store(value, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// 界面 / 编辑器字号的进程级存储（Phase 4 设置面板）。
+/// 界面 / 编辑器字号的进程级存储（Phase 4 设置）。
 ///
 /// `apply_theme` 在每次主题应用时读它们；默认值 13px 与 Phase 1 的
 /// 硬编码一致。用 `AtomicU32` 存 `f32` 的位表示：无锁、读路径零成本。
-/// 设置面板改字号后调 [`set_font_sizes`] 再重应用主题即可生效。
+/// 设置改字号后调 [`set_font_sizes`] 再重应用主题即可生效。
 static UI_FONT_SIZE_BITS: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(13f32.to_bits());
 static MONO_FONT_SIZE_BITS: std::sync::atomic::AtomicU32 =
@@ -537,7 +537,7 @@ pub fn apply_theme(cx: &mut App, variant: ThemeVariant) {
         // 行号、拓扑泳道与 Blame 列全部错位）。候选表见
         // `platform::mono_font_families()`。
         theme.mono_font_family = mono_family.into();
-        // 字号读进程级存储（Phase 4 设置面板可改，默认 13px）。
+        // 字号读进程级存储（Phase 4 设置可改，默认 13px）。
         let (ui_font_size, mono_font_size) = font_sizes();
         theme.mono_font_size = px(mono_font_size);
         theme.font_size = px(ui_font_size);
@@ -1234,7 +1234,7 @@ mod tests {
         assert_eq!(ThemeVariant::Light.mode(), ThemeMode::Light);
     }
 
-    /// 字号存储默认 13px，写后读回一致（Phase 4 设置面板的底座）。
+    /// 字号存储默认 13px，写后读回一致（Phase 4 设置的底座）。
     #[test]
     fn font_sizes_default_to_13_and_roundtrip() {
         // 其它测试不读这两个静态量，因此这里读写是安全的；用完恢复默认。

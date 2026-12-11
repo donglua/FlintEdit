@@ -29,7 +29,7 @@ use crate::workbench::branch_popover::{
 use crate::workbench::nav_rail::{NavRailItem, WorkspaceMode, NAV_RAIL_WIDTH_PX};
 use crate::workbench::push_dialog::{PushDialog as PushDialogModal, PushDialogEvent};
 use crate::workbench::quick_open::{QuickOpen as QuickOpenModal, QuickOpenEvent};
-use crate::workbench::settings::{AppSettings, SettingsEvent, SettingsPanel};
+use crate::workbench::settings::{AppSettings, SettingsEvent, SettingsModal};
 use crate::workbench::tag_dialog::{TagDialog as TagDialogModal, TagDialogEvent};
 use crate::workbench::stash::{StashEvent, StashPanel};
 use crate::workbench::status_bar::{StatusBar, StatusBarEvent};
@@ -89,8 +89,9 @@ pub struct Workbench {
     pub graph_view: Option<Entity<GitGraphView>>,
     pub merge_view: Option<Entity<MergeView>>,
     pub stash_panel: Option<Entity<StashPanel>>,
-    /// 设置面板（Phase 4，左栏惰性构造，与 Stash 同组）。
-    pub settings_panel: Option<Entity<SettingsPanel>>,
+    /// 设置模态窗（Phase 4 落地为左栏面板；用户实机反馈后改为模态窗，
+    /// 见 RFC 附录 E）。惰性构造，与分支弹窗同组；不是 Dock 面板。
+    pub settings_modal: Option<Entity<SettingsModal>>,
     pub quick_open: Option<Entity<QuickOpenModal>>,
     pub branch_popover: Option<Entity<BranchPopoverDialog>>,
     pub tag_dialog: Option<Entity<TagDialogModal>>,
@@ -132,7 +133,7 @@ pub struct Workbench {
     pub focus: FocusHandle,
     /// 底栏是否展开。
     pub bottom_open: bool,
-    /// 主题偏好（默认跟随系统；Phase 4 设置面板持久化后由此读配置）。
+    /// 主题偏好（默认跟随系统；Phase 4 设置持久化后由此读配置）。
     pub theme_preference: theme::ThemePreference,
     /// 系统外观订阅句柄。必须存在实体上：`Subscription` 一丢订阅即失效。
     /// 订阅在 `Workbench::new` 里挂上（见 `subscribe_system_appearance`）。
@@ -225,7 +226,7 @@ impl Workbench {
             graph_view,
             merge_view,
             stash_panel,
-            settings_panel: None,
+            settings_modal: None,
             quick_open,
             // 三个弹窗一律惰性构造：它们只在用户显式触发时才需要，
             // eager 模式下也没有理由为它们付首帧代价。
@@ -282,7 +283,7 @@ impl Workbench {
     /// 是空操作，`Dark`/`Light` 不受系统牵连。
     ///
     /// 回调不读 `self` 的字段，只读开窗时定的偏好：偏好变更（Phase 4
-    /// 设置面板）会另起一次 `install_with_preference` + 重订阅，不在
+    /// 设置模态窗）会另起一次 `install_with_preference` + 重订阅，不在
     /// 回调里追一个会变的值。
     fn subscribe_system_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let preference = self.theme_preference;
@@ -1535,20 +1536,24 @@ impl Workbench {
         view
     }
 
-    /// 取（必要时构造）设置面板（Phase 4）。
+    /// 取（必要时构造）设置模态窗。
     ///
-    /// 与 `ensure_stash_panel` 同一套惰性契约：首次点 Settings（⌘,）
-    /// 时才构造并挂进左栏；重复调用返回同一实体。面板改动即保存
-    /// （`settings.json`），事件由这里订阅后应用到主题与字号。
-    fn ensure_settings_panel(
+    /// 与 `ensure_branch_popover` 同一套惰性契约：首次点 Settings（⌘,）
+    /// 时才构造；重复调用返回同一实体，绝不重建（重建会丢焦点往返状态）。
+    /// 模态窗**不是** Dock 面板，不 `add_panel_view`、不进左栏；
+    /// 打开 / 关闭由 `open_settings` 经 `show_and_focus` /
+    /// `hide_and_restore` 控制，挂载走 `render` 里 `Modal::Settings`
+    /// 的顶层遮罩。设置改动即保存（`settings.json`），事件由这里订阅
+    /// 后应用到主题与字号。
+    fn ensure_settings_modal(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<SettingsPanel> {
-        if let Some(existing) = &self.settings_panel {
+    ) -> Entity<SettingsModal> {
+        if let Some(existing) = &self.settings_modal {
             return existing.clone();
         }
-        let view = cx.new(|cx| SettingsPanel::new(AppSettings::load(), cx));
+        let view = cx.new(|cx| SettingsModal::with_window(window, cx));
 
         cx.subscribe_in(&view, window, |this, _, event: &SettingsEvent, window, cx| {
             match event.clone() {
@@ -1572,17 +1577,17 @@ impl Workbench {
         })
         .detach();
 
-        self.settings_panel = Some(view.clone());
-        self.dock_area.update(cx, |area, cx| {
-            area.add_panel_view(
-                Arc::new(PanelHandle::new(view.clone())),
-                DockPlacement::Left,
-                None,
-                window,
-                cx,
-            );
-        });
+        self.settings_modal = Some(view.clone());
         view
+    }
+
+    /// 打开设置模态窗（NavRail 底部 Settings 图标 / `⌘,` / 菜单“设置…”）。
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let modal = self.ensure_settings_modal(window, cx);
+        modal.update(cx, |m, cx| {
+            m.show_and_focus(window, cx);
+        });
+        cx.notify();
     }
 
     /// 取（必要时构造）Quick Open 弹窗。
@@ -2418,7 +2423,11 @@ impl Workbench {
             });
             return;
         }
-        self.nav_rail_active = item;
+        // Settings 是模态窗，不切换左栏面板：轨的高亮保持在当前面板上，
+        // 否则关窗后轨上还亮着 Settings，左栏却显示别的面板。
+        if item != NavRailItem::Settings {
+            self.nav_rail_active = item;
+        }
         match item {
             NavRailItem::Files => {
                 let id = PanelId::from(self.left_panel.entity_id());
@@ -2443,11 +2452,7 @@ impl Workbench {
                 self.open_git_graph(window, cx);
             }
             NavRailItem::Settings => {
-                let settings = self.ensure_settings_panel(window, cx);
-                let id = PanelId::from(settings.entity_id());
-                self.dock_area.update(cx, |area, cx| {
-                    area.select_panel(id, window, cx);
-                });
+                self.open_settings(window, cx);
             }
         }
         cx.notify();
@@ -2677,7 +2682,6 @@ macro_rules! optional_focus_panel_impls {
 optional_focus_panel_impls!(GitGraphView, "flint-git-graph", "拓扑图");
 optional_focus_panel_impls!(MergeView, "flint-merge", "冲突解决");
 optional_focus_panel_impls!(StashPanel, "flint-stash", "Stash");
-optional_focus_panel_impls!(SettingsPanel, "flint-settings", "设置");
 
 impl EventEmitter<PanelEvent> for EditableDiff {}
 
@@ -3254,6 +3258,10 @@ impl Render for Workbench {
                 .clone()
                 .filter(|m| m.read(cx).open)
                 .map(Modal::Definition),
+            self.settings_modal
+                .clone()
+                .filter(|m| m.read(cx).open)
+                .map(Modal::Settings),
         ]
         .into_iter()
         .flatten()
@@ -3280,6 +3288,8 @@ enum Modal {
     Push(Entity<PushDialogModal>),
     RecentFiles(Entity<RecentFilesModal>),
     Definition(Entity<crate::workbench::DefinitionPicker>),
+    /// 设置模态窗（`⌘,` / 轨底 Settings 图标）。不是 Dock 面板。
+    Settings(Entity<SettingsModal>),
 }
 
 impl Modal {
@@ -3290,6 +3300,7 @@ impl Modal {
             Modal::Push(e) => ("push-dialog-backdrop", e.into_any_element()),
             Modal::RecentFiles(e) => ("recent-files-backdrop", e.into_any_element()),
             Modal::Definition(e) => ("definition-picker-backdrop", e.into_any_element()),
+            Modal::Settings(e) => ("settings-backdrop", e.into_any_element()),
         };
         div()
             .id(id)
