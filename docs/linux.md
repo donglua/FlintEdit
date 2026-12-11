@@ -38,7 +38,8 @@ Linux 用原生标题栏与窗口控件（合成器自带关闭/最大化/最小
 ```sh
 # Debian / Ubuntu
 sudo apt install libfontconfig1-dev libfreetype6-dev libwayland-dev \
-  libxkbcommon-dev libx11-xcb-dev libdbus-1-dev libssl-dev libvulkan-dev
+  libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libdbus-1-dev \
+  libssl-dev libvulkan-dev
 ```
 
 构建与内核验证：
