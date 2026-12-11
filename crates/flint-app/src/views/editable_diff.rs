@@ -18,7 +18,7 @@ use std::sync::Arc;
 use crate::ui_kit::prelude::*;
 
 use flint_core::git::align::{AlignedDiffRow, AlignedRowKind, InlineSpan};
-use flint_core::git::diff::FileDiff;
+use flint_core::git::diff::{DiffHunk, FileDiff};
 use flint_core::git::patch::{select_by_file_lines, LineSelection};
 use flint_core::text::encoding::{EncodingChoice, LineEnding};
 
@@ -309,6 +309,69 @@ pub fn row_background(kind: AlignedRowKind, colors: &theme::FlintEditColors) -> 
 /// Filler 占位（左右对齐留白）的底色。
 pub fn filler_background(colors: &theme::FlintEditColors) -> Hsla {
     colors.diff_filler_bg
+}
+
+/// 按 `DiffHunk` 的真实起止行渲染 Hunk 头（Phase 3，RFC §4.3）。
+///
+/// 直接读 `DiffHunk` 已有的 `old_start / old_count / new_start / new_count`，
+/// 不再写 `@@ Hunk N @@` 这种丢信息的序号：`@@ -1,3 +1,3 @@ fn main` 才能
+/// 让用户一眼看出这个 Hunk 在文件里的位置。
+pub fn format_hunk_header(hunk: &DiffHunk, header_context: &str) -> String {
+    let base = format!(
+        "@@ -{},{} +{},{} @@",
+        hunk.old_start, hunk.old_count, hunk.new_start, hunk.new_count
+    );
+    if header_context.is_empty() {
+        base
+    } else {
+        format!("{base} {header_context}")
+    }
+}
+
+/// Hunk 范围条文案（Phase 3）：`Hunk 2/5 · 行 120–145`。
+///
+/// 行号是 `rows` 里的下标区间（含 HunkHeader 到下一个 HunkHeader 之前），
+/// 供 Hunk 头右侧的范围条展示；找不到时返回 `None`，调用方不画范围条。
+pub fn hunk_range_text(rows: &[AlignedDiffRow], hunk_index: usize) -> Option<String> {
+    let total = hunk_rows(rows).len();
+    let (start, end) = hunk_row_range(rows, hunk_index)?;
+    Some(format!(
+        "Hunk {}/{} · 行 {}–{}",
+        hunk_index + 1,
+        total,
+        start + 1,
+        end
+    ))
+}
+
+/// 斜线 Filler（Phase 3，RFC §4.3 必选 Hatched Filler）。
+///
+/// Filler 占位行不能只是一块平色，否则左右对齐的空白区与真正的上下文行
+/// 看起来一样。按 `git_graph` 的做法用行内 Canvas 画 45° 斜线（间距 8px，
+/// 颜色取色板 `border`），叠在 `filler_background` 底色上。
+pub fn filler_hatch(colors: &theme::FlintEditColors) -> AnyElement {
+    let line_color = colors.border;
+    canvas(
+        move |bounds, _window, _cx| bounds,
+        move |bounds, _prepaint, window, _cx| {
+            let w = f32::from(bounds.size.width);
+            let h = f32::from(bounds.size.height);
+            let ox = bounds.origin.x;
+            let oy = bounds.origin.y;
+            // 从左下到右上的 45° 斜线：起点 x 从 -h 起步，保证左上角也有线。
+            let mut x = -h;
+            while x < w {
+                let mut builder = PathBuilder::stroke(px(1.));
+                builder.move_to(point(ox + px(x), oy + px(h)));
+                builder.line_to(point(ox + px(x + h), oy));
+                if let Ok(path) = builder.build() {
+                    window.paint_path(path, line_color);
+                }
+                x += 8.0;
+            }
+        },
+    )
+    .into_any_element()
 }
 
 /// Hunk 跳转：给定当前行，找下一个（或上一个）HunkHeader 的行下标。
@@ -1457,9 +1520,8 @@ fn render_diff_toolbar(
                 .rounded_sm()
                 .cursor_pointer()
                 .bg(colors.diff_hunk_bg)
-                .text_xs()
                 .text_color(colors.text_muted)
-                .child("↑ Hunk")
+                .child(icon(FlintIconName::ChevronUp))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.jump_hunk(false);
                     cx.notify();
@@ -1473,9 +1535,8 @@ fn render_diff_toolbar(
                 .rounded_sm()
                 .cursor_pointer()
                 .bg(colors.diff_hunk_bg)
-                .text_xs()
                 .text_color(colors.text_muted)
-                .child("↓ Hunk")
+                .child(icon(FlintIconName::ChevronDown))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.jump_hunk(true);
                     cx.notify();
@@ -1563,14 +1624,29 @@ fn render_hunk_header(
     colors: &theme::FlintEditColors,
     cx: &mut Context<EditableDiff>,
 ) -> AnyElement {
-    let label = if header_context.is_empty() {
-        format!("@@ Hunk {} @@", hunk_index + 1)
-    } else {
-        format!("@@ Hunk {} @@ {}", hunk_index + 1, header_context)
+    // Phase 3：直接读 `DiffHunk` 的真实起止行（`@@ -a,b +c,d @@`）；
+    // `file_diff` 为空时（单测 / 历史预览）退回序号版，不丢信息。
+    let label = match this
+        .file_diff
+        .as_ref()
+        .and_then(|fd| fd.hunks.get(hunk_index))
+    {
+        Some(hunk) => format_hunk_header(hunk, header_context),
+        None => {
+            if header_context.is_empty() {
+                format!("@@ Hunk {} @@", hunk_index + 1)
+            } else {
+                format!("@@ Hunk {} @@ {}", hunk_index + 1, header_context)
+            }
+        }
     };
+    // Phase 3：Hunk 范围条（`Hunk 2/5 · 行 120–145`），放在标题与操作之间。
+    let range_text = hunk_range_text(&this.rows, hunk_index);
     let path = this.path.clone();
     let path2 = path.clone();
 
+    // Phase 3 紧凑图标栏：操作按钮用 `FlintIcons` 图标 + 短文案，
+    // 不再是纯文本按钮。
     let mut actions = div().flex().flex_row().items_center().gap_1();
     if !this.read_only && !this.path.is_empty() {
         if this.viewing_staged {
@@ -1580,11 +1656,16 @@ fn render_hunk_header(
                         "hunk-unstage-{row_id}"
                     ))))
                     .px_1()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
                     .rounded_sm()
                     .cursor_pointer()
                     .bg(colors.selection_bg)
                     .text_xs()
                     .text_color(colors.text)
+                    .child(icon(FlintIconName::Minus))
                     .child("Unstage Hunk")
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(DiffEvent::UnstageHunk {
@@ -1601,11 +1682,16 @@ fn render_hunk_header(
                             "hunk-stage-{row_id}"
                         ))))
                         .px_1()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
                         .rounded_sm()
                         .cursor_pointer()
                         .bg(colors.selection_bg)
                         .text_xs()
                         .text_color(colors.text)
+                        .child(icon(FlintIconName::Plus))
                         .child("Stage Hunk")
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(DiffEvent::StageHunk {
@@ -1620,11 +1706,16 @@ fn render_hunk_header(
                             "hunk-rollback-{row_id}"
                         ))))
                         .px_1()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
                         .rounded_sm()
                         .cursor_pointer()
                         .bg(colors.log_error)
                         .text_xs()
                         .text_color(colors.danger)
+                        .child(icon(FlintIconName::Undo2))
                         .child("Rollback Hunk")
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(DiffEvent::DiscardHunk {
@@ -1636,7 +1727,7 @@ fn render_hunk_header(
         }
     }
 
-    div()
+    let mut header = div()
         .h(px(20.))
         .w_full()
         .px_2()
@@ -1654,9 +1745,16 @@ fn render_hunk_header(
                 .text_xs()
                 .text_color(colors.text_muted)
                 .child(SharedString::from(label)),
-        )
-        .child(actions)
-        .into_any_element()
+        );
+    if let Some(range) = range_text {
+        header = header.child(
+            div()
+                .text_xs()
+                .text_color(colors.text_muted)
+                .child(SharedString::from(range)),
+        );
+    }
+    header.child(actions).into_any_element()
 }
 
 fn render_inline_text(
@@ -1687,6 +1785,8 @@ fn render_checkbox(
     if !selectable {
         return div().w(px(18.)).h_full().into_any_element();
     }
+    // Phase 3：用 `ui_kit` 的 `checkbox_box` 圆角方框，勾选态是
+    // `FlintIcons::Check` 图标，**不用 Unicode「☑ / ☐」替身**。
     div()
         .id(ElementId::Name(SharedString::from(id)))
         .w(px(18.))
@@ -1695,9 +1795,7 @@ fn render_checkbox(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .text_xs()
-        .text_color(if checked { colors.accent } else { colors.text_muted })
-        .child(if checked { "☑" } else { "☐" })
+        .child(checkbox_box(checked, colors))
         .on_click(cx.listener(on_toggle))
         .into_any_element()
 }
@@ -1759,14 +1857,28 @@ fn render_side_by_side_row(
     let left_selectable = selectable && row.left.as_ref().is_some_and(|c| c.lineno > 0);
     let right_selectable = selectable && row.right.as_ref().is_some_and(|c| c.lineno > 0);
 
+    // Phase 3 Hatched Filler：无内容的一侧是 Filler 占位行，画 45° 斜线
+    // 纹理（`filler_hatch`），不再只是一块平色，避免与上下文行混淆。
     let left_content = match row.left.as_ref() {
         Some(c) => render_inline_text(
             &c.content,
             &c.highlights,
             colors.diff_del_inline_bg,
             colors.text,
-        ),
-        None => div().flex_1(),
+        )
+        .into_any_element(),
+        None => {
+            if row.kind == AlignedRowKind::Added {
+                div()
+                    .flex_1()
+                    .h_full()
+                    .relative()
+                    .child(filler_hatch(colors))
+                    .into_any_element()
+            } else {
+                div().flex_1().into_any_element()
+            }
+        }
     };
     let right_content = match row.right.as_ref() {
         Some(c) => render_inline_text(
@@ -1774,8 +1886,20 @@ fn render_side_by_side_row(
             &c.highlights,
             colors.diff_add_inline_bg,
             colors.text,
-        ),
-        None => div().flex_1(),
+        )
+        .into_any_element(),
+        None => {
+            if row.kind == AlignedRowKind::Deleted {
+                div()
+                    .flex_1()
+                    .h_full()
+                    .relative()
+                    .child(filler_hatch(colors))
+                    .into_any_element()
+            } else {
+                div().flex_1().into_any_element()
+            }
+        }
     };
 
     div()
@@ -2062,6 +2186,44 @@ diff --git a/demo.rs b/demo.rs
 +new2
  ctx3
 ";
+
+    // ---- Hunk 头真实行号（Phase 3，RFC §4.3）----
+
+    /// `render_hunk_header` 必须读 `DiffHunk` 的真实起止行，
+    /// 不能写 `@@ Hunk N @@` 这种丢信息的序号。
+    #[test]
+    fn hunk_header_uses_real_ranges() {
+        let (_rows, diff) = rows_from(SAMPLE);
+        let hunk = &diff.hunks[0];
+        assert_eq!(hunk.old_start, 1);
+        assert_eq!(hunk.old_count, 3);
+        assert_eq!(hunk.new_start, 1);
+        assert_eq!(hunk.new_count, 3);
+        assert_eq!(
+            format_hunk_header(hunk, &diff.hunks[0].header_context),
+            "@@ -1,3 +1,3 @@ fn main"
+        );
+    }
+
+    #[test]
+    fn hunk_header_without_context_has_no_trailing_space() {
+        let (_rows, diff) = rows_from(SAMPLE);
+        assert_eq!(
+            format_hunk_header(&diff.hunks[0], ""),
+            "@@ -1,3 +1,3 @@"
+        );
+    }
+
+    #[test]
+    fn hunk_range_text_reports_row_span() {
+        let (rows, _diff) = rows_from(SAMPLE);
+        // SAMPLE 只有一个 Hunk：行区间覆盖整段对齐行。
+        assert_eq!(
+            hunk_range_text(&rows, 0),
+            Some(format!("Hunk 1/1 · 行 1–{}", rows.len()))
+        );
+        assert_eq!(hunk_range_text(&rows, 1), None);
+    }
 
     // ---- 概览标尺（决策 #43）----
 

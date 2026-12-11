@@ -26,6 +26,20 @@ pub fn checkbox_box_style(checked: bool, palette: &FlintEditColors) -> (Hsla, Hs
 
 /// 渲染复选框：`checkbox(true, "包含子模块", &palette)`。
 pub fn checkbox(checked: bool, label: impl Into<SharedString>, palette: &FlintEditColors) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .cursor_pointer()
+        .child(checkbox_box(checked, palette))
+        .child(div().text_xs().text_color(palette.text).child(label.into()))
+}
+
+/// 只有方框、没有标签的复选框（Phase 3：Diff 行级勾选）。
+///
+/// 方框 14px、圆角（`rounded_sm`，与 `checkbox` 一致）；勾选态用
+/// `FlintIcons` 的 `Check` 图标，**不用 Unicode「☑ / ☐」替身**。
+pub fn checkbox_box(checked: bool, palette: &FlintEditColors) -> Div {
     let (box_bg, box_border) = checkbox_box_style(checked, palette);
     let mut box_div = div()
         .w(px(CHECKBOX_SIZE))
@@ -42,13 +56,7 @@ pub fn checkbox(checked: bool, label: impl Into<SharedString>, palette: &FlintEd
         // 勾选图标走 Icon（默认前景色，在 accent 底上可读），不用 Unicode。
         box_div = box_div.child(icon(FlintIconName::Check));
     }
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .cursor_pointer()
-        .child(box_div)
-        .child(div().text_xs().text_color(palette.text).child(label.into()))
+    box_div
 }
 
 #[cfg(test)]
@@ -66,6 +74,13 @@ mod tests {
             checkbox_box_style(false, &palette),
             (palette.surface_input, palette.border)
         );
+    }
+
+    #[test]
+    fn checkbox_box_renders_without_app() {
+        let palette = FlintEditColors::darcula();
+        let _ = checkbox_box(true, &palette);
+        let _ = checkbox_box(false, &palette);
     }
 
     #[test]

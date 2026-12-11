@@ -15,7 +15,7 @@ pub mod pill;
 pub mod split_pane;
 
 pub use button::{style_for as button_style_for, ButtonSize, ButtonStyle, ButtonVariant, FlintButton};
-pub use checkbox::{checkbox, checkbox_box_style, CHECKBOX_SIZE};
+pub use checkbox::{checkbox, checkbox_box, checkbox_box_style, CHECKBOX_SIZE};
 pub use overlay::{overlay_backdrop, overlay_card, OverlayFocus};
 pub use panel_header::{panel_header, PANEL_HEADER_HEIGHT};
 pub use pill::{pill, pill_style, PillTone};
