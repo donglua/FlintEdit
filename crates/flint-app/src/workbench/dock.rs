@@ -2389,8 +2389,9 @@ impl Workbench {
     /// 渲染 48px NavRail（RFC-001 §4.3）。
     ///
     /// 顶部 Files / Changes / Stash，底部 Git Log / Settings；非 Git 模式
-    /// 下 Git 专属项不画（`NavRailItem::visible_items`）。图标尚未定稿，
-    /// 先用文字标签 + 快捷键提示（见 `NavRailItem::label`）。
+    /// 下 Git 专属项不画（`NavRailItem::visible_items`）。Phase 4 起画
+    /// `FlintIcons` 图标 + 快捷键小字，不再画中文标签（`label()` 只留作
+    /// 图标的文字等价）。
     fn render_nav_rail(&mut self, cx: &mut Context<Self>) -> Div {
         let colors = theme::colors(cx);
         let mode = self.effective_mode(cx);
@@ -2429,7 +2430,12 @@ impl Workbench {
         rail
     }
 
-    /// NavRail 上的一项按钮（文字标签 + 快捷键提示）。
+    /// NavRail 上的一项按钮（图标 + 快捷键小字）。
+    ///
+    /// 图标继承父级的 `text_color`（与 Changes 面板的图标按钮同一写法）；
+    /// 尺寸走 `Icon` 默认值，外层 20px 框只负责居中约束。GPUI 侧没有已
+    /// 验证过的 tooltip API（本仓库与源仓均无 `.tooltip()` 用法），
+    /// 文字提示暂用快捷键小字 + 面板标题承担，不发明调用。
     fn nav_rail_button(
         &mut self,
         item: NavRailItem,
@@ -2460,7 +2466,16 @@ impl Workbench {
             .py_2()
             .cursor_pointer()
             .bg(bg)
-            .child(div().text_xs().text_color(fg).child(item.label()))
+            .text_color(fg)
+            .child(
+                div()
+                    .w(px(20.))
+                    .h(px(20.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(item.icon())),
+            )
             .child(
                 div()
                     .text_xs()

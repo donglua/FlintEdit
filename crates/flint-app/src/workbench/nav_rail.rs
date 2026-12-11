@@ -1,6 +1,6 @@
 //! NavRail 模型（Phase 2，RFC-001 §4.3）。
 //!
-//! 只有顺序、标签、快捷键与可见性判定——纯数据，不碰 GPUI，可单测。
+//! 只有顺序、标签、图标、快捷键与可见性判定——纯数据，不碰 GPUI，可单测。
 //! 渲染在 `workbench/dock.rs` 的 `Workbench::render_nav_rail`，点击与
 //! 快捷键走同一条 `Workbench::select_nav_item`。
 //!
@@ -11,6 +11,12 @@
 //!
 //! 非 Git 模式（单文件 / 草稿 / 普通目录）下，Git 专属项
 //! （`Changes`、`Stash`、`Git Log`）自动收起，只留 `Files` 与 `Settings`。
+//!
+//! 图标（Phase 4）：轨上画 `FlintIcons` 图标 + 快捷键小字，不再画中文
+//! 标签——用户 2026-12-11 在 Linux 实机截图里指出文字轨是“JetGit 老皮”
+//! 的一处。`label()` 留作图标的文字等价（面板标题 / 未来 tooltip 用）。
+
+use crate::ui_kit::icons::FlintIconName;
 
 /// 工作区模式：决定 NavRail 显示哪些项、Git 控件是否出现。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +75,8 @@ impl NavRailItem {
         Self::Settings,
     ];
 
-    /// 轨上显示的短标签（图标未定稿前用文字，见 `docs` 的图标待办）。
+    /// 图标的文字等价（面板标题 / 未来 tooltip 用）；轨上不再画它，
+    /// 只画 [`Self::icon`] + 快捷键小字（Phase 4）。
     pub const fn label(self) -> &'static str {
         match self {
             Self::Files => "文件",
@@ -77,6 +84,22 @@ impl NavRailItem {
             Self::Stash => "储藏",
             Self::GitLog => "日志",
             Self::Settings => "设置",
+        }
+    }
+
+    /// 轨上画的 `FlintIcons` 图标（Phase 4，图标已定稿）。
+    ///
+    /// 映射只用已选的 47 个图标，不新增：Files 用 `Folder`（项目目录），
+    /// Changes 用 `GitBranch`（Git 工作区），Stash 用 `Clock`（带时间戳
+    /// 的快照——与 Git Log 的 `History` 区分开），Git Log 用 `History`
+    ///（提交历史），Settings 用 `Settings`。
+    pub const fn icon(self) -> FlintIconName {
+        match self {
+            Self::Files => FlintIconName::Folder,
+            Self::Changes => FlintIconName::GitBranch,
+            Self::Stash => FlintIconName::Clock,
+            Self::GitLog => FlintIconName::History,
+            Self::Settings => FlintIconName::Settings,
         }
     }
 
@@ -155,6 +178,30 @@ mod tests {
         assert_eq!(NavRailItem::Stash.shortcut(), "⌘2");
         assert_eq!(NavRailItem::GitLog.shortcut(), "⌘9");
         assert_eq!(NavRailItem::Settings.shortcut(), "⌘,");
+    }
+
+    #[test]
+    fn icons_match_final_icon_set() {
+        // 只用本仓库测试已验证过的 `IconName::path()`（见 `icons.rs`）：
+        // 路径形如 `icons/folder.svg`，不假定上游的派生实现。
+        let path = |item: NavRailItem| item.icon().path();
+        assert!(path(NavRailItem::Files).contains("folder"), "Files 应为 Folder");
+        assert!(path(NavRailItem::Changes).contains("git-branch"), "Changes 应为 GitBranch");
+        assert!(path(NavRailItem::Stash).contains("clock"), "Stash 应为 Clock");
+        assert!(path(NavRailItem::GitLog).contains("history"), "GitLog 应为 History");
+        assert!(path(NavRailItem::Settings).contains("settings"), "Settings 应为 Settings");
+        // 五项图标互不相同，否则轨上两项长得一样、无法区分。
+        let icons: Vec<FlintIconName> =
+            NavRailItem::ALL.iter().map(|item| item.icon()).collect();
+        for i in 0..icons.len() {
+            for j in (i + 1)..icons.len() {
+                assert_ne!(
+                    std::mem::discriminant(&icons[i]),
+                    std::mem::discriminant(&icons[j]),
+                    "NavRail 第 {i} 与 {j} 项图标相同"
+                );
+            }
+        }
     }
 
     #[test]
