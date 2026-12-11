@@ -273,6 +273,12 @@ impl Workbench {
         // 这里是首个同时持有 `Window` 与 `Context<Self>` 的地方。
         workbench.subscribe_system_appearance(window, cx);
 
+        // 全局快捷键的 Action 处理器挂在根节点上，靠焦点路径冒泡分发。
+        // 启动时若不给根节点焦点，用户还没点击任何面板就按 Ctrl+P 会
+        // 毫无反应（实机复现）；先聚焦根节点，后续打开文件时编辑器会
+        // 按自己的路径接管焦点。
+        window.focus(&workbench.focus, cx);
+
         workbench
     }
 
