@@ -83,11 +83,14 @@ FlintEdit 聚焦，不要让用户去翻其他仓库。
 
 - `docs/BENCHMARKS.md` 开头的 JetGit 来源说明与旧测量日期
   （2026-12-09 / 2026-12-10 的 JetGit 实测基线数据）；
-- `docs/rfcs/001-bootstrap-and-ui-architecture.md` 里的创建日期与
-  JetGit 溯源表述；
 - `README.md`、`NOTICE`、`rust-toolchain.toml` 里的 JetGit 链接与
   溯源表述；
 - FlintEdit 空间（web artifact）里链向 JetGit 的链接。
+
+**不在清理范围：** `docs/rfcs/001-bootstrap-and-ui-architecture.md`。
+RFC 是决策记录，留作历史，只改状态（Accepted / Superseded / Obsolete），
+不改写原文、不删除文件；其中的创建日期与 JetGit 溯源表述是决策上下文，
+随 RFC 一起保留。
 
 **现状（2026-12-11 核查，提及 JetGit 的文件只有 5 个）：**
 RFC 10 处、`docs/BENCHMARKS.md` 1 处（但全文数据与日期都是 JetGit
