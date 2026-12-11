@@ -243,7 +243,8 @@ impl Workbench {
             definition_picker: None,
             tag_target_oid: None,
             focus: cx.focus_handle(),
-            bottom_open: true,
+            // Git 日志抽屉默认收起（效果图首屏不展示）；需要时 Cmd+J 打开。
+            bottom_open: false,
             theme_preference: settings.theme,
             appearance_subscription: None,
             workspace_mode: WorkspaceMode::Directory,
@@ -1314,6 +1315,9 @@ impl Workbench {
                 cx,
             );
             area.set_dock_size(DockPlacement::Bottom, BOTTOM_DOCK_HEIGHT, window, cx);
+            // `set_dock` 新建的 dock 默认展开；装配后立即折叠，与
+            // `bottom_open: false` 的初始状态保持一致。
+            area.toggle_dock(DockPlacement::Bottom, window, cx);
         });
     }
 
@@ -2339,6 +2343,11 @@ impl Workbench {
 
     /// 切换底栏开关（Cmd+J 等）。
     pub fn toggle_bottom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 非 Git 模式没有 Git 命令日志可看，不允许把抽屉打开；已打开时
+        // 仍允许关闭（切模式后的收尾路径走这里）。
+        if !self.bottom_open && !self.effective_mode(cx).is_git() {
+            return;
+        }
         self.dock_area.update(cx, |area, cx| {
             area.toggle_dock(DockPlacement::Bottom, window, cx);
         });
@@ -2396,6 +2405,9 @@ impl Workbench {
     /// 不在会话中途跑 —— 不会打乱用户拖拽后的布局。
     fn apply_workspace_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_git = self.effective_mode(cx).is_git();
+        if !is_git && self.bottom_open {
+            self.toggle_bottom(window, cx);
+        }
         self.nav_rail_active = NavRailItem::Files;
         let left_panel = self.left_panel.clone();
         let changes_panel = self.changes_panel.clone();
