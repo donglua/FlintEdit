@@ -190,26 +190,11 @@ impl Render for StashPanel {
             .map(|store| store.read(cx).stashes.clone())
             .unwrap_or_default();
 
-        let mut header = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .px_2()
-            .py_1()
-            .bg(colors.chrome_bg)
-            .border_b_1()
-            .border_color(colors.border)
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(colors.text)
-                    .child(SharedString::from(format!("Stash（{}）", stashes.len()))),
-            );
-
-        let mut actions = div().flex().flex_row().items_center().gap_1();
-        actions = actions
-            .child(
+        // 面板头（32px 原语）：标题带计数，右侧刷新 / 新建操作。
+        // Dock 分组条已消掉，面板标题由这里承担。
+        let header = panel_header(
+            format!("STASH · {}", stashes.len()),
+            vec![
                 div()
                     .id("stash-refresh")
                     .px_1()
@@ -221,9 +206,8 @@ impl Render for StashPanel {
                     .child("刷新")
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.emit(StashEvent::Refresh);
-                    })),
-            )
-            .child(
+                    }))
+                    .into_any_element(),
                 div()
                     .id("stash-new")
                     .px_2()
@@ -233,12 +217,14 @@ impl Render for StashPanel {
                     .bg(colors.accent)
                     .text_xs()
                     .text_color(colors.accent_fg)
-                    .child("+ 新建 Stash")
+                    .child("+ 新建")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_create(window, cx);
-                    })),
-            );
-        header = header.child(actions);
+                    }))
+                    .into_any_element(),
+            ],
+            &colors,
+        );
 
         // 创建面板。
         let create_panel = self.creating.then(|| {

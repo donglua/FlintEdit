@@ -509,6 +509,10 @@ impl Render for ChangesPanel {
 
         let mut root = div().flex().flex_col().size_full().bg(colors.sidebar_bg);
 
+        // 面板头：Dock 分组条已消掉，面板标题由这里承担（同文件树的
+        // `FILES · PROJECT`）。工具条在面板头之下，互不挤占。
+        root = root.child(panel_header("CHANGES · LOCAL", vec![], &colors));
+
         // 顶部工具条：视图切换 + 分支切换 + 远程操作 + 冲突提示。
         let mut header = div()
             .flex()

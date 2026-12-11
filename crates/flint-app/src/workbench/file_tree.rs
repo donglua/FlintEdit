@@ -487,7 +487,11 @@ impl Render for FileTreePanel {
             .flex_col()
             .size_full()
             .bg(colors.sidebar_bg)
-            .child(list)
+            // 面板头（效果图 `FILES · PROJECT`）：Dock 分组条已消掉，
+            // 面板标题由这里承担。列表包一层 flex_1 容器拿到剩余高度，
+            // 否则 uniform_list 的可见区间会塌陷（上一轮空白的根因）。
+            .child(panel_header("FILES · PROJECT", vec![], &colors))
+            .child(div().flex_1().min_h_0().child(list))
     }
 }
 
