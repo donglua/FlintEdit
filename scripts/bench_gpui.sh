@@ -3,7 +3,7 @@
 # gpui-pre vs gpui-fast 四维 A/B 压测（RFC-003 §3.3 增强版）。
 #
 # 四个维度（与 docs/BENCHMARKS.md 的门禁表一一对应）：
-#   1. 包体     —— 裸二进制与 .dmg 体积（Linux 变体：.tar.gz 体积，见 --linux）
+#   1. 包体     —— 裸二进制与 .dmg 体积（Linux 变体：.tar.xz 体积，见 --linux）
 #   2. 冷启动   —— 进程启动到窗口出现（外部口径）+ 应用内 first_render_done
 #   3. 内存     —— 10 Tab 稳态 phys_footprint（惰性恢复 / eager 恢复双口径）
 #   4. 滚动     —— 大 Diff（夹具实测 10,402 行变更）连续滚动的 CPU 与峰值内存
@@ -38,7 +38,7 @@
 #   ./scripts/bench_gpui.sh --bin-only   # 只测二进制体积与冷/热启动（不测内存）
 #   ./scripts/bench_gpui.sh --fixture-only  # 只造夹具并打印路径（不需要 6GB 磁盘）
 #   ./scripts/bench_gpui.sh --linux        # Linux 变体：默认后端 gpui-pre + 3 轮启动 + 10 Tab
-#                                           # + .tar.gz 体积门禁（跳过 .dmg 与 gpui-fast A/B；
+#                                           # + .tar.xz 体积门禁（跳过 .dmg 与 gpui-fast A/B；
 #                                           # 窗口出现用 xdotool 轮询，内存用 PSS 口径，
 #                                           # 见 phys_footprint_mb 的 Linux 分支）
 #
@@ -68,15 +68,19 @@ DO_DMG=1
 BIN_ONLY=0
 FIXTURE_ONLY=0
 DO_LINUX=0
-# Linux .tar.gz 体积门禁：与 macOS .dmg 同值（< 8.5 MB），但另立 Linux 基线。
-TAR_GZ_MAX_BYTES=$(( 85 * 1024 * 1024 / 10 ))
+# 包体门禁按平台重定（2026-12-12 拍板，RFC-001 附录 H）：macOS .dmg
+# ≤ 11 MiB（语法包后实测约 9.92 MiB），Linux .tar.xz ≤ 11 MiB
+# （xz -6 实测约 10.3 MiB）。双平台 < 8.5 MB 是语法包之前的基线，
+# 两平台都已超，superseded。
+DMG_MAX_BYTES=$(( 11 * 1024 * 1024 ))
+TAR_XZ_MAX_BYTES=$(( 11 * 1024 * 1024 ))
 
 usage() {
   cat <<'EOF'
 用法: ./scripts/bench_gpui.sh [--no-dmg | --bin-only | --fixture-only]
 
   --no-dmg        只测二进制与启动/内存，不打包 .dmg
-  --linux         Linux 变体：跳过 .dmg，改测 .tar.gz 体积门禁（见 bench_linux_package）
+  --linux         Linux 变体：跳过 .dmg，改测 .tar.xz 体积门禁（见 bench_linux_package）
   --bin-only      只测二进制体积与冷/热启动，不测内存与滚动
   --fixture-only  只造 10 Tab 夹具并打印路径（不跑 cargo，不需要 6GB 磁盘）
   -h, --help      显示本帮助
@@ -198,7 +202,7 @@ disk_guard() {
     die "无法用 df 读取 $check_dir 的可用空间，拒绝开始（$mode）。可先手工确认磁盘；确知空间充足时设 BENCH_MIN_FREE_KB=0 跳过守卫。"
   fi
 
-  printf '磁盘守卫[%s]：%s 可用 %s KB（约 %s MB），要求 ≥ %s KB（约 %s MB）\n' \
+  printf '磁盘守卫[%s]：%s 可用 %s KB（约 %s MiB），要求 ≥ %s KB（约 %s MB）\n' \
     "$mode" "$check_dir" "$free_kb" "$(( free_kb / 1024 ))" "$limit_kb" "$(( limit_kb / 1024 ))"
 
   if (( free_kb < limit_kb )); then
@@ -1095,18 +1099,26 @@ bench_dmg() {
     hdiutil create -volname "FlintEdit" -srcfolder "$stage" -ov -format UDZO "$dmg" >/dev/null
     echo "$backend .dmg:"
     ls -lh "$dmg"
+    local dmg_bytes
+    dmg_bytes="$(stat -f %z "$dmg" 2>/dev/null || stat -c %s "$dmg")"
+    printf '%s .dmg: %s bytes\n' "$backend" "$dmg_bytes"
+    if (( dmg_bytes <= DMG_MAX_BYTES )); then
+      printf '%s .dmg 门禁：通过（≤ 11 MiB）\n' "$backend"
+    else
+      printf '%s .dmg 门禁：未通过（> 11 MiB）\n' "$backend"
+    fi
   done
 }
 
 # ---------------------------------------------------------------------------
-# 包体维度：Linux .tar.gz（Phase 1，--linux）
+# 包体维度：Linux .tar.xz（Phase 1，--linux）
 # ---------------------------------------------------------------------------
 #
-# 与 macOS 的 .dmg 门禁同值（< 8.5 MB）但另立 Linux 基线：.tar.gz 与 .dmg
-# 的压缩方式不同，数字不互相回填。调用 scripts/package_linux.sh 走真实
+# Linux 门禁 .tar.xz ≤ 11 MiB（2026-12-12 按平台重定，RFC-001 附录 H）；
+# 与 .dmg 压缩方式不同，数字不互相回填。调用 scripts/package_linux.sh 走真实
 # 打包路径（构建 + 桌面入口 + install.sh），再对产物称重。
 bench_linux_package() {
-  log "打包 Linux .tar.gz"
+  log "打包 Linux .tar.xz"
   if [[ ! -x "$REPO_ROOT/scripts/package_linux.sh" ]]; then
     echo "n/a（scripts/package_linux.sh 缺失）"
     return 0
@@ -1117,19 +1129,19 @@ bench_linux_package() {
     return 0
   fi
   local tarball
-  tarball="$(ls -t "$REPO_ROOT"/release-assets/FlintEdit-*-linux-*.tar.gz 2>/dev/null | head -1 || true)"
+  tarball="$(ls -t "$REPO_ROOT"/release-assets/FlintEdit-*-linux-*.tar.xz 2>/dev/null | head -1 || true)"
   if [[ -z "$tarball" ]]; then
-    echo "n/a（未找到 .tar.gz 产物）"
+    echo "n/a（未找到 .tar.xz 产物）"
     return 0
   fi
   local bytes
   bytes="$(stat -c %s "$tarball" 2>/dev/null || stat -f %z "$tarball")"
   local mb_int=$(( bytes / 1024 / 1024 ))
-  printf 'Linux .tar.gz: %s (%s bytes, 约 %s MB)\n' "$tarball" "$bytes" "$mb_int"
-  if (( bytes < TAR_GZ_MAX_BYTES )); then
-    printf 'Linux .tar.gz 门禁：通过（< 8.5 MB）\n'
+  printf 'Linux .tar.xz: %s (%s bytes, 约 %s MiB)\n' "$tarball" "$bytes" "$mb_int"
+  if (( bytes <= TAR_XZ_MAX_BYTES )); then
+    printf 'Linux .tar.xz 门禁：通过（≤ 11 MiB）\n'
   else
-    printf 'Linux .tar.gz 门禁：未通过（≥ 8.5 MB）\n'
+    printf 'Linux .tar.xz 门禁：未通过（> 11 MiB）\n'
   fi
 }
 
