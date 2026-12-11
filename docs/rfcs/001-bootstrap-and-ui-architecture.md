@@ -244,3 +244,60 @@ flowchart TB
   图标 / 焦点往返 / 左栏顺序单测）、万级文件树滚动帧率、斜线 Filler
   与阴影视觉、BranchPopover 焦点往返、非 Git 窗口左栏均待 Mac 实机验证。
   `assets/icons/128x128.png` 仍缺失（首次 Linux 打包前须补）。
+
+## 附录 D：Phase 4 落地记录（2026-12-11）
+
+- **Light 主题定稿**：表面与 VCS 色逐字取自 RFC §4.2；RFC 未定义的
+  正文色（`#1e2026`）、次要文字（`#575e68`）与 Diff/Merge 底色是
+  Phase 4 的定稿选择，不再是 Phase 1 占位。实算（与单测同一算法）：
+  正文在 6 个 Light 表面上最小 13.52，次要文字最小 5.44，Diff/Merge
+  底色上正文最小 13.34，泳道色在白底上最小 4.99，全部 ≥ WCAG AA 4.5:1。
+  另修一处双主题共用的缺口：强调色 `#3574f0` 配白字仅 4.28，加深为
+  `#2f66d0` 后白字 5.34。默认偏好仍是跟随系统
+  （`ThemePreference::System`，用户 2026-12-11 决定，不改默认深色），
+  深浅两套按系统外观切换。
+- **毛玻璃决策：默认不开**。Phase 0 计划的 macOS 实机探针
+  （`appears_transparent`、红绿灯定位、`Blurred` 稳定性）从未在 Mac
+  上跑过，无探针数据，不编造结论。当前代码里没有任何透明背景设置
+  （`main.rs` 的 `WindowOptions` 未设 `appears_transparent`，
+  `docs/linux.md` 只把毛玻璃列为 macOS 专属项），窗口为不透明默认
+  背景。开启条件：Mac 实机探针通过（`appears_transparent` +
+  `Blurred` 稳定、无闪烁/撕裂）后，由后续附录更新决策；探针前不开启。
+- **中心组单层 TabBar（Phase 4 完成）**：Diff 不再是中心 Dock 组的
+  独立面板，改做 `TabHost` 里的一个 Tab（`diff_view` + `showing_diff`，
+  打开 Diff / Stash 预览时切页 + 切中心面板，激活文件 Tab 即回编辑器），
+  中心组只剩 TabHost 一个面板，40px TabBar 是唯一 Tab 条（RFC §4.3 原意）。
+  遗留：拓扑图与合并解决器仍是中心组的 Dock 面板，打开时分组条会再次
+  出现——把它们也收进 TabHost 是后续工作，不在本阶段硬塞。
+- **脏标记换形状**：Tab 标题不再拼 `●`，Tab 条按 `is_dirty` 在标题前
+  画 8px 实心圆点（干净时用 Tab 底色隐形，保持对齐，沿用 Phase 3
+  分支标记的写法）；全仓功能性 Unicode 替身图标至此清零（剩余命中
+  均为注释）。
+- **NavRail 图标化**：轨上画 `FlintIcons` 图标 + 快捷键小字，不再画
+  中文标签——用户 2026-12-11 在 Linux 实机截图里指出文字轨是
+  “JetGit 老皮”的一处。映射：Files `Folder`、Changes `GitBranch`、
+  Stash `Clock`、Git Log `History`、Settings `Settings`，不新增图标
+  （仍为 47 个）。GPUI 侧没有已验证过的 tooltip API（本仓库与源仓
+  均无 `.tooltip()` 用法），文字提示暂用快捷键小字 + 面板标题承担，
+  不发明调用。
+- **窗口失焦态弱化**：`window.is_focused()`（gpui 0.3.x 公开 API）
+  读窗口聚焦态；失焦时激活 Tab / Diff 芯片的文字退为次要文字色，
+  NavRail 激活项退平（背景与未激活项相同），状态栏分支徽标的强调色
+  退为次要文字色；失败入口保持危险色不变。焦点变化时 GPUI 重绘窗口，
+  观感待实机验证。
+- **Settings 面板落地**：左栏 Dock 面板（与 Stash 同组惰性构造），
+  三项全部是已存在的概念：主题偏好（跟随系统 / 深色 / 浅色）、
+  界面字号（11–18px）、编辑器字号（11–20px），默认 13px。持久化
+  为 `app_data_dir()/settings.json`，缺失/损坏/字段非法时整份回默认，
+  绝不 panic；启动时读盘生效，改动即保存、即生效（主题变更重应用
+  + 重订阅系统外观，字号变更经 `theme::set_font_sizes` 重应用主题）。
+- **未验证（Mac / Linux 实机待办）**：本轮无 cargo 工具链，未跑任何
+  构建与测试；`cargo test -p flint-app`（含新增的 Light AA / 强调色 /
+  字号存储 / 设置 JSON / NavRail 图标单测）、单层 TabBar 观感与 Diff
+  Tab 切换、脏标记圆点观感、NavRail 图标观感、Settings 面板观感与
+  持久化、失焦弱化观感、Light 主题视觉基线、性能门禁（启动 ≤220ms、
+  10 Tab 内存 ≤50MB、`.dmg` / `.tar.gz` <8.5MB）、中英文 IME 验收均
+  待实机验证。用户 Linux 实机截图（2026-12-11，`/home/user/1765000/demo-repo`）
+  已证明应用能在 Linux 上跑起来，但性能数字没有，不编造。
+  `assets/icons/128x128.png` 仍缺失（首次 Linux 打包前须用户在 Mac
+  上用 git 推一次原子提交补齐）。
