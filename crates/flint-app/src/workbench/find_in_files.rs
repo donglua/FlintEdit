@@ -318,6 +318,11 @@ impl Panel for FindInFilesPanel {
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         "在文件中查找"
     }
+
+    /// 单面板组不画 Dock 标题条：面板自带搜索头。
+    fn title_bar(&self, _cx: &App) -> bool {
+        false
+    }
 }
 
 impl Render for FindInFilesPanel {

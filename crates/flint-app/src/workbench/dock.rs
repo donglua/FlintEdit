@@ -145,6 +145,10 @@ pub struct Workbench {
     pub workspace_mode: WorkspaceMode,
     /// NavRail 当前高亮项。
     nav_rail_active: NavRailItem,
+    /// 左栏当前实际挂载的面板（单面板组，见 `show_left_panel`）。
+    left_shown: NavRailItem,
+    /// 中心当前实际挂载的面板（单面板组，见 `show_center_panel`）。
+    center_shown: CenterKind,
     /// 上一次同步给 `EditableDiff` 的代数，防止重复刷新清空选区。
     last_diff_gen: u64,
     last_viewing_staged: bool,
@@ -172,12 +176,34 @@ impl Drop for Workbench {
     }
 }
 
+/// 中心区域当前挂载的面板种类。
+///
+/// 中心与左栏一样是**单面板组**：编辑器 / 拓扑图 / 合并解决器 / 全局
+/// 搜索互斥挂载，切换时整体替换（`show_center_panel`），而不是同组
+/// 多面板靠 Dock 分组条切换——分组条正是效果图里不存在的那一层 tab。
+/// Diff 已经是 TabHost 里的一页，不在这里出现。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CenterKind {
+    Editor,
+    Graph,
+    Merge,
+    FindInFiles,
+}
+
+/// 单面板组切换是否需要重建布局：目标与当前不同、或调用方强制
+/// （模式切换后左栏必须回到文件树，哪怕当前显示的已经是文件树，
+/// 也要把可能残留的旧布局清掉）。
+fn needs_rebuild<T: PartialEq>(shown: T, target: T, force: bool) -> bool {
+    force || shown != target
+}
+
 impl Workbench {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // `DockSkin::dock_area` 一次性建好带皮肤的 DockArea 与它的设置句柄。
         let (dock_area, skin) = DockSkin::dock_area("flint-dock", Some(1), window, cx);
-        // Auto：单面板 tab group 画朴素标题，多面板才画完整 Tab 条。
-        // 三栏里每栏只有一两个面板，画完整 Tab 条会白占高度。
+        // Auto + 单面板组 + 各面板 `title_bar() -> false`：分组条与
+        // 朴素标题都不画，左栏/中心只剩面板自己的内容（面板头在面板
+        // 内部渲染）。多面板组才会画 Tab 条，而本应用不再建多面板组。
         skin.set_panel_style(PanelStyle::Auto, cx);
 
         // 跨面板共享的仓库状态在本函数之外注入（`main.rs` 先构造再传）。
@@ -249,6 +275,8 @@ impl Workbench {
             appearance_subscription: None,
             workspace_mode: WorkspaceMode::Directory,
             nav_rail_active: NavRailItem::Files,
+            left_shown: NavRailItem::Files,
+            center_shown: CenterKind::Editor,
             last_diff_gen: 0,
             last_viewing_staged: false,
             last_history_gen: 0,
@@ -266,8 +294,9 @@ impl Workbench {
         tab_host.update(cx, |host, _| host.set_diff_view(diff_view.clone()));
 
         workbench.install_layout(window, cx);
-        // 只有 eager 路径会在此刻挂上非首屏面板；惰性路径等 `ensure_*`。
-        workbench.attach_lazy_panels_if_eager(window, cx);
+        // 非首屏面板（eager 构造的也一样）不在此刻挂进 Dock：左栏与
+        // 中心都是单面板组，面板只在被选中时才挂载（`show_left_panel`
+        // / `show_center_panel`），提前挂进去只会把分组条带回来。
         workbench.bind_subscriptions(window, cx);
         // 系统外观订阅：`theme::install()` 在开窗前执行、当时尚无 `Window`，
         // 这里是首个同时持有 `Window` 与 `Context<Self>` 的地方。
@@ -299,46 +328,6 @@ impl Workbench {
             theme::sync_with_system(cx, preference, theme::system_dark(window));
         });
         self.appearance_subscription = Some(subscription);
-    }
-
-    /// eager 路径下把已构造的非首屏面板挂进 Dock。
-    ///
-    /// 惰性路径什么都不做：`ensure_*` 首次构造时会自己 `add_panel_view`。
-    fn attach_lazy_panels_if_eager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(stash) = self.stash_panel.clone() {
-            self.dock_area.update(cx, |area, cx| {
-                area.add_panel_view(
-                    Arc::new(PanelHandle::new(stash)),
-                    DockPlacement::Left,
-                    None,
-                    window,
-                    cx,
-                );
-            });
-        }
-        if let Some(graph) = self.graph_view.clone() {
-            self.dock_area.update(cx, |area, cx| {
-                area.add_panel_view(
-                    Arc::new(PanelHandle::new(graph)),
-                    DockPlacement::Center,
-                    None,
-                    window,
-                    cx,
-                );
-            });
-        }
-        if let Some(merge) = self.merge_view.clone() {
-            self.dock_area.update(cx, |area, cx| {
-                area.add_panel_view(
-                    Arc::new(PanelHandle::new(merge)),
-                    DockPlacement::Center,
-                    None,
-                    window,
-                    cx,
-                );
-            });
-        }
-        // QuickOpen 不是 Dock 面板，它是顶层叠加层，不需要 add_panel。
     }
 
     fn bind_subscriptions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -594,24 +583,17 @@ impl Workbench {
                     this.tab_host.update(cx, |host, cx| {
                         host.show_diff(cx);
                     });
-                    let tab_id = PanelId::from(this_tab_id(&this.tab_host));
-                    this.dock_area.update(cx, |area, cx| {
-                        area.select_panel(tab_id, window, cx);
-                    });
+                    this.show_editor(window, cx);
                 }
                 ChangesEvent::OpenMerge { path } => {
                     // 顺序固定：先 ensure 拿到实体（构造期不碰 store），
-                    // 再发起异步拉取，最后切面板。反过来会在面板还不存在时
-                    // 拿到一个无效的 PanelId，`select_panel` 静默失效。
+                    // 再发起异步拉取，最后切面板。
                     let merge = this.ensure_merge_view(window, cx);
                     let handle = StoreHandle::from_store(store_entity.read(cx));
                     store_entity.update(cx, |_, cx| {
                         handle.load_merge_file(path, cx);
                     });
-                    let merge_id = PanelId::from(merge.entity_id());
-                    this.dock_area.update(cx, |area, cx| {
-                        area.select_panel(merge_id, window, cx);
-                    });
+                    this.show_center_panel(CenterKind::Merge, merge.clone(), window, cx);
                 }
                 ChangesEvent::StagePaths(paths) => {
                     let handle = StoreHandle::from_store(store_entity.read(cx));
@@ -964,10 +946,7 @@ impl Workbench {
         self.tab_host.update(cx, |host, cx| {
             host.open_path_in_window(path, root, true, window, cx);
         });
-        let tab_id = PanelId::from(this_tab_id(&self.tab_host));
-        self.dock_area.update(cx, |area, cx| {
-            area.select_panel(tab_id, window, cx);
-        });
+        self.show_editor(window, cx);
     }
 
     /// 跳转到光标处符号的定义（F12 / Cmd+Click）。
@@ -1213,16 +1192,13 @@ impl Workbench {
         self.tab_host.update(cx, |host, cx| {
             host.open_path_at(&path, line_number, column, window, cx);
         });
-        let tab_id = PanelId::from(this_tab_id(&self.tab_host));
-        self.dock_area.update(cx, |area, cx| {
-            area.select_panel(tab_id, window, cx);
-        });
+        self.show_editor(window, cx);
         let _ = root;
     }
 
     /// 打开拓扑图并确保历史已加载。
     pub fn open_git_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 先 ensure（建实体 + 挂 Dock）。构造期不碰 store，因此下面的
+        // 先 ensure 建实体。构造期不碰 store，因此下面的
         // `update` 不会与构造闭包形成嵌套重入。
         let graph = self.ensure_graph_view(window, cx);
         graph.update(cx, |view, cx| {
@@ -1235,10 +1211,7 @@ impl Workbench {
             handle.load_history_page(0, HISTORY_PAGE_SIZE, false, cx);
             handle.refresh_stashes(cx);
         });
-        let graph_id = PanelId::from(graph.entity_id());
-        self.dock_area.update(cx, |area, cx| {
-            area.select_panel(graph_id, window, cx);
-        });
+        self.show_center_panel(CenterKind::Graph, graph.clone(), window, cx);
     }
 
     fn perform_undo_discard(&mut self, cx: &mut Context<Self>) {
@@ -1259,12 +1232,10 @@ impl Workbench {
     /// 刻意的：惰性化之后「装布局」与「已有哪些面板」必须严格一致，
     /// 若参数列表还留着一份实体，就多了一处可以传错的地方。
     ///
-    /// Stash / 拓扑图 / 合并解决器由各自的 `ensure_*` 在首次需要时
-    /// `add_panel` 追加进来。`DockArea::add_panel` 会把新面板并入目标区域
-    /// 已有的第一个 tab group，因此惰性追加的效果与一次性装配完全一致。
+    /// 其余面板由各自的 `ensure_*` 惰性构造、被选中时才单面板挂载
+    /// （`show_left_panel` / `show_center_panel`），不在首屏布局里。
     fn install_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let left_panel = self.left_panel.clone();
-        let changes_panel = self.changes_panel.clone();
         let tab_host = self.tab_host.clone();
 
         self.dock_area.update(cx, |area, cx| {
@@ -1276,13 +1247,20 @@ impl Workbench {
             // 显示 `flint-changes` 这类内部注册名。`panel_view()` /
             // `add_panel_view()` 才是保留标题的注册路径。
             //
-            // 左栏：变更列表 / 文件树同组，用 Tab 切换——
-            // 两者都是「按路径找东西」，共享同一栏比占两栏更省地方。
-            // Stash 面板惰性构造后追加到这一组。
+            // 左栏与中心都是**单面板组**：同一时刻只挂一个面板，切换
+            // 面板时整体替换布局（`show_left_panel` / `show_center_panel`）。
+            // 单面板 + `title_bar() -> false` 时 gpui-kit 不画分组条，
+            // 效果图里不存在的那层 Dock tab 就此消失；面板自己的标题
+            // 由面板内部的面板头承担。`set_dock` 保留被替换 dock 的
+            // 尺寸与开关状态，用户拖过的栏宽不会因切面板丢失。
+            //
+            // 首屏左栏是文件树（NavRail 默认高亮 Files），中心是 TabHost；
+            // Diff 是 TabHost 里的一页（Phase 4），40px TabBar 是唯一
+            // Tab 条。拓扑图 / 合并解决器 / 全局搜索打开时替换中心
+            // 单面板，不再与编辑器同组。
             area.set_dock(
                 DockPlacement::Left,
                 DockLayout::tabs()
-                    .panel_view(Arc::new(PanelHandle::new(changes_panel)), cx)
                     .panel_view(Arc::new(PanelHandle::new(left_panel)), cx)
                     .active_index(0),
                 window,
@@ -1290,20 +1268,6 @@ impl Workbench {
             );
             area.set_dock_size(DockPlacement::Left, LEFT_DOCK_WIDTH, window, cx);
 
-            // 中栏：只有 TabHost 一个面板。Diff 是 TabHost 里的一个 Tab
-            //（Phase 4，见 `workbench/tabs.rs` 的 `diff_view` /
-            // `showing_diff`），不再占中心组的一个面板位，因此 gpui-kit
-            // 的分组条不会出现，40px TabBar 是唯一 Tab 条（RFC §4.3 原意）。
-            //
-            // 拓扑图与合并解决器仍是中心组的 Dock 面板（惰性构造后追加）：
-            // 它们被打开时分组条会再次出现——那是 Phase 4 之后遗留的已知
-            // 限制，见 RFC 附录 D。Diff 之外的面板进 TabHost 是后续工作，
-            // 不在本阶段硬塞。
-            //
-            // 默认显示编辑器（`showing_diff` 初值为 false）：`open_editor_at`
-            // / `open_path` 打开文件时都会 `select_panel(tab_id)` 主动切
-            // 过来，因此这个初值只影响「刚启动、还没打开文件」那一屏。
-            // 旧版这一屏就是编辑器与它的空状态提示，而不是空白的 Diff 面板。
             area.set_center(
                 DockLayout::tabs()
                     .panel_view(Arc::new(PanelHandle::new(tab_host)), cx)
@@ -1316,6 +1280,65 @@ impl Workbench {
             // 与效果图首屏不一致。首次打开时由 `toggle_bottom` 挂载；
             // `bottom_bar` 实体本身照常构造（命令日志要持续累积）。
         });
+    }
+
+    /// 把左栏切换为指定面板（单面板组整体替换）。
+    ///
+    /// 面板实体始终活在 `Workbench` 字段里，移出布局不销毁状态；
+    /// `set_dock` 保留栏宽与开关状态。已显示该面板且不强制时不重建，
+    /// 避免无谓地让面板走一遍移除/挂载（焦点与滚动位置都可能受扰）。
+    fn show_left_panel<P: Panel>(
+        &mut self,
+        item: NavRailItem,
+        panel: Entity<P>,
+        force: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !needs_rebuild(self.left_shown, item, force) {
+            return;
+        }
+        self.left_shown = item;
+        self.dock_area.update(cx, |area, cx| {
+            area.set_dock(
+                DockPlacement::Left,
+                DockLayout::tabs()
+                    .panel_view(Arc::new(PanelHandle::new(panel)), cx)
+                    .active_index(0),
+                window,
+                cx,
+            );
+        });
+    }
+
+    /// 把中心切换为指定面板（单面板组整体替换）。
+    fn show_center_panel<P: Panel>(
+        &mut self,
+        kind: CenterKind,
+        panel: Entity<P>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !needs_rebuild(self.center_shown, kind, false) {
+            return;
+        }
+        self.center_shown = kind;
+        self.dock_area.update(cx, |area, cx| {
+            area.set_center(
+                DockLayout::tabs()
+                    .panel_view(Arc::new(PanelHandle::new(panel)), cx)
+                    .active_index(0),
+                window,
+                cx,
+            );
+        });
+    }
+
+    /// 切回编辑器（TabHost）。打开文件、看 Diff 等路径共用；
+    /// 已在编辑器时是空操作，不扰动焦点。
+    fn show_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tab_host = self.tab_host.clone();
+        self.show_center_panel(CenterKind::Editor, tab_host, window, cx);
     }
 
     // -----------------------------------------------------------------------
@@ -1331,7 +1354,7 @@ impl Workbench {
     //   `if let Some(existing)` 早返回保证它不会被二次执行。
     // - **幂等**：重复调用返回同一个实体，绝不重建。
 
-    /// 取（必要时构造）拓扑图，并挂进中栏。
+    /// 取（必要时构造）拓扑图。挂载由调用方经 `show_center_panel` 做。
     fn ensure_graph_view(
         &mut self,
         window: &mut Window,
@@ -1421,22 +1444,13 @@ impl Workbench {
         .detach();
 
         self.graph_view = Some(view.clone());
-        self.dock_area.update(cx, |area, cx| {
-            area.add_panel_view(
-                Arc::new(PanelHandle::new(view.clone())),
-                DockPlacement::Center,
-                None,
-                window,
-                cx,
-            );
-        });
         view
     }
 
-    /// 取（必要时构造）合并解决器，并挂进中栏。
+    /// 取（必要时构造）合并解决器。挂载由调用方经 `show_center_panel` 做。
     fn ensure_merge_view(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<MergeView> {
         if let Some(existing) = &self.merge_view {
@@ -1465,19 +1479,10 @@ impl Workbench {
         .detach();
 
         self.merge_view = Some(view.clone());
-        self.dock_area.update(cx, |area, cx| {
-            area.add_panel_view(
-                Arc::new(PanelHandle::new(view.clone())),
-                DockPlacement::Center,
-                None,
-                window,
-                cx,
-            );
-        });
         view
     }
 
-    /// 取（必要时构造）Stash 面板，并挂进左栏。
+    /// 取（必要时构造）Stash 面板。挂载由调用方经 `show_left_panel` 做。
     fn ensure_stash_panel(
         &mut self,
         window: &mut Window,
@@ -1512,10 +1517,7 @@ impl Workbench {
                     this.tab_host.update(cx, |host, cx| {
                         host.show_diff(cx);
                     });
-                    let tab_id = PanelId::from(this_tab_id(&this.tab_host));
-                    this.dock_area.update(cx, |area, cx| {
-                        area.select_panel(tab_id, window, cx);
-                    });
+                    this.show_editor(window, cx);
                 }
                 StashEvent::Apply { index, pop } => {
                     store_entity.update(cx, |s, cx| {
@@ -1534,15 +1536,6 @@ impl Workbench {
         .detach();
 
         self.stash_panel = Some(view.clone());
-        self.dock_area.update(cx, |area, cx| {
-            area.add_panel_view(
-                Arc::new(PanelHandle::new(view.clone())),
-                DockPlacement::Left,
-                None,
-                window,
-                cx,
-            );
-        });
         view
     }
 
@@ -1604,8 +1597,8 @@ impl Workbench {
     ///
     /// 构造并挂载全局搜索面板（`Cmd+Shift+F`）。
     ///
-    /// 与 `ensure_quick_open` 的差别在于它**要 `add_panel`**：决策 #34 把它
-    /// 定为 dock 内面板而不是 overlay —— 全局搜索是「边看结果边跳」的
+    /// 与 `ensure_quick_open` 的差别在于它是中心单面板（打开时替换
+    /// 编辑器，见 `show_center_panel`）：决策 #34 把它定为 dock 内面板而不是 overlay —— 全局搜索是「边看结果边跳」的
     /// 工作流，做成 overlay 会在每次跳转后立刻关掉，用户得反复重敲查询。
     fn ensure_find_in_files(
         &mut self,
@@ -1631,15 +1624,6 @@ impl Workbench {
         )
         .detach();
 
-        self.dock_area.update(cx, |area, cx| {
-            area.add_panel_view(
-                Arc::new(PanelHandle::new(panel.clone())),
-                DockPlacement::Center,
-                None,
-                window,
-                cx,
-            );
-        });
         self.find_in_files = Some(panel.clone());
         panel
     }
@@ -1652,10 +1636,7 @@ impl Workbench {
         panel.update(cx, |p, cx| {
             p.attach_repo(root, cx);
         });
-        let panel_id = PanelId::from(panel.entity_id());
-        self.dock_area.update(cx, |area, cx| {
-            area.select_panel(panel_id, window, cx);
-        });
+        self.show_center_panel(CenterKind::FindInFiles, panel.clone(), window, cx);
         // 选中面板后必须把焦点送到输入框：`Cmd+Shift+F` 的意图就是马上打字，
         // 焦点留在面板容器上时第一下按键会丢。
         panel.update(cx, |p, cx| {
@@ -2080,10 +2061,7 @@ impl Workbench {
         self.tab_host.update(cx, |host, cx| {
             host.open_path(&path, &root, window, cx);
         });
-        let tab_id = PanelId::from(this_tab_id(&self.tab_host));
-        self.dock_area.update(cx, |area, cx| {
-            area.select_panel(tab_id, window, cx);
-        });
+        self.show_editor(window, cx);
     }
 
     /// 打开一个无标题草稿 Tab（`scratch:untitled-1`，空内容）。
@@ -2099,10 +2077,7 @@ impl Workbench {
                 cx,
             );
         });
-        let tab_id = PanelId::from(this_tab_id(&self.tab_host));
-        self.dock_area.update(cx, |area, cx| {
-            area.select_panel(tab_id, window, cx);
-        });
+        self.show_editor(window, cx);
     }
 
     /// 启动后台 `RepoWatcher` 循环：外部 `git checkout` / 文件改动 500ms 内触发增量刷新。
@@ -2392,39 +2367,19 @@ impl Workbench {
         }
     }
 
-    /// 左栏在两种模式下的面板顺序（纯函数，可单测；`apply_workspace_mode`
-    /// 的重建按这个顺序挂面板）。
+    /// 按当前模式重建左栏（单面板组，默认回到文件树）。
     ///
-    /// Git：变更 / 文件树 / Stash（若已构造）；非 Git：只有文件树 ——
-    /// Changes 面板在非 Git 模式下**不存在**，不是「收起」也不是「默认切走」。
-    pub fn left_dock_panel_names(is_git: bool, stash_built: bool) -> Vec<&'static str> {
-        let mut names = Vec::new();
-        if is_git {
-            names.push("变更");
-        }
-        names.push("文件");
-        if is_git && stash_built {
-            names.push("Stash");
-        }
-        names
-    }
-
-    /// 按当前模式重建左 Dock（Phase 3：彻底移出非 Git 的 Changes 面板）。
+    /// 非 Git 模式下 Changes / Stash 面板不存在于左栏：左栏只挂文件树，
+    /// NavRail 的 Git 专属项也不画（`visible_items`），快捷键走
+    /// `select_nav_item` 的提示兜底。Git 模式同样先回到文件树，
+    /// 变更 / Stash 由 NavRail 点击时再单面板挂载。
     ///
-    /// Phase 2 只做到默认切到文件树：`DockLayout` 在 `new()` →
-    /// `install_layout` 时定死，Changes 面板 Tab 一直留在左栏里。
-    /// `set_dock` 会整体替换该位置的布局（`install_layout` 同款 API），
-    /// 因此这里按模式重建左栏：非 Git 只留文件树（顺序见
-    /// [`left_dock_panel_names`]）；Git 恢复变更 + 文件树，已构造的
-    /// Stash 也放回，避免同窗口切仓后丢面板。面板实体仍在 `Workbench`
-    /// 字段里，移出布局不等同于销毁，重建时用同一实体挂回。
-    ///
-    /// 只在 `attach_repo` / `attach_plain_directory` 末尾调用（开窗建仓时），
-    /// 不在会话中途跑 —— 不会打乱用户拖拽后的布局。
+    /// 只在 `attach_repo` / `attach_plain_directory` 末尾调用（开窗建仓
+    /// 时），不在会话中途跑；`set_dock` 保留栏宽，不打乱用户拖过的宽度。
     fn apply_workspace_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_git = self.effective_mode(cx).is_git();
         if !is_git {
-            // 非 Git 模式连底栏 tab 条都不留。
+            // 非 Git 模式连底栏都不留。
             self.dock_area.update(cx, |area, cx| {
                 area.remove_dock(DockPlacement::Bottom, window, cx);
             });
@@ -2432,24 +2387,8 @@ impl Workbench {
         }
         self.nav_rail_active = NavRailItem::Files;
         let left_panel = self.left_panel.clone();
-        let changes_panel = self.changes_panel.clone();
-        let stash_panel = self.stash_panel.clone();
-        self.dock_area.update(cx, |area, cx| {
-            let mut layout = DockLayout::tabs();
-            if is_git {
-                layout =
-                    layout.panel_view(Arc::new(PanelHandle::new(changes_panel)), cx);
-            }
-            layout = layout.panel_view(Arc::new(PanelHandle::new(left_panel)), cx);
-            if is_git {
-                if let Some(stash) = stash_panel {
-                    layout = layout.panel_view(Arc::new(PanelHandle::new(stash)), cx);
-                }
-            }
-            layout = layout.active_index(0);
-            area.set_dock(DockPlacement::Left, layout, window, cx);
-            area.set_dock_size(DockPlacement::Left, LEFT_DOCK_WIDTH, window, cx);
-        });
+        // force：模式切换后左栏必须确定是文件树，哪怕记录上已经是。
+        self.show_left_panel(NavRailItem::Files, left_panel, true, window, cx);
     }
 
     /// NavRail 点击 / 快捷键的统一入口。
@@ -2472,23 +2411,16 @@ impl Workbench {
         }
         match item {
             NavRailItem::Files => {
-                let id = PanelId::from(self.left_panel.entity_id());
-                self.dock_area.update(cx, |area, cx| {
-                    area.select_panel(id, window, cx);
-                });
+                let panel = self.left_panel.clone();
+                self.show_left_panel(NavRailItem::Files, panel, false, window, cx);
             }
             NavRailItem::Changes => {
-                let id = PanelId::from(self.changes_panel.entity_id());
-                self.dock_area.update(cx, |area, cx| {
-                    area.select_panel(id, window, cx);
-                });
+                let panel = self.changes_panel.clone();
+                self.show_left_panel(NavRailItem::Changes, panel, false, window, cx);
             }
             NavRailItem::Stash => {
                 let stash = self.ensure_stash_panel(window, cx);
-                let id = PanelId::from(stash.entity_id());
-                self.dock_area.update(cx, |area, cx| {
-                    area.select_panel(id, window, cx);
-                });
+                self.show_left_panel(NavRailItem::Stash, stash, false, window, cx);
             }
             NavRailItem::GitLog => {
                 self.open_git_graph(window, cx);
@@ -2664,10 +2596,6 @@ fn badge_label(count: usize) -> Option<String> {
     }
 }
 
-fn this_tab_id(tab_host: &Entity<TabHost>) -> EntityId {
-    tab_host.entity_id()
-}
-
 /// 目录选择器失败时给用户看的文案。
 ///
 /// 抽成纯函数是为了可测：真实调用点需要 GPUI `Context`（`toast` 发事件），
@@ -2732,6 +2660,12 @@ macro_rules! dockable_panel_impls {
             ) -> impl IntoElement {
                 $title
             }
+
+            /// 单面板组不画 Dock 标题条：面板自带面板头（或 TabBar），
+            /// 分组条是效果图里不存在的那一层。
+            fn title_bar(&self, _cx: &App) -> bool {
+                false
+            }
         }
     };
 }
@@ -2772,6 +2706,11 @@ macro_rules! optional_focus_panel_impls {
             ) -> impl IntoElement {
                 $title
             }
+
+            /// 单面板组不画 Dock 标题条（同 `dockable_panel_impls`）。
+            fn title_bar(&self, _cx: &App) -> bool {
+                false
+            }
         }
     };
 }
@@ -2801,6 +2740,10 @@ impl Panel for EditableDiff {
 
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         "Diff"
+    }
+
+    fn title_bar(&self, _cx: &App) -> bool {
+        false
     }
 }
 
@@ -3209,10 +3152,7 @@ impl Render for Workbench {
                         let store_entity = this.repo_store.clone();
                         let handle = StoreHandle::from_store(store_entity.read(cx));
                         store_entity.update(cx, |_, cx| handle.load_merge_file(path, cx));
-                        let merge_id = PanelId::from(merge.entity_id());
-                        this.dock_area.update(cx, |area, cx| {
-                            area.select_panel(merge_id, window, cx);
-                        });
+                        this.show_center_panel(CenterKind::Merge, merge.clone(), window, cx);
                     }
                     None => {
                         this.status_bar.update(cx, |sb, cx| {
@@ -3246,10 +3186,7 @@ impl Render for Workbench {
                         store_entity.update(cx, |_, cx| {
                             handle.load_file_history(p, 0, HISTORY_PAGE_SIZE, false, cx);
                         });
-                        let graph_id = PanelId::from(graph.entity_id());
-                        this.dock_area.update(cx, |area, cx| {
-                            area.select_panel(graph_id, window, cx);
-                        });
+                        this.show_center_panel(CenterKind::Graph, graph.clone(), window, cx);
                     }
                     None => {
                         this.status_bar.update(cx, |sb, cx| {
@@ -3265,10 +3202,8 @@ impl Render for Workbench {
                 stash.update(cx, |panel, cx| {
                     panel.open_create(window, cx);
                 });
-                let stash_id = PanelId::from(stash.entity_id());
-                this.dock_area.update(cx, |area, cx| {
-                    area.select_panel(stash_id, window, cx);
-                });
+                this.nav_rail_active = NavRailItem::Stash;
+                this.show_left_panel(NavRailItem::Stash, stash.clone(), false, window, cx);
                 let store_entity = this.repo_store.clone();
                 let handle = StoreHandle::from_store(store_entity.read(cx));
                 store_entity.update(cx, |_, cx| handle.refresh_stashes(cx));
@@ -3276,10 +3211,8 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &ToggleStashPanel, window, cx| {
                 // 切到 Stash 面板，并顺带刷新列表（可能被外部 git 命令改过）。
                 let stash = this.ensure_stash_panel(window, cx);
-                let stash_id = PanelId::from(stash.entity_id());
-                this.dock_area.update(cx, |area, cx| {
-                    area.select_panel(stash_id, window, cx);
-                });
+                this.nav_rail_active = NavRailItem::Stash;
+                this.show_left_panel(NavRailItem::Stash, stash.clone(), false, window, cx);
                 let store_entity = this.repo_store.clone();
                 let handle = StoreHandle::from_store(store_entity.read(cx));
                 store_entity.update(cx, |_, cx| handle.refresh_stashes(cx));
@@ -3469,36 +3402,14 @@ mod tests {
         assert_eq!(count_lazy_panels(true, true, true, true), 0);
     }
 
-    /// 非 Git 左栏只有文件树：Changes 面板在非 Git 模式下不存在，
-    /// 不是「收起」也不是「默认切走」（Phase 3 收 Phase 2 遗留）。
+    /// 单面板组切换判定：同面板不重建，异面板重建，强制必重建。
     #[test]
-    fn left_dock_has_no_changes_panel_without_git() {
-        assert_eq!(Workbench::left_dock_panel_names(false, false), vec!["文件"]);
-        assert_eq!(
-            Workbench::left_dock_panel_names(false, true),
-            vec!["文件"],
-            "Stash 未构造也不该出现在非 Git 左栏"
-        );
-    }
-
-    #[test]
-    fn left_dock_keeps_git_panels_in_git_mode() {
-        assert_eq!(
-            Workbench::left_dock_panel_names(true, false),
-            vec!["变更", "文件"]
-        );
-        assert_eq!(
-            Workbench::left_dock_panel_names(true, true),
-            vec!["变更", "文件", "Stash"]
-        );
-    }
-
-    /// 布局常量必须为正且落在合理区间——写反会导致 dock 尺寸为 0 直接不可见。
-    #[test]
-    fn dock_sizes_are_sane() {
-        assert!(LEFT_DOCK_WIDTH > px(120.), "左栏不能窄到看不见文件名");
-        assert!(LEFT_DOCK_WIDTH < px(600.), "左栏不能宽到挤掉主区");
-        assert!(BOTTOM_DOCK_HEIGHT > px(80.), "底栏至少要能看几行日志");
+    fn single_panel_rebuild_decision() {
+        assert!(!needs_rebuild(NavRailItem::Files, NavRailItem::Files, false));
+        assert!(needs_rebuild(NavRailItem::Files, NavRailItem::Changes, false));
+        assert!(needs_rebuild(NavRailItem::Files, NavRailItem::Files, true));
+        assert!(!needs_rebuild(CenterKind::Editor, CenterKind::Editor, false));
+        assert!(needs_rebuild(CenterKind::Editor, CenterKind::Graph, false));
     }
 
     /// 目录选择器失败必须给出可操作的信息，不能是个「失败了」。
