@@ -6,7 +6,7 @@ set -euo pipefail
 # 用法: ./scripts/package_linux.sh [--version <v>] [--skip-appimage]
 # 示例: ./scripts/package_linux.sh --version v0.1.0
 #
-# 产出: release-assets/FlintEdit-<ver>-linux-<arch>.tar.gz
+# 产出: release-assets/FlintEdit-<ver>-linux-<arch>.tar.xz（xz -6 压缩）
 #   内容: flint / io.github.donglua.flintedit.desktop / flint.png / install.sh
 #
 # 从 JetGit scripts/package_linux.sh 适配而来（Phase 1，见 docs/linux.md）：
@@ -202,17 +202,22 @@ esac
 INSTALL_EOF
 chmod +x "$PKG_DIR/install.sh"
 
-# ---- tar.gz ----------------------------------------------------------------
+# ---- tar.xz ----------------------------------------------------------------
+#
+# 压缩格式 2026-12-12 改为 xz：同一二进制 gzip 约 15.0 MiB、xz -6 约
+# 10.3 MiB，Linux 包体门禁为 .tar.xz ≤ 11 MiB（见 docs/BENCHMARKS.md
+# 第十一节与 RFC-001 附录 H）。解包需 xz（主流发行版默认带）。
 
 mkdir -p release-assets
-TARBALL="release-assets/FlintEdit-${VERSION}-linux-${ARCH}.tar.gz"
+TARBALL="release-assets/FlintEdit-${VERSION}-linux-${ARCH}.tar.xz"
 rm -f "$TARBALL"
 # 归档路径传绝对路径，`-C` 放在文件列表之前。
 # 理由：`-C` 会让后续的相对路径按新目录解释，而 GNU tar 与 bsdtar 对
 # 「`-f` 给的相对归档名是否也受 `-C` 影响」处理不一致（macOS 的 bsdtar
 # 不受影响，Linux 的 GNU tar 存在按新目录解析的历史行为）。用绝对路径
 # 可以彻底消除这个歧义——本脚本的目标平台恰恰是 Linux。
-tar -czf "$REPO_ROOT/$TARBALL" -C "$STAGE_DIR" flintedit
+command -v xz >/dev/null 2>&1 || die "缺少 xz，无法产出 .tar.xz（Debian/Ubuntu: sudo apt install xz-utils）"
+XZ_OPT=-6 tar -cJf "$REPO_ROOT/$TARBALL" -C "$STAGE_DIR" flintedit
 [[ -f "$TARBALL" ]] || die "打包失败：未生成 $TARBALL"
 
 TAR_BYTES="$(stat -c %s "$TARBALL" 2>/dev/null || stat -f %z "$TARBALL")"
@@ -242,7 +247,7 @@ APPRUN_EOF
   if ARCH="$ARCH" appimagetool "$APPDIR" "$APPIMAGE"; then
     printf '==> 产出 %s\n' "$APPIMAGE"
   else
-    warn "appimagetool 执行失败；主产物 .tar.gz 不受影响"
+    warn "appimagetool 执行失败；主产物 .tar.xz 不受影响"
   fi
 else
   # 不阻断：主产物已经产出，AppImage 只是可选增强。
