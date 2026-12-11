@@ -549,12 +549,17 @@ impl Render for ChangesPanel {
                         div()
                             .id("changes-branch-toggle")
                             .px_1()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
                             .rounded_sm()
                             .cursor_pointer()
                             .bg(colors.selection_bg)
                             .text_xs()
                             .text_color(colors.accent)
-                            .child(SharedString::from(format!("⎇ {current_branch}")))
+                            .child(icon(FlintIconName::GitBranch))
+                            .child(SharedString::from(current_branch))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.show_branches = !this.show_branches;
                                 cx.notify();
@@ -571,11 +576,16 @@ impl Render for ChangesPanel {
                         div()
                             .id("changes-fetch")
                             .px_1()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
                             .rounded_sm()
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
                             .text_xs()
                             .text_color(colors.text_muted)
+                            .child(icon(FlintIconName::RefreshCw))
                             .child("Fetch")
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Fetch))),
                     )
@@ -583,11 +593,16 @@ impl Render for ChangesPanel {
                         div()
                             .id("changes-pull")
                             .px_1()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
                             .rounded_sm()
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
                             .text_xs()
                             .text_color(colors.text_muted)
+                            .child(icon(FlintIconName::ArrowDownToLine))
                             .child("Pull")
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Pull))),
                     )
@@ -595,11 +610,16 @@ impl Render for ChangesPanel {
                         div()
                             .id("changes-push")
                             .px_1()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
                             .rounded_sm()
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
                             .text_xs()
                             .text_color(colors.text_muted)
+                            .child(icon(FlintIconName::ArrowUpFromLine))
                             .child("Push")
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Push))),
                     ),
@@ -708,6 +728,10 @@ impl Render for ChangesPanel {
                         .id(ElementId::Name(SharedString::from(format!("br-{bi}"))))
                         .px_2()
                         .py_0p5()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
                         .cursor_pointer()
                         .bg(if is_head {
                             colors.selection_bg
@@ -721,11 +745,16 @@ impl Render for ChangesPanel {
                         } else {
                             colors.text_muted
                         })
-                        .child(SharedString::from(if is_head {
-                            format!("● {}", br.name)
-                        } else {
-                            format!("  {}", br.name)
-                        }))
+                        // Phase 3：当前分支用 6px 实心圆点标记（`rounded_full`
+                        // 形状），非当前分支留同宽空白对齐，**不用 Unicode「●」**。
+                        .child(
+                            div().w(px(6.)).h(px(6.)).rounded_full().bg(if is_head {
+                                colors.accent
+                            } else {
+                                colors.chrome_bg
+                            }),
+                        )
+                        .child(SharedString::from(br.name.clone()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.show_branches = false;
                             if !is_head {
@@ -901,9 +930,11 @@ impl Render for ChangesPanel {
                         .text_xs()
                         .text_color(colors.text_muted)
                         .hover(|s| s.bg(colors.selection_bg).text_color(colors.text))
+                        // Phase 3：暂存 / 取消暂存用 `FlintIcons` 的 Plus /
+                        // Minus，**不用「+ / −」字符替身**。
                         .child(match side {
-                            ChangeSide::Unstaged => "+",
-                            ChangeSide::Staged => "−",
+                            ChangeSide::Unstaged => icon(FlintIconName::Plus),
+                            ChangeSide::Staged => icon(FlintIconName::Minus),
                         })
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
@@ -933,7 +964,9 @@ impl Render for ChangesPanel {
                             .text_xs()
                             .text_color(colors.text_muted)
                             .hover(|s| s.bg(colors.diff_hunk_bg))
-                            .child("⊘")
+                            // Phase 3：「加入 .gitignore」用 `FlintIcons` 的 Ban
+                            //（带斜线的圆），**不用 Unicode「⊘」替身**。
+                            .child(icon(FlintIconName::Ban))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.stop_propagation();
                                 cx.emit(ChangesEvent::AddToGitignore(ignore_path.clone()));
@@ -954,7 +987,8 @@ impl Render for ChangesPanel {
                             .text_xs()
                             .text_color(colors.danger)
                             .hover(|s| s.bg(colors.log_error))
-                            .child("✕")
+                            // Phase 3：丢弃用 `FlintIcons` 的 X，**不用 Unicode「✕」替身**。
+                            .child(icon(FlintIconName::X))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.request_discard(discard_path.clone(), is_untracked, cx);
