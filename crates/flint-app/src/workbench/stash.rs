@@ -262,23 +262,11 @@ impl Render for StashPanel {
                         .flex_row()
                         .items_center()
                         .gap_2()
+                        // Phase 3：用 `ui_kit` 的 `checkbox` 原语（圆角方框 +
+                        // `FlintIcons::Check`），**不用 Unicode「☑ / ☐」替身**。
                         .child(
-                            div()
+                            checkbox(self.include_untracked, "包含未跟踪文件", &colors)
                                 .id("stash-include-untracked")
-                                .px_1()
-                                .rounded_sm()
-                                .cursor_pointer()
-                                .text_xs()
-                                .text_color(if self.include_untracked {
-                                    colors.accent
-                                } else {
-                                    colors.text_muted
-                                })
-                                .child(if self.include_untracked {
-                                    "☑ 包含未跟踪文件"
-                                } else {
-                                    "☐ 包含未跟踪文件"
-                                })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.include_untracked = !this.include_untracked;
                                     cx.notify();

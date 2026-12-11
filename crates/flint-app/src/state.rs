@@ -2283,6 +2283,11 @@ impl Tab {
     }
 
     /// 显示名加脏标记，供 Tab 条渲染。
+    ///
+    /// Phase 3 注：这里的 `●` 是标题字符串里的脏标记（`SharedString`
+    /// API，没有放形状元素的位置），不是可点击图标的 Unicode 替身；
+    /// 要换成形状需把 Tab 标题改成元素类型，是 Phase 4 的事。
+    /// 除此一处外，全仓功能性 Unicode 替身图标已清零（其余命中均为注释）。
     pub fn title(&self, cx: &App) -> SharedString {
         if self.is_dirty(cx) {
             SharedString::from(format!("● {}", self.display))
