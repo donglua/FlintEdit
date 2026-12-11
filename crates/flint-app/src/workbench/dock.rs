@@ -128,6 +128,11 @@ pub struct Workbench {
     pub focus: FocusHandle,
     /// 底栏是否展开。
     pub bottom_open: bool,
+    /// 主题偏好（默认跟随系统；Phase 4 设置面板持久化后由此读配置）。
+    pub theme_preference: theme::ThemePreference,
+    /// 系统外观订阅句柄。必须存在实体上：`Subscription` 一丢订阅即失效。
+    /// 订阅在 `Workbench::new` 里挂上（见 `subscribe_system_appearance`）。
+    appearance_subscription: Option<Subscription>,
     /// 上一次同步给 `EditableDiff` 的代数，防止重复刷新清空选区。
     last_diff_gen: u64,
     last_viewing_staged: bool,
@@ -221,6 +226,8 @@ impl Workbench {
             tag_target_oid: None,
             focus: cx.focus_handle(),
             bottom_open: true,
+            theme_preference: theme::ThemePreference::System,
+            appearance_subscription: None,
             last_diff_gen: 0,
             last_viewing_staged: false,
             last_history_gen: 0,
@@ -236,8 +243,30 @@ impl Workbench {
         // 只有 eager 路径会在此刻挂上非首屏面板；惰性路径等 `ensure_*`。
         workbench.attach_lazy_panels_if_eager(window, cx);
         workbench.bind_subscriptions(window, cx);
+        // 系统外观订阅：`theme::install()` 在开窗前执行、当时尚无 `Window`，
+        // 这里是首个同时持有 `Window` 与 `Context<Self>` 的地方。
+        workbench.subscribe_system_appearance(window, cx);
 
         workbench
+    }
+
+    /// 订阅系统外观变更（Phase 2 接线点，见 `theme::sync_with_system`）。
+    ///
+    /// 开窗当下先按真实外观纠正一次主题（`install()` 只装了默认深色，
+    /// Light 系统上否则会先暗后亮地闪一下）；之后系统外观每次变化，
+    /// 回调里再按当前外观跟随。偏好不是 `System` 时 `sync_with_system`
+    /// 是空操作，`Dark`/`Light` 不受系统牵连。
+    ///
+    /// 回调不读 `self` 的字段，只读开窗时定的偏好：偏好变更（Phase 4
+    /// 设置面板）会另起一次 `install_with_preference` + 重订阅，不在
+    /// 回调里追一个会变的值。
+    fn subscribe_system_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let preference = self.theme_preference;
+        theme::sync_with_system(cx, preference, theme::system_dark(window));
+        let subscription = cx.observe_window_appearance(window, move |_, window, cx| {
+            theme::sync_with_system(cx, preference, theme::system_dark(window));
+        });
+        self.appearance_subscription = Some(subscription);
     }
 
     /// eager 路径下把已构造的非首屏面板挂进 Dock。

@@ -1,11 +1,11 @@
-//! 浮层原语（Phase 1）。
+//! 浮层原语（Phase 1；Phase 2 接入 `BoxShadow` 阴影与焦点往返）。
 //!
 //! 两部分：
 //!
 //! 1. [`overlay_card`] / [`overlay_backdrop`]：浮层卡片与全屏遮罩的
 //!    渲染（`surface_overlay` 底 + `border_strong` 边框 + 遮罩
-//!    `backdrop`）；阴影形状待 Phase 2 按 gpui-kit 0.13 的
-//!    `BoxShadow` 实测接线，Phase 1 不凭空构造。
+//!    `backdrop` + `theme::overlay_shadow` 单层投影，下偏 8px / 模糊
+//!    12px / 颜色取色板 `shadow`；模糊取 CSS 24px 的一半，见该函数注释）。
 //! 2. [`OverlayFocus`]：浮层开关时的焦点往返状态机——打开前记住
 //!    当前焦点，关闭后把焦点还回去。
 //!
@@ -102,9 +102,9 @@ impl OverlayFocus {
 
 /// 浮层卡片：`overlay_card(vec![...], &palette)`。
 ///
-/// `surface_overlay` 底 + `border_strong` 边框 + 圆角；内容由调用方给。
-/// 定位（居中 / 锚定在触发点下）由调用方在外层定，Phase 1 不假装
-/// 知道浮层应出现在哪。
+/// `surface_overlay` 底 + `border_strong` 边框 + 圆角 + 单层投影；
+/// 内容由调用方给。定位（居中 / 锚定在触发点下）由调用方在外层定，
+/// Phase 1 不假装知道浮层应出现在哪。
 pub fn overlay_card(children: Vec<AnyElement>, palette: &FlintEditColors) -> Div {
     let mut card = div()
         .flex()
@@ -113,6 +113,7 @@ pub fn overlay_card(children: Vec<AnyElement>, palette: &FlintEditColors) -> Div
         .border_1()
         .border_color(palette.border_strong)
         .bg(palette.surface_overlay)
+        .shadow(crate::ui_kit::theme::overlay_shadow(palette))
         .overflow_hidden();
     for child in children {
         card = card.child(child);

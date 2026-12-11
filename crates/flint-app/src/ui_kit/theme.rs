@@ -56,8 +56,8 @@ pub struct FlintEditColors {
     /// 浮层遮罩（RFC §4.2 `backdrop_rgba`）。
     pub backdrop: Hsla,
     /// 浮层阴影色（RFC §4.2 `shadow_rgba`；阴影形状见
-    /// `ui_kit::components::overlay`，`BoxShadow` 构造待 Phase 2
-    /// 按 gpui-kit 0.13 实测接线）。
+    /// `theme::overlay_shadow`，Phase 2 已按 gpui-kit 0.13 的
+    /// `BoxShadow` 接线）。
     pub shadow: Hsla,
     /// RFC §4.2 VCS 语义色（文件树 / 变更列表的状态字形直接用它们上色）。
     pub vcs_modified: Hsla,
@@ -512,13 +512,13 @@ pub fn apply_preference(cx: &mut App, preference: ThemePreference, system_dark: 
     apply_theme(cx, resolve_variant(preference, system_dark));
 }
 
-/// 系统外观变更时的跟随入口（Phase 2 接线点）。
+/// 系统外观变更时的跟随入口（Phase 2 已接线）。
 ///
-/// 注意：`install()` 在开窗前执行，此时尚无 `Window`，因此无法在这里
-/// 订阅 `observe_window_appearance`。Phase 2 的 `WorkbenchShell` / 开窗
-/// 路径在拿到 `Window` 后订阅外观变更，回调里调用
-/// [`apply_preference`]（`ThemePreference::System` + 当前外观），
-/// 再经本函数的双轨同步刷新。不要在这里凭空构造一个 `Window`。
+/// `install()` 在开窗前执行，此时尚无 `Window`，因此订阅不在这里：
+/// `Workbench::new`（`workbench/dock.rs` 的 `subscribe_system_appearance`）
+/// 在拿到 `Window` 后调 `cx.observe_window_appearance`，回调里再次调用
+/// 本函数（`ThemePreference::System` + 当前外观），再经双轨同步刷新。
+/// 偏好不是 `System` 时本函数是空操作，`Dark`/`Light` 不受系统牵连。
 pub fn sync_with_system(cx: &mut App, preference: ThemePreference, system_dark: bool) {
     if preference == ThemePreference::System {
         apply_preference(cx, preference, system_dark);
@@ -608,9 +608,35 @@ pub fn install(cx: &mut App) {
     apply_theme(cx, ThemeVariant::Dark);
 }
 
+/// 浮层阴影（RFC §4.2 `shadow_rgba` 的形状部分，见
+/// `ui_kit::components::overlay`）。
+///
+/// 单层投影：下偏 8px、模糊 12px、无扩散，颜色取色板的 `shadow`
+///（Dark `rgba(0,0,0,0.36)`、Light `rgba(35,42,52,0.16)`）。
+/// 模糊取 CSS `shadow-lg`（24px）的一半：GPUI 的 `blur_radius` 是高斯
+/// σ，CSS 的 blur 是 2σ，直接照抄会晕开一倍。Mac 实机视觉验收时再微调。
+pub fn overlay_shadow(colors: &FlintEditColors) -> Vec<BoxShadow> {
+    vec![
+        BoxShadow::new(px(0.), px(8.), colors.shadow)
+            .blur_radius(px(12.))
+            .spread_radius(px(0.)),
+    ]
+}
+
 /// 按用户偏好安装主题（设置持久化后的入口）。
 pub fn install_with_preference(cx: &mut App, preference: ThemePreference, system_dark: bool) {
     apply_preference(cx, preference, system_dark);
+}
+
+/// 从窗口读当前系统外观是否深色。
+///
+/// `WindowAppearance::{Dark, VibrantDark}` 为深色，`Light` /
+/// `VibrantLight` 为浅色（gpui `window.appearance()` 的四态，见 RFC §4.1）。
+pub fn system_dark(window: &Window) -> bool {
+    matches!(
+        window.appearance(),
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
 }
 
 /// 泳道色板长度（必须与内核 `flint_core::git::history::PALETTE_LEN` 同值）。
@@ -776,6 +802,21 @@ mod tests {
             let _ = status_glyph(kind);
             let _ = status_color(&FlintEditColors::darcula(), kind);
         }
+    }
+
+    /// 浮层阴影：单层、下偏 8px、模糊 12px，颜色取色板的 `shadow`。
+    #[test]
+    fn overlay_shadow_uses_palette_shadow_color() {
+        let palette = FlintEditColors::darcula();
+        let shadows = overlay_shadow(&palette);
+        assert_eq!(shadows.len(), 1, "浮层阴影目前是单层投影");
+        let shadow = &shadows[0];
+        assert_eq!(shadow.color, palette.shadow);
+        assert_eq!(shadow.offset.x, px(0.));
+        assert_eq!(shadow.offset.y, px(8.));
+        assert_eq!(shadow.blur_radius, px(12.));
+        assert_eq!(shadow.spread_radius, px(0.));
+        assert!(!shadow.inset, "浮层阴影是外投影，不是内阴影");
     }
 
     #[test]
