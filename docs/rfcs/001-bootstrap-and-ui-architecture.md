@@ -63,7 +63,7 @@ FlintEdit/
 | 类别 | `JetGit` 源路径 | `FlintEdit` 去向与处理方式 |
 | :--- | :--- | :--- |
 | **直接迁移并改名** | `crates/jetgit-core/` | 迁为 `crates/flint-core/`，包名改为 `flint-core`，保留全部单元测试与 Git 逻辑 |
-| **直接迁移并重构 UI** | `crates/jetgit-app/` | 迁为 `crates/flint-app/`，Bundle ID 改为 `com.donglua.flintedit`（示例），二进制与 CLI 名定为 `FlintEdit` / `flint` |
+| **直接迁移并重构 UI** | `crates/jetgit-app/` | 迁为 `crates/flint-app/`，Bundle ID 改为 `io.github.donglua.flintedit`（2026-12-11 用户决定，替代 RFC 示例的 `com.donglua.flintedit`），二进制与 CLI 名定为 `FlintEdit` / `flint` |
 | **保留门禁资产** | `scripts/bench_gpui.sh`、`docs/BENCHMARKS.md`、`docs/screenshots/` | 迁入新仓，更新二进制路径与对比基线 |
 | **移植对比度测试** | `src/utils/__tests__/contrast.test.ts` | 仅移植 WCAG AA（`≥ 4.5:1`）算法与断言到 `ui_kit/theme.rs` 的 `#[test]` |
 | **明确不迁移** | `src/`、`src-tauri/`、`package.json`、Tauri 打包配置 | 保留在 `JetGit` 仓打 `v0.6.x` 归档，彻底不带入 `FlintEdit` |
@@ -141,3 +141,4 @@ flowchart TB
 | **Phase 2：壳层重构与无 Git 模式** | 1.5 周 | 1. 启用 macOS Overlay 顶栏与交通灯定位<br>2. 先纯重构拆出 `WorkbenchController`，再切换 `WorkbenchShell`、`TopToolbar`、`NavRail`（`Files` 居首）与单层 40px `TabBar`<br>3. 补齐单文件 / 非 Git 目录 / Untitled 草稿秒开路径，非 Git 环境自动隐藏 Git 控件<br>4. `GitGraphView` 迁入底部 `GitLogDrawer`，`BottomBar` 降级为按需诊断抽屉 | 单文件秒开与完整 Git 工作台两条路径均跑通；`⌘0/1/2/9` 与 `SplitPane` 顺滑；惰性构造契约不破坏 |
 | **Phase 3：核心视图精修与虚拟化** | 1.5 周 | 1. 精修 `FileTreePanel` 并切换 `uniform_list` 虚拟滚动<br>2. 精修 `EditableDiff`（紧凑图标栏、`DiffHunk` 范围条、斜线 Filler、圆角 Checkbox）<br>3. 精修 `ChangesPanel` + `CommitComposer`、锚点 `BranchPopover` 与带阴影/焦点恢复的 `OverlayCard`<br>4. *可选加分项*：Diff Overview Ruler、Commit 前缀胶囊 | 消除全部纯文本临时胶囊与 Unicode 替代图标；万级文件树滚动无掉帧 |
 | **Phase 4：Light 主题、原生打磨与 v0.1.0 发布** | 1 周 | 1. 补齐 Light 主题与 `ThemePreference::System` 外观跟随<br>2. 窗口失焦态弱化、按 Phase 0 结论决定是否开启毛玻璃<br>3. 执行 `scripts/bench_gpui.sh`（启动 `≤ 220 ms`、10 Tab 内存 `≤ 50 MB`、`.dmg < 8.5 MB`）与中英文 IME 人工验收<br>4. 打包发布 `FlintEdit v0.1.0` | 全部视觉、WCAG AA、性能与 IME 门禁通过 |
+

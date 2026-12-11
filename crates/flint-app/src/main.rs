@@ -33,12 +33,14 @@ use flint_core::RepoWriteQueue;
 ///
 /// 三处必须逐字一致，否则 Wayland 下任务栏图标与窗口分组会失效：
 /// 1. 这里的 `WindowOptions.app_id`；
-/// 2. `packaging/linux/com.donglua.flintedit.desktop` 的**文件名**；
+/// 2. `packaging/linux/io.github.donglua.flintedit.desktop` 的**文件名**；
 /// 3. 同一 `.desktop` 文件里的 `StartupWMClass`。
 ///
-/// 取值沿用 macOS `CFBundleIdentifier`（`packaging/macos/Info.plist`），
-/// 两个平台的「应用身份」保持同一个反向域名。
-const APP_ID: &str = "com.donglua.flintedit";
+/// 取值同时是 macOS 的 Bundle ID（`CFBundleIdentifier`）：仓库里目前
+/// 还没有 `packaging/macos/Info.plist`，将来加 macOS 打包时必须用同一值，
+/// 不要另起一个。2026-12-11 用户决定：`io.github.donglua.flintedit`，
+/// 替代 RFC-001 示例的 `com.donglua.flintedit`。
+const APP_ID: &str = "io.github.donglua.flintedit";
 
 /// 应用级共享运行时：多窗口注册表 + 共享写队列 + 会话存储。
 struct AppRuntime {
@@ -170,7 +172,7 @@ fn open_repo_window(repo_path: PathBuf, runtime: Rc<AppRuntime>, cx: &mut App) {
             ..Default::default()
         }),
         // Wayland 合成器靠 `app_id` 关联应用图标与任务栏分组；缺失时任务栏
-        // 只显示占位图标。必须与 `packaging/linux/com.donglua.flintedit.desktop`
+        // 只显示占位图标。必须与 `packaging/linux/io.github.donglua.flintedit.desktop`
         // 的文件名严格一致，否则匹配不上。macOS 忽略该字段。
         app_id: Some(APP_ID.to_string()),
         ..Default::default()
