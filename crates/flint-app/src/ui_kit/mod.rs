@@ -7,6 +7,7 @@
 //! 例外：`main.rs` 需要 `gpui_kit::application()` 启动平台、`gpui_kit::init()`
 //! 初始化图层，这两处直接引用是必要的——它们是**入口**而非业务渲染代码。
 
+pub mod components;
 pub mod editor_host;
 pub mod icons;
 pub mod theme;
@@ -74,8 +75,13 @@ pub mod prelude {
 
     pub use crate::ui_kit::theme::FlintEditColors;
 
-    // 图标（Phase 1）：业务代码经这里消费，不直接 `use gpui_kit`。
+    // 图标与原语（Phase 1）：业务代码经这里消费，不直接 `use gpui_kit`。
     pub use crate::ui_kit::icons::{icon, AppAssets, FlintIconName, FlintIcons};
+    pub use crate::ui_kit::components::{
+        button_style_for, checkbox, overlay_backdrop, overlay_card, panel_header, pill,
+        ButtonSize, ButtonStyle, ButtonVariant, FlintButton, OverlayFocus, PillTone,
+        SplitDirection, SplitPane,
+    };
     // 条件链式构造扩展（本文件自己实现的，见下方 `FluentView`）。
     pub use crate::ui_kit::FluentView as _;
 }

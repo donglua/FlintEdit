@@ -1,0 +1,77 @@
+//! 复选框原语（Phase 1）。
+//!
+//! 14px 方框 + 标签。勾选态用 `FlintIcons` 的 `Check` 图标，
+//! **不用 Unicode「✓」等替身字符**（RFC Phase 3 要求消灭替身图标）。
+//!
+//! 零业务依赖：只读 [`FlintEditColors`]，不 `use` 任何 `flint-core`
+//! 或 Git 类型。返回 `Div`，由调用方在实体里链式挂
+//! `.on_click(cx.listener(...))` 切换状态——原语不持有状态，
+//! 也不发明回调类型。
+
+use crate::ui_kit::icons::{icon, FlintIconName};
+use crate::ui_kit::prelude::*;
+use crate::ui_kit::theme::FlintEditColors;
+
+/// 复选框方框边长。
+pub const CHECKBOX_SIZE: f32 = 14.;
+
+/// 方框底色 / 边框色的纯函数（可单测）。
+pub fn checkbox_box_style(checked: bool, palette: &FlintEditColors) -> (Hsla, Hsla) {
+    if checked {
+        (palette.accent, palette.accent)
+    } else {
+        (palette.surface_input, palette.border)
+    }
+}
+
+/// 渲染复选框：`checkbox(true, "包含子模块", &palette)`。
+pub fn checkbox(checked: bool, label: impl Into<SharedString>, palette: &FlintEditColors) -> Div {
+    let (box_bg, box_border) = checkbox_box_style(checked, palette);
+    let mut box_div = div()
+        .w(px(CHECKBOX_SIZE))
+        .h(px(CHECKBOX_SIZE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_sm()
+        .border_1()
+        .border_color(box_border)
+        .bg(box_bg)
+        .flex_shrink_0();
+    if checked {
+        // 勾选图标走 Icon（默认前景色，在 accent 底上可读），不用 Unicode。
+        box_div = box_div.child(icon(FlintIconName::Check));
+    }
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .cursor_pointer()
+        .child(box_div)
+        .child(div().text_xs().text_color(palette.text).child(label.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checkbox_box_style_follows_theme() {
+        let palette = FlintEditColors::darcula();
+        assert_eq!(
+            checkbox_box_style(true, &palette),
+            (palette.accent, palette.accent)
+        );
+        assert_eq!(
+            checkbox_box_style(false, &palette),
+            (palette.surface_input, palette.border)
+        );
+    }
+
+    #[test]
+    fn checkbox_renders_without_app() {
+        let palette = FlintEditColors::darcula();
+        let _ = checkbox(true, "包含子模块", &palette);
+        let _ = checkbox(false, "仅已暂存", &palette);
+    }
+}

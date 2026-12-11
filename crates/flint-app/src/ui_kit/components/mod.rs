@@ -1,0 +1,22 @@
+//! 零业务依赖原语（Phase 1）。
+//!
+//! 六个原语只依赖 `ui_kit` 自身（主题、图标）与 gpui-kit 的
+//! `prelude`，**严禁** `use` 任何 `flint-core` 或 Git 业务类型；
+//! `workbench/` 与 `views/` 消费主题、图标、原语时只经由 `ui_kit`。
+//!
+//! 原语返回 `Div`（不返回实体）：行为（点击、拖拽、焦点）由拥有
+//! 它们的实体在渲染时链式挂接，原语不发明回调类型。
+
+pub mod button;
+pub mod checkbox;
+pub mod overlay;
+pub mod panel_header;
+pub mod pill;
+pub mod split_pane;
+
+pub use button::{style_for as button_style_for, ButtonSize, ButtonStyle, ButtonVariant, FlintButton};
+pub use checkbox::{checkbox, checkbox_box_style, CHECKBOX_SIZE};
+pub use overlay::{overlay_backdrop, overlay_card, OverlayFocus};
+pub use panel_header::{panel_header, PANEL_HEADER_HEIGHT};
+pub use pill::{pill, pill_style, PillTone};
+pub use split_pane::{clamp_ratio, SplitDirection, SplitPane, SPLIT_RATIO_MAX, SPLIT_RATIO_MIN};
