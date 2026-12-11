@@ -553,3 +553,85 @@ P0 的 `.dmg ≤ 15 MB` 门禁以 `gpui-pre` 的 7.9 MB 为基线。本轮新增
 | `arm64` `.dmg`（UDZO） | **10,406,820 bytes**（**9.92 MB**） | 门禁 `≤ 15 MiB`（15,728,640 bytes） | ✅ **PASS**（余量 5.08 MiB） |
 | 相对第七节 P0 基线增量 | 9.92 MB − 7.9 MB ≈ **+2.02 MB** | 第七节 `gpui-pre` 基线 7.9 MB | 印证语法表 LZMA 高压缩比 |
 | `LSMinimumSystemVersion` | **`11.0`** | Mach-O `LC_BUILD_VERSION minos` 实测 | 已写入 `Info.plist` |
+
+---
+
+## 十一、FlintEdit Linux 实测（instabox，2026-12-11）
+
+这是 FlintEdit 自己的第一组实测数字（此前各节为 JetGit 基线）。
+复现：`DISPLAY=:99 ./scripts/bench_gpui.sh --linux`
+（默认后端 `gpui-pre`，3 轮启动 + 10 Tab 夹具 + `package_linux.sh` 真实打包）。
+
+### 测量环境（决定数字能说明什么）
+
+| 项 | 值 |
+| :--- | :--- |
+| 机器 | instabox 免费套餐 VM，4 vCPU / 8 GB，**无 GPU** |
+| 系统 | Debian 13（glibc 2.41），Xfce + Xvfb 虚拟显示 1600×1000 |
+| 渲染 | Mesa **lavapipe 软件 Vulkan**（真 GPU 机器上不存在这条路径）|
+| 代码 | 应用代码 head `658ed19b`；bench 脚本 head `180a1ad6` |
+| 构建 | `cargo build -p flint-app --release`（LTO + strip + panic=abort）|
+
+**口径 caveat**：热启动与内存受共享 CPU 与软件渲染影响，只能作参考、
+**不能当 macOS 基线，也不能直接判定真机 Linux 达标与否**；
+包体积与环境无关，是硬数字。内存口径为 Linux PSS
+（`/proc/<pid>/smaps_rollup`，共享页按比例分摊），与 macOS
+`phys_footprint` 接近但不可直接互比。
+
+### 三个门禁数字
+
+| 指标 | 门禁（RFC-001）| 实测 | 判定 |
+| :--- | :--- | ---: | :--- |
+| 热启动 `first_render_done`（warm 均值，n=2）| ≤ 220 ms | **115 ms**（115 / 115）| ✅ 通过（VM 参考值）|
+| 10 Tab 稳态内存（eager，PSS）| ≤ 50 MB | **132 MB**（惰性口径 130–131 MB）| ❌ 未通过（软件渲染环境）|
+| Linux `.tar.gz` | < 8.5 MB | **15,768,683 B（约 15.0 MiB）** | ❌ 未通过（硬数字）|
+| 裸二进制 `flint` | — | 46,881,744 B（约 44.7 MiB）| — |
+
+启动明细（应用内埋点）：冷轮（构建后首跑）`first_render_done` 187 ms，
+热轮 115 ms；`window_opened → first_render_done` 约 0–2 ms，主要耗时在
+`keys_and_menus_done → window_opened`（建窗 + Workbench 构造，热轮约 107 ms）。
+外部 xdotool 窗口检出 75–78 ms，早于首帧（建窗瞬间即命中），
+在 Linux 上不是保守上界，主门禁仍看 `first_render_done`。
+`initial_status_ready` 冷轮约 1.2 s、热轮约 0.2 s（后台首轮 git status，不阻塞首帧）。
+
+首轮试跑（缓存更冷）数字供对照：热启动 112–115 ms，10 Tab PSS 175–176 MB。
+内存轮间差异主要来自 Mesa/字体缓存冷热，稳态取第二轮的 130–132 MB。
+
+### 内存为什么这么高
+
+稳态进程 PSS 构成（`smaps` 按映射聚合，约数）：
+
+| 构成 | PSS |
+| :--- | ---: |
+| heap | ≈ 34 MB |
+| `/memfd:allocation`（wgpu/lavapipe 缓冲）| ≈ 30 MB |
+| `libLLVM`（lavapipe JIT，**软件渲染独有**）| ≈ 29 MB |
+| `flint` 二进制文本页 | ≈ 15 MB |
+| Mesa gallium / vulkan_lvp / nouveau 等驱动库 | ≈ 11 MB |
+| 字体（Noto CJK 等）与其它 | ≈ 13 MB |
+
+Mesa 软件渲染栈合计约 40 MB PSS，真 GPU 机器上这部分不存在
+（驱动在内核/独立进程）。即便扣除它，仍在 90 MB 量级，高于 50 MB 门禁；
+macOS 基线 41–45 MB 是 `phys_footprint` 口径，两者不可直接互比。
+**结论：50 MB 门禁在真机 Linux 上是否达标，本轮数据不能判定；
+需要在带 GPU 的 Linux 机器上复测。**
+
+### 包体为什么超门禁
+
+Linux 裸二进制 44.7 MiB，明显大于 macOS 的约 26.7 MiB（第十节）：
+Linux 侧多出 wgpu + Vulkan + Wayland/X11 双会话栈，且 tree-sitter
+语法包（第九节 +9.12 MB 裸二进制增量）同样在内。gzip 后 15.0 MiB；
+参考值：同一二进制 xz -6 压缩为 10,745,924 B，仍高于 8.5 MB。
+另外注意：macOS `.dmg` 在语法包之后已是 9.92 MB（第十节），
+**8.5 MB 门禁是语法包之前的基线定的，两个平台现在都超**——
+是压包体（砍语法/换压缩/opt-level）还是修订门禁，需要维护者拍板，
+本文件不擅自改门禁。
+
+### 本轮脚本修复
+
+`bench_gpui.sh --linux` 与 `package_linux.sh` 此前在 Linux 上跑不通，
+本轮修复（提交 `06aff361`、`180a1ad6`）：产物名 `flint-app` → `flint`；
+Linux 会话播种路径与 `app_data_dir()` 的 XDG 口径对齐；
+窗口检出改 xdotool 轮询、内存改 PSS 口径；
+`--linux` 只测默认后端并与打包共用 release 产物；
+读 `first_render_done` 前轮询等 trace 行，消除竞态读成 `n/a`。
