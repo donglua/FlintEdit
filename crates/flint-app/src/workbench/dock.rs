@@ -1260,6 +1260,17 @@ impl Workbench {
             // 中栏：Diff / 编辑器共享中心 Dock。
             // 拓扑图与合并解决器惰性构造后追加到这一组。
             //
+            // Phase 3 注（中心组两层 TabBar）：gpui-kit 的分组条与 40px
+            // TabBar 是两层东西，Phase 3 查了官方 API 后确认去不掉 ——
+            // `PanelStyle` 只有 `Auto` / `TabBar` 两档，没有隐藏档；
+            // `Panel::title_bar() -> false` 只对「组里只剩一个面板」生效，
+            // 多面板组一定画 Tabs（否则面板不可达）。中心组常驻 Diff +
+            // 编辑器两个面板，单靠样式开关消不掉分组条。真正的单层化
+            // 需要把 Diff 做成 TabHost 里的一个 Tab（RFC §4.3 的统一
+            // TabBar 原意），那是 Phase 4 的架构改动，不在 Phase 3 硬塞。
+            // 本阶段只保证两条 TabBar 各自正确：分组条切 Diff/编辑器，
+            // 40px TabBar 切编辑器 Tab。
+            //
             // 默认激活编辑器而非 Diff：`open_editor_at` / `open_path` 打开
             // 文件时都会 `select_panel(tab_id)` 主动切过来，因此这个初值只
             // 影响「刚启动、还没打开文件」那一屏。旧版这一屏就是编辑器与
@@ -2275,18 +2286,56 @@ impl Workbench {
         }
     }
 
-    /// 按当前模式收起 Git 面板（非 Git 时默认切到文件树）。
+    /// 左栏在两种模式下的面板顺序（纯函数，可单测；`apply_workspace_mode`
+    /// 的重建按这个顺序挂面板）。
     ///
-    /// 在 `attach_repo` / `attach_plain_directory` 末尾调用：那时才知道
-    /// 有没有仓库。Git 模式下是空操作。
-    fn apply_workspace_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.effective_mode(cx).is_git() {
-            return;
+    /// Git：变更 / 文件树 / Stash（若已构造）；非 Git：只有文件树 ——
+    /// Changes 面板在非 Git 模式下**不存在**，不是「收起」也不是「默认切走」。
+    pub fn left_dock_panel_names(is_git: bool, stash_built: bool) -> Vec<&'static str> {
+        let mut names = Vec::new();
+        if is_git {
+            names.push("变更");
         }
+        names.push("文件");
+        if is_git && stash_built {
+            names.push("Stash");
+        }
+        names
+    }
+
+    /// 按当前模式重建左 Dock（Phase 3：彻底移出非 Git 的 Changes 面板）。
+    ///
+    /// Phase 2 只做到默认切到文件树：`DockLayout` 在 `new()` →
+    /// `install_layout` 时定死，Changes 面板 Tab 一直留在左栏里。
+    /// `set_dock` 会整体替换该位置的布局（`install_layout` 同款 API），
+    /// 因此这里按模式重建左栏：非 Git 只留文件树（顺序见
+    /// [`left_dock_panel_names`]）；Git 恢复变更 + 文件树，已构造的
+    /// Stash 也放回，避免同窗口切仓后丢面板。面板实体仍在 `Workbench`
+    /// 字段里，移出布局不等同于销毁，重建时用同一实体挂回。
+    ///
+    /// 只在 `attach_repo` / `attach_plain_directory` 末尾调用（开窗建仓时），
+    /// 不在会话中途跑 —— 不会打乱用户拖拽后的布局。
+    fn apply_workspace_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_git = self.effective_mode(cx).is_git();
         self.nav_rail_active = NavRailItem::Files;
-        let file_tree_id = PanelId::from(self.left_panel.entity_id());
+        let left_panel = self.left_panel.clone();
+        let changes_panel = self.changes_panel.clone();
+        let stash_panel = self.stash_panel.clone();
         self.dock_area.update(cx, |area, cx| {
-            area.select_panel(file_tree_id, window, cx);
+            let mut layout = DockLayout::tabs();
+            if is_git {
+                layout =
+                    layout.panel_view(Arc::new(PanelHandle::new(changes_panel)), cx);
+            }
+            layout = layout.panel_view(Arc::new(PanelHandle::new(left_panel)), cx);
+            if is_git {
+                if let Some(stash) = stash_panel {
+                    layout = layout.panel_view(Arc::new(PanelHandle::new(stash)), cx);
+                }
+            }
+            layout = layout.active_index(0);
+            area.set_dock(DockPlacement::Left, layout, window, cx);
+            area.set_dock_size(DockPlacement::Left, LEFT_DOCK_WIDTH, window, cx);
         });
     }
 
@@ -3222,6 +3271,30 @@ mod tests {
         assert_eq!(count_lazy_panels(false, false, false, false), 4);
         assert_eq!(count_lazy_panels(true, false, false, false), 3);
         assert_eq!(count_lazy_panels(true, true, true, true), 0);
+    }
+
+    /// 非 Git 左栏只有文件树：Changes 面板在非 Git 模式下不存在，
+    /// 不是「收起」也不是「默认切走」（Phase 3 收 Phase 2 遗留）。
+    #[test]
+    fn left_dock_has_no_changes_panel_without_git() {
+        assert_eq!(left_dock_panel_names(false, false), vec!["文件"]);
+        assert_eq!(
+            left_dock_panel_names(false, true),
+            vec!["文件"],
+            "Stash 未构造也不该出现在非 Git 左栏"
+        );
+    }
+
+    #[test]
+    fn left_dock_keeps_git_panels_in_git_mode() {
+        assert_eq!(
+            left_dock_panel_names(true, false),
+            vec!["变更", "文件"]
+        );
+        assert_eq!(
+            left_dock_panel_names(true, true),
+            vec!["变更", "文件", "Stash"]
+        );
     }
 
     /// 布局常量必须为正且落在合理区间——写反会导致 dock 尺寸为 0 直接不可见。

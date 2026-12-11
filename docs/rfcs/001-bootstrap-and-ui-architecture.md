@@ -206,3 +206,41 @@ flowchart TB
   `UiFileStatus` 单测）、单文件秒开、草稿落盘恢复、NavRail 切换、
   外观跟随、阴影视觉、⌘0/1/2/9/, 快捷键、40px TabBar 观感均待 Mac
   实机验证。`assets/icons/128x128.png` 仍缺失（首次 Linux 打包前须补）。
+
+## 附录 C：Phase 3 落地记录（2026-12-11）
+
+- **文件树虚拟化**：`FileTreePanel` 改 `uniform_list`（行高 20px，
+  只渲染可视区间，`flatten_tree` 仍为纯函数）；目录展开箭头改
+  `FlintIcons` 的 Chevron 图标；新增万级文件摊平单测。
+- **EditableDiff 精修**：`render_hunk_header` 直接读 `DiffHunk` 的
+  `old_start` / `old_count` / `new_start` / `new_count` 渲染
+  `@@ -a,b +c,d @@`，另加 `Hunk n/m · 行 x–y` 范围条；Filler 占位行
+  改 Canvas 45° 斜线纹理（Hatched Filler，必选）；Hunk 操作与上下
+  跳转改图标按钮；行级勾选改 `ui_kit` 的圆角 `checkbox_box`。
+- **ChangesPanel 精修**：分支切换、`Fetch` / `Pull` / `Push`、
+  暂存/取消暂存、加入 `.gitignore`、丢弃一律改 `FlintIcons` 图标；
+  当前分支改 6px 实心圆点标记；`FlintIcons` 由 44 增至 47
+  （`ArrowDownToLine` / `ArrowUpFromLine` / `Ban`），图标增量仍待
+  Mac 实测复核（< 100 KB 门禁）。
+- **BranchPopover**：卡片改 `ui_kit` 的 `overlay_card`（带 `BoxShadow`
+  投影）；打开时经 `OverlayFocus` 记住焦点，Esc/回车/确认/行内按钮
+  关闭时经 `hide_and_restore` 还回去。定位仍走 Dock 居中遮罩
+  （与其它弹窗同一 `pt(64.)` 基线），锚定到分支按钮的触发点定位
+  是后续工作。
+- **左 Dock 非 Git 彻底移出 Changes**：`apply_workspace_mode` 在
+  `attach_repo` / `attach_plain_directory` 末尾用 `set_dock` 按模式
+  重建左栏 —— 非 Git 只留文件树，Git 恢复变更 + 文件树（+ 已构造的
+  Stash）；顺序由纯函数 `left_dock_panel_names` 锁住并单测。
+- **中心组两层 TabBar（未完全消除）**：查官方 API 后确认去不掉 ——
+  `PanelStyle` 只有 `Auto` / `TabBar` 两档，无隐藏档；
+  `Panel::title_bar() -> false` 只对单面板组生效，多面板组一定画
+  Tabs。中心组常驻 Diff + 编辑器两个面板，单层化需把 Diff 做成
+  TabHost 里的一个 Tab，是 Phase 4 架构改动，不在 Phase 3 硬塞。
+- **可选加分项（已落地，无需再做）**：Diff Overview Ruler 与 Commit
+  前缀胶囊在 Phase 3 勘查时确认早已存在（标尺在 `editable_diff.rs`，
+  前缀胶囊在 `changes.rs` 的 `CONVENTIONAL_PREFIXES`），不再重复实现。
+- **未验证（Mac 实机待办）**：本轮无 cargo 工具链，未跑任何构建与测试；
+  `cargo test -p flint-app`（含新增的虚拟化 / Hunk 行号 / 斜线 Filler /
+  图标 / 焦点往返 / 左栏顺序单测）、万级文件树滚动帧率、斜线 Filler
+  与阴影视觉、BranchPopover 焦点往返、非 Git 窗口左栏均待 Mac 实机验证。
+  `assets/icons/128x128.png` 仍缺失（首次 Linux 打包前须补）。
