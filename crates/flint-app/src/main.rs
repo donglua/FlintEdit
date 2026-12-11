@@ -416,6 +416,16 @@ fn bind_keys(cx: &mut App) {
         // 视图
         KeyBinding::new(k(MS, "d"), ToggleDiffMode, None),
         KeyBinding::new(k(M, "j"), ToggleBottomBar, None),
+        // ---- NavRail（Phase 2，RFC-001 §4.3）----
+        //
+        // Files ⌘1、Changes ⌘0、Stash ⌘2 在顶部，Git Log ⌘9 与 Settings ⌘,
+        // 在底部。非 Git 模式下 Changes / Stash / Git Log 的处理入口会先
+        // 判模式再决定是否切面板（见 `select_nav_item`），键位本身不摘。
+        KeyBinding::new(k(M, "1"), ShowFilesPanel, None),
+        KeyBinding::new(k(M, "0"), ShowChangesPanel, None),
+        KeyBinding::new(k(M, "2"), ShowStashPanel, None),
+        KeyBinding::new(k(M, "9"), ShowGitLog, None),
+        KeyBinding::new(k(M, ","), OpenSettings, None),
         KeyBinding::new(k(MS, "g"), OpenGitGraph, None),
         KeyBinding::new(k(MS, "h"), OpenFileHistory, None),
         // 分支弹窗抢 `Cmd+B`，ToggleBlame 让到 `Cmd+Shift+B`（原本就是后者，

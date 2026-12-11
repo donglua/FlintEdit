@@ -26,6 +26,7 @@ use crate::workbench::recent_files::{RecentFiles as RecentFilesModal, RecentFile
 use crate::workbench::branch_popover::{
     BranchPopover as BranchPopoverDialog, BranchPopoverEvent,
 };
+use crate::workbench::nav_rail::{NavRailItem, WorkspaceMode, NAV_RAIL_WIDTH_PX};
 use crate::workbench::push_dialog::{PushDialog as PushDialogModal, PushDialogEvent};
 use crate::workbench::quick_open::{QuickOpen as QuickOpenModal, QuickOpenEvent};
 use crate::workbench::tag_dialog::{TagDialog as TagDialogModal, TagDialogEvent};
@@ -133,6 +134,13 @@ pub struct Workbench {
     /// 系统外观订阅句柄。必须存在实体上：`Subscription` 一丢订阅即失效。
     /// 订阅在 `Workbench::new` 里挂上（见 `subscribe_system_appearance`）。
     appearance_subscription: Option<Subscription>,
+    /// 当前工作区模式（单文件 / 草稿 / 普通目录 / Git 仓库）。
+    ///
+    /// `attach_repo` 后以仓库为准（见 `effective_mode`）；非 Git 窗口
+    /// 由 `attach_plain_directory` 或这里的默认值 `Directory` 决定。
+    pub workspace_mode: WorkspaceMode,
+    /// NavRail 当前高亮项。
+    nav_rail_active: NavRailItem,
     /// 上一次同步给 `EditableDiff` 的代数，防止重复刷新清空选区。
     last_diff_gen: u64,
     last_viewing_staged: bool,
@@ -228,6 +236,8 @@ impl Workbench {
             bottom_open: true,
             theme_preference: theme::ThemePreference::System,
             appearance_subscription: None,
+            workspace_mode: WorkspaceMode::Directory,
+            nav_rail_active: NavRailItem::Files,
             last_diff_gen: 0,
             last_viewing_staged: false,
             last_history_gen: 0,
@@ -1927,6 +1937,9 @@ impl Workbench {
         // 窗口标题带上仓库名，多窗口时靠它区分。
         let title = format!("FlintEdit — {} ({})", root, branch);
         window.set_window_title(&title);
+
+        // 有仓库就是 Git 模式；非 Git 窗口不走这里（见 `attach_plain_directory`）。
+        self.apply_workspace_mode(window, cx);
     }
 
     /// 启动后台 `RepoWatcher` 循环：外部 `git checkout` / 文件改动 500ms 内触发增量刷新。
@@ -2177,6 +2190,166 @@ impl Workbench {
         }
         cx.notify();
     }
+
+    /// 当前生效的工作区模式：有仓库就是 Git 模式，否则用窗口的模式字段。
+    ///
+    /// `attach_repo` 之后仓库状态是唯一事实来源，`workspace_mode` 字段
+    /// 只决定「没有仓库时」窗口算单文件、草稿还是普通目录。
+    pub fn effective_mode(&self, cx: &App) -> WorkspaceMode {
+        if self.repo_store.read(cx).has_repo() {
+            WorkspaceMode::GitRepo
+        } else {
+            self.workspace_mode
+        }
+    }
+
+    /// 按当前模式收起 Git 面板（非 Git 时默认切到文件树）。
+    ///
+    /// 在 `attach_repo` / `attach_plain_directory` 末尾调用：那时才知道
+    /// 有没有仓库。Git 模式下是空操作。
+    fn apply_workspace_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.effective_mode(cx).is_git() {
+            return;
+        }
+        self.nav_rail_active = NavRailItem::Files;
+        let file_tree_id = PanelId::from(self.left_panel.entity_id());
+        self.dock_area.update(cx, |area, cx| {
+            area.select_panel(file_tree_id, window, cx);
+        });
+    }
+
+    /// NavRail 点击 / 快捷键的统一入口。
+    ///
+    /// 非 Git 模式下 Git 专属项（Changes / Stash / Git Log）不切面板，
+    /// 只给一句提示——轨上这些项本来就不画，这条是快捷键（⌘0/⌘2/⌘9）
+    /// 走进来的兜底。
+    fn select_nav_item(&mut self, item: NavRailItem, window: &mut Window, cx: &mut Context<Self>) {
+        if item.git_only() && !self.effective_mode(cx).is_git() {
+            self.status_bar.update(cx, |sb, cx| {
+                sb.toast = Some("当前不是 Git 仓库，该面板不可用".to_string());
+                cx.notify();
+            });
+            return;
+        }
+        self.nav_rail_active = item;
+        match item {
+            NavRailItem::Files => {
+                let id = PanelId::from(self.left_panel.entity_id());
+                self.dock_area.update(cx, |area, cx| {
+                    area.select_panel(id, window, cx);
+                });
+            }
+            NavRailItem::Changes => {
+                let id = PanelId::from(self.changes_panel.entity_id());
+                self.dock_area.update(cx, |area, cx| {
+                    area.select_panel(id, window, cx);
+                });
+            }
+            NavRailItem::Stash => {
+                let stash = self.ensure_stash_panel(window, cx);
+                let id = PanelId::from(stash.entity_id());
+                self.dock_area.update(cx, |area, cx| {
+                    area.select_panel(id, window, cx);
+                });
+            }
+            NavRailItem::GitLog => {
+                self.open_git_graph(window, cx);
+            }
+            NavRailItem::Settings => {
+                self.status_bar.update(cx, |sb, cx| {
+                    sb.toast = Some("设置面板尚未实现（Phase 4）".to_string());
+                    cx.notify();
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    /// 渲染 48px NavRail（RFC-001 §4.3）。
+    ///
+    /// 顶部 Files / Changes / Stash，底部 Git Log / Settings；非 Git 模式
+    /// 下 Git 专属项不画（`NavRailItem::visible_items`）。图标尚未定稿，
+    /// 先用文字标签 + 快捷键提示（见 `NavRailItem::label`）。
+    fn render_nav_rail(&mut self, cx: &mut Context<Self>) -> Div {
+        let colors = theme::colors(cx);
+        let mode = self.effective_mode(cx);
+        let active = self.nav_rail_active;
+        let visible = NavRailItem::visible_items(mode);
+        let top: Vec<NavRailItem> = visible
+            .iter()
+            .copied()
+            .filter(|i| !matches!(i, NavRailItem::GitLog | NavRailItem::Settings))
+            .collect();
+        let bottom: Vec<NavRailItem> = visible
+            .iter()
+            .copied()
+            .filter(|i| matches!(i, NavRailItem::GitLog | NavRailItem::Settings))
+            .collect();
+
+        let mut rail = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .w(px(NAV_RAIL_WIDTH_PX))
+            .h_full()
+            .flex_shrink_0()
+            .bg(colors.surface_rail)
+            .border_r_1()
+            .border_color(colors.border);
+        for item in top {
+            let button = self.nav_rail_button(item, active, &colors, cx);
+            rail = rail.child(button);
+        }
+        rail = rail.child(div().flex_1());
+        for item in bottom {
+            let button = self.nav_rail_button(item, active, &colors, cx);
+            rail = rail.child(button);
+        }
+        rail
+    }
+
+    /// NavRail 上的一项按钮（文字标签 + 快捷键提示）。
+    fn nav_rail_button(
+        &mut self,
+        item: NavRailItem,
+        active: NavRailItem,
+        colors: &theme::FlintEditColors,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let is_active = item == active;
+        let bg = if is_active {
+            colors.selection_bg
+        } else {
+            colors.surface_rail
+        };
+        let fg = if is_active {
+            colors.text
+        } else {
+            colors.text_muted
+        };
+        div()
+            .id(ElementId::Name(SharedString::from(format!(
+                "nav-rail-{item:?}"
+            ))))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .w_full()
+            .py_2()
+            .cursor_pointer()
+            .bg(bg)
+            .child(div().text_xs().text_color(fg).child(item.label()))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(colors.text_muted)
+                    .child(item.shortcut()),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.select_nav_item(item, window, cx);
+            }))
+    }
 }
 
 /// 统计尚未构造的非首屏面板数（最多 4 个：拓扑图、合并解决器、Stash、QuickOpen）。
@@ -2347,6 +2520,8 @@ impl Render for Workbench {
         let colors = theme::colors(cx);
         // 弹窗未构造时不可能处于打开状态，因此 `None` 直接等价于「不画」。
         let qo_open = self.quick_open.as_ref().is_some_and(|qo| qo.read(cx).open);
+        // 48px NavRail（RFC-001 §4.3）：渲染在主体行最左侧，DockArea 之外。
+        let nav_rail = self.render_nav_rail(cx);
 
         let mut root = div()
             .track_focus(&self.focus)
@@ -2621,6 +2796,24 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &ToggleBottomBar, window, cx| {
                 this.toggle_bottom(window, cx);
             }))
+            // ---- NavRail 快捷键（Phase 2，RFC-001 §4.3）----
+            //
+            // 与鼠标点击走同一条 `select_nav_item`，不另起状态。
+            .on_action(cx.listener(|this, _: &ShowFilesPanel, window, cx| {
+                this.select_nav_item(NavRailItem::Files, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowChangesPanel, window, cx| {
+                this.select_nav_item(NavRailItem::Changes, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowStashPanel, window, cx| {
+                this.select_nav_item(NavRailItem::Stash, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowGitLog, window, cx| {
+                this.select_nav_item(NavRailItem::GitLog, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                this.select_nav_item(NavRailItem::Settings, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &OpenGitGraph, window, cx| {
                 this.open_git_graph(window, cx);
             }))
@@ -2720,8 +2913,15 @@ impl Render for Workbench {
                 store_entity.update(cx, |_, cx| handle.refresh_stashes(cx));
             }))
             .child(
-                // DockArea 吃掉剩余全部高度，状态栏固定 24px 贴在底部。
-                div().flex_1().min_h_0().child(self.dock_area.clone()),
+                // 主体行：48px NavRail + DockArea 吃掉剩余宽度与高度，
+                // 状态栏固定 24px 贴在底部。
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .child(nav_rail)
+                    .child(div().flex_1().min_w_0().min_h_0().child(self.dock_area.clone())),
             )
             .child(self.status_bar.clone());
 

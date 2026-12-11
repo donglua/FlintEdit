@@ -19,6 +19,12 @@ use flint_core::text::encoding::{DecodedText, EncodingChoice, LineEnding};
 use crate::state::{Debounce, LazyTabMeta, RepoStore, TabStore};
 use crate::ui_kit::theme;
 
+/// 单层统一 TabBar 高度（RFC-001 §4.3：40px）。
+///
+/// 源码/文本 Tab、WorkingDiff、CommitDiff、Merge Tab 共用同一条 TabBar，
+/// 高度统一为 40px，不再按视图类型各画各的。
+pub const TAB_BAR_HEIGHT_PX: f32 = 40.0;
+
 /// TabHost 向工作台发出的事件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabHostEvent {
@@ -1288,13 +1294,13 @@ impl Render for TabHost {
                 );
         }
 
-        // Tab 条。
+        // Tab 条（单层统一 40px，见 `TAB_BAR_HEIGHT_PX`）。
         let mut bar = div()
             .flex()
             .flex_row()
             .items_center()
             .w_full()
-            .h(px(28.))
+            .h(px(TAB_BAR_HEIGHT_PX))
             .bg(colors.chrome_bg)
             .border_b_1()
             .border_color(colors.border)

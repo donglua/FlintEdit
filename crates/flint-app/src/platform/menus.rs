@@ -175,6 +175,27 @@ pub mod app_actions {
             RollbackHunk,
         ]
     );
+
+    // 批次 E：NavRail 切换（Phase 2，RFC-001 §4.3）。5 个，正好一批。
+    //
+    // 键位与轨上提示一致：Files ⌘1、Changes ⌘0、Stash ⌘2、Git Log ⌘9、
+    // Settings ⌘,。处理逻辑在 `workbench/dock.rs` 的 `select_nav_item`，
+    // 与鼠标点击走同一条路。
+    gpui_kit::actions!(
+        flint,
+        [
+            /// 切到文件面板（NavRail 顶部首位）。
+            ShowFilesPanel,
+            /// 切到变更面板（仅 Git 模式）。
+            ShowChangesPanel,
+            /// 切到 Stash 面板（仅 Git 模式）。
+            ShowStashPanel,
+            /// 打开 Git 日志（仅 Git 模式）。
+            ShowGitLog,
+            /// 打开设置（Phase 4 落面板前只给提示）。
+            OpenSettings,
+        ]
+    );
 }
 
 pub use app_actions::*;
@@ -256,6 +277,11 @@ pub fn install(cx: &mut App) {
         MenuItem::action("文件历史", OpenFileHistory),
         MenuItem::action("行侧 Blame", ToggleBlame),
         MenuItem::action("Stash 面板", ToggleStashPanel),
+        MenuItem::separator(),
+        MenuItem::action("文件面板", ShowFilesPanel),
+        MenuItem::action("变更面板", ShowChangesPanel),
+        MenuItem::action("Git 日志", ShowGitLog),
+        MenuItem::action("设置…", OpenSettings),
     ]);
 
     cx.set_menus([app_menu, file_menu, edit_menu, git_menu, view_menu]);
