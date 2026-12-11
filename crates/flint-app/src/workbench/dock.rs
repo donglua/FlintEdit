@@ -3493,6 +3493,14 @@ mod tests {
         assert!(needs_rebuild(CenterKind::Editor, CenterKind::Graph, false));
     }
 
+    /// 布局常量必须为正且落在合理区间——写反会导致 dock 尺寸为 0 直接不可见。
+    #[test]
+    fn dock_sizes_are_sane() {
+        assert!(LEFT_DOCK_WIDTH > px(120.), "左栏不能窄到看不见文件名");
+        assert!(LEFT_DOCK_WIDTH < px(600.), "左栏不能宽到挤掉主区");
+        assert!(BOTTOM_DOCK_HEIGHT > px(80.), "底栏至少要能看几行日志");
+    }
+
     /// 目录选择器失败必须给出可操作的信息，不能是个「失败了」。
     #[test]
     fn path_picker_failure_names_the_missing_linux_dependency() {
