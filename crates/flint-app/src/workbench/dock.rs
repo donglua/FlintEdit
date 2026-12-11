@@ -1265,7 +1265,6 @@ impl Workbench {
     fn install_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let left_panel = self.left_panel.clone();
         let changes_panel = self.changes_panel.clone();
-        let bottom_bar = self.bottom_bar.clone();
         let tab_host = self.tab_host.clone();
 
         self.dock_area.update(cx, |area, cx| {
@@ -1313,17 +1312,9 @@ impl Workbench {
                 cx,
             );
 
-            // 底栏：只读 Git 命令日志。
-            area.set_dock(
-                DockPlacement::Bottom,
-                DockLayout::tabs().panel_view(Arc::new(PanelHandle::new(bottom_bar)), cx),
-                window,
-                cx,
-            );
-            area.set_dock_size(DockPlacement::Bottom, BOTTOM_DOCK_HEIGHT, window, cx);
-            // `set_dock` 新建的 dock 默认展开；装配后立即折叠，与
-            // `bottom_open: false` 的初始状态保持一致。
-            area.toggle_dock(DockPlacement::Bottom, window, cx);
+            // 底栏 Git 日志默认不挂载：折叠的 Dock 仍会留一条 tab 条，
+            // 与效果图首屏不一致。首次打开时由 `toggle_bottom` 挂载；
+            // `bottom_bar` 实体本身照常构造（命令日志要持续累积）。
         });
     }
 
@@ -2348,16 +2339,37 @@ impl Workbench {
     }
 
     /// 切换底栏开关（Cmd+J 等）。
+    ///
+    /// 底栏默认不挂载（见 `install_layout`）：首次打开时才 `set_dock`，
+    /// 之后用 `toggle_dock` 开关。开关状态以 DockArea 的 `is_dock_open`
+    /// 为准同步回 `bottom_open`，避免用户点 Dock 自带折叠按钮后两边漂移。
     pub fn toggle_bottom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 非 Git 模式没有 Git 命令日志可看，不允许把抽屉打开；已打开时
-        // 仍允许关闭（切模式后的收尾路径走这里）。
-        if !self.bottom_open && !self.effective_mode(cx).is_git() {
+        let is_open = self
+            .dock_area
+            .read(cx)
+            .is_dock_open(DockPlacement::Bottom);
+        // 非 Git 模式没有 Git 命令日志可看，不允许打开；已打开时仍允许
+        // 关闭（切模式后的收尾路径走这里）。
+        if !is_open && !self.effective_mode(cx).is_git() {
+            self.bottom_open = false;
             return;
         }
+        let bottom_bar = self.bottom_bar.clone();
         self.dock_area.update(cx, |area, cx| {
-            area.toggle_dock(DockPlacement::Bottom, window, cx);
+            if area.has_dock(DockPlacement::Bottom) {
+                area.toggle_dock(DockPlacement::Bottom, window, cx);
+            } else {
+                area.set_dock(
+                    DockPlacement::Bottom,
+                    DockLayout::tabs()
+                        .panel_view(Arc::new(PanelHandle::new(bottom_bar)), cx),
+                    window,
+                    cx,
+                );
+                area.set_dock_size(DockPlacement::Bottom, BOTTOM_DOCK_HEIGHT, window, cx);
+            }
         });
-        self.bottom_open = !self.bottom_open;
+        self.bottom_open = !is_open;
         if self.bottom_open {
             self.bottom_bar.update(cx, |bar, cx| bar.mark_seen(cx));
             self.status_bar.update(cx, |sb, cx| {
@@ -2411,8 +2423,12 @@ impl Workbench {
     /// 不在会话中途跑 —— 不会打乱用户拖拽后的布局。
     fn apply_workspace_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_git = self.effective_mode(cx).is_git();
-        if !is_git && self.bottom_open {
-            self.toggle_bottom(window, cx);
+        if !is_git {
+            // 非 Git 模式连底栏 tab 条都不留。
+            self.dock_area.update(cx, |area, cx| {
+                area.remove_dock(DockPlacement::Bottom, window, cx);
+            });
+            self.bottom_open = false;
         }
         self.nav_rail_active = NavRailItem::Files;
         let left_panel = self.left_panel.clone();
