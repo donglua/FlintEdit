@@ -852,6 +852,19 @@ launch_and_wait_window() {
     sleep 0.05
   done
 
+  # 窗口检出可能早于首帧（Linux xdotool 在建窗瞬间即命中，first_render_done
+  # 还没写进日志）：轮询等 trace 行出现再读，避免竞态把实测值读成 n/a。
+  deadline=$(( SECONDS + APPEAR_TIMEOUT_SECS ))
+  while (( SECONDS < deadline )); do
+    if [[ -n "$(parse_trace_stage "$logfile" first_render_done)" ]]; then
+      break
+    fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+      break
+    fi
+    sleep 0.05
+  done
+
   ROUND_PID="$pid"
   ROUND_TRACE_MS=$(trace_stage_ms "$logfile" first_render_done)
 }
