@@ -102,4 +102,9 @@ FlintEdit 自己的实测尚未在 Mac/Linux 上跑出；删了来源说明会�
 
 ## 许可证
 
-**源仓无 LICENSE，新仓 LICENSE 待用户决定。**JetGit 仓库中不存在 `LICENSE`（亦无 `LICENSE.md`），本次迁移未编造任何许可证全文，未写入 `LICENSE` 文件。
+FlintEdit 采用 **MIT OR Apache-2.0** 双许可，你可以任选其一使用本项目：
+
+- [MIT License](LICENSE-MIT)
+- [Apache License 2.0](LICENSE-APACHE)
+
+除非你另行明确声明，你有意提交并纳入本项目的任何贡献，均按上述双许可授权，不附加额外条款。

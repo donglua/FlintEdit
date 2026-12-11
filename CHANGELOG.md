@@ -8,6 +8,9 @@
 
 ### Added
 
+- **双许可**：FlintEdit 采用 MIT OR Apache-2.0 双许可，新增
+  `LICENSE-MIT` 与 `LICENSE-APACHE`，Cargo workspace 统一声明
+  `license = "MIT OR Apache-2.0"`。
 - **Phase 4 — Light 主题定稿**：表面与 VCS 色逐字取自 RFC-001 §4.2；
   正文色（`#1e2026`）、次要文字（`#575e68`）与 Diff/Merge 底色是
   Phase 4 的定稿选择，不再是占位。实算最小对比度：正文 13.52、
@@ -83,7 +86,6 @@
 - `assets/icons/128x128.png` 与其余图标二进制（1024 PNG、macOS
   `.icns` + iconset、Linux hicolor 各尺寸 PNG）因推送流程只支持
   UTF-8 文本、尚未入仓，须用户在 Mac 上用 git 推一次原子提交补齐。
-- `LICENSE` 待用户决定（JetGit 源仓无 LICENSE，未编造）。
 - CI 迁移方案待决策（三选一，见 `docs/linux.md` §7）：glibc 2.35
   容器内构建 / 改 ubuntu-24.04 / musl 静态构建；ubuntu-22.04 将于
   2027-04-17 完全停止支持。

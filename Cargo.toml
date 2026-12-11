@@ -8,6 +8,7 @@ resolver = "2"
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+license = "MIT OR Apache-2.0"
 
 # GUI 依赖已在 crates/flint-app 启用（RFC-001），因此这三项局部优化
 # 现在会真正命中。GPUI 快照依赖链在未优化时启动与滚动都达不到门禁，

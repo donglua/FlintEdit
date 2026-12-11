@@ -2,6 +2,7 @@
 name = "flint-app"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 # CLI 入口名 `flint`（RFC-001 §2.2：`flint <file>` / `flint <dir>` / `flint` 空跑）。
 # 源仓无 [[bin]]，默认二进制名会是包名 `flint-app`；显式声明后产物为 `flint`。
