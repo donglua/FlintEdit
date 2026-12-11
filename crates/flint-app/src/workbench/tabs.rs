@@ -1318,6 +1318,10 @@ impl Render for TabHost {
             } else {
                 colors.text_muted
             };
+            // 脏标记是 8px 实心圆点（Phase 4），不是标题字符串里的
+            // `●`：干净时用 Tab 底色隐形，保持标题对齐（沿用 Phase 3
+            // 分支标记的写法，见 `workbench/changes.rs`）。
+            let dirty = tab.is_dirty(cx);
             bar = bar.child(
                 div()
                     .id(ElementId::Name(SharedString::from(format!("tab-{i}"))))
@@ -1338,9 +1342,17 @@ impl Render for TabHost {
                     }))
                     .child(
                         div()
+                            .w(px(8.))
+                            .h(px(8.))
+                            .rounded_full()
+                            .flex_shrink_0()
+                            .bg(if dirty { colors.accent } else { bg }),
+                    )
+                    .child(
+                        div()
                             .text_sm()
                             .text_color(fg)
-                            .child(tab.title(cx)),
+                            .child(tab.title()),
                     )
                     .child(
                         div()

@@ -2282,18 +2282,14 @@ impl Tab {
         }
     }
 
-    /// 显示名加脏标记，供 Tab 条渲染。
+    /// 显示名，供 Tab 条渲染。
     ///
-    /// Phase 3 注：这里的 `●` 是标题字符串里的脏标记（`SharedString`
-    /// API，没有放形状元素的位置），不是可点击图标的 Unicode 替身；
-    /// 要换成形状需把 Tab 标题改成元素类型，是 Phase 4 的事。
-    /// 除此一处外，全仓功能性 Unicode 替身图标已清零（其余命中均为注释）。
-    pub fn title(&self, cx: &App) -> SharedString {
-        if self.is_dirty(cx) {
-            SharedString::from(format!("● {}", self.display))
-        } else {
-            SharedString::from(self.display.clone())
-        }
+    /// Phase 4：脏标记不再拼进标题字符串——`●` 是 Unicode 替身。
+    /// Tab 条渲染时按 [`Self::is_dirty`] 在标题前画一个 8px 实心
+    /// 圆点（`workbench/tabs.rs` 的 Tab 条渲染，沿用 Phase 3 分支
+    /// 标记的 `rounded_full` 写法），标题本身只是文件名。
+    pub fn title(&self) -> SharedString {
+        SharedString::from(self.display.clone())
     }
 }
 
