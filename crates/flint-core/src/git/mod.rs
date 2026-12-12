@@ -28,7 +28,7 @@ pub use patch::{
     build_partial_patch, select_by_file_lines, select_entire_file, select_entire_hunk, LineSelection,
     PatchDirection,
 };
-pub use push::{PushOptions, PushPreview, RemoteInfo};
+pub use push::{PullStrategy, PushOptions, PushPreview, RemoteInfo};
 pub use repo::{resolve_git_program, GitRepo};
 pub use stash::{parse_stash_list, StashEntry};
 pub use status::{

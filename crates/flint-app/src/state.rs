@@ -22,6 +22,7 @@ use flint_core::git::blame::BlameLine;
 use flint_core::git::diff::FileDiff;
 use flint_core::git::history::HistoryPage;
 use flint_core::git::merge::MergeFile;
+use flint_core::git::push::PullStrategy;
 use flint_core::git::stash::StashEntry;
 use flint_core::git::patch::{
     build_partial_patch, select_by_file_lines, select_entire_file, select_entire_hunk,
@@ -942,10 +943,10 @@ impl StoreHandle {
         );
     }
 
-    pub fn pull(&self, rebase: bool, cx: &mut Context<RepoStore>) {
+    pub fn pull(&self, strategy: PullStrategy, cx: &mut Context<RepoStore>) {
         self.spawn_logged_write(
             cx,
-            move |repo| repo.run_exclusive(|| repo.pull(rebase)),
+            move |repo| repo.run_exclusive(|| repo.pull(strategy)),
             |outcome, _, cx| {
                 if outcome.success {
                     cx.emit(RepoEvent::Toast("Pull 完成".to_string()));

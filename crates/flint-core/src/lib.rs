@@ -30,7 +30,8 @@ pub use git::{
     DiffLineKind, FileDiff, FileStatusEntry, FileStatusKind, GitRepo, LineSelection, PatchDirection,
     RepoStatus,
     // P1 起的内核增量：进阶 Git 操作与远端同步。
-    detect_in_progress_op, InProgressOp, PushOptions, PushPreview, RemoteInfo, ResetMode, TagInfo,
+    detect_in_progress_op, InProgressOp, PullStrategy, PushOptions, PushPreview, RemoteInfo,
+    ResetMode, TagInfo,
 };
 pub use session::{SessionStore, SessionSnapshot, TabSnapshot, MAX_RECENT_FILES};
 pub use search::{

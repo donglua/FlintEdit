@@ -16,6 +16,54 @@ use crate::error::{GitError, Result};
 use crate::git::history::RawCommit;
 use crate::git::repo::{GitRepo, TimeoutClass};
 
+/// Pull 分叉时的整合策略（用户设置，默认 Merge）。
+///
+/// 为什么必须显式传参、不能用裸 `git pull`：本地与上游分叉且用户
+/// 没有配 `pull.rebase` 时，裸 `git pull` 直接以 128 退出
+/// （`divergent branches` 需指定策略），功能不可用（审计 #19）。
+/// 显式 `--no-rebase` / `--rebase` 后行为只取决于本设置，与用户
+/// 全局 git 配置无关——GUI 里的 Pull 不该被一份没配过的
+/// `~/.gitconfig` 决定成败。
+///
+/// `Serialize` / `Deserialize`：设置文件（`settings.json`）里按
+/// 小写字面量存（`"merge"` / `"rebase"`），与
+/// [`PullStrategy::as_str`] / [`PullStrategy::from_str`] 一致。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PullStrategy {
+    /// 合并上游（`git pull --no-rebase`），分叉时产生合并提交。
+    #[default]
+    Merge,
+    /// 把本地提交变基到上游之上（`git pull --rebase`），保持线性历史。
+    Rebase,
+}
+
+impl PullStrategy {
+    /// 配置文件里的字面量（`merge` / `rebase`）。
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Merge => "merge",
+            Self::Rebase => "rebase",
+        }
+    }
+
+    /// 解析配置字面量；无法识别时回落到默认 `Merge`，绝不 panic。
+    pub fn from_str(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "rebase" => Self::Rebase,
+            _ => Self::Merge,
+        }
+    }
+
+    /// 对应的 `git pull` 参数。两种策略都显式写出，不留裸 `pull`。
+    pub const fn args(self) -> &'static [&'static str] {
+        match self {
+            Self::Merge => &["pull", "--no-rebase"],
+            Self::Rebase => &["pull", "--rebase"],
+        }
+    }
+}
+
 /// 推送预览：告诉用户在按下去之前会发生什么。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushPreview {
@@ -291,14 +339,13 @@ impl GitRepo {
         self.run_logged_with_timeout(&["fetch", "--prune", remote], TimeoutClass::Network)
     }
 
-    /// 拉取当前分支的上游变更。`rebase = true` 时用 `--rebase`。
-    pub fn pull(&self, rebase: bool) -> Result<crate::git::actions::CommandOutcome> {
-        let args: &[&str] = if rebase {
-            &["pull", "--rebase"]
-        } else {
-            &["pull"]
-        };
-        self.run_logged_with_timeout(args, TimeoutClass::Network)
+    /// 拉取当前分支的上游变更，按 `strategy` 整合分叉。
+    ///
+    /// 策略必须显式：裸 `git pull` 在分叉且未配 `pull.rebase` 时
+    /// 直接失败（见 [`PullStrategy`]）。合并提交信息走 git 默认值，
+    /// 编辑器已被非交互环境置为 `true`，不会在 GUI 里挂死。
+    pub fn pull(&self, strategy: PullStrategy) -> Result<crate::git::actions::CommandOutcome> {
+        self.run_logged_with_timeout(strategy.args(), TimeoutClass::Network)
     }
 
     /// 推送当前分支（兼容入口）。
@@ -665,5 +712,70 @@ mod tests {
             repo.push_with_options(&PushOptions::new("origin", ""))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn pull_strategy_defaults_to_merge_and_args_are_explicit() {
+        assert_eq!(PullStrategy::default(), PullStrategy::Merge);
+        assert_eq!(PullStrategy::Merge.args(), &["pull", "--no-rebase"]);
+        assert_eq!(PullStrategy::Rebase.args(), &["pull", "--rebase"]);
+        assert_eq!(PullStrategy::from_str("rebase"), PullStrategy::Rebase);
+        assert_eq!(PullStrategy::from_str("REBASE"), PullStrategy::Rebase);
+        assert_eq!(PullStrategy::from_str("merge"), PullStrategy::Merge);
+        assert_eq!(PullStrategy::from_str("garbage"), PullStrategy::Merge);
+        assert_eq!(PullStrategy::Merge.as_str(), "merge");
+        assert_eq!(PullStrategy::Rebase.as_str(), "rebase");
+    }
+
+    /// 造一个本地与上游分叉的仓库：共同基线推送后，另一克隆推进
+    /// 远端、本地再提交一笔。刻意不配 `pull.rebase`——裸
+    /// `git pull` 在此状态直接报 `divergent branches`（审计 #19）。
+    fn divergent_repo(tag: &str) -> (BareRemote, TempRepo) {
+        let remote = BareRemote::new(tag);
+        let r = TempRepo::new(tag);
+        r.commit_file("base.txt", "base\n", "base");
+        r.git(&["remote", "add", "origin", &remote.url()]);
+        r.git(&["push", "-u", "origin", "main"]);
+
+        let other = TempRepo::new(&format!("{tag}_other"));
+        other.git(&["remote", "add", "origin", &remote.url()]);
+        other.git(&["fetch", "origin"]);
+        other.git(&["checkout", "-B", "main", "origin/main"]);
+        other.commit_file("remote.txt", "remote\n", "remote advance");
+        other.git(&["push", "origin", "main"]);
+
+        r.commit_file("local.txt", "local\n", "local advance");
+        (remote, r)
+    }
+
+    #[test]
+    fn pull_merge_reconciles_divergent_branches_without_pull_rebase_config() {
+        let (_remote, r) = divergent_repo("pull_merge");
+        let out = r.open().pull(PullStrategy::Merge).unwrap();
+        assert!(out.success, "Merge 策略 Pull 应成功: {}", out.stderr);
+        let parents = r.try_git(&["rev-list", "--parents", "-n", "1", "HEAD"]).unwrap();
+        assert_eq!(
+            parents.split_whitespace().count(),
+            3,
+            "HEAD 应为合并提交（自身 + 双亲）: {parents}"
+        );
+        assert_eq!(r.read("local.txt").as_deref(), Some("local\n"));
+        assert_eq!(r.read("remote.txt").as_deref(), Some("remote\n"));
+    }
+
+    #[test]
+    fn pull_rebase_reconciles_divergent_branches_keeping_history_linear() {
+        let (_remote, r) = divergent_repo("pull_rebase");
+        let out = r.open().pull(PullStrategy::Rebase).unwrap();
+        assert!(out.success, "Rebase 策略 Pull 应成功: {}", out.stderr);
+        let parents = r.try_git(&["rev-list", "--parents", "-n", "1", "HEAD"]).unwrap();
+        assert_eq!(
+            parents.split_whitespace().count(),
+            2,
+            "HEAD 应为单亲提交（线性历史）: {parents}"
+        );
+        assert_eq!(r.head_summary(), "local advance");
+        assert_eq!(r.read("local.txt").as_deref(), Some("local\n"));
+        assert_eq!(r.read("remote.txt").as_deref(), Some("remote\n"));
     }
 }
