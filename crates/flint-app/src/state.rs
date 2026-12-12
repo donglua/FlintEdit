@@ -144,6 +144,9 @@ pub struct RepoStore {
     /// 不能在点击回调里同步跑 `git log`（主线程禁 I/O）。
     /// 无提交（空仓库）或尚未加载时为 `None`。
     pub last_commit_message: Option<String>,
+    /// 最近提交信息（新到旧、去重），提交信息历史复用列表用。
+    /// 与 `last_commit_message` 同一次 `git log` 加载。
+    pub commit_message_history: Vec<String>,
     /// 是否 `commit -a`。
     pub commit_all: bool,
 
@@ -299,6 +302,7 @@ impl RepoStore {
             commit_draft: String::new(),
             amend_mode: false,
             last_commit_message: None,
+            commit_message_history: Vec::new(),
             commit_all: false,
             active_encoding: None,
             active_line_ending: None,
@@ -347,6 +351,7 @@ impl RepoStore {
             commit_draft: String::new(),
             amend_mode: false,
             last_commit_message: None,
+            commit_message_history: Vec::new(),
             commit_all: false,
             active_encoding: None,
             active_line_ending: None,
@@ -2107,24 +2112,25 @@ impl StoreHandle {
         .detach();
     }
 
-    /// 后台加载最近一条提交信息，缓存到 `RepoStore.last_commit_message`。
+    /// 后台加载最近提交信息，缓存到 `RepoStore`（Amend 回填 + 历史复用）。
     ///
-    /// Amend 回填与提交信息历史共用这份缓存的加载时机：接入仓库、
-    /// 写操作完成、watcher 发现外部 Git 变化。读取失败（空仓库无
-    /// 提交）时保留旧值不清零，避免一次瞬时失败让回填失效。
-    pub fn load_last_commit_message(&self, cx: &mut Context<RepoStore>) {
+    /// 加载时机：接入仓库、写操作完成、watcher 发现外部 Git 变化。
+    /// 读取失败（空仓库无提交）时保留旧值不清零，避免一次瞬时
+    /// 失败让回填与历史列表同时失效。
+    pub fn load_commit_messages(&self, cx: &mut Context<RepoStore>) {
         let Some(repo) = self.repo.clone() else {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let message = cx
+            let messages = cx
                 .background_executor()
-                .spawn(async move { repo.last_commit_message() })
+                .spawn(async move { repo.recent_commit_messages(20) })
                 .await;
             this.update(cx, |store, cx| {
-                if let Ok(message) = message {
-                    if !message.trim().is_empty() {
-                        store.last_commit_message = Some(message);
+                if let Ok(messages) = messages {
+                    if !messages.is_empty() {
+                        store.last_commit_message = messages.first().cloned();
+                        store.commit_message_history = messages;
                         cx.notify();
                     }
                 }
@@ -2669,7 +2675,7 @@ pub fn sync_summary(status: &RepoStatus) -> String {
 pub fn after_write(handle: &StoreHandle, store: &RepoStore, cx: &mut Context<RepoStore>) {
     handle.refresh_status(cx);
     // 提交 / Amend 后最近一条提交信息已变，Amend 回填缓存必须跟着刷新。
-    handle.load_last_commit_message(cx);
+    handle.load_commit_messages(cx);
     if let Some(path) = store.active_path.clone() {
         handle.refresh_diff(path, cx);
     }

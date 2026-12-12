@@ -319,6 +319,23 @@ pub fn amend_toggle_message(
     }
 }
 
+/// 历史列表条目的展示文案：只显示标题行，有正文时以省略号提示。
+///
+/// 点击条目回填的是完整信息（含正文），列表里只给标题避免
+/// 多行正文把提交面板撑高。
+pub fn history_entry_label(message: &str) -> String {
+    let mut lines = message.lines();
+    let title = lines.next().unwrap_or_default().trim();
+    let has_body = lines.any(|l| !l.trim().is_empty());
+    if title.is_empty() {
+        "(空提交信息)".to_string()
+    } else if has_body {
+        format!("{title} …")
+    } else {
+        title.to_string()
+    }
+}
+
 /// Local Changes 面板向工作台发出的交互事件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangesEvent {
@@ -376,6 +393,8 @@ pub struct ChangesPanel {
     pub amend: bool,
     /// 勾选 Amend 前的草稿，取消勾选时恢复（见 `amend_toggle_message`）。
     pub pre_amend_draft: Option<String>,
+    /// 提交信息历史列表是否展开。
+    pub history_open: bool,
     pub commit_all: bool,
     /// 最近一次操作的错误提示。
     pub error: Option<String>,
@@ -392,6 +411,7 @@ impl ChangesPanel {
             message_input: None,
             amend: false,
             pre_amend_draft: None,
+            history_open: false,
             commit_all: false,
             error: None,
         }
@@ -455,7 +475,7 @@ impl ChangesPanel {
 
     /// 切换 Amend：勾选时回填上次提交信息，取消时恢复原草稿。
     ///
-    /// 上次提交信息取 `RepoStore` 的后台缓存（`load_last_commit_message`
+    /// 上次提交信息取 `RepoStore` 的后台缓存（`load_commit_messages`
     /// 在接入仓库 / 写后 / watcher 变化时刷新），点击回调里不跑 git。
     pub fn toggle_amend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let last = self.repo_store.read(cx).last_commit_message.clone();
@@ -527,7 +547,7 @@ pub fn discard_confirm_text(path: &str) -> String {
 impl Render for ChangesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
-        let (staged, unstaged, has_conflicts, in_progress_op) = {
+        let (staged, unstaged, has_conflicts, in_progress_op, message_history) = {
             let store = self.repo_store.read(cx);
             let (s, u) = store.grouped();
             let conflicts = store
@@ -541,6 +561,7 @@ impl Render for ChangesPanel {
                 u.into_iter().cloned().collect::<Vec<_>>(),
                 conflicts,
                 op,
+                store.commit_message_history.clone(),
             )
         };
 
@@ -1035,6 +1056,31 @@ impl Render for ChangesPanel {
                     )
                     .child(
                         div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .id("commit-history-toggle")
+                                    .px_1()
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .bg(if self.history_open {
+                                        colors.selection_bg
+                                    } else {
+                                        colors.chrome_bg
+                                    })
+                                    .text_xs()
+                                    .text_color(colors.text_muted)
+                                    .child("历史")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.history_open = !this.history_open;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                        div()
                             .id("amend-toggle")
                             .px_1()
                             .rounded_sm()
@@ -1048,9 +1094,53 @@ impl Render for ChangesPanel {
                             .text_color(colors.text_muted)
                             .child("Amend")
                             .on_click(cx.listener(|this, _, window, cx| this.toggle_amend(window, cx))),
+                            ),
                     ),
             )
             .child(prefix_bar);
+
+        if self.history_open {
+            let mut history_list = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_1()
+                .rounded_sm()
+                .bg(colors.chrome_bg)
+                .border_1()
+                .border_color(colors.border);
+            if message_history.is_empty() {
+                history_list = history_list.child(
+                    div()
+                        .text_xs()
+                        .text_color(colors.text_muted)
+                        .child("暂无历史提交信息"),
+                );
+            }
+            for (idx, entry) in message_history.iter().take(8).enumerate() {
+                let full = entry.clone();
+                history_list = history_list.child(
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!(
+                            "commit-history-{idx}"
+                        ))))
+                        .px_1()
+                        .py_0p5()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .overflow_hidden()
+                        .text_xs()
+                        .text_color(colors.text_muted)
+                        .hover(|st| st.bg(colors.selection_bg).text_color(colors.text))
+                        .child(SharedString::from(history_entry_label(entry)))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.history_open = false;
+                            this.set_message(&full, window, cx);
+                        })),
+                );
+            }
+            commit_panel = commit_panel.child(history_list);
+        }
 
         if let Some(input) = &self.message_input {
             commit_panel = commit_panel.child(
@@ -1412,6 +1502,14 @@ mod tests {
         );
         assert_eq!(next, "fix: last (edited)");
         assert_eq!(saved, None);
+    }
+
+    #[test]
+    fn history_label_shows_title_and_marks_body() {
+        assert_eq!(history_entry_label("fix: x"), "fix: x");
+        assert_eq!(history_entry_label("fix: x\n\nbody"), "fix: x …");
+        assert_eq!(history_entry_label("fix: x\n\n"), "fix: x");
+        assert_eq!(history_entry_label(""), "(空提交信息)");
     }
 
     #[test]

@@ -39,6 +39,23 @@ pub struct BranchEntry {
     pub summary: String,
 }
 
+/// 解析 `git log --pretty=%B%x1e` 输出：去首尾空白、去空、去重保序。
+pub fn parse_commit_messages(raw: &str, limit: usize) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for record in raw.split('\u{1e}') {
+        let message = record.trim();
+        if message.is_empty() || !seen.insert(message.to_string()) {
+            continue;
+        }
+        out.push(message.to_string());
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out
+}
+
 impl GitRepo {
     /// 暂存所有改动（含删除），然后提交。
     ///
@@ -73,6 +90,29 @@ impl GitRepo {
         let out = self.run_logged(&["log", "-1", "--pretty=%B"])?;
         if out.success {
             Ok(out.stdout.trim_end().to_string())
+        } else {
+            Err(GitError::CommandFailed {
+                code: out.exit_code,
+                stderr: out.stderr,
+            })
+        }
+    }
+
+    /// 最近 `limit` 条提交的完整信息（新到旧、去重），供提交信息复用。
+    ///
+    /// 直接读 `git log` 而不是本地持久化：终端里做的提交、amend、
+    /// rebase 后历史立刻一致，不需要维护第二份存储与迁移；代价是
+    /// 每次刷新多一次本地 `git log`，与状态刷新同量级。
+    pub fn recent_commit_messages(&self, limit: usize) -> Result<Vec<String>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let n = format!("-{limit}");
+        // %x1e（记录分隔符）切分完整信息：正文可含任意换行，
+        // 但几乎不可能含控制字符，与 history.rs 的分隔符策略一致。
+        let out = self.run_logged(&["log", &n, "--pretty=%B%x1e"])?;
+        if out.success {
+            Ok(parse_commit_messages(&out.stdout, limit))
         } else {
             Err(GitError::CommandFailed {
                 code: out.exit_code,
@@ -289,6 +329,33 @@ mod tests {
         let out = repo.commit("fix: 更新", true).unwrap();
         assert!(out.success, "stderr: {}", out.stderr);
         assert_eq!(repo.last_commit_message().unwrap(), "fix: 更新");
+    }
+
+    #[test]
+    fn parse_commit_messages_dedupes_and_keeps_order() {
+        let raw = "fix: b\n\nbody\u{1e}feat: a\u{1e}fix: b\n\nbody\u{1e}\u{1e}chore: c\u{1e}";
+        assert_eq!(
+            parse_commit_messages(raw, 20),
+            vec!["fix: b\n\nbody", "feat: a", "chore: c"]
+        );
+        assert_eq!(parse_commit_messages(raw, 2).len(), 2);
+        assert!(parse_commit_messages("", 20).is_empty());
+    }
+
+    #[test]
+    fn recent_commit_messages_reads_git_log_newest_first() {
+        let r = TempRepo::new("msghistory");
+        r.write("a.txt", "one\n");
+        r.git(&["add", "-A"]);
+        r.git(&["commit", "-m", "feat: first"]);
+        r.write("a.txt", "two\n");
+        r.git(&["add", "-A"]);
+        r.git(&["commit", "-m", "fix: second", "-m", "body line"]);
+
+        let repo = r.open();
+        let messages = repo.recent_commit_messages(20).unwrap();
+        assert_eq!(messages, vec!["fix: second\n\nbody line", "feat: first"]);
+        assert!(repo.recent_commit_messages(0).unwrap().is_empty());
     }
 
     #[test]

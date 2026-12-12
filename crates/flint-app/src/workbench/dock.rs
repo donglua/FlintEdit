@@ -2275,7 +2275,7 @@ impl Workbench {
             handle.refresh_status(cx);
             handle.refresh_branches(cx);
             handle.refresh_stashes(cx);
-            handle.load_last_commit_message(cx);
+            handle.load_commit_messages(cx);
             if let Some(p) = path {
                 handle.refresh_diff(p, cx);
             }
@@ -2438,7 +2438,7 @@ impl Workbench {
                                 handle.refresh_status(cx);
                                 handle.refresh_branches(cx);
                                 // 外部提交后 Amend 回填缓存也要跟上。
-                                handle.load_last_commit_message(cx);
+                                handle.load_commit_messages(cx);
                                 // 外部 `git stash push/pop` 只动 .git，
                                 // 不刷 stash 列表的话 NavRail 角标与
                                 // Stash 面板会一直停在旧计数（实机复现）。
