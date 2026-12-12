@@ -8,6 +8,31 @@
 
 ### Added
 
+- **多窗口与重启恢复（审计修复批次 4）**：`Ctrl+N`（macOS `Cmd+N`，
+  代码分支已实现、待 Mac 实机验证）与文件菜单「新建窗口」从任意窗口
+  打开新空窗口，可在其中打开仓库；同一仓库重复打开仍只激活已有窗口。
+  退出应用先保存全部仓库窗口，退出过程中的关窗不再改写
+  `windows.json`，单独关窗则把该仓库移出恢复列表。无参数启动恢复
+  上次的仓库窗口（几何、Tab、文件树展开目录与左栏面板随会话恢复，
+  `state.json` 新增 `expanded_dirs` / `left_panel` 且兼容旧格式），
+  无可恢复窗口时回退到当前目录行为。非仓库窗口（单文件 / 普通目录 /
+  空窗口）不进恢复列表。
+- **Blame 增强（批次 4）**：逐行注释按提交分组交替着色，未提交行
+  显示 `Local` 标记，点击 Blame 行在底部抽屉打开对应提交。
+- **Git Log 底部抽屉（批次 4）**：拓扑图从中心面板改为底部抽屉
+  （与命令日志互斥，编辑器留在中心），新增分支选择器（全部引用 +
+  本地 / 远程分支）、方向键移动选择、提交详情显示完整信息与作者 /
+  日期及按目录分组的文件列表；文件历史共用同一抽屉。提交右键菜单
+  新增 Reset Soft（Soft / Mixed / Hard 三档，Hard 仍有确认），
+  Cherry-Pick / Revert 已实机执行验证。
+- **远程分支与标签入口（批次 3）**：分支弹窗列出远程分支并可
+  track-switch；分支胶囊旁常驻「标签」入口，Linux 不再只能靠
+  Git Log 右键打标签。
+- **提交流补齐（批次 3）**：Amend 勾选自动回填上次提交完整信息、
+  取消恢复原草稿；提交信息历史从 `git log` 读最近 20 条点击回填；
+  新增 Commit & Push，Push 失败时明确提示提交已保留在本地。
+- **文件管理（批次 1–2）**：文件树右键新建文件 / 文件夹、重命名、
+  删除（带确认，同步清理已打开 Tab 与展开记录）。
 - **双许可**：FlintEdit 采用 MIT OR Apache-2.0 双许可，新增
   `LICENSE-MIT` 与 `LICENSE-APACHE`，Cargo workspace 统一声明
   `license = "MIT OR Apache-2.0"`。
@@ -22,9 +47,11 @@
   TabBar 是唯一 Tab 条（RFC §4.3 原意）。
 - **Phase 4 — 脏标记形状化**：Tab 标题不再拼 `●`，按 `is_dirty` 在
   标题前画 8px 实心圆点；全仓功能性 Unicode 替身图标清零。
-- **Phase 4 — NavRail 图标化**：轨上画 `FlintIcons` 图标 + 快捷键小字，
-  不再画中文标签（Files `Folder`、Changes `GitBranch`、Stash `Clock`、
-  Git Log `History`、Settings `Settings`，不新增图标，仍为 47 个）。
+- **Phase 4 — NavRail 图标化**：轨上画 `FlintIcons` 图标 + 英文标签
+  （Files / Commit / Stash / Log / Settings），不显示快捷键小字，
+  快捷键保留在菜单标注与键位绑定中（Files `Folder`、Changes
+  `GitBranch`、Stash `Clock`、Git Log `ClockArrowUp`、Settings
+  `Settings`，不新增图标，仍为 47 个）。
 - **Phase 4 — 窗口失焦态弱化**：失焦时激活 Tab / Diff 芯片文字、
   NavRail 激活项、状态栏分支徽标退为次要文字色；失败入口保持危险色。
 - **Phase 4 — Settings 面板**：最初落为左栏 Dock 面板（后改为模态窗，见
@@ -33,11 +60,16 @@
   改动即保存、即生效。
 - **Phase 4 — 毛玻璃决策**：默认不开。Phase 0 的 macOS 实机探针从未
   跑过，无探针数据，不编造结论；探针通过后由后续 RFC 附录更新决策。
-- 图标 SVG 入仓：`assets/icons/icon.svg`、
-  `packaging/linux/hicolor/scalable/apps/flintedit.svg`
+- 图标全套入仓：`assets/icons/icon.svg` 与 128 / 1024 PNG、
+  `packaging/macos/FlintEdit.icns` + iconset、
+  `packaging/linux/hicolor/` 各尺寸 PNG 与 scalable SVG
   （三片火花矢量版定稿）。
 
 ### Changed
+
+- **Pull 策略显式化（批次 1）**：Pull 不再依赖仓库的
+  `pull.rebase` 配置，分叉时按显式策略执行；默认 Merge，Settings
+  可切换 Rebase 并持久化到 `settings.json`，两种策略均已实机验证。
 - **包体门禁按平台重定（2026-12-12）**：macOS `.dmg` ≤ 11 MiB，
   Linux 打包改 `.tar.xz`（xz -6）且 ≤ 11 MiB；双平台 < 8.5 MB
   是语法包之前的基线、两平台都已超，superseded（RFC-001 附录 H）。
@@ -70,6 +102,16 @@
 
 ### Fixed
 
+- **合并解决器入口（批次 1）**：点击冲突文件现在打开三方合并
+  解决器，不再停留在空 Diff。
+- **行级暂存配对（批次 1–2）**：删 / 增行勾选自动配对，只勾删除行
+  不再把删除单独暂存出缺行代码。
+- **全局搜索焦点（批次 2）**：编辑器聚焦时 `Ctrl+Shift+F` 第一次
+  按键即可打开，Esc 可关闭。
+- **状态同步（批次 2）**：提交详情随选中提交同步刷新；外部 Git
+  变更后文件树字形与 Stash 角标刷新；成功命令后清除残留的失败
+  文案；Settings 模态遮罩覆盖整个窗口；非 macOS 快捷键提示显示
+  Ctrl 而非 `⌘`。
 - **Linux 编译修复（实机 patch，8 个文件）**：`theme.rs` 删掉重复
   粘贴的残行（语法错误）；图标改名 `History`→`ClockArrowUp`、
   `Trash2`→`Trash`、`Filter`→`Funnel`（与 gpui-kit 内置 Lucide 集对齐，
@@ -79,17 +121,24 @@
 
 ### Known gaps — 待实机验证（未验证，不谎称通过）
 
-- 本机无 cargo/rustc：`cargo test`、编译、性能门禁（热启动 ≤220ms、
-  10 Tab 内存 ≤50MB、`.dmg` / `.tar.xz` ≤11MiB）、中英文 IME 人工验收、
-  5 张视觉基线全部待 Mac / Linux 实机验证。
-- 用户 Linux 实机截图（2026-12-11，`/home/user/1765000/demo-repo`）
-  已证明应用能在 Linux 上跑起来（开仓、变更面板、分支与同步控件
-  均正常），但性能数字没有，不编造。
-- 拓扑图与合并解决器仍是中心组 Dock 面板，打开时分组条会再次出现。
-- `assets/icons/128x128.png` 与其余图标二进制（1024 PNG、macOS
-  `.icns` + iconset、Linux hicolor 各尺寸 PNG）因推送流程只支持
-  UTF-8 文本、尚未入仓，须用户在 Mac 上用 git 推一次原子提交补齐。
+- **macOS 整体未验证**：构建 / 运行、`Cmd+N` 与菜单、Overlay
+  Titlebar 探针、毛玻璃、中英文 IME、`.dmg` 打包（仓内无
+  Info.plist 与 macOS 打包脚本，9.92 MiB 为仓外脚本数字）、
+  5 张视觉基线（`docs/screenshots/` 尚未入仓）。
+- **内存门禁未通过**：10 Tab 内存门禁 ≤50 MB，Linux 无 GPU VM
+  实测 132 MB PSS（含约 40 MB 软件渲染栈）；热启动 115 ms 为
+  同机参考值，Linux `.tar.xz` 10.27 MiB 已达标。真 GPU 机器
+  待复测，门禁口径暂不动。
+- **Linux 桌面验收未跑**：Wayland / X11 各一遍的字体、IME、
+  xdg-desktop-portal、Vulkan、inotify、WM 快捷键与任务栏图标
+  清单（见 `docs/linux.md` §6）。
+- **两个仓库窗口的退出 → 无参数重启恢复**完整 GUI 循环待复验：
+  关窗 / 退出恢复列表、展开目录与左栏面板已有单测，`Ctrl+N`
+  新建空窗口与退出时 `expanded_dirs` / `left_panel` 落盘已在
+  Linux（Xvfb + lavapipe）GUI 验证。
+- 功能对齐审计仍有未对齐项（Markdown 预览、分支与修订比较、
+  Diff 二进制 / 图片预览、拖拽打开、AI 扩展插槽等），逐项判定
+  见 `docs/FEATURE_AUDIT.md`；v0.1.0 发布标准未达成。
 - CI 迁移方案待决策（三选一，见 `docs/linux.md` §7）：glibc 2.35
   容器内构建 / 改 ubuntu-24.04 / musl 静态构建；ubuntu-22.04 将于
   2027-04-17 完全停止支持。
-- 截图 PNG（`docs/screenshots/`）尚未入仓，另行处理。

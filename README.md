@@ -3,8 +3,9 @@
 macOS 优先、Linux 一等兼容的纯 Rust（GPUI）极速轻量文本 / 代码编辑器，内置一流 Git 工作台。Linux 兼容规划见 [docs/linux.md](docs/linux.md)。
 
 - **编辑器优先**：EditPlus 级秒开体验，支持单文件、无标题草稿（Untitled Scratchpad）与普通非 Git 目录；无 Git 仓库时 Git 控件自动收起，不阻断编辑。
-- **内置 Git 工作台**：Changes / Commit、Stash、Git Log、WorkingDiff / CommitDiff / Merge 与编辑器 Tab 共处同一条 TabBar。
-- **CLI**：`flint` —— `flint <file>` 打开单个文件，`flint <dir>` 按目录打开工作区，`flint` 恢复上次窗口或新建空草稿。
+- **内置 Git 工作台**：Changes / Commit、Stash、Git Log（底部抽屉）、WorkingDiff / CommitDiff / Merge 与编辑器 Tab 共处同一条 TabBar；Blame 行侧注释可点击跳转到对应提交。
+- **多窗口与会话恢复**：`Ctrl+N`（macOS `Cmd+N`，代码分支已实现、待 Mac 实机验证）或文件菜单新建空窗口；同一仓库重复打开只激活已有窗口。退出时保存全部仓库窗口，单独关窗则把该仓库移出恢复列表；无参数启动恢复上次的仓库窗口（几何、Tab、文件树展开目录与左栏面板），无可恢复窗口时回退到当前目录。
+- **CLI**：`flint` —— `flint <file>` 打开单个文件，`flint <dir>` 按目录打开工作区，`flint`（无参数）恢复上次仓库窗口，无可恢复窗口时在当前目录打开（非仓库则带空草稿）。
 
 ## 来源
 
@@ -14,14 +15,14 @@ FlintEdit 源自 [`donglua/JetGit`](https://github.com/donglua/JetGit) 深化而
 
 ## 性能门禁
 
-继承 JetGit GPUI 壳实测门禁（基线见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)，**该基线为 JetGit 实测数据迁移而来，FlintEdit 的实测数据尚未在 Mac 上跑出**）：
+门禁与实测（明细见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)；JetGit 基线为迁移来的历史数据，FlintEdit 自己的实测目前只有 Linux 无 GPU VM 一组，**Mac 实测尚未跑出**）：
 
-| 指标 | 门禁 |
-| :--- | :--- |
-| 热启动 | ≤ 220 ms（JetGit 基线 206 ms） |
-| 10 Tab 稳态内存 | ≤ 50 MB（JetGit 基线 41 MB） |
-| Release `.dmg`（macOS） | ≤ 11 MiB（语法包后实测约 9.92 MiB；旧 < 8.5 MB 门禁已 superseded，见 RFC-001 附录 H） |
-| Release `.tar.xz`（Linux） | ≤ 11 MiB（xz -6 实测约 10.3 MiB；2026-12-12 按平台重定，见 RFC-001 附录 H） |
+| 指标 | 门禁 | FlintEdit 实测 |
+| :--- | :--- | :--- |
+| 热启动 | ≤ 220 ms | 115 ms（Linux 无 GPU VM、软件渲染，参考值；JetGit 基线 206 ms） |
+| 10 Tab 稳态内存 | ≤ 50 MB | 132 MB PSS（同上 VM，含约 40 MB 软件渲染栈）——**未通过**，真 GPU 机器待复测，门禁口径暂不动（JetGit 基线 41 MB） |
+| Release `.dmg`（macOS） | ≤ 11 MiB | 约 9.92 MiB（仓外脚本数字，待 Mac 实机回填；旧 < 8.5 MB 门禁已 superseded，见 RFC-001 附录 H） |
+| Release `.tar.xz`（Linux） | ≤ 11 MiB | 10.27 MiB（xz -6 实测；2026-12-12 按平台重定，见 RFC-001 附录 H） |
 
 门禁脚本：`scripts/bench_gpui.sh`（启动耗时、10 Tab 内存与 `.dmg` 包体；`--linux` 变体改测 `.tar.xz` 体积门禁）。
 
@@ -36,39 +37,47 @@ FlintEdit/
 │   ├── rfcs/
 │   │   └── 001-bootstrap-and-ui-architecture.md
 │   ├── BENCHMARKS.md
-│   ├── linux.md                     # Linux 兼容规划（Phase 1）
-│   └── screenshots/               # 固定 Demo 仓库 5 张视觉对照基线（待补）
+│   ├── FEATURE_AUDIT.md           # 功能对齐审计与修复批次进度
+│   └── linux.md                   # Linux 兼容规划（Phase 1）
 ├── scripts/
 │   ├── bench_gpui.sh              # 启动耗时、10 Tab 内存与 .dmg 包体门禁（--linux 改测 .tar.xz）
 │   └── package_linux.sh           # Linux .tar.xz 打包（Phase 1 从 JetGit 适配，2026-12-12 改 xz）
+├── assets/
+│   └── icons/                     # 应用图标 SVG 与 PNG（128 / 1024）
 ├── packaging/
+│   ├── macos/                     # FlintEdit.icns + iconset（无 Info.plist / 打包脚本，待 Mac 实机）
 │   └── linux/
-│       └── io.github.donglua.flintedit.desktop
+│       ├── io.github.donglua.flintedit.desktop
+│       └── hicolor/               # Linux 各尺寸图标
 └── crates/
     ├── flint-core/                # 迁自 jetgit-core：文本/编码/搜索/文件树 + Git 内核
     └── flint-app/                 # 迁自 jetgit-app：GPUI 壳（含 flint CLI 入口）
 ```
 
-## 待验证清单（Linux 与 macOS 分开）
+## 验证状态（Linux 与 macOS 分开）
 
-**以下各项均尚未验证**（本仓内容为从 GitHub 文本搬运与改名，未在 Mac 上构建或运行；Linux 构建也未在本机跑出，本机无 cargo 工具链）：
+功能对齐审计与修复批次 1–4 的逐项判定见 [docs/FEATURE_AUDIT.md](docs/FEATURE_AUDIT.md)。
+**v0.1.0 尚未发布**，未打标签。
 
-### Linux（有 Rust 工具链的 Linux 环境可验证）
+### Linux（已验证 / 未验证）
 
-- [ ] `cargo build -p flint-app --release` 通过；`flint` 可启动、打开文件 / 目录 / 空草稿
-- [ ] `cargo test -p flint-core` 与 `cargo test -p flint-app` 全绿（含 Phase 1 的 WCAG AA 与原语单测）
-- [ ] `./scripts/bench_gpui.sh --linux`：热启动 ≤ 220 ms、10 Tab 内存 ≤ 50 MB、`.tar.xz` ≤ 11 MiB
-- [ ] `./scripts/package_linux.sh` 产出 `.tar.xz` ≤ 11 MiB；桌面入口三处 app_id 一致，任务栏显示 FlintEdit 图标
+- [x] `cargo build -p flint-app` 通过；`flint` 可启动、打开文件 / 目录 / 空草稿（Xvfb + Mesa lavapipe 软件渲染 GUI 截图验证，含 `Ctrl+N` 新建空窗口、无参数启动回退当前目录）
+- [x] `cargo test -p flint-core`（243 passed）与 `cargo test -p flint-app`（410 个测试，含 WCAG AA 与原语单测）
+- [x] `./scripts/package_linux.sh` 产出 `.tar.xz` 10.27 MiB ≤ 11 MiB，包内容完整；桌面入口三处 app_id 一致（`io.github.donglua.flintedit`）
+- [x] 热启动 115 ms（无 GPU VM 参考值）≤ 220 ms
+- [ ] 10 Tab 内存 ≤ 50 MB：VM 实测 132 MB PSS **未通过**，真 GPU 机器待复测
+- [ ] 两个仓库窗口退出 → 无参数重启恢复的完整 GUI 循环复验（关窗/退出恢复列表、展开目录与左栏面板已有单测，`Ctrl+N` 与退出落盘已 GUI 验证）
 - [ ] 字体 / IME / xdg-desktop-portal / Vulkan / inotify / WM 快捷键验收（Wayland 与 X11 各一遍，清单见 [docs/linux.md](docs/linux.md) §6）
+- [ ] 任务栏图标实机显示（Wayland / X11 桌面环境）
 
-### macOS（实机验证）
+### macOS（全部待实机验证）
 
-- [ ] `cargo test` 全绿
-- [ ] `flint` 可编译运行（`flint <file>` / `flint <dir>` / 空启动）
-- [ ] 热启动 ≤ 220 ms、10 Tab 内存 ≤ 50 MB、Release `.dmg` ≤ 11 MiB（执行 `scripts/bench_gpui.sh` 实测回填）
-- [ ] 实机探针：`appears_transparent` + 红绿灯定位 + 毛玻璃（`Blurred`）稳定性、`FlintIcons` 组合 `AssetSource` 与体积增量（< 100 KB）
-- [ ] 5 张视觉对照基线（`docs/screenshots/`，JetGit 原仓的 `blame.png` / `workbench.png` 未迁移，待在 Mac 上另行处理）
-- [ ] `ui_kit/theme.rs` 的 WCAG AA（≥ 4.5:1）`#[test]`（Phase 1 已把 `text_muted` 调到达标，单测待跑）
+- [ ] `cargo test` 全绿、`flint` 可编译运行（`flint <file>` / `flint <dir>` / 无参数恢复窗口）
+- [ ] `Cmd+N` 新建窗口与文件菜单「新建窗口」（代码分支已实现，未在 Mac 上验证）
+- [ ] 热启动 ≤ 220 ms、10 Tab 内存 ≤ 50 MB、Release `.dmg` ≤ 11 MiB（执行 `scripts/bench_gpui.sh` 实测回填；仓内尚无 Info.plist 与 macOS 打包脚本）
+- [ ] 实机探针：Overlay Titlebar（`appears_transparent` + 红绿灯定位）与毛玻璃（`Blurred`）稳定性；毛玻璃默认不开
+- [ ] 中英文 IME 人工验收
+- [ ] 5 张视觉对照基线（`docs/screenshots/` 尚未入仓，待在 Mac 上处理）
 
 ## 后续清理：FlintEdit 独立化（现在不删，只记清单）
 
@@ -92,13 +101,15 @@ RFC 是决策记录，留作历史，只改状态（Accepted / Superseded / Obso
 不改写原文、不删除文件；其中的创建日期与 JetGit 溯源表述是决策上下文，
 随 RFC 一起保留。
 
-**现状（2026-12-11 核查，提及 JetGit 的文件只有 5 个）：**
-RFC 10 处、`docs/BENCHMARKS.md` 1 处（但全文数据与日期都是 JetGit
-实测基线）、`NOTICE` 3 处、`rust-toolchain.toml` 2 处、`README.md` 9 处。
+**现状（2026-12-12 核查）：** 提及 JetGit 的文件仍为上述范围
+（RFC、`docs/BENCHMARKS.md`、`NOTICE`、`rust-toolchain.toml`、
+`README.md`，另有 `docs/FEATURE_AUDIT.md` 以 JetGit 功能宣称为
+审计基准）。`BENCHMARKS` 已写入 FlintEdit 自己的 Linux 实测
+（第十一节），但前十节仍是 JetGit 基线数据与日期。
 
-**现在不删的理由：** `BENCHMARKS` 的实测数据目前仍是 JetGit 基线，
-FlintEdit 自己的实测尚未在 Mac/Linux 上跑出；删了来源说明会让
-数据来源不明，也会丢掉 RFC 的架构决策记录。
+**现在不删的理由：** 触发条件只满足一半——FlintEdit 已有 Linux
+实测，但 Mac 实测未跑出、JetGit 仓库未删除；此时删来源说明会让
+基线数据来源不明。
 
 ## 许可证
 
