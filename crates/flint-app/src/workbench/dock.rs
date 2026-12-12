@@ -167,6 +167,9 @@ pub struct Workbench {
     last_merge_gen: u64,
     /// 上一次同步给编辑器 Blame 栏的代数。
     last_blame_gen: u64,
+    /// 上一次已通知左栏/角标刷新的 status 代数与 stash 数。
+    last_status_gen: u64,
+    last_stash_count: usize,
     /// 当前请求的历史总条数（分页累加）。
     history_limit: usize,
     /// 当前仓库的文件监听停止开关（切仓/销毁时置 true 释放 FSEvents/inotify）。
@@ -290,6 +293,8 @@ impl Workbench {
             last_stash_diff_gen: 0,
             last_merge_gen: 0,
             last_blame_gen: 0,
+            last_status_gen: 0,
+            last_stash_count: 0,
             history_limit: HISTORY_PAGE_SIZE,
             watcher_stop: None,
         };
@@ -373,6 +378,27 @@ impl Workbench {
                     diff.load(p, r, file_diff);
                     cx.notify();
                 });
+            }
+
+            // status / stash 变化时通知左栏与 NavRail 角标重渲染。
+            // 文件树字形是在它自己的 render 里按 status_generation
+            // 重建的，但没人 notify 它时 render 根本不会跑：外部
+            // `git stash` 后 watcher 刷了 store，树上却仍挂着旧字形、
+            // Stash 角标停在旧计数（实机复现）。这里按代数/计数变化
+            // 精确通知，避免每次 store 变化都全量重绘。
+            let (status_gen, stash_count) = {
+                let s = store.read(cx);
+                (s.status_generation, s.stashes.len())
+            };
+            if status_gen != this.last_status_gen || stash_count != this.last_stash_count {
+                this.last_status_gen = status_gen;
+                this.last_stash_count = stash_count;
+                this.left_panel.update(cx, |_, cx| cx.notify());
+                this.changes_panel.update(cx, |_, cx| cx.notify());
+                if let Some(stash) = this.stash_panel.clone() {
+                    stash.update(cx, |_, cx| cx.notify());
+                }
+                cx.notify();
             }
 
             // 历史、提交文件、Stash 预览、冲突文件与 Blame 仅在 generation 变化时按需同步，
@@ -2222,6 +2248,8 @@ impl Workbench {
         self.last_stash_diff_gen = 0;
         self.last_merge_gen = 0;
         self.last_blame_gen = 0;
+        self.last_status_gen = 0;
+        self.last_stash_count = 0;
 
         // 第 1 步：装状态，并顺带置「加载中」标记。
         self.repo_store.update(cx, |slot, cx| {
@@ -2407,6 +2435,10 @@ impl Workbench {
                             store_entity.update(cx, |s, cx| {
                                 handle.refresh_status(cx);
                                 handle.refresh_branches(cx);
+                                // 外部 `git stash push/pop` 只动 .git，
+                                // 不刷 stash 列表的话 NavRail 角标与
+                                // Stash 面板会一直停在旧计数（实机复现）。
+                                handle.refresh_stashes(cx);
                                 if let Some(p) = s.active_path.clone() {
                                     handle.refresh_diff(p, cx);
                                 }
