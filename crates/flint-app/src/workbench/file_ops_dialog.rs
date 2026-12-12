@@ -1,4 +1,4 @@
-//! 文件操作弹窗：新建文件 / 新建文件夹 / 重命名。
+//! 文件操作弹窗：新建文件 / 新建文件夹 / 重命名 / 删除确认。
 //!
 //! 入口是文件树右键菜单（`FileTreeEvent::RequestCreate` /
 //! `RequestRename`），弹窗本身挂在 Workbench 顶层 overlay——
@@ -28,6 +28,8 @@ pub enum FileOpsEvent {
         to: String,
         is_dir: bool,
     },
+    /// 已删除。已打开的 Tab 必须关闭，否则保存会把文件写回来。
+    Deleted { path: String, is_dir: bool },
     Dismiss,
 }
 
@@ -38,6 +40,14 @@ impl EventEmitter<FileOpsEvent> for FileOpsDialog {}
 enum Mode {
     Create { parent: String, is_dir: bool },
     Rename { path: String, is_dir: bool },
+    Delete {
+        path: String,
+        is_dir: bool,
+        /// 文件夹内文件总数（打开确认时统计，文案写清递归范围）。
+        file_count: usize,
+        /// 该路径下已打开且有未保存改动的 Tab 数（Workbench 传入）。
+        dirty_open: usize,
+    },
 }
 
 impl Mode {
@@ -46,7 +56,13 @@ impl Mode {
             Mode::Create { is_dir: false, .. } => "新建文件",
             Mode::Create { is_dir: true, .. } => "新建文件夹",
             Mode::Rename { .. } => "重命名",
+            Mode::Delete { is_dir: false, .. } => "删除文件",
+            Mode::Delete { is_dir: true, .. } => "删除文件夹",
         }
+    }
+
+    fn is_delete(&self) -> bool {
+        matches!(self, Mode::Delete { .. })
     }
 
     /// 标题下的上下文行：让用户确认操作落在哪。
@@ -55,8 +71,48 @@ impl Mode {
             Mode::Create { parent, .. } if parent.is_empty() => "位置：仓库根目录".to_string(),
             Mode::Create { parent, .. } => format!("位置：{parent}/"),
             Mode::Rename { path, .. } => path.clone(),
+            Mode::Delete {
+                path,
+                is_dir,
+                file_count,
+                dirty_open,
+            } => {
+                let mut text = if *is_dir {
+                    format!(
+                        "将递归删除文件夹 {path} 及其全部内容（{file_count} 个文件），此操作不可撤销。"
+                    )
+                } else {
+                    format!("将删除文件 {path}，此操作不可撤销。")
+                };
+                if *dirty_open > 0 {
+                    text.push_str(&format!(
+                        "警告：有 {dirty_open} 个已打开文件含未保存改动，删除后将一并丢失。"
+                    ));
+                }
+                text
+            }
         }
     }
+}
+
+/// 递归统计目录内文件数（确认文案用）。符号链接按文件计、不跟随，
+/// 避免链接环把统计挂死；读不到的目录跳过（删除时自然会报错）。
+pub fn count_files_recursive(dir: &std::path::Path) -> usize {
+    let mut total = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            match entry.file_type() {
+                Ok(ft) if ft.is_dir() => stack.push(entry.path()),
+                Ok(_) => total += 1,
+                Err(_) => {}
+            }
+        }
+    }
+    total
 }
 
 /// 文件操作弹窗状态。
@@ -144,6 +200,38 @@ impl FileOpsDialog {
         self.show(root, Mode::Rename { path, is_dir }, initial, window, cx);
     }
 
+    pub fn show_delete(
+        &mut self,
+        root: PathBuf,
+        path: String,
+        is_dir: bool,
+        dirty_open: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let file_count = if is_dir {
+            count_files_recursive(&root.join(&path))
+        } else {
+            1
+        };
+        self.root = Some(root);
+        self.mode = Some(Mode::Delete {
+            path,
+            is_dir,
+            file_count,
+            dirty_open,
+        });
+        self.name.clear();
+        self.error = None;
+        self.open = true;
+        self.overlay_focus.capture_from(window, &*cx);
+        // 删除确认没有输入框：焦点给卡片，Esc / 回车才有落点。
+        if let Some(focus) = &self.focus {
+            focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
     fn show(
         &mut self,
         root: PathBuf,
@@ -190,6 +278,25 @@ impl FileOpsDialog {
             self.hide();
             return None;
         };
+        if let Mode::Delete { path, is_dir, .. } = &mode {
+            let (path, is_dir) = (path.clone(), *is_dir);
+            let abs = root.join(&path);
+            let result = if is_dir {
+                std::fs::remove_dir_all(&abs)
+            } else {
+                std::fs::remove_file(&abs)
+            };
+            return match result {
+                Ok(()) => {
+                    self.hide();
+                    Some(FileOpsEvent::Deleted { path, is_dir })
+                }
+                Err(e) => {
+                    self.error = Some(format!("删除失败：{e}"));
+                    None
+                }
+            };
+        }
         let name = match validate_entry_name(&self.name) {
             Ok(name) => name,
             Err(msg) => {
@@ -228,6 +335,7 @@ impl FileOpsDialog {
                     }
                 }
             }
+            Mode::Delete { .. } => unreachable!("删除已在上方处理"),
             Mode::Rename { path, is_dir } => {
                 if name == base_name(&path) {
                     self.hide();
@@ -277,8 +385,10 @@ impl Render for FileOpsDialog {
                 .child(SharedString::from(mode.context()))
                 .into_any_element(),
         ];
-        if let Some(input) = &self.input {
-            children.push(Input::new(input).into_any_element());
+        if !mode.is_delete() {
+            if let Some(input) = &self.input {
+                children.push(Input::new(input).into_any_element());
+            }
         }
         if let Some(error) = &self.error {
             children.push(
@@ -344,6 +454,30 @@ impl Render for FileOpsDialog {
                 .child(label)
         };
 
+        let cancel = button("file-ops-cancel", "取消", false).on_click(cx.listener(
+            |this, _, window, cx| {
+                this.hide_and_restore(window, cx);
+                cx.emit(FileOpsEvent::Dismiss);
+                cx.notify();
+            },
+        ));
+        let confirm = button(
+            "file-ops-confirm",
+            if mode.is_delete() { "删除" } else { "确定" },
+            true,
+        )
+        .when(mode.is_delete(), |b| b.bg(colors.log_error))
+        .on_click(cx.listener(|this, _, window, cx| {
+            let event = this.confirm();
+            if !this.open {
+                this.overlay_focus.restore_to(window, cx);
+            }
+            if let Some(event) = event {
+                cx.emit(event);
+            }
+            cx.notify();
+        }));
+
         card.child(
             div()
                 .flex()
@@ -352,25 +486,8 @@ impl Render for FileOpsDialog {
                 .gap_2()
                 .px_2()
                 .py_1()
-                .child(button("file-ops-cancel", "取消", false).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        this.hide_and_restore(window, cx);
-                        cx.emit(FileOpsEvent::Dismiss);
-                        cx.notify();
-                    },
-                )))
-                .child(button("file-ops-confirm", "确定", true).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        let event = this.confirm();
-                        if !this.open {
-                            this.overlay_focus.restore_to(window, cx);
-                        }
-                        if let Some(event) = event {
-                            cx.emit(event);
-                        }
-                        cx.notify();
-                    },
-                ))),
+                .child(cancel)
+                .child(confirm),
         )
         .into_any_element()
     }
@@ -509,6 +626,78 @@ mod tests {
         assert_eq!(d.confirm(), None);
         assert!(!d.open && d.error.is_none());
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_file_and_dir_recursive() {
+        let root = temp_root("delete");
+        std::fs::write(root.join("a.txt"), "a").unwrap();
+        std::fs::create_dir_all(root.join("dir/sub")).unwrap();
+        std::fs::write(root.join("dir/x.txt"), "x").unwrap();
+        std::fs::write(root.join("dir/sub/y.txt"), "y").unwrap();
+        assert_eq!(count_files_recursive(&root.join("dir")), 2);
+
+        let mut d = dialog(
+            &root,
+            Mode::Delete {
+                path: "a.txt".into(),
+                is_dir: false,
+                file_count: 1,
+                dirty_open: 0,
+            },
+            "",
+        );
+        assert_eq!(
+            d.confirm(),
+            Some(FileOpsEvent::Deleted {
+                path: "a.txt".into(),
+                is_dir: false
+            })
+        );
+        assert!(!root.join("a.txt").exists());
+
+        let mut d = dialog(
+            &root,
+            Mode::Delete {
+                path: "dir".into(),
+                is_dir: true,
+                file_count: 2,
+                dirty_open: 1,
+            },
+            "",
+        );
+        // 确认文案必须写清递归范围与未保存改动警告。
+        let ctx = d.mode.as_ref().unwrap().context();
+        assert!(ctx.contains("递归删除") && ctx.contains("2 个文件"), "{ctx}");
+        assert!(ctx.contains("未保存改动"), "{ctx}");
+        assert_eq!(
+            d.confirm(),
+            Some(FileOpsEvent::Deleted {
+                path: "dir".into(),
+                is_dir: true
+            })
+        );
+        assert!(!root.join("dir").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_missing_file_errors_and_stays_open() {
+        let root = temp_root("delete_missing");
+        let mut d = dialog(
+            &root,
+            Mode::Delete {
+                path: "nope.txt".into(),
+                is_dir: false,
+                file_count: 1,
+                dirty_open: 0,
+            },
+            "",
+        );
+        assert_eq!(d.confirm(), None);
+        assert!(d.open && d.error.is_some());
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -831,6 +831,37 @@ impl TabHost {
         }
     }
 
+    /// `path`（文件本身或目录之下）已打开且有未保存改动的 Tab 数。
+    /// 删除确认文案用：让用户在点「删除」前就知道会丢改动。
+    pub fn count_dirty_under(&self, path: &str, cx: &App) -> usize {
+        self.tabs
+            .tabs
+            .iter()
+            .filter(|t| crate::workbench::file_tree::is_at_or_under(&t.path, path))
+            .filter(|t| t.is_dirty(cx))
+            .count()
+    }
+
+    /// 文件 / 目录删除后，关闭其下全部已打开 Tab。
+    ///
+    /// 不关的后果：Tab 还指着已删路径，一按保存就把文件写回来，
+    /// 删除等于白删（且用户以为删干净了）。未保存改动随 Tab
+    /// 一并丢弃——确认弹窗已提前警告（见 `count_dirty_under`）。
+    pub fn close_tabs_under(&mut self, path: &str, cx: &mut Context<Self>) {
+        let indices: Vec<usize> = self
+            .tabs
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| crate::workbench::file_tree::is_at_or_under(&t.path, path))
+            .map(|(i, _)| i)
+            .collect();
+        // 从后往前关，下标才不会被前面的移除挪位。
+        for index in indices.into_iter().rev() {
+            self.close(index, cx);
+        }
+    }
+
     /// 保存当前激活 Tab（按原始编码、BOM 与 EOL 无损写回）。
     pub fn save_active(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.repo_root.clone() else {

@@ -50,6 +50,9 @@ pub enum FileTreeEvent {
     RequestCreate { parent: String, is_dir: bool },
     /// 右键菜单「重命名」。
     RequestRename { path: String, is_dir: bool },
+    /// 右键菜单「删除」。确认弹窗与落盘同 `RequestCreate` 路径，
+    /// 面板不直接删——误删不可恢复，必须先过确认。
+    RequestDelete { path: String, is_dir: bool },
     /// 右键菜单「在文件管理器中显示」；空串表示仓库根目录本身。
     RevealInFileManager { path: String, is_dir: bool },
 }
@@ -76,8 +79,8 @@ impl TreeMenuTarget {
         }
     }
 
-    /// 重命名是否可用（空白处无目标）。
-    pub fn can_rename(&self) -> bool {
+    /// 重命名 / 删除是否可用（空白处无目标）。
+    pub fn can_modify(&self) -> bool {
         matches!(self, TreeMenuTarget::Row { .. })
     }
 }
@@ -174,7 +177,7 @@ fn tree_context_menu(
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu {
     move |menu, _window, _app| {
         let parent = target.create_parent();
-        let (rename_path, rename_is_dir, can_rename) = match &target {
+        let (rename_path, rename_is_dir, can_modify) = match &target {
             TreeMenuTarget::Row { path, is_dir } => (path.clone(), *is_dir, true),
             TreeMenuTarget::Root => (String::new(), true, false),
         };
@@ -217,11 +220,31 @@ fn tree_context_menu(
         .item(item(
             "重命名…",
             FileTreeEvent::RequestRename {
-                path: rename_path,
+                path: rename_path.clone(),
                 is_dir: rename_is_dir,
             },
-            !can_rename,
+            !can_modify,
         ))
+        .item({
+            // 删除是破坏性操作：danger 红字，且只发请求——
+            // 真正删除前还要过确认弹窗（FileOpsDialog::Delete）。
+            let weak = weak.clone();
+            let event = FileTreeEvent::RequestDelete {
+                path: rename_path,
+                is_dir: rename_is_dir,
+            };
+            PopupMenuItem::new("删除…")
+                .danger()
+                .disabled(!can_modify)
+                .on_click(move |_, _, app| {
+                    if let Some(panel) = weak.upgrade() {
+                        panel.update(app, |_, cx| {
+                            cx.emit(event.clone());
+                            cx.notify();
+                        });
+                    }
+                })
+        })
         .separator()
         .item(item(
             "在文件管理器中显示",
@@ -462,6 +485,12 @@ impl FileTreePanel {
 
     /// 目录重命名后，把展开记录里的旧前缀换成新前缀，
     /// 否则重扫回来目录会以收起状态出现，像是内容丢了。
+    /// 删除后清掉展开记录里已不存在的目录，避免重扫后
+    /// 同名新建目录莫名处于展开态。
+    pub fn prune_expanded(&mut self, deleted: &str) {
+        self.expanded.retain(|p| !is_at_or_under(p, deleted));
+    }
+
     pub fn remap_expanded(&mut self, from: &str, to: &str) {
         self.expanded = self
             .expanded
@@ -1031,9 +1060,9 @@ mod tests {
     }
 
     #[test]
-    fn menu_rename_disabled_on_blank() {
-        assert!(!TreeMenuTarget::Root.can_rename());
-        assert!(TreeMenuTarget::Row { path: "a.txt".into(), is_dir: false }.can_rename());
+    fn menu_rename_delete_disabled_on_blank() {
+        assert!(!TreeMenuTarget::Root.can_modify());
+        assert!(TreeMenuTarget::Row { path: "a.txt".into(), is_dir: false }.can_modify());
     }
 
     #[test]

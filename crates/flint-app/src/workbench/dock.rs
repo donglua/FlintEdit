@@ -21,7 +21,9 @@ use crate::window_manager::ExitFlush;
 use crate::workbench::bottom_bar::BottomBar;
 use crate::workbench::changes::{ChangesEvent, ChangesPanel};
 use crate::workbench::file_ops_dialog::{FileOpsDialog, FileOpsEvent};
-use crate::workbench::file_tree::{parent_rel, remap_prefix, FileTreeEvent, FileTreePanel};
+use crate::workbench::file_tree::{
+    is_at_or_under, parent_rel, remap_prefix, FileTreeEvent, FileTreePanel,
+};
 use crate::workbench::find_in_files::{FindInFilesEvent, FindInFilesPanel};
 use crate::workbench::recent_files::{RecentFiles as RecentFilesModal, RecentFilesEvent};
 use crate::workbench::branch_popover::{
@@ -843,6 +845,9 @@ impl Workbench {
             }
             FileTreeEvent::RequestRename { path, is_dir } => {
                 this.open_file_ops_rename(path.clone(), *is_dir, window, cx);
+            }
+            FileTreeEvent::RequestDelete { path, is_dir } => {
+                this.open_file_ops_delete(path.clone(), *is_dir, window, cx);
             }
             FileTreeEvent::RevealInFileManager { path, is_dir: _ } => {
                 this.reveal_in_file_manager(path, cx);
@@ -1778,6 +1783,29 @@ impl Workbench {
         cx.notify();
     }
 
+    /// 文件树右键「删除」：打开删除确认弹窗。
+    ///
+    /// 未保存改动数在这里数好传给弹窗——弹窗不持有 TabHost，
+    /// 但用户必须在确认前看到「会丢改动」的警告。
+    fn open_file_ops_delete(
+        &mut self,
+        path: String,
+        is_dir: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
+            self.toast("尚未打开仓库，无法删除".to_string(), cx);
+            return;
+        };
+        let dirty_open = self.tab_host.read(cx).count_dirty_under(&path, cx);
+        let modal = self.ensure_file_ops_dialog(window, cx);
+        modal.update(cx, |d, cx| {
+            d.show_delete(root, path, is_dir, dirty_open, window, cx);
+        });
+        cx.notify();
+    }
+
     /// 文件树右键「在文件管理器中显示」。
     ///
     /// 此前 `platform::reveal_in_file_manager` 是无调用方的死代码
@@ -1865,6 +1893,25 @@ impl Workbench {
                         cx.notify();
                     });
                     this.refresh_after_file_op(cx);
+                }
+                FileOpsEvent::Deleted { path, is_dir: _ } => {
+                    // 关闭已删路径下的 Tab：留着可保存的 Tab
+                    // 一按 Ctrl+S 就把文件写回来，删除等于白删。
+                    this.tab_host.update(cx, |host, cx| {
+                        host.close_tabs_under(path, cx);
+                    });
+                    this.diff_view.update(cx, |diff, cx| {
+                        if is_at_or_under(&diff.path, path) {
+                            diff.path = String::new();
+                            cx.notify();
+                        }
+                    });
+                    this.left_panel.update(cx, |panel, cx| {
+                        panel.prune_expanded(path);
+                        cx.notify();
+                    });
+                    this.refresh_after_file_op(cx);
+                    this.toast(format!("已删除 {path}"), cx);
                 }
                 FileOpsEvent::Dismiss => {}
             }
