@@ -193,11 +193,33 @@ impl GitGraphView {
     }
 
     /// 载入一页历史。
-    pub fn load_page(&mut self, page: HistoryPage) {
+    pub fn load_page(&mut self, page: HistoryPage, cx: &mut Context<Self>) {
         self.page = page;
         self.rows = filter_graph_rows(&self.page.rows, &self.query);
         self.loading = false;
         self.error = None;
+        // 选中提交不在新一页里（切到文件历史、外部改写历史后刷新）时，
+        // 详情区不能继续挂着旧提交的变更列表。
+        if let Some(oid) = &self.selected_oid {
+            if !self.page.rows.iter().any(|row| &row.oid == oid) {
+                self.selected_oid = None;
+                self.clear_detail(cx);
+            }
+        }
+    }
+
+    /// 清空详情区：变更列表、选中文件与 Diff 预览一起清，
+    /// 避免新详情到达前仍显示上一提交的内容。
+    fn clear_detail(&mut self, cx: &mut Context<Self>) {
+        self.commit_diffs = Arc::new(Vec::new());
+        self.selected_file = None;
+        self.diff_view.update(cx, |view, _| {
+            view.load(
+                String::new(),
+                Vec::<AlignedDiffRow>::new(),
+                None::<Arc<FileDiff>>,
+            );
+        });
     }
 
     /// 追加一页（分页「加载更多」）。
@@ -217,10 +239,12 @@ impl GitGraphView {
     }
 
     /// 选中一个提交并清空旧的 Diff 预览。
-    pub fn select_commit(&mut self, oid: String) {
+    ///
+    /// 预览必须在这里就清：此前只清变更列表，Diff 预览要等新详情
+    /// 异步到达才清，点选后到到达前看到的仍是上一提交的文件 Diff。
+    pub fn select_commit(&mut self, oid: String, cx: &mut Context<Self>) {
         self.selected_oid = Some(oid);
-        self.commit_diffs = Arc::new(Vec::new());
-        self.selected_file = None;
+        self.clear_detail(cx);
     }
 
     /// 载入选中提交的变更列表，并清空预览。
@@ -768,7 +792,7 @@ fn render_graph_row(
         })
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.select_commit(oid_click.clone());
+            this.select_commit(oid_click.clone(), cx);
             cx.notify();
             cx.emit(GitGraphEvent::SelectCommit(oid_click.clone()));
         }))

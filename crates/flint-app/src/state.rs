@@ -44,6 +44,7 @@ pub struct RequestIds {
     status: AtomicU64,
     diff: AtomicU64,
     file: AtomicU64,
+    commit_diffs: AtomicU64,
 }
 
 impl RequestIds {
@@ -55,6 +56,9 @@ impl RequestIds {
     }
     pub fn next_file(&self) -> u64 {
         self.file.fetch_add(1, Ordering::SeqCst) + 1
+    }
+    pub fn next_commit_diffs(&self) -> u64 {
+        self.commit_diffs.fetch_add(1, Ordering::SeqCst) + 1
     }
 
     /// 该序号是否仍是当前最新的。
@@ -68,6 +72,9 @@ impl RequestIds {
     }
     pub fn is_current_file(&self, id: u64) -> bool {
         self.file.load(Ordering::SeqCst) == id
+    }
+    pub fn is_current_commit_diffs(&self, id: u64) -> bool {
+        self.commit_diffs.load(Ordering::SeqCst) == id
     }
 }
 
@@ -1741,23 +1748,33 @@ impl StoreHandle {
         let Some(repo) = self.repo.clone() else {
             return;
         };
+        // 序号守卫：快速连点不同提交时，先发后到的旧结果不能覆盖
+        // 当前选中提交的详情（审计「提交详情曾显示上一提交的变更」）。
+        // 与 status/diff/file 三条流水线同一套机制。
+        let id = self.ids.next_commit_diffs();
+        let ids = self.ids.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move { repo.commit_diffs(&oid) })
                 .await;
-            this.update(cx, |store, cx| match result {
-                Ok(diffs) => {
-                    store.commit_diffs = Arc::new(diffs);
-                    store.commit_diffs_generation =
-                        store.commit_diffs_generation.wrapping_add(1);
-                    cx.notify();
+            this.update(cx, |store, cx| {
+                if !ids.is_current_commit_diffs(id) {
+                    return;
                 }
-                Err(err) => {
-                    store.commit_diffs = Arc::new(Vec::new());
-                    store.commit_diffs_generation =
-                        store.commit_diffs_generation.wrapping_add(1);
-                    cx.emit(RepoEvent::Toast(humanize_error(&err)));
+                match result {
+                    Ok(diffs) => {
+                        store.commit_diffs = Arc::new(diffs);
+                        store.commit_diffs_generation =
+                            store.commit_diffs_generation.wrapping_add(1);
+                        cx.notify();
+                    }
+                    Err(err) => {
+                        store.commit_diffs = Arc::new(Vec::new());
+                        store.commit_diffs_generation =
+                            store.commit_diffs_generation.wrapping_add(1);
+                        cx.emit(RepoEvent::Toast(humanize_error(&err)));
+                    }
                 }
             })
             .ok();
@@ -2868,6 +2885,17 @@ mod tests {
         assert!(ids.is_current_status(s2));
         assert!(!ids.is_current_status(s1), "旧的 status 序号应已过期");
         assert!(ids.is_current_diff(d1), "diff 序号不应被 status 递增影响");
+    }
+
+    #[test]
+    fn stale_commit_diffs_result_is_dropped() {
+        // 快速连点提交：先点 A 后点 B，A 的详情晚到时必须被丢弃，
+        // 否则详情区会显示上一提交的变更（审计小问题）。
+        let ids = RequestIds::default();
+        let a = ids.next_commit_diffs();
+        let b = ids.next_commit_diffs();
+        assert!(!ids.is_current_commit_diffs(a));
+        assert!(ids.is_current_commit_diffs(b));
     }
 
     #[test]

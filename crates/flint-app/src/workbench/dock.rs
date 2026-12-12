@@ -398,7 +398,7 @@ impl Workbench {
                 if let Some(graph) = this.graph_view.clone() {
                     let history_page = store.read(cx).history_page.clone();
                     graph.update(cx, |view, cx| {
-                        view.load_page(history_page);
+                        view.load_page(history_page, cx);
                         cx.notify();
                     });
                 }
