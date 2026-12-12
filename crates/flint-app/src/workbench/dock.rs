@@ -3664,6 +3664,10 @@ impl Render for Workbench {
                     cx.notify();
                 });
             }))
+            .on_action(cx.listener(|this, _: &ToggleMarkdownPreview, _window, cx| {
+                this.tab_host
+                    .update(cx, |host, cx| host.cycle_markdown_mode(cx));
+            }))
             .on_action(cx.listener(|this, _: &ToggleBottomBar, window, cx| {
                 this.toggle_bottom(window, cx);
             }))

@@ -614,6 +614,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new(k(M, "z"), UndoDiscard, None),
         // 视图
         KeyBinding::new(k(MS, "d"), ToggleDiffMode, None),
+        KeyBinding::new(k(MS, "v"), ToggleMarkdownPreview, None),
         KeyBinding::new(k(M, "j"), ToggleBottomBar, None),
         // ---- NavRail（Phase 2，RFC-001 §4.3）----
         //

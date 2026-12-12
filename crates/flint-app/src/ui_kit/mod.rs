@@ -27,7 +27,7 @@ pub mod prelude {
     pub use gpui_kit::{
         div, img, px, rgb, rgba, relative, size, transparent_black, white, AnyElement, AnyView,
         App, AppContext as _, Bounds, BoxShadow, ClickEvent, Context, Div, ElementId, Entity,
-        EntityId, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement,
+        EntityId, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement,
         KeyBinding, KeyDownEvent, Menu, MenuItem, MouseButton, MouseDownEvent, ParentElement as _,
         PathPromptOptions, Pixels, Point, Render, RenderOnce, SharedString, Stateful,
         StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,
@@ -72,6 +72,13 @@ pub mod prelude {
     pub use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
     pub use gpui_kit::component::theme::Theme;
     pub use gpui_kit::{ScrollStrategy, UniformListScrollHandle};
+
+    // Markdown 预览富文本：`StyledText` 高亮区间 + 等宽字体覆盖，
+    // 以及预览列的滚动句柄。业务代码不直接 `use gpui_kit`，经此中转。
+    pub use gpui_kit::{
+        FontStyle, FontWeight, HighlightStyle, ScrollHandle, StrikethroughStyle, StyledText,
+        UnderlineStyle,
+    };
 
     pub use crate::ui_kit::theme::FlintEditColors;
 

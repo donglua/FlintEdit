@@ -7,7 +7,7 @@
 //! 大文件降级在这里生效：`Tab::large_file` 为 true 时不设置语言，
 //! 于是 `EditorState` 不会挂 Tree-sitter 高亮（见 `ui_kit::editor_host`）。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -131,6 +131,14 @@ pub struct TabHost {
     /// 有窗口的帧里补做。用 `Option` 而不是队列：连续点两个 Tab 时，
     /// 只有最后一个需要建实体，前面的中间态本来就会被丢弃。
     pending_materialize: Option<usize>,
+    /// Markdown Tab 的显示模式（按路径记，默认 Source）。
+    ///
+    /// 不进 `Tab` 结构与会话快照：模式是视图状态不是文档状态，
+    /// 重启后回到 Source 与其它编辑器一致；按路径记则切换 Tab
+    /// 再回来仍保持各自的模式。
+    md_modes: HashMap<String, super::markdown_preview::MdMode>,
+    /// Markdown 预览列的滚动句柄（切换模式不丢位置）。
+    md_scroll: ScrollHandle,
 }
 
 /// 把一行文本里的 **UTF-8 字节偏移** 换算成 **UTF-16 码元偏移**。
@@ -207,6 +215,8 @@ impl TabHost {
             pending_materialize: None,
             diff_view: None,
             showing_diff: false,
+            md_modes: HashMap::new(),
+            md_scroll: ScrollHandle::new(),
         }
     }
 
@@ -237,6 +247,46 @@ impl TabHost {
     /// 当前是否正在显示 Diff Tab。
     pub fn is_showing_diff(&self) -> bool {
         self.showing_diff
+    }
+
+    /// 活动 Tab 是否为 Markdown 文件（决定模式切换入口是否出现）。
+    pub fn active_is_markdown(&self) -> bool {
+        !self.showing_diff
+            && self
+                .tabs
+                .active_tab()
+                .is_some_and(|tab| flint_core::markdown::is_markdown_path(&tab.path))
+    }
+
+    /// 活动 Markdown Tab 的当前模式（非 Markdown 时为 Source）。
+    pub fn markdown_mode(&self) -> super::markdown_preview::MdMode {
+        self.tabs
+            .active_tab()
+            .and_then(|tab| self.md_modes.get(&tab.path).copied())
+            .unwrap_or_default()
+    }
+
+    /// 设置活动 Markdown Tab 的模式（TabBar 分段控件入口）。
+    pub fn set_markdown_mode(
+        &mut self,
+        mode: super::markdown_preview::MdMode,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tab) = self.tabs.active_tab() {
+            if flint_core::markdown::is_markdown_path(&tab.path) {
+                self.md_modes.insert(tab.path.clone(), mode);
+                cx.notify();
+            }
+        }
+    }
+
+    /// 循环切换活动 Markdown Tab 的模式（快捷键 / 菜单入口）。
+    /// 非 Markdown Tab 时是空操作。
+    pub fn cycle_markdown_mode(&mut self, cx: &mut Context<Self>) {
+        if self.active_is_markdown() {
+            let next = self.markdown_mode().cycle();
+            self.set_markdown_mode(next, cx);
+        }
     }
 
     pub fn bind_session(&mut self, root: PathBuf, store: Arc<SessionStore>) {
@@ -1605,6 +1655,56 @@ impl Render for TabHost {
             );
         }
 
+        // Markdown 模式分段控件：活动 Tab 是 .md 时出现在 TabBar 右侧，
+        // 与 40px TabBar 同高、主题 token 着色。快捷键 Cmd/Ctrl+Shift+V
+        // 循环切换，菜单「视图」里有同一入口。
+        if self.active_is_markdown() {
+            let mode = self.markdown_mode();
+            let mut segmented = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .mx_2()
+                .p_1()
+                .rounded_md()
+                .bg(colors.sidebar_bg)
+                .border_1()
+                .border_color(colors.border)
+                .flex_shrink_0();
+            for candidate in super::markdown_preview::MdMode::ALL {
+                let selected = candidate == mode;
+                segmented = segmented.child(
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!(
+                            "md-mode-{}",
+                            candidate.label()
+                        ))))
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .text_xs()
+                        .bg(if selected {
+                            colors.surface_active
+                        } else {
+                            colors.sidebar_bg
+                        })
+                        .text_color(if selected {
+                            colors.text
+                        } else {
+                            colors.text_muted
+                        })
+                        .hover(|style| style.bg(colors.surface_hover).text_color(colors.text))
+                        .child(candidate.label())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_markdown_mode(candidate, cx);
+                        })),
+                );
+            }
+            bar = bar.child(div().flex_1()).child(segmented);
+        }
+
         // Diff 页：直接画注入的 Diff 视图，不走下面的编辑器体。
         // `showing_diff` 为真时 `diff_view` 一定存在（芯片只在注入后
         // 才画，`show_diff` 也守了同一条件），`None` 分支只是兜底。
@@ -1662,7 +1762,7 @@ impl Render for TabHost {
                     .child(Editor::new(&editor).size_full());
                 // Blame 栏：固定在左侧的窄列，使用 `uniform_list` 虚拟化渲染，
                 // 只显示「短 oid · 作者」，大文件也能无上限展示。
-                if self.blame_visible {
+                let source_el = if self.blame_visible {
                     let colors = theme::colors(cx);
                     let gutter = if self.blame_lines.is_empty() {
                         div()
@@ -1781,6 +1881,62 @@ impl Render for TabHost {
                         .w_full()
                         .child(editor_el)
                         .into_any_element()
+                };
+                // Markdown 三模式组装。预览文本取编辑器当前值：
+                // `InputEvent::Change` 已 `cx.notify()` 本宿主，
+                // Split 下编辑即重渲染预览，无需额外订阅。
+                // 非 Markdown 文件恒为 Source，路径与改动前一致。
+                let mode = if self.active_is_markdown() {
+                    self.markdown_mode()
+                } else {
+                    super::markdown_preview::MdMode::Source
+                };
+                match mode {
+                    super::markdown_preview::MdMode::Source => source_el,
+                    super::markdown_preview::MdMode::Preview
+                    | super::markdown_preview::MdMode::Split => {
+                        let text = editor.read(cx).value().to_string();
+                        let preview = super::markdown_preview::render_preview(
+                            &text,
+                            &colors,
+                            theme::mono_font_family(cx),
+                            &self.md_scroll,
+                        );
+                        if mode == super::markdown_preview::MdMode::Preview {
+                            div()
+                                .flex()
+                                .flex_row()
+                                .flex_1()
+                                .min_h_0()
+                                .w_full()
+                                .child(preview)
+                                .into_any_element()
+                        } else {
+                            div()
+                                .flex()
+                                .flex_row()
+                                .flex_1()
+                                .min_h_0()
+                                .w_full()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .min_h_0()
+                                        .child(source_el),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(1.))
+                                        .flex_shrink_0()
+                                        .bg(colors.border),
+                                )
+                                .child(preview)
+                                .into_any_element()
+                        }
+                    }
                 }
             }
             None => {

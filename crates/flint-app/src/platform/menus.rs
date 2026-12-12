@@ -207,6 +207,15 @@ pub mod app_actions {
             NewWindow,
         ]
     );
+
+    // Markdown 预览：单独一批（每批 5 个上限）。
+    gpui_kit::actions!(
+        flint,
+        [
+            /// 循环切换 Markdown Source/Split/Preview（Cmd/Ctrl+Shift+V）。
+            ToggleMarkdownPreview,
+        ]
+    );
 }
 
 pub use app_actions::*;
@@ -283,6 +292,7 @@ pub fn install(cx: &mut App) {
         MenuItem::action("回滚 Hunk", RollbackHunk),
         MenuItem::separator(),
         MenuItem::action("切换并排/统一视图", ToggleDiffMode),
+        MenuItem::action("Markdown 预览切换", ToggleMarkdownPreview),
         MenuItem::action("显示/隐藏 Git 日志", ToggleBottomBar),
         MenuItem::separator(),
         MenuItem::action("提交拓扑图", OpenGitGraph),
