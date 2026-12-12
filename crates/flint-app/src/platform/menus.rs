@@ -178,7 +178,7 @@ pub mod app_actions {
 
     // 批次 E：NavRail 切换（Phase 2，RFC-001 §4.3）。5 个，正好一批。
     //
-    // 键位与轨上提示一致：Files ⌘1、Changes ⌘0、Stash ⌘2、Git Log ⌘9、
+    // 键位：Files ⌘1、Changes ⌘0、Stash ⌘2、Git Log ⌘9、
     // Settings ⌘,。处理逻辑在 `workbench/dock.rs` 的 `select_nav_item`，
     // 与鼠标点击走同一条路。
     gpui_kit::actions!(

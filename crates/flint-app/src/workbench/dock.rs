@@ -2778,12 +2778,12 @@ impl Workbench {
         rail
     }
 
-    /// NavRail 上的一项按钮（图标 + 英文标签 + 快捷键小字）。
+    /// NavRail 上的一项按钮（只画图标 + 英文标签）。
     ///
     /// 图标继承父级的 `text_color`（与 Changes 面板的图标按钮同一写法）；
     /// 尺寸走 `Icon` 默认值，外层 20px 框只负责居中约束。选中态是
-    /// 内缩圆角的柔和高亮，不再整轨宽亮蓝；GPUI 侧没有已验证过的
-    /// tooltip API，快捷键直接以小字保留在标签下方，不发明调用。
+    /// 内缩圆角的柔和高亮，不再整轨宽亮蓝。快捷键不在轨上显示，
+    /// 只保留在菜单标注与键位绑定中。
     fn nav_rail_button(
         &mut self,
         item: NavRailItem,
@@ -2840,12 +2840,6 @@ impl Workbench {
                     .text_size(px(9.))
                     .text_color(fg)
                     .child(item.label()),
-            )
-            .child(
-                div()
-                    .text_size(px(8.))
-                    .text_color(colors.text_muted)
-                    .child(item.shortcut()),
             )
             .when_some(badge, |d, badge| {
                 d.child(

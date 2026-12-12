@@ -12,9 +12,9 @@
 //! 非 Git 模式（单文件 / 草稿 / 普通目录）下，Git 专属项
 //! （`Changes`、`Stash`、`Git Log`）自动收起，只留 `Files` 与 `Settings`。
 //!
-//! 图标（Phase 4）：轨上画 `FlintIcons` 图标 + 英文标签，快捷键以
-//! 更小的字保留在标签下方——与效果图的 Files / Commit / Stash / Log /
-//! Settings 一致，也不丢快捷键信息。
+//! 图标（Phase 4）：轨上只画 `FlintIcons` 图标 + 英文标签
+//! （Files / Commit / Stash / Log / Settings），不显示快捷键小字；
+//! 快捷键信息保留在菜单标注与键位绑定中。
 
 use crate::ui_kit::icons::FlintIconName;
 
@@ -102,12 +102,11 @@ impl NavRailItem {
         }
     }
 
-    /// 轨上显示的快捷键提示。
+    /// 该项的快捷键提示文本（菜单标注用，轨上不显示）。
     ///
     /// 前缀走 [`crate::platform::PrimaryModifier::label`]：macOS 显示
     /// `⌘1`，Linux/Windows 显示 `Ctrl+1`，与 `main.rs::bind_keys` 的
-    /// 实际绑定（macOS `cmd-`、其它平台 `ctrl-`）一致。此前写死 `⌘`，
-    /// Linux 上轨上小字与真实按键对不上（审计 #35）。
+    /// 实际绑定（macOS `cmd-`、其它平台 `ctrl-`）一致。
     pub fn shortcut(self) -> String {
         let key = match self {
             Self::Files => "1",
