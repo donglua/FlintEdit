@@ -2,11 +2,12 @@
 //! 用户 2026-12-11 在 Linux 实机上反馈面板形态“好怪”，要的就是模态窗
 //! 交互，随后改为模态窗——见 RFC 附录 E）。
 //!
-//! 设置只有三项，全部是已存在的概念，不发明配置项：
+//! 设置只有四项，全部是已存在的概念，不发明配置项：
 //!
 //! - 主题偏好（`ThemePreference`，默认跟随系统——用户 2026-12-11 决定）；
 //! - 界面字号（`font_size_px`，默认 13px）；
-//! - 编辑器等宽字号（`mono_font_size_px`，默认 13px）。
+//! - 编辑器等宽字号（`mono_font_size_px`，默认 13px）；
+//! - Pull 策略（`PullStrategy`，默认 Merge——用户 2026-12-12 拍板）。
 //!
 //! 持久化：`app_data_dir()/settings.json`（与会话存储同一目录，
 //! macOS `~/Library/Application Support/FlintEdit`，Linux
@@ -23,6 +24,8 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+
+use flint_core::git::push::PullStrategy;
 
 use crate::ui_kit::app_data_dir;
 use crate::ui_kit::prelude::*;
@@ -52,6 +55,9 @@ pub struct AppSettings {
     /// 编辑器等宽字号 px；缺失时默认 13。
     #[serde(default = "default_font_size")]
     pub mono_font_size_px: f32,
+    /// Pull 分叉时的整合策略；缺失时默认 Merge。
+    #[serde(default)]
+    pub pull_strategy: PullStrategy,
 }
 
 impl Default for AppSettings {
@@ -60,6 +66,7 @@ impl Default for AppSettings {
             theme: ThemePreference::System,
             font_size_px: 13.0,
             mono_font_size_px: 13.0,
+            pull_strategy: PullStrategy::Merge,
         }
     }
 }
@@ -240,6 +247,54 @@ impl SettingsModal {
             }))
     }
 
+    /// Pull 策略选项行（与主题行同一样式：6px 实心圆点 + 名称）。
+    fn pull_strategy_row(
+        &self,
+        strategy: PullStrategy,
+        label: &str,
+        colors: &theme::FlintEditColors,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let selected = self.settings.pull_strategy == strategy;
+        div()
+            .id(ElementId::Name(SharedString::from(format!(
+                "settings-pull-{}",
+                strategy.as_str()
+            ))))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .cursor_pointer()
+            .text_sm()
+            .text_color(if selected {
+                colors.text
+            } else {
+                colors.text_muted
+            })
+            .hover(|s| s.bg(colors.surface_hover))
+            .child(
+                div()
+                    .w(px(6.))
+                    .h(px(6.))
+                    .rounded_full()
+                    .flex_shrink_0()
+                    .bg(if selected {
+                        colors.accent
+                    } else {
+                        colors.border
+                    }),
+            )
+            .child(SharedString::from(label.to_string()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.settings.pull_strategy = strategy;
+                let _ = this.settings.save();
+                cx.notify();
+            }))
+    }
+
     /// 字号步进器行：标签 + [−] 数值 [+]，步长 1px，夹取到合法范围。
     fn font_stepper(
         &self,
@@ -405,6 +460,14 @@ impl Render for SettingsModal {
             .child(self.theme_row(ThemePreference::System, "跟随系统", &colors, cx))
             .child(self.theme_row(ThemePreference::Dark, "深色", &colors, cx))
             .child(self.theme_row(ThemePreference::Light, "浅色", &colors, cx))
+            .child(Self::section_title("Pull 策略", &colors))
+            .child(self.pull_strategy_row(PullStrategy::Merge, "合并（Merge）", &colors, cx))
+            .child(self.pull_strategy_row(
+                PullStrategy::Rebase,
+                "变基（Rebase）",
+                &colors,
+                cx,
+            ))
             .child(Self::section_title("字号", &colors))
             .child(self.font_stepper(
                 "界面字号",
@@ -489,10 +552,29 @@ mod tests {
             theme: ThemePreference::Light,
             font_size_px: 15.0,
             mono_font_size_px: 14.0,
+            pull_strategy: PullStrategy::Rebase,
         };
         let text = serde_json::to_string(&settings).expect("设置应可序列化");
         let back = AppSettings::from_json(&text);
         assert_eq!(back, settings);
+    }
+
+    #[test]
+    fn settings_pull_strategy_defaults_to_merge() {
+        let settings = AppSettings::default();
+        assert_eq!(settings.pull_strategy, PullStrategy::Merge);
+        // 旧版 settings.json 没有该字段时补默认，不丢其它字段。
+        let back = AppSettings::from_json(
+            r#"{"theme": "dark", "font_size_px": 15.0, "mono_font_size_px": 14.0}"#,
+        );
+        assert_eq!(back.pull_strategy, PullStrategy::Merge);
+        assert_eq!(back.font_size_px, 15.0);
+        let back = AppSettings::from_json(r#"{"pull_strategy": "rebase"}"#);
+        assert_eq!(back.pull_strategy, PullStrategy::Rebase);
+        // 未知策略字面量使整份设置解析失败、回落到默认
+        //（与主题未知字面量的处理一致，见 `from_json` 注释）。
+        let back = AppSettings::from_json(r#"{"pull_strategy": "squash"}"#);
+        assert_eq!(back, AppSettings::default());
     }
 
     #[test]

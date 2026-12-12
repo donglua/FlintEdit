@@ -9,7 +9,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use flint_core::git::push::PullStrategy;
 use flint_core::session::{SessionSnapshot, SessionStore};
 use flint_core::RepoWatcher;
 
@@ -665,7 +664,7 @@ impl Workbench {
                     let handle = StoreHandle::from_store(store_entity.read(cx));
                     store_entity.update(cx, |s, cx| {
                         s.pending_writes += 1;
-                        handle.pull(PullStrategy::default(), cx);
+                        handle.pull(AppSettings::load().pull_strategy, cx);
                     });
                 }
                 ChangesEvent::Fetch => {
@@ -3065,7 +3064,7 @@ impl Render for Workbench {
                 let handle = StoreHandle::from_store(store_entity.read(cx));
                 store_entity.update(cx, |s, cx| {
                     s.pending_writes += 1;
-                    handle.pull(PullStrategy::default(), cx);
+                    handle.pull(AppSettings::load().pull_strategy, cx);
                 });
             }))
             .on_action(cx.listener(|this, _: &Fetch, _window, cx| {
