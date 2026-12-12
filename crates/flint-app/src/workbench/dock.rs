@@ -1652,13 +1652,21 @@ impl Workbench {
         cx.subscribe_in(
             &panel,
             window,
-            |this, _, event: &FindInFilesEvent, window, cx| {
-                let FindInFilesEvent::OpenMatch {
+            |this, _, event: &FindInFilesEvent, window, cx| match event {
+                FindInFilesEvent::OpenMatch {
                     path,
                     line_number,
                     column,
-                } = event;
-                this.open_editor_at(path.clone(), *line_number, *column, window, cx);
+                } => {
+                    this.open_editor_at(path.clone(), *line_number, *column, window, cx);
+                }
+                FindInFilesEvent::Dismiss => {
+                    // Esc 关闭搜索回编辑器，焦点落回工作台根节点，
+                    // 全局快捷键（挂在根节点上靠冒泡分发）继续可用。
+                    this.show_editor(window, cx);
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }
             },
         )
         .detach();
@@ -1681,6 +1689,25 @@ impl Workbench {
         panel.update(cx, |p, cx| {
             p.focus_input(window, cx);
         });
+        // 首次打开时面板与编辑器在同一帧内互换挂载：编辑器（原焦点
+        // 持有者）卸载可能把刚送到输入框的焦点一并清掉，实机表现为
+        // 第一次打开后打字不进查询框、要再按一次快捷键才正常
+        // （审计「全局搜索焦点敏感」）。挂载完成后再重申一次焦点；
+        // 若用户已切走（Esc/点文件），center_shown 守卫保证不抢焦点。
+        let panel_for_refocus = panel.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+            let _ = this.update_in(cx, |wb, window, cx| {
+                if wb.center_shown == CenterKind::FindInFiles {
+                    panel_for_refocus.update(cx, |p, cx| {
+                        p.focus_input(window, cx);
+                    });
+                }
+            });
+        })
+        .detach();
         cx.notify();
     }
 

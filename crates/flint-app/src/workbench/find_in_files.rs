@@ -42,6 +42,8 @@ pub enum FindInFilesEvent {
         /// 0-based 字节列偏移（内核契约）。
         column: usize,
     },
+    /// 用户按 Esc，要求关闭面板回到编辑器。
+    Dismiss,
 }
 
 impl EventEmitter<FindInFilesEvent> for FindInFilesPanel {}
@@ -121,6 +123,9 @@ impl FindInFilesPanel {
     /// 打开面板后必须调它：用户按 `Cmd+Shift+F` 的意图就是「马上打字」，
     /// 焦点落在面板容器而不是输入框上时，第一下按键会丢失。
     pub fn focus_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 先把焦点落到面板容器再进输入框：无仓库的空状态不渲染输入框，
+        // 只聚焦输入框会让焦点悬空、Esc 到不了面板的 key 处理。
+        window.focus(&self.focus, cx);
         if let Some(input) = self.input.clone() {
             input.update(cx, |state, cx| {
                 state.focus(window, cx);
@@ -338,6 +343,12 @@ impl Render for FindInFilesPanel {
                 .bg(colors.editor_bg)
                 .text_sm()
                 .text_color(colors.text_muted)
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
+                    if ev.keystroke.key == "escape" {
+                        cx.emit(FindInFilesEvent::Dismiss);
+                    }
+                }))
                 .child("未打开仓库，无法搜索")
                 .into_any_element();
         }
@@ -473,6 +484,12 @@ impl Render for FindInFilesPanel {
                         if let Some(m) = this.accept().cloned() {
                             this.emit_open(&m, cx);
                         }
+                    }
+                    // Esc 关闭面板回编辑器。此前没有这条处理，面板打开后
+                    // 只能靠点文件树/标签离开，与 QuickOpen 的 Esc 习惯
+                    // 不一致（审计小问题实机确认）。
+                    "escape" => {
+                        cx.emit(FindInFilesEvent::Dismiss);
                     }
                     _ => {}
                 }
