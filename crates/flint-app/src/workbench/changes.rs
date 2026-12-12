@@ -811,14 +811,20 @@ impl Render for ChangesPanel {
                     .gap_1()
                     .cursor_pointer()
                     .hover(|s| s.bg(colors.diff_hunk_bg))
-                    .on_click(cx.listener(move |_, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         if is_dir {
                             return;
                         }
                         // 冲突文件必须进三方合并视图：普通 Diff 只给出
                         // 「工作区 vs Index」的两侧对比，而冲突文件的
                         // 工作区内容里带着 `<<<<<<<` 标记，逐行暂存毫无意义。
-                        if is_conflicted {
+                        //
+                        // 行状态是渲染快照：外部合并后字形可能滞后，点按时
+                        // 再以 store 的最新状态复核一次（文件树同款问题，
+                        // 见 `RepoStore::is_path_conflicted`）。
+                        if is_conflicted
+                            || this.repo_store.read(cx).is_path_conflicted(&row_path)
+                        {
                             cx.emit(ChangesEvent::OpenMerge {
                                 path: row_path.clone(),
                             });

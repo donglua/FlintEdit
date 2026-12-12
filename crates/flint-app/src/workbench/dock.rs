@@ -586,14 +586,7 @@ impl Workbench {
                     this.show_editor(window, cx);
                 }
                 ChangesEvent::OpenMerge { path } => {
-                    // 顺序固定：先 ensure 拿到实体（构造期不碰 store），
-                    // 再发起异步拉取，最后切面板。
-                    let merge = this.ensure_merge_view(window, cx);
-                    let handle = StoreHandle::from_store(store_entity.read(cx));
-                    store_entity.update(cx, |_, cx| {
-                        handle.load_merge_file(path, cx);
-                    });
-                    this.show_center_panel(CenterKind::Merge, merge.clone(), window, cx);
+                    this.open_merge_resolver(path, window, cx);
                 }
                 ChangesEvent::StagePaths(paths) => {
                     let handle = StoreHandle::from_store(store_entity.read(cx));
@@ -834,9 +827,13 @@ impl Workbench {
 
         // 监听 FileTreePanel 打开文件事件。
         let tree = self.left_panel.clone();
-        cx.subscribe_in(&tree, window, |this, _, event: &FileTreeEvent, window, cx| {
-            let FileTreeEvent::OpenFile(path) = event;
-            this.open_editor_path(path.clone(), window, cx);
+        cx.subscribe_in(&tree, window, |this, _, event: &FileTreeEvent, window, cx| match event {
+            FileTreeEvent::OpenFile(path) => {
+                this.open_editor_path(path.clone(), window, cx);
+            }
+            FileTreeEvent::OpenMerge(path) => {
+                this.open_merge_resolver(path.clone(), window, cx);
+            }
         })
         .detach();
 
@@ -940,6 +937,27 @@ impl Workbench {
             host.open_path_in_window(path, root, true, window, cx);
         });
         self.show_editor(window, cx);
+    }
+
+    /// 打开指定冲突文件的三方合并解决器（变更面板、文件树与
+    /// 「解决冲突…」菜单共用同一入口）。
+    ///
+    /// 顺序固定：先 ensure 拿到实体（构造期不碰 store），再发起异步
+    /// 拉取，最后切面板。拉取完成后的 `merge_file` 同步走
+    /// `bind_subscriptions` 里的 `merge_generation` 分支。
+    pub fn open_merge_resolver(
+        &mut self,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let merge = self.ensure_merge_view(window, cx);
+        let store_entity = self.repo_store.clone();
+        let handle = StoreHandle::from_store(store_entity.read(cx));
+        store_entity.update(cx, |_, cx| {
+            handle.load_merge_file(path, cx);
+        });
+        self.show_center_panel(CenterKind::Merge, merge.clone(), window, cx);
     }
 
     /// 跳转到光标处符号的定义（F12 / Cmd+Click）。
@@ -3238,11 +3256,7 @@ impl Render for Workbench {
                     });
                 match conflicted {
                     Some(path) => {
-                        let merge = this.ensure_merge_view(window, cx);
-                        let store_entity = this.repo_store.clone();
-                        let handle = StoreHandle::from_store(store_entity.read(cx));
-                        store_entity.update(cx, |_, cx| handle.load_merge_file(path, cx));
-                        this.show_center_panel(CenterKind::Merge, merge.clone(), window, cx);
+                        this.open_merge_resolver(path, window, cx);
                     }
                     None => {
                         this.status_bar.update(cx, |sb, cx| {

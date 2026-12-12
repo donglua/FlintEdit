@@ -423,6 +423,17 @@ impl RepoStore {
         self.status.as_ref().map(|s| s.entries.as_slice()).unwrap_or(&[])
     }
 
+    /// 指定路径当前是否处于未解决冲突态（以 `RepoStatus` 的最新快照为准）。
+    ///
+    /// 供点按时判定入口用：面板行状态是上次渲染时的快照，外部
+    /// `git merge` 后 watcher 只刷新 store、不保证面板立即重渲染，
+    /// 点按时以这里为准，入口才不会在字形滞后窗口里失效。
+    pub fn is_path_conflicted(&self, path: &str) -> bool {
+        self.entries()
+            .iter()
+            .any(|e| e.path == path && e.is_conflicted)
+    }
+
     /// 按 `Staged` / `Unstaged` 分组，供 Local Changes 双栏列表使用。
     ///
     /// 一个文件可能同时出现在两组里（既暂存了一部分又有未暂存改动），
@@ -2767,6 +2778,23 @@ mod tests {
         assert!(store.status.is_none());
         assert_eq!(store.ensure_commit_allowed(false), Ok(()));
         assert_eq!(store.ensure_commit_allowed(true), Ok(()));
+    }
+
+    // ---- 冲突入口的点按时判定 ----
+
+    #[test]
+    fn is_path_conflicted_reads_live_status() {
+        let store = store_with(None, 2);
+        assert!(store.is_path_conflicted("c0.txt"));
+        assert!(store.is_path_conflicted("c1.txt"));
+        assert!(!store.is_path_conflicted("plain.txt"));
+        assert!(!store.is_path_conflicted("c0.txt "));
+    }
+
+    #[test]
+    fn is_path_conflicted_false_without_status() {
+        let store = RepoStore::placeholder();
+        assert!(!store.is_path_conflicted("c0.txt"));
     }
 
     #[test]

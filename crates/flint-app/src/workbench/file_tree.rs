@@ -40,6 +40,18 @@ pub struct TreeRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileTreeEvent {
     OpenFile(String),
+    /// 点了冲突文件：应打开三方合并视图而不是编辑器（与变更面板的
+    /// `ChangesEvent::OpenMerge` 同一规则，见 `should_open_merge`）。
+    /// 编辑器里只能看到带 `<<<<<<<` 标记的原文，无法逐块解决。
+    OpenMerge(String),
+}
+
+/// 冲突文件是否应进三方合并视图。
+///
+/// 判定只看行状态：`merge_status` 已把 `is_conflicted` 折叠成
+/// `FileStatusKind::Conflicted`，这里不再读 `FileStatusEntry`。
+pub fn should_open_merge(status: FileStatusKind) -> bool {
+    status == FileStatusKind::Conflicted
 }
 
 impl EventEmitter<FileTreeEvent> for FileTreePanel {}
@@ -59,6 +71,7 @@ fn render_tree_row(
     let indent = px(8. + row.depth as f32 * 12.);
     let is_dir = row.is_dir;
     let row_path = row.path.clone();
+    let is_conflicted = should_open_merge(row.status);
 
     let mut line = div()
         .id(ElementId::Name(SharedString::from(format!(
@@ -79,6 +92,12 @@ fn render_tree_row(
             if is_dir {
                 this.toggle(&row_path);
                 cx.notify();
+            } else if is_conflicted
+                // 行状态是渲染快照：外部合并后字形可能滞后，点按时再以
+                // store 的最新状态复核一次（见 `RepoStore::is_path_conflicted`）。
+                || this.repo_store.read(cx).is_path_conflicted(&row_path)
+            {
+                cx.emit(FileTreeEvent::OpenMerge(row_path.clone()));
             } else {
                 cx.emit(FileTreeEvent::OpenFile(row_path.clone()));
             }
@@ -658,6 +677,42 @@ mod tests {
             merge_status(&entry(FileStatusKind::Unmodified, FileStatusKind::Untracked, false)),
             FileStatusKind::Untracked
         );
+    }
+
+    // ---- 合并解决器入口 ----
+
+    #[test]
+    fn conflicted_row_opens_merge_view() {
+        assert!(should_open_merge(FileStatusKind::Conflicted));
+    }
+
+    #[test]
+    fn non_conflicted_rows_open_editor() {
+        for status in [
+            FileStatusKind::Unmodified,
+            FileStatusKind::Modified,
+            FileStatusKind::Added,
+            FileStatusKind::Deleted,
+            FileStatusKind::Untracked,
+        ] {
+            assert!(
+                !should_open_merge(status),
+                "{status:?} 不应进合并视图"
+            );
+        }
+    }
+
+    #[test]
+    fn conflicted_entry_merges_to_merge_target() {
+        // `is_conflicted` 折叠后的行状态必须仍指向合并视图：
+        // 变更面板与文件树共用这一折叠结果，任一侧丢了冲突标记，
+        // 另一侧的入口也会跟着失效。
+        let entry = entry(
+            FileStatusKind::Conflicted,
+            FileStatusKind::Conflicted,
+            true,
+        );
+        assert!(should_open_merge(merge_status(&entry)));
     }
 
     #[test]
