@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use flint_core::git::status::FileStatusKind;
 use crate::ui_kit::prelude::*;
 
-use crate::state::{build_change_tree, list_tracked_files, RepoStore};
+use crate::state::{build_change_tree, list_repo_dirs, list_tracked_files, RepoStore};
 use crate::ui_kit::theme;
 
 /// 目录树里的一个可见行。
@@ -44,6 +44,111 @@ pub enum FileTreeEvent {
     /// `ChangesEvent::OpenMerge` 同一规则，见 `should_open_merge`）。
     /// 编辑器里只能看到带 `<<<<<<<` 标记的原文，无法逐块解决。
     OpenMerge(String),
+    /// 右键菜单「新建文件 / 新建文件夹」：`parent` 为目标目录的仓库相对
+    /// 路径（空串 = 仓库根）。面板只发意图，输入弹窗与落盘由
+    /// `FileOpsDialog` 承担（它需要顶层 overlay，面板内画不下）。
+    RequestCreate { parent: String, is_dir: bool },
+    /// 右键菜单「重命名」。
+    RequestRename { path: String, is_dir: bool },
+    /// 右键菜单「在文件管理器中显示」；空串表示仓库根目录本身。
+    RevealInFileManager { path: String, is_dir: bool },
+}
+
+/// 右键菜单的上下文：点在行上还是空白处。
+///
+/// 空白处没有「当前项」，重命名无目标，必须禁用而不是隐藏——
+/// 菜单项位置稳定，用户才形成肌肉记忆；隐藏会让每次菜单高度不同。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeMenuTarget {
+    /// 点在某一行：`path` 为该行仓库相对路径。
+    Row { path: String, is_dir: bool },
+    /// 点在空白处：新建落在仓库根。
+    Root,
+}
+
+impl TreeMenuTarget {
+    /// 新建操作的目标父目录：目录行内建、文件行同级建、空白处根目录建。
+    pub fn create_parent(&self) -> String {
+        match self {
+            TreeMenuTarget::Row { path, is_dir: true } => path.clone(),
+            TreeMenuTarget::Row { path, is_dir: false } => parent_rel(path).to_string(),
+            TreeMenuTarget::Root => String::new(),
+        }
+    }
+
+    /// 重命名是否可用（空白处无目标）。
+    pub fn can_rename(&self) -> bool {
+        matches!(self, TreeMenuTarget::Row { .. })
+    }
+}
+
+/// 仓库相对路径的父目录（根下文件返回空串）。
+pub fn parent_rel(path: &str) -> &str {
+    match path.rsplit_once('/') {
+        Some((dir, _)) => dir,
+        None => "",
+    }
+}
+
+/// 仓库相对路径的末段名。
+pub fn base_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// 把父目录与名称拼成仓库相对路径。
+pub fn join_rel(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        name.to_string()
+    } else {
+        format!("{parent}/{name}")
+    }
+}
+
+/// 校验新建 / 重命名的单段名称，返回修剪后的名称。
+///
+/// 只接受单段名（不含路径分隔符）：新建嵌套路径、重命名顺带移动
+/// 都是另一个功能，混进来会让「重名检查」的目标目录变得不确定。
+/// `.git` 必须拒绝——在仓库根建出 `.git` 文件会直接破坏仓库，
+/// 重命名成 `.git` 同理。
+pub fn validate_entry_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("名称不能为空".to_string());
+    }
+    if name == "." || name == ".." {
+        return Err("名称不能是 . 或 ..".to_string());
+    }
+    if name.contains('/') || name.contains('\\') || name.contains('\0') {
+        return Err("名称不能包含路径分隔符".to_string());
+    }
+    if name == ".git" {
+        return Err(".git 是 Git 保留名，不能使用".to_string());
+    }
+    Ok(name.to_string())
+}
+
+/// `path` 是否就是 `ancestor` 本身或位于其下。
+///
+/// 按段边界判定：`src2/x` 不在 `src` 下（裸 `starts_with` 会误判，
+/// 重命名 `src` 时把 `src2` 的 Tab 一起改掉）。
+pub fn is_at_or_under(path: &str, ancestor: &str) -> bool {
+    path == ancestor
+        || path
+            .strip_prefix(ancestor)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// 目录（或文件）重命名后，旧路径前缀下的路径应映射到的新路径。
+///
+/// 不在 `from` 之下返回 `None`（调用方保持原样）。文件重命名时
+/// `from` 是文件本身，只有完全相等才命中。
+pub fn remap_prefix(path: &str, from: &str, to: &str) -> Option<String> {
+    if path == from {
+        return Some(to.to_string());
+    }
+    path.strip_prefix(from)
+        .filter(|rest| rest.starts_with('/'))
+        .map(|rest| format!("{to}{rest}"))
 }
 
 /// 冲突文件是否应进三方合并视图。
@@ -55,6 +160,79 @@ pub fn should_open_merge(status: FileStatusKind) -> bool {
 }
 
 impl EventEmitter<FileTreeEvent> for FileTreePanel {}
+
+/// 构造文件树右键菜单（行上与空白处共用，差别只在目标与禁用态）。
+///
+/// `PopupMenuItem::on_click` 拿到的是 `&mut App`，没有 `emit`；
+/// 与 GitGraph 右键菜单同一解法：捕获面板的 `WeakEntity`，
+/// 回调里 `update` 回 `Context<Self>` 再发事件。
+/// `has_root` 为假（尚未打开仓库）时新建也禁用——没有落盘目标。
+fn tree_context_menu(
+    weak: WeakEntity<FileTreePanel>,
+    target: TreeMenuTarget,
+    has_root: bool,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu {
+    move |menu, _window, _app| {
+        let parent = target.create_parent();
+        let (rename_path, rename_is_dir, can_rename) = match &target {
+            TreeMenuTarget::Row { path, is_dir } => (path.clone(), *is_dir, true),
+            TreeMenuTarget::Root => (String::new(), true, false),
+        };
+        let (reveal_path, reveal_is_dir) = match &target {
+            TreeMenuTarget::Row { path, is_dir } => (path.clone(), *is_dir),
+            TreeMenuTarget::Root => (String::new(), true),
+        };
+
+        let item = |label: &'static str, event: FileTreeEvent, disabled: bool| {
+            let weak = weak.clone();
+            PopupMenuItem::new(label)
+                .disabled(disabled)
+                .on_click(move |_, _, app| {
+                    if let Some(panel) = weak.upgrade() {
+                        panel.update(app, |_, cx| {
+                            cx.emit(event.clone());
+                            cx.notify();
+                        });
+                    }
+                })
+        };
+
+        menu.item(item(
+            "新建文件…",
+            FileTreeEvent::RequestCreate {
+                parent: parent.clone(),
+                is_dir: false,
+            },
+            !has_root,
+        ))
+        .item(item(
+            "新建文件夹…",
+            FileTreeEvent::RequestCreate {
+                parent,
+                is_dir: true,
+            },
+            !has_root,
+        ))
+        .separator()
+        .item(item(
+            "重命名…",
+            FileTreeEvent::RequestRename {
+                path: rename_path,
+                is_dir: rename_is_dir,
+            },
+            !can_rename,
+        ))
+        .separator()
+        .item(item(
+            "在文件管理器中显示",
+            FileTreeEvent::RevealInFileManager {
+                path: reveal_path,
+                is_dir: reveal_is_dir,
+            },
+            !has_root,
+        ))
+    }
+}
 
 /// 文件树虚拟列表的行高（Phase 3：`uniform_list` 要求固定行高）。
 pub const TREE_ROW_HEIGHT_PX: f32 = 20.0;
@@ -72,6 +250,11 @@ fn render_tree_row(
     let is_dir = row.is_dir;
     let row_path = row.path.clone();
     let is_conflicted = should_open_merge(row.status);
+    let weak_for_menu = cx.weak_entity();
+    let menu_target = TreeMenuTarget::Row {
+        path: row.path.clone(),
+        is_dir,
+    };
 
     let mut line = div()
         .id(ElementId::Name(SharedString::from(format!(
@@ -101,7 +284,10 @@ fn render_tree_row(
             } else {
                 cx.emit(FileTreeEvent::OpenFile(row_path.clone()));
             }
-        }));
+        }))
+        // 右键菜单：新建 / 重命名 / 在文件管理器中显示。
+        // 只发意图事件，弹窗与落盘在 Workbench 侧（见 FileTreeEvent）。
+        .context_menu(tree_context_menu(weak_for_menu, menu_target, true));
 
     // 目录展开箭头 / 文件占位，保持左右对齐。
     // 展开箭头用 `FlintIcons` 的 Chevron 图标（Phase 3：消灭 Unicode 替身）。
@@ -153,6 +339,9 @@ pub struct FileTreePanel {
     pub expanded: HashSet<String>,
     /// 仓库内所有文件（已过滤噪声目录），Quick Open 也复用它。
     pub all_files: Vec<String>,
+    /// 仓库内所有目录（含空目录）。只靠文件列表推导目录时，
+    /// 新建的空文件夹在树上不存在——用户刚建完就「消失」。
+    pub all_dirs: Vec<String>,
     /// 文件 → Git 状态，来自 `RepoStatus`。
     pub statuses: HashMap<String, FileStatusKind>,
     /// 是否已加载过一次文件列表。
@@ -177,6 +366,7 @@ impl FileTreePanel {
             focus: cx.focus_handle(),
             expanded: HashSet::new(),
             all_files: Vec::new(),
+            all_dirs: Vec::new(),
             statuses: HashMap::new(),
             loaded: false,
             loading_files: false,
@@ -203,6 +393,7 @@ impl FileTreePanel {
     pub fn load_files(&mut self, root: &std::path::Path) {
         const LIMIT: usize = 20_000;
         self.all_files = list_tracked_files(root, LIMIT);
+        self.all_dirs = list_repo_dirs(root, LIMIT);
         self.loaded = true;
         self.loaded_root = Some(root.to_path_buf());
     }
@@ -215,16 +406,20 @@ impl FileTreePanel {
         self.loading_files = true;
         let root_for_check = root.clone();
         cx.spawn(async move |this, cx| {
-            let files = cx
+            let (files, dirs) = cx
                 .background_executor()
                 .spawn(async move {
                     const LIMIT: usize = 20_000;
-                    list_tracked_files(&root, LIMIT)
+                    (
+                        list_tracked_files(&root, LIMIT),
+                        list_repo_dirs(&root, LIMIT),
+                    )
                 })
                 .await;
             this.update(cx, |panel, cx| {
                 panel.loading_files = false;
                 panel.all_files = files;
+                panel.all_dirs = dirs;
                 panel.loaded = true;
                 panel.loaded_root = Some(root_for_check);
                 cx.notify();
@@ -244,6 +439,35 @@ impl FileTreePanel {
         if !self.expanded.remove(path) {
             self.expanded.insert(path.to_string());
         }
+    }
+
+    /// 文件操作（新建 / 重命名 / 删除）后重扫文件树。
+    ///
+    /// 展开状态保留：重扫只换 `all_files` / `all_dirs`，
+    /// 用户点开的目录不会因为建了个文件就全部收起。
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        if let Some(root) = self.loaded_root.clone() {
+            self.load_files_async(root, cx);
+        }
+    }
+
+    /// 展开某目录及其全部祖先（新建后让新条目立刻可见）。
+    pub fn expand_to(&mut self, dir: &str) {
+        let mut cur = dir;
+        while !cur.is_empty() {
+            self.expanded.insert(cur.to_string());
+            cur = parent_rel(cur);
+        }
+    }
+
+    /// 目录重命名后，把展开记录里的旧前缀换成新前缀，
+    /// 否则重扫回来目录会以收起状态出现，像是内容丢了。
+    pub fn remap_expanded(&mut self, from: &str, to: &str) {
+        self.expanded = self
+            .expanded
+            .drain()
+            .map(|p| remap_prefix(&p, from, to).unwrap_or(p))
+            .collect();
     }
 }
 
@@ -275,9 +499,37 @@ pub fn flatten_tree(
     expanded: &HashSet<String>,
     statuses: &HashMap<String, FileStatusKind>,
 ) -> Vec<TreeRow> {
+    flatten_tree_with_dirs(files, &[], expanded, statuses)
+}
+
+/// 同 [`flatten_tree`]，但额外传入磁盘上的全部目录（含空目录）。
+///
+/// 空目录在文件列表里没有痕迹，不显式传入就永远不出现在树上——
+/// 「新建文件夹」建完立刻消失正是这个原因。
+pub fn flatten_tree_with_dirs(
+    files: &[String],
+    all_dirs: &[String],
+    expanded: &HashSet<String>,
+    statuses: &HashMap<String, FileStatusKind>,
+) -> Vec<TreeRow> {
     // 先按目录聚合，再逐层展开。
     let mut dirs: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
     dirs.insert(String::new(), (Vec::new(), Vec::new()));
+
+    // 先登记全部目录（含空目录），再登记文件。
+    for dir_path in all_dirs {
+        let mut acc: Vec<&str> = Vec::new();
+        for seg in dir_path.split('/') {
+            let parent = acc.join("/");
+            acc.push(seg);
+            let key = acc.join("/");
+            dirs.entry(key.clone()).or_insert_with(|| (Vec::new(), Vec::new()));
+            let parent_entry = dirs.entry(parent).or_insert_with(|| (Vec::new(), Vec::new()));
+            if !parent_entry.1.contains(&key) {
+                parent_entry.1.push(key);
+            }
+        }
+    }
 
     for path in files {
         let parts: Vec<&str> = path.split('/').collect();
@@ -456,7 +708,12 @@ impl Render for FileTreePanel {
             }
         }
 
-        let rows = flatten_tree(&self.all_files, &self.expanded, &self.statuses);
+        let rows = flatten_tree_with_dirs(
+            &self.all_files,
+            &self.all_dirs,
+            &self.expanded,
+            &self.statuses,
+        );
         // 存进实体状态：`uniform_list` 的 processor 在布局期才回调，
         // 只能从 `this.visible_rows` 读，不能借 `render` 的局部变量。
         self.visible_rows = rows;
@@ -501,6 +758,7 @@ impl Render for FileTreePanel {
             .into_any_element()
         };
 
+        let has_root = self.repo_store.read(cx).root().is_some();
         div()
             .flex()
             .flex_col()
@@ -510,7 +768,20 @@ impl Render for FileTreePanel {
             // 面板标题由这里承担。列表包一层 flex_1 容器拿到剩余高度，
             // 否则 uniform_list 的可见区间会塌陷（上一轮空白的根因）。
             .child(panel_header("FILES · PROJECT", vec![], &colors))
-            .child(div().flex_1().min_h_0().child(list))
+            .child(
+                div()
+                    .id("file-tree-blank")
+                    .flex_1()
+                    .min_h_0()
+                    // 空白处右键：新建落在仓库根，重命名无目标而禁用。
+                    // 行上的右键由行自己的 context_menu 处理（内层优先）。
+                    .context_menu(tree_context_menu(
+                        cx.weak_entity(),
+                        TreeMenuTarget::Root,
+                        has_root,
+                    ))
+                    .child(list),
+            )
     }
 }
 
@@ -737,6 +1008,81 @@ mod tests {
     fn full_path_joins_relative() {
         let p = full_path(std::path::Path::new("/repo"), "src/main.rs");
         assert_eq!(p, std::path::PathBuf::from("/repo/src/main.rs"));
+    }
+
+    // ---- 文件管理：菜单目标与名称校验 ----
+
+    #[test]
+    fn menu_create_parent_by_target() {
+        // 目录行：在目录内建；文件行：同级建；空白处：根目录建。
+        assert_eq!(
+            TreeMenuTarget::Row { path: "src/git".into(), is_dir: true }.create_parent(),
+            "src/git"
+        );
+        assert_eq!(
+            TreeMenuTarget::Row { path: "src/main.rs".into(), is_dir: false }.create_parent(),
+            "src"
+        );
+        assert_eq!(
+            TreeMenuTarget::Row { path: "README.md".into(), is_dir: false }.create_parent(),
+            ""
+        );
+        assert_eq!(TreeMenuTarget::Root.create_parent(), "");
+    }
+
+    #[test]
+    fn menu_rename_disabled_on_blank() {
+        assert!(!TreeMenuTarget::Root.can_rename());
+        assert!(TreeMenuTarget::Row { path: "a.txt".into(), is_dir: false }.can_rename());
+    }
+
+    #[test]
+    fn validate_entry_name_accepts_normal_names() {
+        assert_eq!(validate_entry_name("main.rs").unwrap(), "main.rs");
+        assert_eq!(validate_entry_name("  notes.md  ").unwrap(), "notes.md");
+        assert_eq!(validate_entry_name(".gitignore").unwrap(), ".gitignore");
+        assert_eq!(validate_entry_name("新文件.txt").unwrap(), "新文件.txt");
+    }
+
+    #[test]
+    fn validate_entry_name_rejects_illegal() {
+        for raw in ["", "   ", ".", "..", "a/b.txt", "a\\b.txt", ".git"] {
+            assert!(validate_entry_name(raw).is_err(), "{raw:?} 应被拒绝");
+        }
+    }
+
+    #[test]
+    fn join_and_parent_rel() {
+        assert_eq!(join_rel("", "a.txt"), "a.txt");
+        assert_eq!(join_rel("src", "a.txt"), "src/a.txt");
+        assert_eq!(parent_rel("src/git/diff.rs"), "src/git");
+        assert_eq!(parent_rel("README.md"), "");
+        assert_eq!(base_name("src/main.rs"), "main.rs");
+    }
+
+    #[test]
+    fn remap_prefix_respects_segment_boundary() {
+        assert_eq!(
+            remap_prefix("src/main.rs", "src", "lib").as_deref(),
+            Some("lib/main.rs")
+        );
+        assert_eq!(remap_prefix("src", "src", "lib").as_deref(), Some("lib"));
+        // src2 不在 src 之下，不能被误改。
+        assert_eq!(remap_prefix("src2/main.rs", "src", "lib"), None);
+        assert_eq!(remap_prefix("README.md", "src", "lib"), None);
+        assert!(is_at_or_under("src/a.rs", "src"));
+        assert!(!is_at_or_under("src2/a.rs", "src"));
+    }
+
+    #[test]
+    fn flatten_shows_empty_dirs() {
+        // 空目录只出现在 all_dirs 里，文件列表无痕迹。
+        let files = vec!["README.md".to_string()];
+        let dirs = vec!["empty".to_string(), "nested/inner".to_string(), "nested".to_string()];
+        let rows = flatten_tree_with_dirs(&files, &dirs, &HashSet::new(), &HashMap::new());
+        let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(labels, vec!["empty", "nested", "README.md"]);
+        assert!(rows[0].is_dir && rows[0].file_count == 0);
     }
 
     #[test]

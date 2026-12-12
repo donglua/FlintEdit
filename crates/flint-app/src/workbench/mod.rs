@@ -7,6 +7,7 @@ pub mod changes;
 pub mod definition_picker;
 pub mod dialog_shell;
 pub mod dock;
+pub mod file_ops_dialog;
 pub mod file_tree;
 pub mod find_in_files;
 pub mod nav_rail;

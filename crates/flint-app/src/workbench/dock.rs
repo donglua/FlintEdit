@@ -20,7 +20,8 @@ use crate::views::{DiffEvent, EditableDiff, GitGraphEvent, GitGraphView, MergeVi
 use crate::window_manager::ExitFlush;
 use crate::workbench::bottom_bar::BottomBar;
 use crate::workbench::changes::{ChangesEvent, ChangesPanel};
-use crate::workbench::file_tree::{FileTreeEvent, FileTreePanel};
+use crate::workbench::file_ops_dialog::{FileOpsDialog, FileOpsEvent};
+use crate::workbench::file_tree::{parent_rel, remap_prefix, FileTreeEvent, FileTreePanel};
 use crate::workbench::find_in_files::{FindInFilesEvent, FindInFilesPanel};
 use crate::workbench::recent_files::{RecentFiles as RecentFilesModal, RecentFilesEvent};
 use crate::workbench::branch_popover::{
@@ -94,6 +95,8 @@ pub struct Workbench {
     pub settings_modal: Option<Entity<SettingsModal>>,
     pub quick_open: Option<Entity<QuickOpenModal>>,
     pub branch_popover: Option<Entity<BranchPopoverDialog>>,
+    /// 文件操作弹窗（文件树右键新建 / 重命名）。惰性构造，同上。
+    pub file_ops_dialog: Option<Entity<FileOpsDialog>>,
     pub tag_dialog: Option<Entity<TagDialogModal>>,
     pub push_dialog: Option<Entity<PushDialogModal>>,
     /// 最近文件弹窗（Cmd+E），与 QuickOpen 同构的顶层 overlay。
@@ -257,6 +260,7 @@ impl Workbench {
             // 三个弹窗一律惰性构造：它们只在用户显式触发时才需要，
             // eager 模式下也没有理由为它们付首帧代价。
             branch_popover: None,
+            file_ops_dialog: None,
             tag_dialog: None,
             push_dialog: None,
             recent_files: None,
@@ -833,6 +837,15 @@ impl Workbench {
             }
             FileTreeEvent::OpenMerge(path) => {
                 this.open_merge_resolver(path.clone(), window, cx);
+            }
+            FileTreeEvent::RequestCreate { parent, is_dir } => {
+                this.open_file_ops_create(parent.clone(), *is_dir, window, cx);
+            }
+            FileTreeEvent::RequestRename { path, is_dir } => {
+                this.open_file_ops_rename(path.clone(), *is_dir, window, cx);
+            }
+            FileTreeEvent::RevealInFileManager { path, is_dir: _ } => {
+                this.reveal_in_file_manager(path, cx);
             }
         })
         .detach();
@@ -1724,6 +1737,142 @@ impl Workbench {
         .detach();
 
         self.quick_open = Some(modal.clone());
+        modal
+    }
+
+    /// 文件树右键「新建文件 / 文件夹」：打开文件操作弹窗。
+    fn open_file_ops_create(
+        &mut self,
+        parent: String,
+        is_dir: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
+            self.toast("尚未打开仓库，无法新建".to_string(), cx);
+            return;
+        };
+        let modal = self.ensure_file_ops_dialog(window, cx);
+        modal.update(cx, |d, cx| {
+            d.show_create(root, parent, is_dir, window, cx);
+        });
+        cx.notify();
+    }
+
+    /// 文件树右键「重命名」：打开文件操作弹窗。
+    fn open_file_ops_rename(
+        &mut self,
+        path: String,
+        is_dir: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
+            self.toast("尚未打开仓库，无法重命名".to_string(), cx);
+            return;
+        };
+        let modal = self.ensure_file_ops_dialog(window, cx);
+        modal.update(cx, |d, cx| {
+            d.show_rename(root, path, is_dir, window, cx);
+        });
+        cx.notify();
+    }
+
+    /// 文件树右键「在文件管理器中显示」。
+    ///
+    /// 此前 `platform::reveal_in_file_manager` 是无调用方的死代码
+    /// （审计 #5）；这里接上。空路径 = 仓库根目录本身。
+    fn reveal_in_file_manager(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
+            self.toast("尚未打开仓库".to_string(), cx);
+            return;
+        };
+        let full = if path.is_empty() {
+            root
+        } else {
+            root.join(path)
+        };
+        if !crate::platform::reveal_in_file_manager(&full) {
+            self.toast(format!("无法在文件管理器中显示：{}", full.display()), cx);
+        }
+    }
+
+    fn toast(&mut self, msg: String, cx: &mut Context<Self>) {
+        self.status_bar.update(cx, |sb, cx| {
+            sb.toast = Some(msg);
+            cx.notify();
+        });
+    }
+
+    /// 文件操作落盘后的统一刷新：文件树重扫 + Git 状态重读。
+    ///
+    /// 两者缺一都会露馅：只刷状态，新文件在树上不出现；
+    /// 只重扫树，新文件的未跟踪标记（U）与重命名后的删除/新增
+    /// 状态不更新，变更面板也看不到。
+    fn refresh_after_file_op(&mut self, cx: &mut Context<Self>) {
+        self.left_panel.update(cx, |panel, cx| {
+            panel.reload(cx);
+            cx.notify();
+        });
+        let store_entity = self.repo_store.clone();
+        let handle = StoreHandle::from_store(store_entity.read(cx));
+        store_entity.update(cx, |_, cx| {
+            handle.refresh_status(cx);
+            cx.notify();
+        });
+    }
+
+    /// 取（必要时构造）文件操作弹窗。惰性契约同 `ensure_branch_popover`。
+    fn ensure_file_ops_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<FileOpsDialog> {
+        if let Some(existing) = &self.file_ops_dialog {
+            return existing.clone();
+        }
+        let modal = cx.new(|cx| FileOpsDialog::with_window(window, cx));
+
+        cx.subscribe_in(&modal, window, |this, _, event: &FileOpsEvent, window, cx| {
+            match event {
+                FileOpsEvent::Created { path, is_dir } => {
+                    let parent = parent_rel(path).to_string();
+                    this.left_panel.update(cx, |panel, cx| {
+                        panel.expand_to(&parent);
+                        cx.notify();
+                    });
+                    this.refresh_after_file_op(cx);
+                    if !is_dir {
+                        // 新建文件立刻打开编辑：建完还要自己去树上找
+                        // 是多余的一步（所有编辑器的共同行为）。
+                        this.open_editor_path(path.clone(), window, cx);
+                    }
+                }
+                FileOpsEvent::Renamed { from, to, is_dir: _ } => {
+                    // 已打开 Tab 与 Diff 视图的路径跟随新位置，
+                    // 否则保存会把文件写回旧路径。
+                    this.tab_host.update(cx, |host, cx| {
+                        host.rename_tabs(from, to, cx);
+                    });
+                    this.diff_view.update(cx, |diff, cx| {
+                        if let Some(new_path) = remap_prefix(&diff.path, from, to) {
+                            diff.path = new_path;
+                            cx.notify();
+                        }
+                    });
+                    this.left_panel.update(cx, |panel, cx| {
+                        panel.remap_expanded(from, to);
+                        cx.notify();
+                    });
+                    this.refresh_after_file_op(cx);
+                }
+                FileOpsEvent::Dismiss => {}
+            }
+            cx.notify();
+        })
+        .detach();
+
+        self.file_ops_dialog = Some(modal.clone());
         modal
     }
 
@@ -3397,6 +3546,10 @@ impl Render for Workbench {
                 .clone()
                 .filter(|m| m.read(cx).open)
                 .map(Modal::Settings),
+            self.file_ops_dialog
+                .clone()
+                .filter(|m| m.read(cx).open)
+                .map(Modal::FileOps),
         ]
         .into_iter()
         .flatten()
@@ -3424,6 +3577,8 @@ enum Modal {
     Definition(Entity<crate::workbench::DefinitionPicker>),
     /// 设置模态窗（`⌘,` / 轨底 Settings 图标）。不是 Dock 面板。
     Settings(Entity<SettingsModal>),
+    /// 文件操作弹窗（文件树右键新建 / 重命名）。
+    FileOps(Entity<FileOpsDialog>),
 }
 
 impl Modal {
@@ -3435,6 +3590,7 @@ impl Modal {
             Modal::RecentFiles(e) => ("recent-files-backdrop", e.into_any_element(), false),
             Modal::Definition(e) => ("definition-picker-backdrop", e.into_any_element(), false),
             Modal::Settings(e) => ("settings-backdrop", e.into_any_element(), true),
+            Modal::FileOps(e) => ("file-ops-backdrop", e.into_any_element(), true),
         };
         let mut overlay = div()
             .id(id)

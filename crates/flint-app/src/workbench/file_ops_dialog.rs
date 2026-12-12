@@ -1,0 +1,535 @@
+//! 文件操作弹窗：新建文件 / 新建文件夹 / 重命名。
+//!
+//! 入口是文件树右键菜单（`FileTreeEvent::RequestCreate` /
+//! `RequestRename`），弹窗本身挂在 Workbench 顶层 overlay——
+//! 与分支 / 标签弹窗同一套 `overlay_card` + `OverlayFocus` 原语，
+//! 不新造输入组件。左栏只有 240px，弹窗画在面板内会被裁掉。
+//!
+//! 落盘在弹窗内同步完成（单文件创建 / 改名是微秒级操作），
+//! 成功后发事件让 Workbench 做后续：打开新文件、Tab 路径跟随、
+//! 文件树重扫、Git 状态刷新。失败（重名 / 非法名 / IO 错误）
+//! 留在弹窗内显示错误，不关窗、不崩溃，用户改完名字可直接重试。
+
+use std::path::PathBuf;
+
+use crate::ui_kit::prelude::*;
+use crate::ui_kit::theme;
+use crate::workbench::dialog_shell as shell;
+use crate::workbench::file_tree::{base_name, join_rel, parent_rel, validate_entry_name};
+
+/// 文件操作弹窗发出的事件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileOpsEvent {
+    /// 已创建（文件或文件夹），`path` 为仓库相对路径。
+    Created { path: String, is_dir: bool },
+    /// 已重命名。已打开的 Tab 需按 `from` → `to` 前缀跟随。
+    Renamed {
+        from: String,
+        to: String,
+        is_dir: bool,
+    },
+    Dismiss,
+}
+
+impl EventEmitter<FileOpsEvent> for FileOpsDialog {}
+
+/// 弹窗当前的操作模式。
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Mode {
+    Create { parent: String, is_dir: bool },
+    Rename { path: String, is_dir: bool },
+}
+
+impl Mode {
+    fn title(&self) -> &'static str {
+        match self {
+            Mode::Create { is_dir: false, .. } => "新建文件",
+            Mode::Create { is_dir: true, .. } => "新建文件夹",
+            Mode::Rename { .. } => "重命名",
+        }
+    }
+
+    /// 标题下的上下文行：让用户确认操作落在哪。
+    fn context(&self) -> String {
+        match self {
+            Mode::Create { parent, .. } if parent.is_empty() => "位置：仓库根目录".to_string(),
+            Mode::Create { parent, .. } => format!("位置：{parent}/"),
+            Mode::Rename { path, .. } => path.clone(),
+        }
+    }
+}
+
+/// 文件操作弹窗状态。
+pub struct FileOpsDialog {
+    pub open: bool,
+    mode: Option<Mode>,
+    root: Option<PathBuf>,
+    /// 输入框当前文本（`InputEvent::Change` 同步进来，
+    /// 确认时不必再读实体，纯逻辑可单测）。
+    name: String,
+    error: Option<String>,
+    input: Option<Entity<InputState>>,
+    focus: Option<FocusHandle>,
+    overlay_focus: OverlayFocus,
+}
+
+impl FileOpsDialog {
+    pub fn new() -> Self {
+        Self {
+            open: false,
+            mode: None,
+            root: None,
+            name: String::new(),
+            error: None,
+            input: None,
+            focus: None,
+            overlay_focus: OverlayFocus::new(),
+        }
+    }
+
+    pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("输入名称…"));
+        cx.subscribe(&input, |this, state, event: &InputEvent, cx| match event {
+            InputEvent::Change => {
+                this.name = state.read(cx).value().to_string();
+                // 改名后旧错误不再成立，清掉免得误导。
+                this.error = None;
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => {
+                // 订阅回调没有 window，焦点恢复由卡片 on_key_down
+                // 的回车分支补（与 BranchPopover 同一约定）；
+                // confirm 成功后 open=false，二次调用是空操作。
+                if let Some(ev) = this.confirm() {
+                    cx.emit(ev);
+                }
+                cx.notify();
+            }
+            _ => {}
+        })
+        .detach();
+
+        let mut this = Self::new();
+        this.input = Some(input);
+        this.focus = Some(cx.focus_handle());
+        this
+    }
+
+    pub fn show_create(
+        &mut self,
+        root: PathBuf,
+        parent: String,
+        is_dir: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show(
+            root,
+            Mode::Create { parent, is_dir },
+            String::new(),
+            window,
+            cx,
+        );
+    }
+
+    pub fn show_rename(
+        &mut self,
+        root: PathBuf,
+        path: String,
+        is_dir: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let initial = base_name(&path).to_string();
+        self.show(root, Mode::Rename { path, is_dir }, initial, window, cx);
+    }
+
+    fn show(
+        &mut self,
+        root: PathBuf,
+        mode: Mode,
+        initial: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.root = Some(root);
+        self.mode = Some(mode);
+        self.name = initial.clone();
+        self.error = None;
+        self.open = true;
+        self.overlay_focus.capture_from(window, &*cx);
+        if let Some(input) = self.input.clone() {
+            input.update(cx, |state, cx| {
+                state.set_value(initial, window, cx);
+                state.focus(window, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    pub fn hide(&mut self) {
+        self.open = false;
+        self.mode = None;
+        self.error = None;
+    }
+
+    fn hide_and_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hide();
+        self.overlay_focus.restore_to(window, cx);
+    }
+
+    /// 执行当前操作。成功关窗并返回事件；失败留在窗内并写 `error`。
+    ///
+    /// 重命名为同名是合法的「什么都不做」：关窗、不发事件，
+    /// 不能报「已存在」——存在的正是它自己。
+    fn confirm(&mut self) -> Option<FileOpsEvent> {
+        if !self.open {
+            return None;
+        }
+        let (Some(mode), Some(root)) = (self.mode.clone(), self.root.clone()) else {
+            self.hide();
+            return None;
+        };
+        let name = match validate_entry_name(&self.name) {
+            Ok(name) => name,
+            Err(msg) => {
+                self.error = Some(msg);
+                return None;
+            }
+        };
+
+        match mode {
+            Mode::Create { parent, is_dir } => {
+                let rel = join_rel(&parent, &name);
+                let abs = root.join(&rel);
+                if abs.symlink_metadata().is_ok() {
+                    self.error = Some(format!("已存在：{rel}"));
+                    return None;
+                }
+                let result = if is_dir {
+                    std::fs::create_dir(&abs)
+                } else {
+                    // create_new：与上面的存在检查之间若有人抢先建了
+                    // 同名文件，这里失败而不是把对方内容截断。
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&abs)
+                        .map(|_| ())
+                };
+                match result {
+                    Ok(()) => {
+                        self.hide();
+                        Some(FileOpsEvent::Created { path: rel, is_dir })
+                    }
+                    Err(e) => {
+                        self.error = Some(format!("创建失败：{e}"));
+                        None
+                    }
+                }
+            }
+            Mode::Rename { path, is_dir } => {
+                if name == base_name(&path) {
+                    self.hide();
+                    return None;
+                }
+                let rel = join_rel(parent_rel(&path), &name);
+                let abs_to = root.join(&rel);
+                // 仅大小写不同的改名（Main.rs → main.rs）：目标「存在」
+                // 的正是源文件自己（大小写不敏感文件系统上），放行。
+                let case_only = rel.to_lowercase() == path.to_lowercase();
+                if !case_only && abs_to.symlink_metadata().is_ok() {
+                    self.error = Some(format!("已存在：{rel}"));
+                    return None;
+                }
+                match std::fs::rename(root.join(&path), &abs_to) {
+                    Ok(()) => {
+                        self.hide();
+                        Some(FileOpsEvent::Renamed {
+                            from: path,
+                            to: rel,
+                            is_dir,
+                        })
+                    }
+                    Err(e) => {
+                        self.error = Some(format!("重命名失败：{e}"));
+                        None
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Render for FileOpsDialog {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme::colors(cx);
+        let Some(mode) = self.mode.clone() else {
+            return div().into_any_element();
+        };
+
+        let mut children: Vec<AnyElement> = vec![
+            shell::header(mode.title(), "回车确认 · Esc 取消", cx).into_any_element(),
+            div()
+                .px_2()
+                .text_xs()
+                .text_color(colors.text_muted)
+                .child(SharedString::from(mode.context()))
+                .into_any_element(),
+        ];
+        if let Some(input) = &self.input {
+            children.push(Input::new(input).into_any_element());
+        }
+        if let Some(error) = &self.error {
+            children.push(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(colors.log_error)
+                    .child(SharedString::from(error.clone()))
+                    .into_any_element(),
+            );
+        }
+
+        let mut card = overlay_card(children, &colors)
+            .id("file-ops-card")
+            .w(px(420.))
+            .p_2()
+            .gap_1();
+        if let Some(focus) = &self.focus {
+            card = card.track_focus(focus);
+        }
+        card = card.on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+            match ev.keystroke.key.as_str() {
+                "escape" => {
+                    this.hide_and_restore(window, cx);
+                    cx.emit(FileOpsEvent::Dismiss);
+                    cx.notify();
+                }
+                "enter" => {
+                    // 输入框的 PressEnter 可能先于或后于这里触发；
+                    // confirm 幂等（成功后 open=false），两边都调安全。
+                    // 失败时弹窗仍开着，绝不能恢复焦点把用户踢出输入框。
+                    let event = this.confirm();
+                    if !this.open {
+                        this.overlay_focus.restore_to(window, cx);
+                    }
+                    if let Some(event) = event {
+                        cx.emit(event);
+                    }
+                    cx.notify();
+                }
+                _ => {}
+            }
+        }));
+
+        let button = |id: &'static str, label: &'static str, primary: bool| {
+            div()
+                .id(id)
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .text_sm()
+                .bg(if primary {
+                    colors.accent
+                } else {
+                    colors.selection_bg
+                })
+                .text_color(if primary {
+                    colors.accent_fg
+                } else {
+                    colors.text
+                })
+                .child(label)
+        };
+
+        card.child(
+            div()
+                .flex()
+                .flex_row()
+                .justify_end()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .child(button("file-ops-cancel", "取消", false).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.hide_and_restore(window, cx);
+                        cx.emit(FileOpsEvent::Dismiss);
+                        cx.notify();
+                    },
+                )))
+                .child(button("file-ops-confirm", "确定", true).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        let event = this.confirm();
+                        if !this.open {
+                            this.overlay_focus.restore_to(window, cx);
+                        }
+                        if let Some(event) = event {
+                            cx.emit(event);
+                        }
+                        cx.notify();
+                    },
+                ))),
+        )
+        .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("flint_file_ops_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn dialog(root: &PathBuf, mode: Mode, name: &str) -> FileOpsDialog {
+        let mut d = FileOpsDialog::new();
+        d.open = true;
+        d.root = Some(root.clone());
+        d.mode = Some(mode);
+        d.name = name.to_string();
+        d
+    }
+
+    #[test]
+    fn create_file_and_dir() {
+        let root = temp_root("create");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+
+        let mut d = dialog(
+            &root,
+            Mode::Create {
+                parent: "src".into(),
+                is_dir: false,
+            },
+            "new.rs",
+        );
+        assert_eq!(
+            d.confirm(),
+            Some(FileOpsEvent::Created {
+                path: "src/new.rs".into(),
+                is_dir: false
+            })
+        );
+        assert!(root.join("src/new.rs").is_file());
+        assert!(!d.open);
+
+        let mut d = dialog(
+            &root,
+            Mode::Create {
+                parent: String::new(),
+                is_dir: true,
+            },
+            "docs",
+        );
+        assert_eq!(
+            d.confirm(),
+            Some(FileOpsEvent::Created {
+                path: "docs".into(),
+                is_dir: true
+            })
+        );
+        assert!(root.join("docs").is_dir());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn create_duplicate_and_illegal_name_stay_open_with_error() {
+        let root = temp_root("dup");
+        std::fs::write(root.join("a.txt"), "x").unwrap();
+
+        let mut d = dialog(
+            &root,
+            Mode::Create {
+                parent: String::new(),
+                is_dir: false,
+            },
+            "a.txt",
+        );
+        assert_eq!(d.confirm(), None);
+        assert!(d.open, "重名时弹窗应留在打开态让用户改名");
+        assert!(d.error.as_deref().unwrap().contains("已存在"));
+        // 原文件内容不被截断。
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "x");
+
+        let mut d = dialog(
+            &root,
+            Mode::Create {
+                parent: String::new(),
+                is_dir: false,
+            },
+            "../evil.txt",
+        );
+        assert_eq!(d.confirm(), None);
+        assert!(d.open && d.error.is_some());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rename_file_and_same_name_noop() {
+        let root = temp_root("rename");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/old.rs"), "x").unwrap();
+
+        let mut d = dialog(
+            &root,
+            Mode::Rename {
+                path: "src/old.rs".into(),
+                is_dir: false,
+            },
+            "new.rs",
+        );
+        assert_eq!(
+            d.confirm(),
+            Some(FileOpsEvent::Renamed {
+                from: "src/old.rs".into(),
+                to: "src/new.rs".into(),
+                is_dir: false
+            })
+        );
+        assert!(root.join("src/new.rs").is_file());
+        assert!(!root.join("src/old.rs").exists());
+
+        // 同名重命名：关窗、无事件、不报错。
+        let mut d = dialog(
+            &root,
+            Mode::Rename {
+                path: "src/new.rs".into(),
+                is_dir: false,
+            },
+            "new.rs",
+        );
+        assert_eq!(d.confirm(), None);
+        assert!(!d.open && d.error.is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rename_onto_existing_is_rejected() {
+        let root = temp_root("rename_dup");
+        std::fs::write(root.join("a.txt"), "a").unwrap();
+        std::fs::write(root.join("b.txt"), "b").unwrap();
+
+        let mut d = dialog(
+            &root,
+            Mode::Rename {
+                path: "a.txt".into(),
+                is_dir: false,
+            },
+            "b.txt",
+        );
+        assert_eq!(d.confirm(), None);
+        assert!(d.open && d.error.is_some());
+        assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "b");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

@@ -133,6 +133,20 @@ pub fn is_git_internal(path: &str) -> bool {
 /// macOS 用 `open -R`（在 Finder 里选中该文件），
 /// 其它平台退化为打开所在目录。失败时不 panic——这是便利功能，
 /// 打不开不应该让应用崩溃。
+/// Linux `xdg-open` 的目标：文件打开所在目录，目录打开它自己。
+///
+/// 无条件取 `parent()` 的话，对目录点「在文件管理器中显示」
+/// 会打开它的上一级，用户还得再双击一次——等于没定位。
+/// 抽成纯函数是为了能单测（真调 `xdg-open` 会在测试机上弹窗口）。
+#[cfg(any(target_os = "linux", test))]
+fn linux_reveal_target(full_path: &std::path::Path, is_dir: bool) -> &std::path::Path {
+    if is_dir {
+        full_path
+    } else {
+        full_path.parent().unwrap_or(full_path)
+    }
+}
+
 pub fn reveal_in_file_manager(full_path: &std::path::Path) -> bool {
     let mut cmd = if cfg!(target_os = "macos") {
         let mut c = std::process::Command::new("open");
@@ -144,7 +158,7 @@ pub fn reveal_in_file_manager(full_path: &std::path::Path) -> bool {
         c
     } else {
         let mut c = std::process::Command::new("xdg-open");
-        c.arg(full_path.parent().unwrap_or(full_path));
+        c.arg(linux_reveal_target(full_path, full_path.is_dir()));
         c
     };
 
@@ -169,6 +183,23 @@ mod tests {
             assert_eq!(m, PrimaryModifier::Control);
             assert_eq!(m.label(), "Ctrl+");
         }
+    }
+
+    #[test]
+    fn linux_reveal_opens_dir_itself_and_file_parent() {
+        use std::path::Path;
+        assert_eq!(
+            linux_reveal_target(Path::new("/repo/src"), true),
+            Path::new("/repo/src")
+        );
+        assert_eq!(
+            linux_reveal_target(Path::new("/repo/src/main.rs"), false),
+            Path::new("/repo/src")
+        );
+        assert_eq!(
+            linux_reveal_target(Path::new("/repo"), true),
+            Path::new("/repo")
+        );
     }
 
     #[test]

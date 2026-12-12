@@ -2500,25 +2500,28 @@ pub fn rank_paths<'a>(needle: &str, paths: &'a [String], limit: usize) -> Vec<(&
     scored
 }
 
+/// 文件树 / Quick Open 扫描时跳过的噪声目录（文件与目录扫描共用同一份，
+/// 否则两边口径漂移会出现「树上有、搜不到」或反之）。
+const SKIP_DIRS: &[&str] = &[
+    ".git",
+    "target",
+    "node_modules",
+    "dist",
+    "build",
+    ".next",
+    ".venv",
+    "vendor",
+    "__pycache__",
+    ".dsh-corepack",
+    ".pnpm-store",
+];
+
 /// 递归列出仓库内所有可被 Quick Open 找到的文件。
 ///
 /// 刻意**不**复用 `git ls-files`：未跟踪文件也应当能被 Cmd+P 找到。
 /// 但必须跳过 `.git`、`target`、`node_modules` 等噪声目录，
 /// 否则在一个 Rust 项目里会扫出几万个构建产物。
 pub fn list_tracked_files(root: &Path, limit: usize) -> Vec<String> {
-    const SKIP: &[&str] = &[
-        ".git",
-        "target",
-        "node_modules",
-        "dist",
-        "build",
-        ".next",
-        ".venv",
-        "vendor",
-        "__pycache__",
-        ".dsh-corepack",
-        ".pnpm-store",
-    ];
 
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -2533,7 +2536,7 @@ pub fn list_tracked_files(root: &Path, limit: usize) -> Vec<String> {
         };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if SKIP.contains(&name.as_str()) {
+            if SKIP_DIRS.contains(&name.as_str()) {
                 continue;
             }
             let path = entry.path();
@@ -2544,6 +2547,46 @@ pub fn list_tracked_files(root: &Path, limit: usize) -> Vec<String> {
                 if let Ok(rel) = path.strip_prefix(root) {
                     out.push(rel.to_string_lossy().replace('\\', "/"));
                 }
+                if out.len() >= limit {
+                    break;
+                }
+            }
+        }
+    }
+
+    out.sort();
+    out
+}
+
+/// 递归列出仓库内所有目录（含空目录），供文件树展示。
+///
+/// 与 [`list_tracked_files`] 分开扫：Quick Open 只要文件，
+/// 而文件树若只靠文件推导目录，新建的空文件夹永远不出现。
+/// 跳过口径与文件扫描共用 [`SKIP_DIRS`]。
+pub fn list_repo_dirs(root: &Path, limit: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+
+    while let Some(dir) = stack.pop() {
+        if out.len() >= limit {
+            break;
+        }
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if SKIP_DIRS.contains(&name.as_str()) {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                if let Ok(rel) = path.strip_prefix(root) {
+                    out.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+                stack.push(path);
                 if out.len() >= limit {
                     break;
                 }
@@ -3095,6 +3138,27 @@ mod tests {
         assert!(
             !files.iter().any(|f| f.starts_with("target/")),
             "构建产物不应进入 Quick Open: {files:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_dirs_includes_empty_and_skips_noise() {
+        let dir = std::env::temp_dir().join(format!("flint_list_dirs_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("empty")).unwrap();
+        std::fs::create_dir_all(dir.join("src/git")).unwrap();
+        std::fs::create_dir_all(dir.join("target/debug")).unwrap();
+        std::fs::create_dir_all(dir.join(".git/objects")).unwrap();
+
+        let dirs = list_repo_dirs(&dir, 100);
+        assert!(dirs.contains(&"empty".to_string()), "空目录必须出现: {dirs:?}");
+        assert!(dirs.contains(&"src".to_string()));
+        assert!(dirs.contains(&"src/git".to_string()));
+        assert!(
+            !dirs.iter().any(|d| d.starts_with("target") || d.starts_with(".git")),
+            "噪声目录不应进入文件树: {dirs:?}"
         );
 
         let _ = std::fs::remove_dir_all(&dir);

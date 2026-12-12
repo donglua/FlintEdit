@@ -795,6 +795,42 @@ impl TabHost {
         }
     }
 
+    /// 文件 / 目录重命名后，让已打开 Tab 的路径跟随新位置。
+    ///
+    /// 目录重命名影响其下全部 Tab（按段边界前缀映射，见
+    /// `file_tree::remap_prefix`）。不跟随的后果：Tab 还指着旧路径，
+    /// 一保存就把文件在旧位置写回来，等于重命名被悄悄撤销。
+    /// 惰性 Tab 的会话快照路径、blame 归属一并更新；
+    /// 编辑器缓冲与脏状态原样保留（内容没变，只是换了门牌）。
+    pub fn rename_tabs(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
+        let mut changed = false;
+        for tab in &mut self.tabs.tabs {
+            if let Some(new_path) = crate::workbench::file_tree::remap_prefix(&tab.path, from, to) {
+                tab.display = new_path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&new_path)
+                    .to_string();
+                if let Some(lazy) = &mut tab.lazy {
+                    lazy.snapshot.path = new_path.clone();
+                }
+                tab.path = new_path;
+                changed = true;
+            }
+        }
+        if let Some(blame_path) = &self.blame_path {
+            if let Some(new_path) =
+                crate::workbench::file_tree::remap_prefix(blame_path, from, to)
+            {
+                self.blame_path = Some(new_path);
+            }
+        }
+        if changed {
+            self.emit_active_tab(cx);
+            cx.notify();
+        }
+    }
+
     /// 保存当前激活 Tab（按原始编码、BOM 与 EOL 无损写回）。
     pub fn save_active(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.repo_root.clone() else {
