@@ -3169,9 +3169,11 @@ impl Render for Workbench {
                 )
         });
 
-        // 顶部 chrome 条：分支胶囊（效果图标题栏位置；Linux 原生标题栏
-        // 之下、内容区顶部）。非 Git 或分支未读到时整条不画，不留空带。
-        // 点击沿用 BranchPopover（与 ⌘B / 菜单同一入口）。
+        // 顶部 chrome 条：分支胶囊 + 标签入口（效果图标题栏位置；Linux
+        // 原生标题栏之下、内容区顶部）。非 Git 或分支未读到时整条不画，
+        // 不留空带。分支胶囊点击沿用 BranchPopover（与 ⌘B / 菜单同一
+        // 入口）；标签弹窗此前只有 macOS 菜单入口，Linux 无从打开，
+        // 因此在胶囊旁常驻一个「标签」入口（两平台一致）。
         let branch_pill = {
             let store = self.repo_store.read(cx);
             store.status.as_ref().and_then(|status| {
@@ -3188,6 +3190,7 @@ impl Render for Workbench {
                 .flex()
                 .flex_row()
                 .items_center()
+                .gap_2()
                 .h(px(40.))
                 .flex_shrink_0()
                 .px_3()
@@ -3212,6 +3215,26 @@ impl Render for Workbench {
                         .child(SharedString::from(label))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_branch_popover(window, cx);
+                        })),
+                )
+                .child(
+                    div()
+                        .id("tag-entry")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .py_0p5()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .bg(colors.diff_hunk_bg)
+                        .text_sm()
+                        .text_color(colors.text_muted)
+                        .child("标签")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.tag_target_oid = None;
+                            this.open_tag_dialog(window, cx);
                         })),
                 )
         });
