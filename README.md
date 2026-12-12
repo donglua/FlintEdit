@@ -62,7 +62,8 @@ FlintEdit/
 ### Linux（已验证 / 未验证）
 
 - [x] `cargo build -p flint-app` 通过；`flint` 可启动、打开文件 / 目录 / 空草稿（Xvfb + Mesa lavapipe 软件渲染 GUI 截图验证，含 `Ctrl+N` 新建空窗口、无参数启动回退当前目录）
-- [x] `cargo test -p flint-core`（243 passed）与 `cargo test -p flint-app`（410 个测试，含 WCAG AA 与原语单测）
+- [x] `cargo test -p flint-core`（254 passed）与 `cargo test -p flint-app`（411 passed，含 WCAG AA 与原语单测；另有 1 个符号索引计时断言高负载下抖动，单跑通过）
+- [x] Markdown Source / Split / Preview 三模式（分段控件与 `Ctrl+Shift+V` 切换、Split 实时刷新，深浅主题截图验证）；图片占位不加载、链接不可点击、非完整 CommonMark
 - [x] `./scripts/package_linux.sh` 产出 `.tar.xz` 10.27 MiB ≤ 11 MiB，包内容完整；桌面入口三处 app_id 一致（`io.github.donglua.flintedit`）
 - [x] 热启动 115 ms（无 GPU VM 参考值）≤ 220 ms
 - [ ] 10 Tab 内存 ≤ 50 MB：VM 实测 132 MB PSS **未通过**，真 GPU 机器待复测

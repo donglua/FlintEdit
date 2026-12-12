@@ -457,3 +457,24 @@ flowchart TB
   10 Tab 内存门禁 ≤ 50 MB 未通过（VM 实测 132 MB PSS，
   真 GPU 待复测，口径暂不动）；Wayland / X11 桌面验收清单
   未跑；v0.1.0 未发布、未打标签。
+
+## 附录 J：Markdown 预览落地记录（2026-12-12）
+
+- **解析器**：flint-core 新增零依赖手写 Markdown 解析器，产出 AST，
+  覆盖 ATX/Setext 标题、段落、嵌套/任务列表、围栏/缩进代码块、
+  引用、对齐表格、分隔线、链接、图片占位、行内强调/删除线/代码、
+  自动链接、front matter 跳过、HTML 剥离降级；解析永不失败。
+  不引入第三方 Markdown crate，包体积门禁依赖面不受影响
+  （打包体积未实测）。
+- **三模式**：`.md` / `.markdown` Tab 在 TabBar 右侧出现
+  Source / Split / Preview 分段控件，`Ctrl+Shift+V`（macOS
+  `Cmd+Shift+V` 代码分支）循环切换，视图菜单有入口；模式按路径
+  记在 TabHost，默认 Source。Split 左源码右预览、编辑实时刷新；
+  预览只用主题 token，深浅共用；解析上限 1 MiB，超限截断提示。
+- **验证**：Linux（Xvfb + Mesa lavapipe）深浅主题截图；单测
+  flint-core 254、flint-app 411 passed（另有 1 个既有计时抖动
+  单跑通过）。审计第 8 项判定 ❌ → ⚠️，汇总 ✅ 15 / ⚠️ 23 / ❌ 4。
+- **限制 / 未验证**：图片只画占位，本地/远程均不加载；链接只
+  着色不可点击；非完整 CommonMark（链接引用定义、脚注、公式、
+  Mermaid 不支持，降级文本）；macOS 菜单、快捷键与渲染未实机
+  验证；v0.1.0 未发布、未打标签。

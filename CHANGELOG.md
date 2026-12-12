@@ -8,6 +8,14 @@
 
 ### Added
 
+- **Markdown 预览**：`.md` / `.markdown` Tab 新增 Source / Split /
+  Preview 三模式（TabBar 分段控件、`Ctrl+Shift+V`（macOS
+  `Cmd+Shift+V` 代码分支）循环切换、视图菜单入口），Split 编辑实时
+  刷新预览，深浅主题共用主题 token，Linux 截图验证。解析器为
+  flint-core 零依赖手写实现，不引入新依赖。限制：图片只画占位
+  不加载、链接只着色不可点击、非完整 CommonMark（链接引用定义 /
+  脚注 / 公式 / Mermaid 降级文本）、解析上限 1 MiB；macOS 未验证。
+
 - **多窗口与重启恢复（审计修复批次 4）**：`Ctrl+N`（macOS `Cmd+N`，
   代码分支已实现、待 Mac 实机验证）与文件菜单「新建窗口」从任意窗口
   打开新空窗口，可在其中打开仓库；同一仓库重复打开仍只激活已有窗口。
@@ -136,7 +144,7 @@
   关窗 / 退出恢复列表、展开目录与左栏面板已有单测，`Ctrl+N`
   新建空窗口与退出时 `expanded_dirs` / `left_panel` 落盘已在
   Linux（Xvfb + lavapipe）GUI 验证。
-- 功能对齐审计仍有未对齐项（Markdown 预览、分支与修订比较、
+- 功能对齐审计仍有未对齐项（分支与修订比较、
   Diff 二进制 / 图片预览、拖拽打开、AI 扩展插槽等），逐项判定
   见 `docs/FEATURE_AUDIT.md`；v0.1.0 发布标准未达成。
 - CI 迁移方案待决策（三选一，见 `docs/linux.md` §7）：glibc 2.35
