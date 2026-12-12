@@ -1487,21 +1487,13 @@ impl Workbench {
                     handle.revert_commit(oid, is_merge, cx);
                 });
             }
-            GitGraphEvent::Reset { oid, hard } => {
-                let (oid, hard) = (oid.clone(), *hard);
+            GitGraphEvent::Reset { oid, mode } => {
+                let (oid, mode) = (oid.clone(), *mode);
                 let store_entity = this.repo_store.clone();
                 let handle = StoreHandle::from_store(store_entity.read(cx));
                 store_entity.update(cx, |s, cx| {
                     s.pending_writes += 1;
-                    handle.reset_to_commit(
-                        oid,
-                        if hard {
-                            flint_core::ResetMode::Hard
-                        } else {
-                            flint_core::ResetMode::Mixed
-                        },
-                        cx,
-                    );
+                    handle.reset_to_commit(oid, mode, cx);
                 });
             }
             GitGraphEvent::TagAt(oid) => {

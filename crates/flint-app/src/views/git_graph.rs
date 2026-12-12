@@ -30,6 +30,7 @@ use crate::ui_kit::prelude::*;
 use flint_core::git::align::{align_file_diff, AlignedDiffRow};
 use flint_core::git::diff::FileDiff;
 use flint_core::git::history::{GraphEdge, GraphRow, HistoryPage};
+use flint_core::ResetMode;
 
 use crate::ui_kit::theme;
 use crate::views::editable_diff::EditableDiff;
@@ -303,7 +304,10 @@ impl GitGraphView {
     /// 确认执行 `Reset --hard`，消费待确认状态并生成事件。
     pub fn confirm_hard_reset(&mut self) -> Option<GitGraphEvent> {
         let oid = self.pending_hard_reset.take()?;
-        Some(GitGraphEvent::Reset { oid, hard: true })
+        Some(GitGraphEvent::Reset {
+            oid,
+            mode: ResetMode::Hard,
+        })
     }
 }
 
@@ -599,8 +603,9 @@ pub enum GitGraphEvent {
     CherryPick(String),
     /// 右键菜单：反向应用该提交。`is_merge` 决定是否传 `-m 1`。
     Revert { oid: String, is_merge: bool },
-    /// 右键菜单：把当前分支重置到该提交。`hard` 为真时已由 UI 二次确认。
-    Reset { oid: String, hard: bool },
+    /// 右键菜单：把当前分支重置到该提交。`Hard` 已由 UI 二次确认；
+    /// `Soft` 保留暂存区与工作区（改动回到已暂存），`Mixed` 只保留工作区。
+    Reset { oid: String, mode: ResetMode },
     /// 右键菜单：在该提交上建标签。
     TagAt(String),
 }
@@ -814,13 +819,15 @@ fn render_graph_row(
                 }
             };
 
-            let (e1, e2, e3, e5) = (
+            let (e1, e2, e3, e5, e6) = (
+                emit.clone(),
                 emit.clone(),
                 emit.clone(),
                 emit.clone(),
                 emit.clone(),
             );
-            let (o1, o2, o3, o4, o5) = (
+            let (o1, o2, o3, o4, o5, o6) = (
+                oid_menu.clone(),
                 oid_menu.clone(),
                 oid_menu.clone(),
                 oid_menu.clone(),
@@ -842,19 +849,33 @@ fn render_graph_row(
                 )
             }))
             .separator()
+            .item(PopupMenuItem::new(
+                "Reset Soft 到此提交（改动回到已暂存）",
+            )
+            .on_click(move |_, _, app| {
+                e6(
+                    GitGraphEvent::Reset {
+                        oid: o6.clone(),
+                        mode: ResetMode::Soft,
+                    },
+                    app,
+                )
+            }))
             .item(
-                PopupMenuItem::new("Reset 到此提交（保留改动）").on_click(move |_, _, app| {
-                    e3(
-                        GitGraphEvent::Reset {
-                            oid: o3.clone(),
-                            hard: false,
-                        },
-                        app,
-                    )
-                }),
+                PopupMenuItem::new("Reset Mixed 到此提交（改动回到未暂存）").on_click(
+                    move |_, _, app| {
+                        e3(
+                            GitGraphEvent::Reset {
+                                oid: o3.clone(),
+                                mode: ResetMode::Mixed,
+                            },
+                            app,
+                        )
+                    },
+                ),
             )
             .item(
-                PopupMenuItem::new("Reset 到此提交（丢弃改动）")
+                PopupMenuItem::new("Reset Hard 到此提交（丢弃改动）")
                     .danger()
                     .on_click(move |_, _, app| {
                         // 破坏性操作先进入视图内的二次确认条，绝不直接 reset --hard。
