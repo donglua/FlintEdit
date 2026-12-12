@@ -49,6 +49,17 @@ pub struct GraphRow {
     pub timestamp: i64,
 }
 
+/// 单个提交的完整详情（标题 + 正文、作者、日期）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitDetail {
+    pub oid: String,
+    pub author: String,
+    /// 作者日期，`YYYY-MM-DD HH:MM`（作者时区）。
+    pub date: String,
+    /// 完整提交信息（标题 + 正文）。
+    pub message: String,
+}
+
 /// 一页历史。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryPage {
@@ -246,6 +257,28 @@ impl GitRepo {
     ///
     /// `skip` 用于分页；`limit` 为 0 时取默认 500。
     pub fn history_page(&self, skip: usize, limit: usize) -> Result<HistoryPage> {
+        self.history_page_for(None, skip, limit)
+    }
+
+    /// 拉取指定分支（`rev` 为分支名/远程跟踪名）的历史；
+    /// `None` 表示全部引用（`--all`）。
+    ///
+    /// `rev` 以 `-` 开头时拒绝：它会被 git 当成选项，分支名不允许
+    /// 以 `-` 开头，出现即是调用方传错了东西。
+    pub fn history_page_for(
+        &self,
+        rev: Option<&str>,
+        skip: usize,
+        limit: usize,
+    ) -> Result<HistoryPage> {
+        if let Some(rev) = rev {
+            if rev.is_empty() || rev.starts_with('-') {
+                return Err(GitError::CommandFailed {
+                    code: None,
+                    stderr: format!("非法分支名: {rev}"),
+                });
+            }
+        }
         let limit = if limit == 0 { 500 } else { limit };
         let format = format!(
             "--pretty=format:%H{sep}%P{sep}%D{sep}%s{sep}%an{sep}%at{rec}",
@@ -256,9 +289,10 @@ impl GitRepo {
         // 多取 1 条用来精确判断是否还有下一页，避免恰好满页时误判。
         let limit_arg = format!("--max-count={}", limit + 1);
 
+        let rev_arg = rev.unwrap_or("--all");
         let out = self.run_logged(&[
             "log",
-            "--all",
+            rev_arg,
             "--topo-order",
             &skip_arg,
             &limit_arg,
@@ -312,6 +346,37 @@ impl GitRepo {
             });
         }
         Ok(crate::git::diff::parse_unified_diff(&out.stdout))
+    }
+
+    /// 取单个提交的完整详情：作者、日期与完整信息（含正文）。
+    pub fn commit_detail(&self, oid: &str) -> Result<CommitDetail> {
+        if oid.is_empty() || oid.starts_with('-') {
+            return Err(GitError::CommandFailed {
+                code: None,
+                stderr: format!("非法提交: {oid}"),
+            });
+        }
+        // %x1f 分隔字段；正文 %B 放最后，可含任意换行。
+        let out = self.run_logged(&[
+            "show",
+            "-s",
+            "--date=format:%Y-%m-%d %H:%M",
+            "--format=%H%x1f%an%x1f%ad%x1f%B",
+            oid,
+        ])?;
+        if !out.success {
+            return Err(GitError::CommandFailed {
+                code: out.exit_code,
+                stderr: out.stderr,
+            });
+        }
+        let mut parts = out.stdout.splitn(4, '\u{1f}');
+        Ok(CommitDetail {
+            oid: parts.next().unwrap_or_default().trim().to_string(),
+            author: parts.next().unwrap_or_default().to_string(),
+            date: parts.next().unwrap_or_default().to_string(),
+            message: parts.next().unwrap_or_default().trim_end().to_string(),
+        })
     }
 
     /// 单个文件的历史（含重命名追踪）。
@@ -565,6 +630,42 @@ mod tests {
         assert_eq!(page.rows[1].summary, "first 提交");
         assert_eq!(page.lane_count, 1);
         assert!(page.rows[0].refs.iter().any(|r| r == "main"));
+    }
+
+    #[test]
+    fn history_page_for_branch_excludes_other_branches() {
+        let r = TempRepo::new("branchhist");
+        r.write_commit("a.txt", "1\n", "base");
+        r.git(&["switch", "-c", "feature"]);
+        r.write_commit("b.txt", "x\n", "feature only");
+        r.git(&["switch", "main"]);
+        r.write_commit("a.txt", "2\n", "main only");
+
+        let repo = GitRepo::open(&r.dir).unwrap();
+        let all = repo.history_page(0, 100).unwrap();
+        assert_eq!(all.rows.len(), 3);
+        let main = repo.history_page_for(Some("main"), 0, 100).unwrap();
+        let summaries: Vec<&str> = main.rows.iter().map(|r| r.summary.as_str()).collect();
+        assert_eq!(summaries, vec!["main only", "base"]);
+        assert!(repo.history_page_for(Some("-x"), 0, 10).is_err());
+    }
+
+    #[test]
+    fn commit_detail_returns_full_message_author_and_date() {
+        let r = TempRepo::new("detail");
+        fs::write(r.dir.join("a.txt"), "1\n").unwrap();
+        r.git(&["add", "-A"]);
+        r.git(&["commit", "-m", "feat: title", "-m", "body line one\nbody line two"]);
+
+        let repo = GitRepo::open(&r.dir).unwrap();
+        let oid = repo.history_page(0, 1).unwrap().rows[0].oid.clone();
+        let detail = repo.commit_detail(&oid).unwrap();
+        assert_eq!(detail.oid, oid);
+        assert!(!detail.author.is_empty());
+        assert_eq!(detail.date.len(), 16, "日期应为 YYYY-MM-DD HH:MM: {}", detail.date);
+        assert!(detail.message.contains("feat: title"));
+        assert!(detail.message.contains("body line two"));
+        assert!(repo.commit_detail("-x").is_err());
     }
 
     #[test]

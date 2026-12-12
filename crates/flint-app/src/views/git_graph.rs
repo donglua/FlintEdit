@@ -29,7 +29,7 @@ use crate::ui_kit::prelude::*;
 
 use flint_core::git::align::{align_file_diff, AlignedDiffRow};
 use flint_core::git::diff::FileDiff;
-use flint_core::git::history::{GraphEdge, GraphRow, HistoryPage};
+use flint_core::git::history::{CommitDetail, GraphEdge, GraphRow, HistoryPage};
 use flint_core::ResetMode;
 
 use crate::ui_kit::theme;
@@ -139,6 +139,12 @@ pub struct GitGraphView {
     pub file_filter: Option<String>,
     /// 等待二次确认的 `Reset --hard` 目标提交 OID。
     pub pending_hard_reset: Option<String>,
+    /// 分支选择器的可选项（本地 + 远程跟踪名），由工作台注入。
+    pub branches: Vec<String>,
+    /// 当前分支过滤：`None` 表示全部引用。
+    pub branch_filter: Option<String>,
+    /// 选中提交的完整详情（作者/日期/完整信息）。
+    pub commit_detail: Option<CommitDetail>,
 }
 
 impl GitGraphView {
@@ -163,6 +169,9 @@ impl GitGraphView {
             error: None,
             file_filter: None,
             pending_hard_reset: None,
+            branches: Vec::new(),
+            branch_filter: None,
+            commit_detail: None,
         }
     }
 
@@ -212,6 +221,7 @@ impl GitGraphView {
     /// 清空详情区：变更列表、选中文件与 Diff 预览一起清，
     /// 避免新详情到达前仍显示上一提交的内容。
     fn clear_detail(&mut self, cx: &mut Context<Self>) {
+        self.commit_detail = None;
         self.commit_diffs = Arc::new(Vec::new());
         self.selected_file = None;
         self.diff_view.update(cx, |view, _| {
@@ -281,6 +291,32 @@ impl GitGraphView {
         });
     }
 
+    /// 载入选中提交的完整详情。
+    pub fn load_commit_detail(&mut self, detail: Option<CommitDetail>) {
+        // 只接受与当前选中一致的详情，防快速切换时旧详情串台。
+        self.commit_detail = detail.filter(|d| {
+            self.selected_oid.as_deref() == Some(d.oid.as_str())
+        });
+    }
+
+    /// 方向键移动选中：`delta` 为 +1（下）/ -1（上），不回绕。
+    /// 无选中时从首行开始。返回新选中的 oid（无行时 `None`）。
+    pub fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) -> Option<String> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        let current = self
+            .selected_oid
+            .as_ref()
+            .and_then(|oid| self.rows.iter().position(|r| &r.oid == oid));
+        let next = next_selection_index(current, delta, self.rows.len());
+        let oid = self.rows[next].oid.clone();
+        if self.selected_oid.as_deref() != Some(oid.as_str()) {
+            self.select_commit(oid.clone(), cx);
+        }
+        Some(oid)
+    }
+
     /// 该视图当前是否有更多可用历史。
     pub fn has_more(&self) -> bool {
         self.page.has_more
@@ -336,6 +372,31 @@ impl Render for GitGraphView {
                         None => "提交拓扑".to_string(),
                     })),
             );
+
+            // 分支选择器：全部 + 各分支 chip。文件历史模式下不显示
+            // （文件历史按路径拉取，分支过滤不适用）。
+            if self.file_filter.is_none() {
+                let mut chips = div().flex().flex_row().items_center().gap_1();
+                let all_active = self.branch_filter.is_none();
+                chips = chips.child(branch_chip(
+                    "全部",
+                    all_active,
+                    None,
+                    &colors,
+                    cx,
+                ));
+                for name in self.branches.iter().take(8) {
+                    let active = self.branch_filter.as_deref() == Some(name.as_str());
+                    chips = chips.child(branch_chip(
+                        name.clone(),
+                        active,
+                        Some(name.clone()),
+                        &colors,
+                        cx,
+                    ));
+                }
+                bar = bar.child(chips);
+            }
 
             if let Some(input) = &self.input {
                 bar = bar.child(div().flex_1().min_w_0().child(Input::new(input)));
@@ -421,7 +482,7 @@ impl Render for GitGraphView {
         let mut files = div()
             .flex()
             .flex_col()
-            .w(px(240.))
+            .w(px(300.))
             .h_full()
             .border_l_1()
             .border_color(colors.border)
@@ -438,17 +499,66 @@ impl Render for GitGraphView {
                     None => "点击左侧提交查看变更".to_string(),
                 })),
         );
+        // 完整提交信息（标题 + 正文、作者、日期）：详情与选中一致才画，
+        // 异步到达前不显示上一提交的内容。
+        if let Some(detail) = &self.commit_detail {
+            if self.selected_oid.as_deref() == Some(detail.oid.as_str()) {
+                files = files.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .border_b_1()
+                        .border_color(colors.border)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.text)
+                                .child(SharedString::from(detail.message.clone())),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.text_muted)
+                                .child(SharedString::from(format!(
+                                    "{} · {}",
+                                    detail.author, detail.date
+                                ))),
+                        ),
+                );
+            }
+        }
+        let mut prev_dir: Option<String> = None;
         for (i, diff) in self.commit_diffs.iter().enumerate() {
+            // 按目录分组：目录变化时画一行目录头，文件名只显示 basename。
+            let full_path = if diff.new_path.is_empty() {
+                diff.old_path.clone()
+            } else {
+                diff.new_path.clone()
+            };
+            let (dir, base) = match full_path.rsplit_once('/') {
+                Some((d, b)) => (d.to_string(), b.to_string()),
+                None => (String::new(), full_path.clone()),
+            };
+            if prev_dir.as_deref() != Some(dir.as_str()) {
+                prev_dir = Some(dir.clone());
+                if !dir.is_empty() {
+                    files = files.child(
+                        div()
+                            .px_2()
+                            .pt_1()
+                            .text_xs()
+                            .text_color(colors.text_muted)
+                            .child(SharedString::from(format!("{dir}/"))),
+                    );
+                }
+            }
+            let _ = base;
             let is_active = Some(i) == self.selected_file;
             let (adds, dels) = diff.stats();
-            let label = format!(
-                "{}  +{adds} -{dels}",
-                if diff.new_path.is_empty() {
-                    &diff.old_path
-                } else {
-                    &diff.new_path
-                }
-            );
+            let label = format!("{base}  +{adds} -{dels}");
             files = files.child(
                 div()
                     .id(ElementId::Name(SharedString::from(format!("cg-file-{i}"))))
@@ -477,7 +587,21 @@ impl Render for GitGraphView {
             .flex_col()
             .size_full()
             .bg(colors.editor_bg)
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
+                let delta = match ev.keystroke.key.as_str() {
+                    "down" => 1isize,
+                    "up" => -1isize,
+                    _ => return,
+                };
+                if let Some(oid) = this.move_selection(delta, cx) {
+                    cx.emit(GitGraphEvent::SelectCommit(oid));
+                    cx.notify();
+                }
+            }))
             .child(header);
+        if let Some(focus) = &self.focus {
+            root = root.track_focus(focus);
+        }
 
         if let Some(target_oid) = self.pending_hard_reset.clone() {
             let short_oid: String = target_oid.chars().take(8).collect();
@@ -608,9 +732,51 @@ pub enum GitGraphEvent {
     Reset { oid: String, mode: ResetMode },
     /// 右键菜单：在该提交上建标签。
     TagAt(String),
+    /// 分支选择器切换：`None` 为全部引用。
+    BranchFilter(Option<String>),
 }
 
 impl EventEmitter<GitGraphEvent> for GitGraphView {}
+
+/// 方向键移动后的下标：无选中从首行开始，两端钳制不回绕。
+pub fn next_selection_index(current: Option<usize>, delta: isize, len: usize) -> usize {
+    match current {
+        Some(i) => (i as isize + delta).clamp(0, len.saturating_sub(1) as isize) as usize,
+        None => 0,
+    }
+}
+
+/// 分支选择器 chip：点击切换分支过滤并通知工作台重新拉历史。
+fn branch_chip(
+    label: impl Into<SharedString>,
+    active: bool,
+    filter: Option<String>,
+    colors: &theme::FlintEditColors,
+    cx: &mut Context<GitGraphView>,
+) -> impl IntoElement {
+    let label: SharedString = label.into();
+    div()
+        .id(ElementId::Name(SharedString::from(format!(
+            "graph-branch-{label}"
+        ))))
+        .px_2()
+        .py_0p5()
+        .rounded_full()
+        .cursor_pointer()
+        .text_xs()
+        .bg(if active {
+            colors.selection_bg
+        } else {
+            colors.diff_hunk_bg
+        })
+        .text_color(if active { colors.accent } else { colors.text_muted })
+        .child(label)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.branch_filter = filter.clone();
+            cx.emit(GitGraphEvent::BranchFilter(filter.clone()));
+            cx.notify();
+        }))
+}
 
 /// 渲染一行：左泳道 Canvas + 右侧提交信息。
 fn render_graph_row(
@@ -1046,6 +1212,15 @@ mod tests {
         }];
         let passes = pass_through_lanes(&r, 2);
         assert!(passes.is_empty(), "合流行不应再有直穿线: {passes:?}");
+    }
+
+    #[test]
+    fn arrow_selection_clamps_at_both_ends() {
+        assert_eq!(next_selection_index(None, 1, 5), 0);
+        assert_eq!(next_selection_index(Some(0), -1, 5), 0);
+        assert_eq!(next_selection_index(Some(4), 1, 5), 4);
+        assert_eq!(next_selection_index(Some(2), 1, 5), 3);
+        assert_eq!(next_selection_index(Some(2), -1, 5), 1);
     }
 
     #[test]

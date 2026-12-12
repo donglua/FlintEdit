@@ -20,7 +20,7 @@ use flint_core::git::actions::{BranchEntry, CommandOutcome};
 use flint_core::git::align::{align_file_diff, AlignedDiffRow};
 use flint_core::git::blame::BlameLine;
 use flint_core::git::diff::FileDiff;
-use flint_core::git::history::HistoryPage;
+use flint_core::git::history::{CommitDetail, HistoryPage};
 use flint_core::git::merge::MergeFile;
 use flint_core::git::push::PullStrategy;
 use flint_core::git::stash::StashEntry;
@@ -167,6 +167,8 @@ pub struct RepoStore {
     pub history_loaded: bool,
     /// 当前选中提交的变更文件列表。
     pub commit_diffs: Arc<Vec<FileDiff>>,
+    /// 当前选中提交的完整详情（作者/日期/完整信息），与变更列表同批加载。
+    pub commit_detail: Option<CommitDetail>,
     /// 提交变更列表更新代数。
     pub commit_diffs_generation: u64,
     /// Stash 列表。
@@ -311,6 +313,7 @@ impl RepoStore {
             history_generation: 0,
             history_loaded: false,
             commit_diffs: Arc::new(Vec::new()),
+            commit_detail: None,
             commit_diffs_generation: 0,
             stashes: Vec::new(),
             stash_diffs: Arc::new(Vec::new()),
@@ -360,6 +363,7 @@ impl RepoStore {
             history_generation: 0,
             history_loaded: false,
             commit_diffs: Arc::new(Vec::new()),
+            commit_detail: None,
             commit_diffs_generation: 0,
             stashes: Vec::new(),
             stash_diffs: Arc::new(Vec::new()),
@@ -1753,6 +1757,7 @@ impl StoreHandle {
     /// `append = true` 时追加到现有 `history_page`，用于「加载更多」。
     pub fn load_history_page(
         &self,
+        rev: Option<String>,
         skip: usize,
         limit: usize,
         append: bool,
@@ -1764,7 +1769,7 @@ impl StoreHandle {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { repo.history_page(skip, limit) })
+                .spawn(async move { repo.history_page_for(rev.as_deref(), skip, limit) })
                 .await;
             this.update(cx, |store, cx| match result {
                 Ok(page) => {
@@ -1842,21 +1847,28 @@ impl StoreHandle {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { repo.commit_diffs(&oid) })
+                .spawn(async move {
+                    let diffs = repo.commit_diffs(&oid);
+                    let detail = repo.commit_detail(&oid).ok();
+                    (diffs, detail)
+                })
                 .await;
             this.update(cx, |store, cx| {
                 if !ids.is_current_commit_diffs(id) {
                     return;
                 }
+                let (result, detail) = result;
                 match result {
                     Ok(diffs) => {
                         store.commit_diffs = Arc::new(diffs);
+                        store.commit_detail = detail;
                         store.commit_diffs_generation =
                             store.commit_diffs_generation.wrapping_add(1);
                         cx.notify();
                     }
                     Err(err) => {
                         store.commit_diffs = Arc::new(Vec::new());
+                        store.commit_detail = None;
                         store.commit_diffs_generation =
                             store.commit_diffs_generation.wrapping_add(1);
                         cx.emit(RepoEvent::Toast(humanize_error(&err)));

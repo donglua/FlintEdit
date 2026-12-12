@@ -136,8 +136,10 @@ pub struct Workbench {
     /// 该值在一次创建后即清空，避免后续无关的标签创建沿用旧目标。
     tag_target_oid: Option<String>,
     pub focus: FocusHandle,
-    /// 底栏是否展开。
+    /// 底栏抽屉是否展开（命令日志或 Git Log 拓扑图）。
     pub bottom_open: bool,
+    /// 底栏抽屉当前挂载的内容。
+    bottom_kind: BottomKind,
     /// 主题偏好（默认跟随系统；Phase 4 设置持久化后由此读配置）。
     pub theme_preference: theme::ThemePreference,
     /// 系统外观订阅句柄。必须存在实体上：`Subscription` 一丢订阅即失效。
@@ -193,10 +195,20 @@ impl Drop for Workbench {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CenterKind {
     Editor,
-    Graph,
     Merge,
     FindInFiles,
 }
+
+/// 底栏抽屉内容：命令日志（Ctrl+J）与 Git Log 拓扑图（NavRail Log）
+/// 共用底部抽屉，互斥挂载，编辑器始终留在中心区。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BottomKind {
+    CommandLog,
+    Graph,
+}
+
+/// Git Log 抽屉高度：要同时容纳拓扑行与右侧详情。
+pub const GRAPH_DRAWER_HEIGHT: Pixels = px(340.);
 
 /// 单面板组切换是否需要重建布局：目标与当前不同、或调用方强制
 /// （模式切换后左栏必须回到文件树，哪怕当前显示的已经是文件树，
@@ -280,6 +292,7 @@ impl Workbench {
             focus: cx.focus_handle(),
             // Git 日志抽屉默认收起（效果图首屏不展示）；需要时 Cmd+J 打开。
             bottom_open: false,
+            bottom_kind: BottomKind::CommandLog,
             theme_preference: settings.theme,
             appearance_subscription: None,
             workspace_mode: WorkspaceMode::Directory,
@@ -433,9 +446,13 @@ impl Workbench {
             if commit_diffs_gen != this.last_commit_diffs_gen {
                 this.last_commit_diffs_gen = commit_diffs_gen;
                 if let Some(graph) = this.graph_view.clone() {
-                    let commit_diffs = store.read(cx).commit_diffs.to_vec();
+                    let (commit_diffs, commit_detail) = {
+                        let s = store.read(cx);
+                        (s.commit_diffs.to_vec(), s.commit_detail.clone())
+                    };
                     graph.update(cx, |view, cx| {
                         view.load_commit_diffs(commit_diffs, cx);
+                        view.load_commit_detail(commit_detail);
                         cx.notify();
                     });
                 }
@@ -950,7 +967,7 @@ impl Workbench {
         cx.subscribe_in(&sb, window, |this, _, event: &StatusBarEvent, window, cx| {
             match event {
                 StatusBarEvent::OpenBottomBar => {
-                    if !this.bottom_open {
+                    if !(this.bottom_open && this.bottom_kind == BottomKind::CommandLog) {
                         this.toggle_bottom(window, cx);
                     }
                     this.bottom_bar.update(cx, |bar, cx| bar.mark_seen(cx));
@@ -1263,22 +1280,72 @@ impl Workbench {
         let _ = root;
     }
 
-    /// 打开拓扑图并确保历史已加载。
+    /// 打开 Git Log 底部抽屉并确保历史已加载。
+    ///
+    /// 拓扑图挂在底部抽屉而不是替换中心编辑器：看历史时编辑上下文
+    /// 不丢失，方向键选中提交后详情在抽屉右侧联动。
     pub fn open_git_graph(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // 先 ensure 建实体。构造期不碰 store，因此下面的
         // `update` 不会与构造闭包形成嵌套重入。
         let graph = self.ensure_graph_view(window, cx);
+        let branch_names: Vec<String> = self
+            .repo_store
+            .read(cx)
+            .branches
+            .iter()
+            .map(|b| b.name.clone())
+            .collect();
+        let rev = graph.read(cx).branch_filter.clone();
         graph.update(cx, |view, cx| {
             view.set_file_filter(None);
+            view.branches = branch_names;
             cx.notify();
         });
         let store_entity = self.repo_store.clone();
         let handle = StoreHandle::from_store(store_entity.read(cx));
         store_entity.update(cx, |_, cx| {
-            handle.load_history_page(0, HISTORY_PAGE_SIZE, false, cx);
+            handle.load_history_page(rev, 0, HISTORY_PAGE_SIZE, false, cx);
+            handle.refresh_branches(cx);
             handle.refresh_stashes(cx);
         });
-        self.show_center_panel(CenterKind::Graph, graph.clone(), window, cx);
+        self.show_bottom_graph(graph, window, cx);
+    }
+
+    /// 把拓扑图挂进底部抽屉并聚焦（方向键导航依赖焦点）。
+    fn show_bottom_graph(
+        &mut self,
+        graph: Entity<GitGraphView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dock_area.update(cx, |area, cx| {
+            area.set_dock(
+                DockPlacement::Bottom,
+                DockLayout::tabs()
+                    .panel_view(Arc::new(PanelHandle::new(graph.clone())), cx)
+                    .active_index(0),
+                window,
+                cx,
+            );
+            area.set_dock_size(DockPlacement::Bottom, GRAPH_DRAWER_HEIGHT, window, cx);
+        });
+        self.bottom_open = true;
+        self.bottom_kind = BottomKind::Graph;
+        if let Some(focus) = graph.read(cx).focus.clone() {
+            focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// 关闭底部抽屉。
+    fn close_bottom_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.bottom_open {
+            self.dock_area.update(cx, |area, cx| {
+                area.remove_dock(DockPlacement::Bottom, window, cx);
+            });
+            self.bottom_open = false;
+        }
+        cx.notify();
     }
 
     fn perform_undo_discard(&mut self, cx: &mut Context<Self>) {
@@ -1454,17 +1521,21 @@ impl Workbench {
                 let store_entity = this.repo_store.clone();
                 let handle = StoreHandle::from_store(store_entity.read(cx));
                 this.history_limit = this.history_limit.saturating_add(HISTORY_PAGE_SIZE);
-                let (skip, filter) = match &this.graph_view {
+                let (skip, filter, rev) = match &this.graph_view {
                     Some(g) => {
                         let g = g.read(cx);
-                        (g.page.rows.len(), g.file_filter().map(str::to_string))
+                        (
+                            g.page.rows.len(),
+                            g.file_filter().map(str::to_string),
+                            g.branch_filter.clone(),
+                        )
                     }
-                    None => (0, None),
+                    None => (0, None, None),
                 };
                 let limit = HISTORY_PAGE_SIZE;
                 store_entity.update(cx, |_, cx| match filter {
                     Some(path) => handle.load_file_history(path, skip, limit, true, cx),
-                    None => handle.load_history_page(skip, limit, true, cx),
+                    None => handle.load_history_page(rev, skip, limit, true, cx),
                 });
             }
             // 右键菜单的提交级操作。视图只发「请求」，落地在这里 ——
@@ -1494,6 +1565,15 @@ impl Workbench {
                 store_entity.update(cx, |s, cx| {
                     s.pending_writes += 1;
                     handle.reset_to_commit(oid, mode, cx);
+                });
+            }
+            GitGraphEvent::BranchFilter(rev) => {
+                let rev = rev.clone();
+                this.history_limit = HISTORY_PAGE_SIZE;
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                store_entity.update(cx, |_, cx| {
+                    handle.load_history_page(rev, 0, HISTORY_PAGE_SIZE, false, cx);
                 });
             }
             GitGraphEvent::TagAt(oid) => {
@@ -2602,39 +2682,35 @@ impl Workbench {
     /// 之后用 `toggle_dock` 开关。开关状态以 DockArea 的 `is_dock_open`
     /// 为准同步回 `bottom_open`，避免用户点 Dock 自带折叠按钮后两边漂移。
     pub fn toggle_bottom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let is_open = self
-            .dock_area
-            .read(cx)
-            .is_dock_open(DockPlacement::Bottom);
-        // 非 Git 模式没有 Git 命令日志可看，不允许打开；已打开时仍允许
-        // 关闭（切模式后的收尾路径走这里）。
-        if !is_open && !self.effective_mode(cx).is_git() {
+        // 已展开命令日志时关闭；抽屉里是 Git Log 时切换为命令日志。
+        if self.bottom_open && self.bottom_kind == BottomKind::CommandLog {
+            self.close_bottom_drawer(window, cx);
+            return;
+        }
+        // 非 Git 模式没有 Git 命令日志可看，不允许打开。
+        if !self.effective_mode(cx).is_git() {
             self.bottom_open = false;
             return;
         }
         let bottom_bar = self.bottom_bar.clone();
         self.dock_area.update(cx, |area, cx| {
-            if area.has_dock(DockPlacement::Bottom) {
-                area.toggle_dock(DockPlacement::Bottom, window, cx);
-            } else {
-                area.set_dock(
-                    DockPlacement::Bottom,
-                    DockLayout::tabs()
-                        .panel_view(Arc::new(PanelHandle::new(bottom_bar)), cx),
-                    window,
-                    cx,
-                );
-                area.set_dock_size(DockPlacement::Bottom, BOTTOM_DOCK_HEIGHT, window, cx);
-            }
+            area.set_dock(
+                DockPlacement::Bottom,
+                DockLayout::tabs()
+                    .panel_view(Arc::new(PanelHandle::new(bottom_bar)), cx)
+                    .active_index(0),
+                window,
+                cx,
+            );
+            area.set_dock_size(DockPlacement::Bottom, BOTTOM_DOCK_HEIGHT, window, cx);
         });
-        self.bottom_open = !is_open;
-        if self.bottom_open {
-            self.bottom_bar.update(cx, |bar, cx| bar.mark_seen(cx));
-            self.status_bar.update(cx, |sb, cx| {
-                sb.last_failure = None;
-                cx.notify();
-            });
-        }
+        self.bottom_open = true;
+        self.bottom_kind = BottomKind::CommandLog;
+        self.bottom_bar.update(cx, |bar, cx| bar.mark_seen(cx));
+        self.status_bar.update(cx, |sb, cx| {
+            sb.last_failure = None;
+            cx.notify();
+        });
         cx.notify();
     }
 
@@ -2706,7 +2782,19 @@ impl Workbench {
                 self.show_left_panel(NavRailItem::Stash, stash, false, window, cx);
             }
             NavRailItem::GitLog => {
-                self.open_git_graph(window, cx);
+                // 抽屉已开着 Git Log 时再点一次关闭，高亮回到左栏面板。
+                let graph_open = self.bottom_open
+                    && self.bottom_kind == BottomKind::Graph
+                    && self
+                        .graph_view
+                        .as_ref()
+                        .is_some_and(|g| g.read(cx).file_filter().is_none());
+                if graph_open {
+                    self.close_bottom_drawer(window, cx);
+                    self.nav_rail_active = self.left_shown;
+                } else {
+                    self.open_git_graph(window, cx);
+                }
             }
             NavRailItem::Settings => {
                 self.open_settings(window, cx);
@@ -2718,8 +2806,8 @@ impl Workbench {
     /// 渲染 48px NavRail（RFC-001 §4.3）。
     ///
     /// 顶部 Files / Commit / Stash，底部 Log / Settings；非 Git 模式
-    /// 下 Git 专属项不画（`NavRailItem::visible_items`）。轨上画
-    /// `FlintIcons` 图标 + 英文标签，快捷键以更小字保留在标签下方。
+    /// 下 Git 专属项不画（`NavRailItem::visible_items`）。轨上只画
+    /// `FlintIcons` 图标 + 英文标签，不显示快捷键小字。
     ///
     /// `focused` 为 false（窗口失焦）时激活项退平：背景与未激活项相同、
     /// 图标用次要文字色——macOS 非激活侧栏的常规做法。
@@ -3575,7 +3663,7 @@ impl Render for Workbench {
                         store_entity.update(cx, |_, cx| {
                             handle.load_file_history(p, 0, HISTORY_PAGE_SIZE, false, cx);
                         });
-                        this.show_center_panel(CenterKind::Graph, graph.clone(), window, cx);
+                        this.show_bottom_graph(graph.clone(), window, cx);
                     }
                     None => {
                         this.status_bar.update(cx, |sb, cx| {
@@ -3826,7 +3914,7 @@ mod tests {
         assert!(needs_rebuild(NavRailItem::Files, NavRailItem::Changes, false));
         assert!(needs_rebuild(NavRailItem::Files, NavRailItem::Files, true));
         assert!(!needs_rebuild(CenterKind::Editor, CenterKind::Editor, false));
-        assert!(needs_rebuild(CenterKind::Editor, CenterKind::Graph, false));
+        assert!(needs_rebuild(CenterKind::Editor, CenterKind::Merge, false));
     }
 
     /// 从拓扑图切回编辑器时，GitLog 高亮回到左栏当前面板；
