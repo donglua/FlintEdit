@@ -49,6 +49,13 @@ pub fn select_entire_file(diff: &FileDiff) -> LineSelection {
 ///
 /// UI 上用户在左栏看到的行号是旧文件行号，右栏是新文件行号，两者都可能被勾选，
 /// 因此两个集合都要传入。删除行匹配旧行号，新增行匹配新行号。
+///
+/// **删/增配对（审计 #10，数据正确性）**：一个变更块（连续的非上下文行）内，
+/// 删除行与新增行按顺序一一对应（与 `align` 的 Modified 行配对规则一致）。
+/// 选中配对中的任意一侧时，另一侧自动连带选中——只暂存删除行会把旧行删掉
+/// 却不写入新行，提交出缺行代码；只暂存新增行则会新旧两行并存。超出配对数
+/// 的纯删除/纯新增行没有对应行，仍可单独选中。暂存、取消暂存、行级回滚
+/// 都经此函数，是配对语义的唯一收口，UI 勾选同步只是让所见与所为一致。
 pub fn select_by_file_lines(
     diff: &FileDiff,
     selected_old_lines: &HashSet<usize>,
@@ -56,21 +63,54 @@ pub fn select_by_file_lines(
 ) -> LineSelection {
     let mut selection = LineSelection::new();
     for hunk in &diff.hunks {
-        for line in &hunk.lines {
-            let hit = match line.kind {
-                DiffLineKind::Delete => line
-                    .old_lineno
-                    .is_some_and(|n| selected_old_lines.contains(&n)),
-                DiffLineKind::Add => line
-                    .new_lineno
-                    .is_some_and(|n| selected_new_lines.contains(&n)),
-                DiffLineKind::Context => false,
-            };
-            if hit {
-                selection
-                    .entry(hunk.index)
-                    .or_default()
-                    .insert(line.index_in_hunk);
+        let mut i = 0;
+        while i < hunk.lines.len() {
+            if hunk.lines[i].kind == DiffLineKind::Context {
+                i += 1;
+                continue;
+            }
+            // 收集一个连续变更块，块内删除/新增各自按出现顺序配对。
+            let mut deletes = Vec::new();
+            let mut adds = Vec::new();
+            while i < hunk.lines.len() && hunk.lines[i].kind != DiffLineKind::Context {
+                let line = &hunk.lines[i];
+                match line.kind {
+                    DiffLineKind::Delete => deletes.push(line),
+                    DiffLineKind::Add => adds.push(line),
+                    DiffLineKind::Context => unreachable!(),
+                }
+                i += 1;
+            }
+            let pair_count = deletes.len().min(adds.len());
+            for k in 0..deletes.len().max(adds.len()) {
+                let del = deletes.get(k);
+                let add = adds.get(k);
+                let del_hit = del.is_some_and(|l| {
+                    l.old_lineno
+                        .is_some_and(|n| selected_old_lines.contains(&n))
+                });
+                let add_hit = add.is_some_and(|l| {
+                    l.new_lineno
+                        .is_some_and(|n| selected_new_lines.contains(&n))
+                });
+                // 配对行任一侧命中，两侧一起入选；纯删/纯增行只看自己。
+                let paired = k < pair_count;
+                if del_hit || (paired && add_hit) {
+                    if let Some(l) = del {
+                        selection
+                            .entry(hunk.index)
+                            .or_default()
+                            .insert(l.index_in_hunk);
+                    }
+                }
+                if add_hit || (paired && del_hit) {
+                    if let Some(l) = add {
+                        selection
+                            .entry(hunk.index)
+                            .or_default()
+                            .insert(l.index_in_hunk);
+                    }
+                }
             }
         }
     }
@@ -514,6 +554,81 @@ diff --git a/m.rs b/m.rs
             &HashSet::from([2usize]), // 新文件第 2 行 = "+new2"
         );
         assert!(sel2.get(&0).unwrap().contains(&2));
+    }
+
+    /// 审计 #10：只勾删除行必须连带对应新增行，否则暂存进 Index 的
+    /// 是「删旧行、不写新行」，提交出缺行代码。反之只勾新增行也要
+    /// 连带删除行，避免新旧并存。
+    #[test]
+    fn select_by_file_lines_pairs_delete_and_add() {
+        let diff = sample_diff();
+        let only_delete = select_by_file_lines(&diff, &HashSet::from([2usize]), &HashSet::new());
+        assert_eq!(
+            only_delete.get(&0).unwrap(),
+            &HashSet::from([1usize, 2]),
+            "只勾删除行应连带新增行（index 1 与 2）"
+        );
+        let only_add = select_by_file_lines(&diff, &HashSet::new(), &HashSet::from([2usize]));
+        assert_eq!(
+            only_add.get(&0).unwrap(),
+            &HashSet::from([1usize, 2]),
+            "只勾新增行应连带删除行（index 1 与 2）"
+        );
+        // 配对后合成的正向补丁是完整的替换，不缺行。
+        let patch = build_partial_patch(&diff, &only_delete, PatchDirection::Forward).unwrap();
+        assert!(patch.contains("-old2\n"), "patch was:\n{patch}");
+        assert!(patch.contains("+new2\n"), "patch was:\n{patch}");
+    }
+
+    /// 删 2 增 1：第一对配对，第二条删除是纯删除，可单独选中；
+    /// 勾新增行只连带第一条删除，不把纯删除也拉进来。
+    #[test]
+    fn select_by_file_lines_excess_delete_stays_independent() {
+        let raw = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1,3 +1,2 @@
+-gone1
+-gone2
++added
+ ctx
+";
+        let diff = parse_unified_diff(raw).remove(0);
+        // 只勾纯删除行 gone2（旧行号 2，index 1）：不连带任何新增。
+        let sel = select_by_file_lines(&diff, &HashSet::from([2usize]), &HashSet::new());
+        assert_eq!(sel.get(&0).unwrap(), &HashSet::from([1usize]));
+        // 只勾新增行 added（新行号 1，index 2）：连带 gone1（index 0），
+        // 不连带 gone2。
+        let sel = select_by_file_lines(&diff, &HashSet::new(), &HashSet::from([1usize]));
+        assert_eq!(sel.get(&0).unwrap(), &HashSet::from([0usize, 2]));
+        // 只勾 gone1（旧行号 1）：连带 added。
+        let sel = select_by_file_lines(&diff, &HashSet::from([1usize]), &HashSet::new());
+        assert_eq!(sel.get(&0).unwrap(), &HashSet::from([0usize, 2]));
+    }
+
+    /// 删 1 增 2：第二条新增是纯新增，可单独选中；
+    /// 勾删除行只连带第一条新增。
+    #[test]
+    fn select_by_file_lines_excess_add_stays_independent() {
+        let raw = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1,2 +1,3 @@
+-old1
++new1
++extra
+ ctx
+";
+        let diff = parse_unified_diff(raw).remove(0);
+        // 只勾纯新增 extra（新行号 2，index 2）：不连带删除。
+        let sel = select_by_file_lines(&diff, &HashSet::new(), &HashSet::from([2usize]));
+        assert_eq!(sel.get(&0).unwrap(), &HashSet::from([2usize]));
+        // 只勾删除 old1（旧行号 1，index 0）：连带 new1（index 1），
+        // 不连带 extra。
+        let sel = select_by_file_lines(&diff, &HashSet::from([1usize]), &HashSet::new());
+        assert_eq!(sel.get(&0).unwrap(), &HashSet::from([0usize, 1]));
     }
 
     #[test]

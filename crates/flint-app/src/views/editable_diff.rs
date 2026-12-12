@@ -137,6 +137,44 @@ impl DiffSelection {
         }
     }
 
+    /// 切换一行的选中状态，Modified 行删/增两侧同步（审计 #10）。
+    ///
+    /// 一次行修改在并排视图里是同一行的左右两侧、在 Unified 里是相邻的
+    /// `-`/`+` 两行，但语义上是同一个替换：只勾删除侧会暂存出缺行代码，
+    /// 只勾新增侧会新旧并存。因此点任意一侧的勾选框，两侧一起切换；
+    /// core 的 `select_by_file_lines` 还会再配对一次兜底，这里同步是为了
+    /// 让勾选框所见与实际暂存一致。纯删除/纯新增行只有一侧，照常单切。
+    fn toggle_paired(&mut self, row: &AlignedDiffRow, lineno: usize, side: Side) {
+        let left_no = row.left.as_ref().filter(|c| c.lineno > 0).map(|c| c.lineno);
+        let right_no = row
+            .right
+            .as_ref()
+            .filter(|c| c.lineno > 0)
+            .map(|c| c.lineno);
+        if row.kind == AlignedRowKind::Modified {
+            if let (Some(old_no), Some(new_no)) = (left_no, right_no) {
+                // 两侧都已选中才取消；只中一侧（旧状态残留）时先补齐配对。
+                let select = !(self.old_lines.contains(&old_no)
+                    && self.new_lines.contains(&new_no));
+                if select {
+                    self.old_lines.insert(old_no);
+                    self.new_lines.insert(new_no);
+                } else {
+                    self.old_lines.remove(&old_no);
+                    self.new_lines.remove(&new_no);
+                }
+                return;
+            }
+        }
+        let target = match side {
+            Side::Left => &mut self.old_lines,
+            Side::Right => &mut self.new_lines,
+        };
+        if !target.remove(&lineno) {
+            target.insert(lineno);
+        }
+    }
+
     /// 结合完整行列表切换选中状态；`shift = true` 时按视觉行下标区间选中。
     ///
     /// 按行下标区间遍历再收集各自侧真实存在的行号，避免左右两栏行号偏移较大时
@@ -164,12 +202,16 @@ impl DiffSelection {
                         continue;
                     }
                     let cross = anchor_side != actual_side;
-                    if cross || actual_side == Side::Left {
+                    // Modified 行删/增配对（审计 #10）：区间扫过时两侧
+                    // 一起入选，与单点勾选、core 的 select_by_file_lines
+                    // 配对语义一致；纯删/纯增行仍按锚点侧收集。
+                    let paired = r.kind == AlignedRowKind::Modified;
+                    if cross || paired || actual_side == Side::Left {
                         if let Some(c) = r.left.as_ref().filter(|c| c.lineno > 0) {
                             self.old_lines.insert(c.lineno);
                         }
                     }
-                    if cross || actual_side == Side::Right {
+                    if cross || paired || actual_side == Side::Right {
                         if let Some(c) = r.right.as_ref().filter(|c| c.lineno > 0) {
                             self.new_lines.insert(c.lineno);
                         }
@@ -179,13 +221,7 @@ impl DiffSelection {
             }
         }
 
-        let target = match actual_side {
-            Side::Left => &mut self.old_lines,
-            Side::Right => &mut self.new_lines,
-        };
-        if !target.remove(&lineno) {
-            target.insert(lineno);
-        }
+        self.toggle_paired(row, lineno, actual_side);
         self.anchor = Some((lineno, actual_side));
         self.anchor_row = Some(row_idx);
     }
@@ -210,13 +246,7 @@ impl DiffSelection {
             // 没有锚点（首次就是 Shift+Click）时退化为单行选择。
         }
 
-        let target = match actual_side {
-            Side::Left => &mut self.old_lines,
-            Side::Right => &mut self.new_lines,
-        };
-        if !target.remove(&lineno) {
-            target.insert(lineno);
-        }
+        self.toggle_paired(row, lineno, actual_side);
         self.anchor = Some((lineno, actual_side));
     }
 
@@ -2429,8 +2459,10 @@ diff --git a/demo.rs b/demo.rs
 
     // ---- 选择 ----
 
+    /// 审计 #10：Modified 行点任意一侧，删/增两侧一起选中，
+    /// 避免只暂存删除行提交出缺行代码。
     #[test]
-    fn single_click_selects_one_line() {
+    fn single_click_on_modified_selects_both_sides() {
         let (rows, _) = rows_from(SAMPLE);
         let modified = rows.iter().find(|r| r.kind == AlignedRowKind::Modified).unwrap();
 
@@ -2438,7 +2470,11 @@ diff --git a/demo.rs b/demo.rs
         sel.toggle_line(modified, Side::Right, false);
 
         assert_eq!(sel.new_lines, HashSet::from([2usize]), "应选中新文件第 2 行");
-        assert!(sel.old_lines.is_empty());
+        assert_eq!(
+            sel.old_lines,
+            HashSet::from([2usize]),
+            "删除侧应连带选中（配对）"
+        );
     }
 
     #[test]
@@ -2452,15 +2488,23 @@ diff --git a/demo.rs b/demo.rs
         assert!(sel.is_empty(), "再点一次应取消选中");
     }
 
+    /// 审计 #10：点删除侧同样连带新增侧；再点任意一侧两侧一起取消。
     #[test]
-    fn left_side_selects_old_line() {
+    fn left_side_click_pairs_with_new_line() {
         let (rows, _) = rows_from(SAMPLE);
         let modified = rows.iter().find(|r| r.kind == AlignedRowKind::Modified).unwrap();
 
         let mut sel = DiffSelection::default();
         sel.toggle_line(modified, Side::Left, false);
         assert_eq!(sel.old_lines, HashSet::from([2usize]));
-        assert!(sel.new_lines.is_empty());
+        assert_eq!(
+            sel.new_lines,
+            HashSet::from([2usize]),
+            "新增侧应连带选中（配对）"
+        );
+
+        sel.toggle_line(modified, Side::Right, false);
+        assert!(sel.is_empty(), "配对行再点任意一侧应两侧一起取消");
     }
 
     #[test]
@@ -2554,8 +2598,8 @@ diff --git a/a.rs b/a.rs
 
         let core_sel = sel.to_line_selection(&diff);
         assert!(!core_sel.is_empty(), "应能转换成内核选择对象");
-        // "+new2" 在同 Hunk 的 index 2。
-        assert!(core_sel.get(&0).unwrap().contains(&2));
+        // "-old2" / "+new2" 在同 Hunk 的 index 1 / 2，配对一起入选。
+        assert_eq!(core_sel.get(&0).unwrap(), &HashSet::from([1usize, 2]));
     }
 
     #[test]
@@ -2850,6 +2894,45 @@ diff --git a/a.rs b/a.rs
 
         assert_eq!(sel.old_lines, HashSet::from([1usize, 50]));
         assert_eq!(sel.new_lines, HashSet::from([1usize, 50]));
+    }
+
+    /// 审计 #10：UI 实际走的 toggle_at_row，点删除侧勾选框两侧同步；
+    /// Shift 区间扫过 Modified 行时同样两侧入选，纯删除行只入删除侧。
+    #[test]
+    fn toggle_at_row_pairs_modified_and_keeps_pure_delete_single() {
+        // 删 2 增 1：第一行 Modified（gone1/added），第二行纯删除 gone2。
+        let raw = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -1,3 +1,2 @@
+-gone1
+-gone2
++added
+ ctx
+";
+        let (rows, _) = rows_from(raw);
+        let modified = rows.iter().position(|r| r.kind == AlignedRowKind::Modified).unwrap();
+        let deleted = rows.iter().position(|r| r.kind == AlignedRowKind::Deleted).unwrap();
+
+        let mut sel = DiffSelection::default();
+        sel.toggle_at_row(&rows, modified, Side::Left, false);
+        assert_eq!(sel.old_lines, HashSet::from([1usize]));
+        assert_eq!(sel.new_lines, HashSet::from([1usize]), "新增侧应连带选中");
+
+        sel.toggle_at_row(&rows, deleted, Side::Left, false);
+        assert_eq!(sel.old_lines, HashSet::from([1usize, 2]));
+        assert_eq!(sel.new_lines, HashSet::from([1usize]), "纯删除不连带新增");
+
+        // Shift 区间：锚点在 Modified 删除侧，扫到纯删除行，
+        // Modified 两侧都入选。
+        let mut sel = DiffSelection::default();
+        sel.toggle_at_row(&rows, modified, Side::Left, false);
+        sel.clear();
+        sel.toggle_at_row(&rows, modified, Side::Left, false);
+        sel.toggle_at_row(&rows, deleted, Side::Left, true);
+        assert_eq!(sel.old_lines, HashSet::from([1usize, 2]));
+        assert_eq!(sel.new_lines, HashSet::from([1usize]));
     }
 
     // ---- 右侧原地编辑 ----
