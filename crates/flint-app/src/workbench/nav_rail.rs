@@ -103,14 +103,20 @@ impl NavRailItem {
     }
 
     /// 轨上显示的快捷键提示。
-    pub const fn shortcut(self) -> &'static str {
-        match self {
-            Self::Files => "⌘1",
-            Self::Changes => "⌘0",
-            Self::Stash => "⌘2",
-            Self::GitLog => "⌘9",
-            Self::Settings => "⌘,",
-        }
+    ///
+    /// 前缀走 [`crate::platform::PrimaryModifier::label`]：macOS 显示
+    /// `⌘1`，Linux/Windows 显示 `Ctrl+1`，与 `main.rs::bind_keys` 的
+    /// 实际绑定（macOS `cmd-`、其它平台 `ctrl-`）一致。此前写死 `⌘`，
+    /// Linux 上轨上小字与真实按键对不上（审计 #35）。
+    pub fn shortcut(self) -> String {
+        let key = match self {
+            Self::Files => "1",
+            Self::Changes => "0",
+            Self::Stash => "2",
+            Self::GitLog => "9",
+            Self::Settings => ",",
+        };
+        format!("{}{key}", crate::platform::PrimaryModifier::current().label())
     }
 
     /// 是否只在 Git 模式下出现（非 Git 时自动收起）。
@@ -181,11 +187,14 @@ mod tests {
 
     #[test]
     fn shortcuts_match_rfc() {
-        assert_eq!(NavRailItem::Files.shortcut(), "⌘1");
-        assert_eq!(NavRailItem::Changes.shortcut(), "⌘0");
-        assert_eq!(NavRailItem::Stash.shortcut(), "⌘2");
-        assert_eq!(NavRailItem::GitLog.shortcut(), "⌘9");
-        assert_eq!(NavRailItem::Settings.shortcut(), "⌘,");
+        // 键位本身按 RFC；前缀按平台：macOS `⌘`、其它平台 `Ctrl+`，
+        // 与实际绑定一致（Linux 上不能再显示 `⌘`）。
+        let prefix = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+        assert_eq!(NavRailItem::Files.shortcut(), format!("{prefix}1"));
+        assert_eq!(NavRailItem::Changes.shortcut(), format!("{prefix}0"));
+        assert_eq!(NavRailItem::Stash.shortcut(), format!("{prefix}2"));
+        assert_eq!(NavRailItem::GitLog.shortcut(), format!("{prefix}9"));
+        assert_eq!(NavRailItem::Settings.shortcut(), format!("{prefix},"));
     }
 
     #[test]
