@@ -1,13 +1,12 @@
-//! 设置模态窗与应用级设置持久化（Phase 4 落地为左栏 Dock 面板；
-//! 用户 2026-12-11 在 Linux 实机上反馈面板形态“好怪”，要的就是模态窗
-//! 交互，随后改为模态窗——见 RFC 附录 E）。
+//! 设置模态窗与应用级设置持久化（Phase 4 最初落地为左栏 Dock 面板，
+//! 2026-12-11 改为模态窗交互——见 RFC 附录 E）。
 //!
 //! 设置只有四项，全部是已存在的概念，不发明配置项：
 //!
-//! - 主题偏好（`ThemePreference`，默认跟随系统——用户 2026-12-11 决定）；
+//! - 主题偏好（`ThemePreference`，默认跟随系统，2026-12-11 定稿）；
 //! - 界面字号（`font_size_px`，默认 13px）；
 //! - 编辑器等宽字号（`mono_font_size_px`，默认 13px）；
-//! - Pull 策略（`PullStrategy`，默认 Merge——用户 2026-12-12 拍板）。
+//! - Pull 策略（`PullStrategy`，默认 Merge，2026-12-12 定稿）。
 //!
 //! 持久化：`app_data_dir()/settings.json`（与会话存储同一目录，
 //! macOS `~/Library/Application Support/FlintEdit`，Linux

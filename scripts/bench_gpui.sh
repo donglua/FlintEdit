@@ -68,7 +68,7 @@ DO_DMG=1
 BIN_ONLY=0
 FIXTURE_ONLY=0
 DO_LINUX=0
-# 包体门禁按平台重定（2026-12-12 拍板，RFC-001 附录 H）：macOS .dmg
+# 包体门禁按平台重定（2026-12-12 定稿，RFC-001 附录 H）：macOS .dmg
 # ≤ 11 MiB（语法包后实测约 9.92 MiB），Linux .tar.xz ≤ 11 MiB
 # （xz -6 实测约 10.3 MiB）。双平台 < 8.5 MB 是语法包之前的基线，
 # 两平台都已超，superseded。

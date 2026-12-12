@@ -1,7 +1,7 @@
 NOTICE
 ======
 
-本仓库的代码迁自用户自己的 `donglua/JetGit` 纯 Rust 底座
+本仓库的代码迁自 `donglua/JetGit` 纯 Rust 底座
 （`crates/jetgit-core`、`crates/jetgit-app`、`scripts/bench_gpui.sh`、
 `docs/BENCHMARKS.md`），在 FlintEdit 中改名为 `flint-core` / `flint-app`。
 JetGit 的旧 Tauri 壳（`src/`、`src-tauri/`）未迁入本仓，留在原仓归档。

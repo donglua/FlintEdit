@@ -264,7 +264,7 @@ impl FlintEditColors {
     /// 强调色 `#2f66d0`（深浅共用）配白字 5.34，见测试
     /// `wcag_aa_accent_fg_on_accent`；旧值 `#3574f0` 配白字仅 4.28，
     /// 低于 AA，Phase 4 已替换。默认偏好仍是跟随系统
-    ///（`ThemePreference::System`，用户 2026-12-11 决定），深浅两套
+    ///（`ThemePreference::System`，2026-12-11 定稿），深浅两套
     /// 按系统外观切换。
     pub const fn light() -> Self {
         Self {

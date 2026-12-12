@@ -92,7 +92,7 @@ pub struct Workbench {
     pub graph_view: Option<Entity<GitGraphView>>,
     pub merge_view: Option<Entity<MergeView>>,
     pub stash_panel: Option<Entity<StashPanel>>,
-    /// 设置模态窗（Phase 4 落地为左栏面板；用户实机反馈后改为模态窗，
+    /// 设置模态窗（Phase 4 落地为左栏面板，后改为模态窗，
     /// 见 RFC 附录 E）。惰性构造，与分支弹窗同组；不是 Dock 面板。
     pub settings_modal: Option<Entity<SettingsModal>>,
     pub quick_open: Option<Entity<QuickOpenModal>>,

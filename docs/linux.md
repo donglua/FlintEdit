@@ -80,7 +80,7 @@ cargo test -p flint-app                    # 含 ui_kit 的 WCAG AA 与原语单
 ### app_id 三处逐字一致
 
 `io.github.donglua.flintedit` 必须在以下三处**逐字一致**
-（2026-12-11 用户决定，替代 RFC 示例的 `com.donglua.flintedit`）：
+（2026-12-11 定稿，替代 RFC 示例的 `com.donglua.flintedit`）：
 
 1. `crates/flint-app/src/main.rs` 的 `APP_ID`；
 2. `packaging/linux/io.github.donglua.flintedit.desktop` 的**文件名**；
@@ -100,7 +100,7 @@ macOS Bundle ID 同样用此值（仓库里目前没有 `packaging/macos/Info.pl
 
 `scripts/bench_gpui.sh` 增加 `--linux` 变体（Phase 1 落地包体门禁）：
 
-- 包体门禁按平台重定（2026-12-12 拍板，RFC-001 附录 H）：macOS
+- 包体门禁按平台重定（2026-12-12 定稿，RFC-001 附录 H）：macOS
   `.dmg` ≤ 11 MiB，Linux `.tar.xz` ≤ 11 MiB（xz -6 实测约
   10.3 MiB，gzip 约 15.0 MiB 故改 xz）；双平台 < 8.5 MB 是语法包
   之前的基线、两平台都已超，superseded。AppImage 体积暂不设门禁，

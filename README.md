@@ -8,7 +8,7 @@ macOS 优先、Linux 一等兼容的纯 Rust（GPUI）极速轻量文本 / 代�
 
 ## 来源
 
-FlintEdit 源自用户自己的 [`donglua/JetGit`](https://github.com/donglua/JetGit) 深化而来：从 JetGit 迁移纯 Rust 底座（`crates/jetgit-core`、`crates/jetgit-app`、`scripts/bench_gpui.sh`），改名为 `flint-core` / `flint-app`；旧 Tauri 壳（`src/`、`src-tauri/`）留在 JetGit 归档，不迁入本仓。
+FlintEdit 源自 [`donglua/JetGit`](https://github.com/donglua/JetGit) 深化而来：从 JetGit 迁移纯 Rust 底座（`crates/jetgit-core`、`crates/jetgit-app`、`scripts/bench_gpui.sh`），改名为 `flint-core` / `flint-app`；旧 Tauri 壳（`src/`、`src-tauri/`）留在 JetGit 归档，不迁入本仓。
 
 规划与架构见 [docs/rfcs/001-bootstrap-and-ui-architecture.md](docs/rfcs/001-bootstrap-and-ui-architecture.md)（RFC-001，Accepted）。
 
@@ -72,12 +72,12 @@ FlintEdit/
 
 ## 后续清理：FlintEdit 独立化（现在不删，只记清单）
 
-FlintEdit 要独立：带日期的文档与 JetGit 来源说明以后可以删除，
-JetGit 后续由用户自己删除，我方不删 `donglua/JetGit` 仓库；
-FlintEdit 聚焦，不要让用户去翻其他仓库。
+FlintEdit 独立维护：带日期的文档与 JetGit 来源说明在触发条件满足后
+删除；`donglua/JetGit` 仓库的删除不在本仓范围内；本仓文档自包含，
+不依赖其他仓库。
 
 **触发条件（两个都满足才动手）：** FlintEdit 有了自己的实测基准数据
-并回填 `docs/BENCHMARKS.md`；且用户已删除 JetGit 仓库。
+并回填 `docs/BENCHMARKS.md`；且 JetGit 仓库已删除。
 
 **到时可删除 / 改写的项（只动文档与链接，不动代码逻辑与测试）：**
 

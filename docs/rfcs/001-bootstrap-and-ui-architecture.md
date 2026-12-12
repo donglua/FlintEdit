@@ -148,7 +148,7 @@ flowchart TB
 > 不是事后移植。** 纯 Rust GPUI 壳在 Linux x86_64 上可运行。
 > 完整规划见 [docs/linux.md](../linux.md)，本附录只记决策点。
 
-- **app_id**：`io.github.donglua.flintedit`（2026-12-11 用户决定，替代
+- **app_id**：`io.github.donglua.flintedit`（2026-12-11 定稿，替代
   本文档示例的 `com.donglua.flintedit`）。三处逐字一致：`main.rs` 的
   `APP_ID`、Linux 桌面文件名、同一文件里的 `StartupWMClass`；macOS
   Bundle ID 同样用此值。
@@ -254,7 +254,7 @@ flowchart TB
   底色上正文最小 13.34，泳道色在白底上最小 4.99，全部 ≥ WCAG AA 4.5:1。
   另修一处双主题共用的缺口：强调色 `#3574f0` 配白字仅 4.28，加深为
   `#2f66d0` 后白字 5.34。默认偏好仍是跟随系统
-  （`ThemePreference::System`，用户 2026-12-11 决定，不改默认深色），
+  （`ThemePreference::System`，2026-12-11 定稿，不改默认深色），
   深浅两套按系统外观切换。
 - **毛玻璃决策：默认不开**。Phase 0 计划的 macOS 实机探针
   （`appears_transparent`、红绿灯定位、`Blurred` 稳定性）从未在 Mac
@@ -274,8 +274,7 @@ flowchart TB
   分支标记的写法）；全仓功能性 Unicode 替身图标至此清零（剩余命中
   均为注释）。
 - **NavRail 图标化**：轨上画 `FlintIcons` 图标 + 快捷键小字，不再画
-  中文标签——用户 2026-12-11 在 Linux 实机截图里指出文字轨是
-  “JetGit 老皮”的一处。映射：Files `Folder`、Changes `GitBranch`、
+  中文标签（2026-12-11 Linux 实机截图核对后定稿）。映射：Files `Folder`、Changes `GitBranch`、
   Stash `Clock`、Git Log `History`、Settings `Settings`，不新增图标
   （仍为 47 个）。GPUI 侧没有已验证过的 tooltip API（本仓库与源仓
   均无 `.tooltip()` 用法），文字提示暂用快捷键小字 + 面板标题承担，
@@ -297,15 +296,14 @@ flowchart TB
   Tab 切换、脏标记圆点观感、NavRail 图标观感、Settings 面板观感与
   持久化、失焦弱化观感、Light 主题视觉基线、性能门禁（启动 ≤220ms、
   10 Tab 内存 ≤50MB、`.dmg` / `.tar.gz` <8.5MB）、中英文 IME 验收均
-  待实机验证。用户 Linux 实机截图（2026-12-11，`/home/user/1765000/demo-repo`）
-  已证明应用能在 Linux 上跑起来，但性能数字没有，不编造。
-  `assets/icons/128x128.png` 仍缺失（首次 Linux 打包前须用户在 Mac
-  上用 git 推一次原子提交补齐）。
+  待实机验证。Linux 实机截图（2026-12-11）已证明应用能在 Linux 上
+  跑起来，但性能数字没有，不编造。`assets/icons/128x128.png` 仍缺失
+  （首次 Linux 打包前须补齐）。
 
 ## 附录 E：Settings 改为模态窗（2026-12-11）
 
-- **背景**：Phase 4 把 Settings 落为左栏 Dock 面板；用户 2026-12-11 在
-  Linux 实机上跑了之后反馈面板形态“好怪”，要的就是模态窗交互。
+- **背景**：Phase 4 把 Settings 落为左栏 Dock 面板；2026-12-11
+  改为模态窗交互（Linux 实机验证后定稿）。
 - **改动**：Settings 从左栏 Dock 面板移出，不再占面板位置；NavRail 底部
   Settings 图标（`⌘,`）与菜单“设置…”改为打开模态窗。模态窗用已有的
   `OverlayCard`（`BoxShadow` 投影）与 BranchPopover 同一套焦点往返写法：
@@ -324,8 +322,8 @@ flowchart TB
 - **未验证（实机待办）**：模态窗的编译、焦点往返、Esc / 回车 / 点击遮罩
   关闭、关闭按钮、字号即时生效、遮罩下编辑器不可交互，均待 Mac / Linux
   实机验证。
-- **Linux 编译修复（与模态窗同批推送，用户实机 patch）**：用户在 Linux
-  上编译 Phase 4 的 head 失败，patch 覆盖 8 个文件，逐项落实如下——
+- **Linux 编译修复（与模态窗同批推送，实机 patch）**：Linux 上编译
+  Phase 4 的 head 失败，patch 覆盖 8 个文件，逐项落实如下——
   (1) `theme.rs` 删掉一处重复粘贴的残行（函数结尾后多了一行
   `Hsla { h, s: s_, l, a: 1.0 }` 和一个多余的 `}`），这是语法错误；
   (2) `icon_assets!` 里三个名字与 gpui-kit 内置的 Lucide 集对不上，
@@ -413,7 +411,7 @@ flowchart TB
   44.7 MiB，Linux 侧多 wgpu + Vulkan + Wayland/X11 双会话栈），
   两个平台都超 8.5 MB；同一 Linux 二进制 xz -6 压缩约 10.3 MiB。
   实测记录见 `docs/BENCHMARKS.md` 第十一节。
-- **决策（2026-12-12 用户拍板，方案 B 按平台重定）**：macOS
+- **决策（2026-12-12 定稿，方案 B 按平台重定）**：macOS
   `.dmg` 门禁 ≤ 11 MiB；Linux 打包格式由 `.tar.gz` 改为
   `.tar.xz`（xz -6，解包需 xz），门禁 ≤ 11 MiB。双平台
   < 8.5 MB 门禁 **superseded**，正文与附录 A 的旧数字保留为
@@ -424,4 +422,4 @@ flowchart TB
   CHANGELOG 口径同步。BENCHMARKS 第一至十节的旧 `.dmg ≤ 15 MB`
   是 JetGit 时代门禁，保留为历史基线记录。
 - **未动**：热启动 ≤ 220 ms 与 10 Tab 内存 ≤ 50 MB 门禁不变
-  （内存口径 2026-12-12 决定先不动、维持现状）。
+  （内存口径 2026-12-12 定稿为维持不变）。

@@ -38,7 +38,7 @@ use flint_core::RepoWriteQueue;
 ///
 /// 取值同时是 macOS 的 Bundle ID（`CFBundleIdentifier`）：仓库里目前
 /// 还没有 `packaging/macos/Info.plist`，将来加 macOS 打包时必须用同一值，
-/// 不要另起一个。2026-12-11 用户决定：`io.github.donglua.flintedit`，
+/// 不要另起一个。app_id 于 2026-12-11 定为 `io.github.donglua.flintedit`，
 /// 替代 RFC-001 示例的 `com.donglua.flintedit`。
 const APP_ID: &str = "io.github.donglua.flintedit";
 

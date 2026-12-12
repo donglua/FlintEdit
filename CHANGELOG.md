@@ -16,7 +16,7 @@
   Phase 4 的定稿选择，不再是占位。实算最小对比度：正文 13.52、
   次要文字 5.44，全部 ≥ WCAG AA 4.5:1。强调色 `#3574f0` 配白字仅
   4.28，加深为 `#2f66d0` 后白字 5.34。默认偏好仍是跟随系统
-  （`ThemePreference::System`，用户决定），深浅两套按系统外观切换。
+  （`ThemePreference::System`），深浅两套按系统外观切换。
 - **Phase 4 — 单层 TabBar**：Diff 不再是中心 Dock 组的独立面板，
   改做 `TabHost` 里的一个 Tab；中心组只剩 TabHost 一个面板，40px
   TabBar 是唯一 Tab 条（RFC §4.3 原意）。
@@ -35,7 +35,7 @@
   跑过，无探针数据，不编造结论；探针通过后由后续 RFC 附录更新决策。
 - 图标 SVG 入仓：`assets/icons/icon.svg`、
   `packaging/linux/hicolor/scalable/apps/flintedit.svg`
-  （用户定稿的三片火花矢量版）。
+  （三片火花矢量版定稿）。
 
 ### Changed
 - **包体门禁按平台重定（2026-12-12）**：macOS `.dmg` ≤ 11 MiB，
@@ -64,13 +64,13 @@
   6 个 `ui_kit` 原语；app_id 定为 `io.github.donglua.flintedit`；
   Linux 一等兼容规划（`docs/linux.md`、`package_linux.sh`、桌面文件、
   `bench_gpui.sh --linux`）。
-- **Phase 0 — 建仓迁移**：从用户自有仓库 JetGit 迁移纯 Rust 底座
+- **Phase 0 — 建仓迁移**：从 JetGit 迁移纯 Rust 底座
   （`flint-core` / `flint-app`），66 个文件；旧 Tauri 壳留在 JetGit
   归档，不迁移。
 
 ### Fixed
 
-- **Linux 编译修复（用户实机 patch，8 个文件）**：`theme.rs` 删掉重复
+- **Linux 编译修复（实机 patch，8 个文件）**：`theme.rs` 删掉重复
   粘贴的残行（语法错误）；图标改名 `History`→`ClockArrowUp`、
   `Trash2`→`Trash`、`Filter`→`Funnel`（与 gpui-kit 内置 Lucide 集对齐，
   图标总数仍为 47）；`div().id(...)` 的函数返回类型改为 `Stateful<Div>`；
