@@ -8,6 +8,7 @@
 
 pub mod error;
 pub mod git;
+pub mod markdown;
 pub mod search;
 pub mod session;
 #[cfg(feature = "symbols")]
@@ -33,6 +34,7 @@ pub use git::{
     detect_in_progress_op, InProgressOp, PullStrategy, PushOptions, PushPreview, RemoteInfo,
     ResetMode, TagInfo,
 };
+pub use markdown::{is_markdown_path, parse_markdown, MdAlign, MdBlock, MdListItem, MdSpan};
 pub use session::{SessionStore, SessionSnapshot, TabSnapshot, MAX_RECENT_FILES};
 pub use search::{
     CancelToken, SearchEngine, SearchMatch, SearchQuery, SearchResponse, DEFAULT_MAX_MATCHES,
