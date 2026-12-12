@@ -28,9 +28,13 @@ pub struct CommandOutcome {
 /// 分支信息。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BranchEntry {
+    /// 本地分支名，或远程跟踪分支的 `remote/name` 形式。
     pub name: String,
-    /// 是否为当前分支。
+    /// 是否为当前分支（远程分支恒为 `false`）。
     pub is_head: bool,
+    /// 是否为远程跟踪分支（`refs/remotes/*`）。
+    #[serde(default)]
+    pub is_remote: bool,
     /// 上游跟踪分支。
     pub upstream: Option<String>,
     /// 最近一次提交的短 hash。
@@ -121,13 +125,19 @@ impl GitRepo {
         }
     }
 
-    /// 列出所有本地分支。
+    /// 列出所有本地分支与远程跟踪分支（本地在前）。
+    ///
+    /// 远程只列 `refs/remotes/*` 的跟踪引用，不访问网络；新鲜度取决于
+    /// 上次 Fetch。`origin/HEAD` 这类符号引用跳过：它只是默认分支的
+    /// 别名，列出来会与真实分支重复且无法跟踪切换。
     pub fn list_branches(&self) -> Result<Vec<BranchEntry>> {
         // 用 NUL 分隔字段、换行分隔记录，避免分支名含特殊字符时解析错位。
+        // 额外带 %(refname) 全名，用来区分本地与远程。
         let out = self.run_logged(&[
             "for-each-ref",
-            "--format=%(refname:short)%00%(HEAD)%00%(upstream:short)%00%(objectname:short)%00%(contents:subject)",
+            "--format=%(refname:short)%00%(HEAD)%00%(upstream:short)%00%(objectname:short)%00%(contents:subject)%00%(refname)",
             "refs/heads",
+            "refs/remotes",
         ])?;
         if !out.success {
             return Err(GitError::CommandFailed {
@@ -142,12 +152,18 @@ impl GitRepo {
                 continue;
             }
             let fields: Vec<&str> = line.split('\0').collect();
-            if fields.len() < 5 {
+            if fields.len() < 6 {
+                continue;
+            }
+            let is_remote = fields[5].starts_with("refs/remotes/");
+            // 跳过 origin/HEAD 等符号别名（见方法文档）。
+            if is_remote && fields[0].ends_with("/HEAD") {
                 continue;
             }
             branches.push(BranchEntry {
                 name: fields[0].to_string(),
                 is_head: fields[1] == "*",
+                is_remote,
                 upstream: (!fields[2].is_empty()).then(|| fields[2].to_string()),
                 short_oid: fields[3].to_string(),
                 summary: fields[4].to_string(),
@@ -162,6 +178,27 @@ impl GitRepo {
             self.run_logged(&["switch", "-c", name])
         } else {
             self.run_logged(&["switch", name])
+        }
+    }
+
+    /// 切换到远程跟踪分支：本地同名分支不存在时以 `--track` 新建并
+    /// 设置上游；已存在时直接切换到本地分支（不覆盖其上游配置）。
+    ///
+    /// `remote_name` 形如 `origin/feature/login`，本地名取第一个
+    /// `/` 之后的部分。无 `/` 时视为本地名直接切换。
+    pub fn switch_remote_branch(&self, remote_name: &str) -> Result<CommandOutcome> {
+        let local = match remote_name.split_once('/') {
+            Some((_, rest)) if !rest.is_empty() => rest,
+            _ => return self.switch_branch(remote_name, false),
+        };
+        let exists = self
+            .list_branches()?
+            .iter()
+            .any(|b| !b.is_remote && b.name == local);
+        if exists {
+            self.switch_branch(local, false)
+        } else {
+            self.run_logged(&["switch", "--track", remote_name])
         }
     }
 
@@ -376,6 +413,60 @@ mod tests {
 
         let feat = branches.iter().find(|b| b.name == "feature/a").unwrap();
         assert!(!feat.is_head);
+    }
+
+    #[test]
+    fn lists_remote_tracking_branches_and_skips_head_alias() {
+        let r = TempRepo::new("remotelist");
+        r.write("a.txt", "one\n");
+        r.git(&["add", "-A"]);
+        r.git(&["commit", "-m", "init"]);
+        // 直接造远程跟踪引用，不需要真实 remote。
+        r.git(&["update-ref", "refs/remotes/origin/feature/x", "HEAD"]);
+        r.git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/feature/x"]);
+
+        let repo = r.open();
+        let branches = repo.list_branches().unwrap();
+        let remote = branches
+            .iter()
+            .find(|b| b.name == "origin/feature/x")
+            .expect("应列出远程跟踪分支");
+        assert!(remote.is_remote);
+        assert!(!remote.is_head);
+        assert!(
+            !branches.iter().any(|b| b.name == "origin/HEAD"),
+            "origin/HEAD 别名不应出现"
+        );
+        // 本地在前。
+        assert_eq!(branches[0].name, "main");
+        assert!(!branches[0].is_remote);
+    }
+
+    #[test]
+    fn switch_remote_branch_tracks_then_reuses_local() {
+        let r = TempRepo::new("remoteswitch");
+        r.write("a.txt", "one\n");
+        r.git(&["add", "-A"]);
+        r.git(&["commit", "-m", "init"]);
+        r.git(&["remote", "add", "origin", "/nonexistent"]);
+        r.git(&["update-ref", "refs/remotes/origin/feature/x", "HEAD"]);
+
+        let repo = r.open();
+        let out = repo.switch_remote_branch("origin/feature/x").unwrap();
+        assert!(out.success, "stderr: {}", out.stderr);
+        assert_eq!(repo.status().unwrap().branch.head, "feature/x");
+        let branches = repo.list_branches().unwrap();
+        let local = branches
+            .iter()
+            .find(|b| b.name == "feature/x" && !b.is_remote)
+            .expect("应新建本地跟踪分支");
+        assert_eq!(local.upstream.as_deref(), Some("origin/feature/x"));
+
+        // 切回 main 后再次切换：复用已有本地分支，不重复 --track。
+        repo.switch_branch("main", false).unwrap();
+        let out = repo.switch_remote_branch("origin/feature/x").unwrap();
+        assert!(out.success, "stderr: {}", out.stderr);
+        assert_eq!(repo.status().unwrap().branch.head, "feature/x");
     }
 
     #[test]

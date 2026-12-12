@@ -1,4 +1,6 @@
-//! 分支弹窗（`Cmd+B`）：列表、切换、新建、删除、Merge、Rebase。
+//! 分支弹窗（`Cmd+B`）：本地与远程跟踪分支列表、切换、新建、删除、
+//! Merge、Rebase。远程分支只提供「跟踪切换」（本地同名不存在时新建
+//! 并设置上游），不提供删除/Merge/Rebase 行内操作。
 //!
 //! 与 QuickOpen 的分工：QuickOpen 在**文件**之间跳，这里在**分支**之间跳。
 //! 两者都是「输入过滤 + 上下选择 + 回车确认」的形态，但本弹窗每一行还带
@@ -26,8 +28,11 @@ use flint_core::BranchEntry;
 /// 分支弹窗发出的事件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BranchPopoverEvent {
-    /// 切换到该分支。
+    /// 切换到该本地分支。
     Switch(String),
+    /// 切换到该远程跟踪分支（`origin/name`）：本地同名不存在时
+    /// 新建跟踪分支，已存在时切换到本地分支。
+    SwitchRemote(String),
     /// 以该名字新建并切换分支。
     Create(String),
     /// 删除该分支（非强制）。
@@ -226,11 +231,23 @@ impl BranchPopover {
     /// 创建，不必先点「新建」再输入。
     pub fn accept(&mut self) -> Option<BranchPopoverEvent> {
         let name = self.query.trim().to_string();
-        let has_exact = self.branches.iter().any(|b| b.name == name);
-        if !name.is_empty() && !has_exact {
+        let exact = self.branches.iter().find(|b| b.name == name);
+        if !name.is_empty() && exact.is_none() {
             return Some(BranchPopoverEvent::Create(name));
         }
-        self.active_name().map(BranchPopoverEvent::Switch)
+        if let Some(b) = exact {
+            return Some(if b.is_remote {
+                BranchPopoverEvent::SwitchRemote(b.name.clone())
+            } else {
+                BranchPopoverEvent::Switch(b.name.clone())
+            });
+        }
+        let active = self.filtered().get(self.active).copied()?;
+        Some(if active.is_remote {
+            BranchPopoverEvent::SwitchRemote(active.name.clone())
+        } else {
+            BranchPopoverEvent::Switch(active.name.clone())
+        })
     }
 
     /// 请求删除当前高亮分支，返回「是否需要确认」。
@@ -241,8 +258,12 @@ impl BranchPopover {
         let Some(name) = self.active_name() else {
             return false;
         };
-        // 当前分支不能删。
-        if self.branches.iter().any(|b| b.name == name && b.is_head) {
+        // 当前分支与远程跟踪分支不能在此删除。
+        if self
+            .branches
+            .iter()
+            .any(|b| b.name == name && (b.is_head || b.is_remote))
+        {
             return false;
         }
         self.intent = BranchIntent::ConfirmDelete(name);
@@ -329,10 +350,24 @@ impl Render for BranchPopover {
             );
         }
 
+        let mut prev_remote: Option<bool> = None;
         for (i, b) in rows.iter().enumerate() {
+            // 本地/远程分组头：只在组别变化时画一行。
+            if prev_remote != Some(b.is_remote) {
+                prev_remote = Some(b.is_remote);
+                list = list.child(
+                    div()
+                        .px_2()
+                        .pt_1()
+                        .text_xs()
+                        .text_color(colors.text_muted)
+                        .child(if b.is_remote { "远程分支" } else { "本地分支" }),
+                );
+            }
             let is_active = i == active;
             let name = b.name.clone();
             let is_head = b.is_head;
+            let is_remote = b.is_remote;
             let upstream = b.upstream.clone();
 
             let mut row = shell::list_row(
@@ -363,8 +398,19 @@ impl Render for BranchPopover {
                 );
             }
 
-            // 操作按钮只在非当前分支上出现：合并/变基/删除自己都没有意义。
-            if !is_head {
+            if is_remote {
+                // 远程分支只给「跟踪切换」：删除远程跟踪引用、直接对
+                // 远程分支 Merge/Rebase 都不在此提供，避免误操作。
+                row = row.child(action_chip(
+                    "跟踪切换",
+                    "branch-track",
+                    i,
+                    colors,
+                    cx,
+                    BranchPopoverEvent::SwitchRemote(name.clone()),
+                ));
+            } else if !is_head {
+                // 操作按钮只在非当前本地分支上出现：合并/变基/删除自己都没有意义。
                 let n_switch = name.clone();
                 let n_merge = name.clone();
                 row = row.child(
@@ -635,6 +681,7 @@ mod tests {
             BranchEntry {
                 name: "main".into(),
                 is_head: true,
+                is_remote: false,
                 upstream: Some("origin/main".into()),
                 short_oid: "aaaa".into(),
                 summary: "head".into(),
@@ -642,6 +689,7 @@ mod tests {
             BranchEntry {
                 name: "feature/login".into(),
                 is_head: false,
+                is_remote: false,
                 upstream: None,
                 short_oid: "bbbb".into(),
                 summary: "feat".into(),
@@ -649,6 +697,7 @@ mod tests {
             BranchEntry {
                 name: "fix/typo".into(),
                 is_head: false,
+                is_remote: false,
                 upstream: None,
                 short_oid: "cccc".into(),
                 summary: "fix".into(),
@@ -814,6 +863,32 @@ mod tests {
     fn overlay_card_constructs_without_app() {
         let palette = FlintEditColors::darcula();
         let _ = overlay_card(vec![], &palette);
+    }
+
+    #[test]
+    fn remote_branch_accept_switches_with_tracking_and_cannot_delete() {
+        let mut p = BranchPopover::new();
+        let mut all = branches();
+        all.push(BranchEntry {
+            name: "origin/feature/login".into(),
+            is_head: false,
+            is_remote: true,
+            upstream: None,
+            short_oid: "dddd".into(),
+            summary: "feat".into(),
+        });
+        p.branches = all;
+        // 精确输入远程名回车 = 跟踪切换，不是新建。
+        p.set_query("origin/feature/login");
+        assert_eq!(
+            p.accept(),
+            Some(BranchPopoverEvent::SwitchRemote(
+                "origin/feature/login".into()
+            ))
+        );
+        // 高亮远程行时 Del 不进入删除确认。
+        assert!(!p.request_delete());
+        assert_eq!(p.intent, BranchIntent::None);
     }
 
     #[test]

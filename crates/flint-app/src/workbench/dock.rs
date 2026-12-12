@@ -2081,6 +2081,12 @@ impl Workbench {
                             handle.switch_branch(name.clone(), false, cx);
                         });
                     }
+                    BranchPopoverEvent::SwitchRemote(name) => {
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.switch_remote_branch(name.clone(), cx);
+                        });
+                    }
                     BranchPopoverEvent::Create(name) => {
                         store_entity.update(cx, |s, cx| {
                             s.pending_writes += 1;

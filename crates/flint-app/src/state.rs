@@ -1068,6 +1068,24 @@ impl StoreHandle {
         );
     }
 
+    /// 切换到远程跟踪分支（本地同名不存在时新建并设置上游）。
+    pub fn switch_remote_branch(&self, name: String, cx: &mut Context<RepoStore>) {
+        let name_for_toast = name.clone();
+        self.spawn_logged_write(
+            cx,
+            move |repo| repo.run_exclusive(|| repo.switch_remote_branch(&name)),
+            move |outcome, store, cx| {
+                if outcome.success {
+                    let handle = StoreHandle::from_store(store);
+                    handle.refresh_branches(cx);
+                    cx.emit(RepoEvent::Toast(format!(
+                        "已切换至分支 {name_for_toast}"
+                    )));
+                }
+            },
+        );
+    }
+
     /// 删除分支（非强制）。
     ///
     /// 只提供 `git branch -d` 的非强制删除：未合并的分支会被 git 拒绝，
