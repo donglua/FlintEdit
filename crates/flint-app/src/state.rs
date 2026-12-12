@@ -3331,7 +3331,7 @@ mod tests {
 
     // ---- Commit and Push outcome 合并 ----
 
-    fn outcome(success: bool, stderr: &str) -> CommandOutcome {
+    fn push_outcome(success: bool, stderr: &str) -> CommandOutcome {
         CommandOutcome {
             command: "git x".to_string(),
             success,
@@ -3345,7 +3345,7 @@ mod tests {
     #[test]
     fn commit_and_push_success_composes_both_steps() {
         let merged =
-            compose_commit_and_push_outcome(outcome(true, ""), outcome(true, ""));
+            compose_commit_and_push_outcome(push_outcome(true, ""), push_outcome(true, ""));
         assert!(merged.success);
         assert_eq!(merged.command, "git x && git x");
         assert_eq!(merged.duration_ms, 10);
@@ -3354,8 +3354,8 @@ mod tests {
     #[test]
     fn commit_and_push_failure_states_commit_is_kept() {
         let merged = compose_commit_and_push_outcome(
-            outcome(true, ""),
-            outcome(false, "! [rejected] main -> main (fetch first)"),
+            push_outcome(true, ""),
+            push_outcome(false, "! [rejected] main -> main (fetch first)"),
         );
         assert!(!merged.success);
         assert!(
