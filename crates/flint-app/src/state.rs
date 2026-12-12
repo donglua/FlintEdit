@@ -138,6 +138,12 @@ pub struct RepoStore {
     pub commit_draft: String,
     /// 是否 Amend 模式。
     pub amend_mode: bool,
+    /// 最近一条提交的完整信息（Amend 回填用）。
+    ///
+    /// 后台异步加载并缓存：勾选 Amend 时面板要同步回填输入框，
+    /// 不能在点击回调里同步跑 `git log`（主线程禁 I/O）。
+    /// 无提交（空仓库）或尚未加载时为 `None`。
+    pub last_commit_message: Option<String>,
     /// 是否 `commit -a`。
     pub commit_all: bool,
 
@@ -292,6 +298,7 @@ impl RepoStore {
             push_preview_refreshed: false,
             commit_draft: String::new(),
             amend_mode: false,
+            last_commit_message: None,
             commit_all: false,
             active_encoding: None,
             active_line_ending: None,
@@ -339,6 +346,7 @@ impl RepoStore {
             push_preview_refreshed: false,
             commit_draft: String::new(),
             amend_mode: false,
+            last_commit_message: None,
             commit_all: false,
             active_encoding: None,
             active_line_ending: None,
@@ -2099,6 +2107,33 @@ impl StoreHandle {
         .detach();
     }
 
+    /// 后台加载最近一条提交信息，缓存到 `RepoStore.last_commit_message`。
+    ///
+    /// Amend 回填与提交信息历史共用这份缓存的加载时机：接入仓库、
+    /// 写操作完成、watcher 发现外部 Git 变化。读取失败（空仓库无
+    /// 提交）时保留旧值不清零，避免一次瞬时失败让回填失效。
+    pub fn load_last_commit_message(&self, cx: &mut Context<RepoStore>) {
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let message = cx
+                .background_executor()
+                .spawn(async move { repo.last_commit_message() })
+                .await;
+            this.update(cx, |store, cx| {
+                if let Ok(message) = message {
+                    if !message.trim().is_empty() {
+                        store.last_commit_message = Some(message);
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// 刷新分支列表。
     pub fn refresh_branches(&self, cx: &mut Context<RepoStore>) {
         let Some(repo) = self.repo.clone() else {
@@ -2633,6 +2668,8 @@ pub fn sync_summary(status: &RepoStatus) -> String {
 /// 但把「状态 + 当前 Diff」合成一个入口，避免调用方漏掉其中一半。
 pub fn after_write(handle: &StoreHandle, store: &RepoStore, cx: &mut Context<RepoStore>) {
     handle.refresh_status(cx);
+    // 提交 / Amend 后最近一条提交信息已变，Amend 回填缓存必须跟着刷新。
+    handle.load_last_commit_message(cx);
     if let Some(path) = store.active_path.clone() {
         handle.refresh_diff(path, cx);
     }

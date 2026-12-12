@@ -295,6 +295,30 @@ pub fn apply_prefix(message: &str, prefix: &str) -> String {
     format!("{prefix}{trimmed}")
 }
 
+/// 切换 Amend 时提交框内容的去向（纯逻辑，便于单测）。
+///
+/// - 勾选 Amend：当前草稿存入 `saved`，输入框回填上次提交信息；
+///   没有上次提交信息（空仓库 / 缓存未就绪）时保留当前内容不清空。
+/// - 取消 Amend：若输入框仍是回填原文，恢复勾选前的草稿；
+///   若用户已改过回填内容，保留改后的内容作为新草稿，不回滚编辑。
+///
+/// 返回 `(输入框新内容, 新的 saved)`。
+pub fn amend_toggle_message(
+    turning_on: bool,
+    current: &str,
+    last: Option<&str>,
+    saved: Option<&str>,
+) -> (String, Option<String>) {
+    if turning_on {
+        let next = last.map(str::to_string).unwrap_or_else(|| current.to_string());
+        (next, Some(current.to_string()))
+    } else if Some(current) == last {
+        (saved.unwrap_or_default().to_string(), None)
+    } else {
+        (current.to_string(), None)
+    }
+}
+
 /// Local Changes 面板向工作台发出的交互事件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangesEvent {
@@ -350,6 +374,8 @@ pub struct ChangesPanel {
     /// 多行提交信息输入控件。
     message_input: Option<Entity<TextareaState>>,
     pub amend: bool,
+    /// 勾选 Amend 前的草稿，取消勾选时恢复（见 `amend_toggle_message`）。
+    pub pre_amend_draft: Option<String>,
     pub commit_all: bool,
     /// 最近一次操作的错误提示。
     pub error: Option<String>,
@@ -365,6 +391,7 @@ impl ChangesPanel {
             message: String::new(),
             message_input: None,
             amend: false,
+            pre_amend_draft: None,
             commit_all: false,
             error: None,
         }
@@ -426,9 +453,25 @@ impl ChangesPanel {
         cx.notify();
     }
 
-    pub fn toggle_amend(&mut self, cx: &mut Context<Self>) {
+    /// 切换 Amend：勾选时回填上次提交信息，取消时恢复原草稿。
+    ///
+    /// 上次提交信息取 `RepoStore` 的后台缓存（`load_last_commit_message`
+    /// 在接入仓库 / 写后 / watcher 变化时刷新），点击回调里不跑 git。
+    pub fn toggle_amend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let last = self.repo_store.read(cx).last_commit_message.clone();
+        let (next, saved) = amend_toggle_message(
+            !self.amend,
+            &self.message,
+            last.as_deref(),
+            self.pre_amend_draft.as_deref(),
+        );
         self.amend = !self.amend;
-        cx.notify();
+        self.pre_amend_draft = saved;
+        if next != self.message {
+            self.set_message(&next, window, cx);
+        } else {
+            cx.notify();
+        }
     }
 
     /// 请求整文件 Discard：进入二次确认态，不立即执行。
@@ -1004,7 +1047,7 @@ impl Render for ChangesPanel {
                             .text_xs()
                             .text_color(colors.text_muted)
                             .child("Amend")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_amend(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.toggle_amend(window, cx))),
                     ),
             )
             .child(prefix_bar);
@@ -1332,5 +1375,50 @@ mod tests {
             amend_reason,
             Some(CommitBlocked::AmendDuringOperation.message())
         );
+    }
+
+    // ---- Amend 回填 ----
+
+    #[test]
+    fn amend_on_backfills_last_message_and_saves_draft() {
+        let (next, saved) =
+            amend_toggle_message(true, "feat: draft", Some("fix: last"), None);
+        assert_eq!(next, "fix: last");
+        assert_eq!(saved.as_deref(), Some("feat: draft"));
+    }
+
+    #[test]
+    fn amend_on_without_last_message_keeps_current() {
+        let (next, saved) = amend_toggle_message(true, "feat: draft", None, None);
+        assert_eq!(next, "feat: draft");
+        assert_eq!(saved.as_deref(), Some("feat: draft"));
+    }
+
+    #[test]
+    fn amend_off_restores_saved_draft_when_untouched() {
+        let (next, saved) =
+            amend_toggle_message(false, "fix: last", Some("fix: last"), Some("feat: draft"));
+        assert_eq!(next, "feat: draft");
+        assert_eq!(saved, None);
+    }
+
+    #[test]
+    fn amend_off_keeps_user_edits_to_backfilled_message() {
+        let (next, saved) = amend_toggle_message(
+            false,
+            "fix: last (edited)",
+            Some("fix: last"),
+            Some("feat: draft"),
+        );
+        assert_eq!(next, "fix: last (edited)");
+        assert_eq!(saved, None);
+    }
+
+    #[test]
+    fn amend_off_without_saved_draft_clears_backfill() {
+        let (next, saved) =
+            amend_toggle_message(false, "fix: last", Some("fix: last"), None);
+        assert_eq!(next, "");
+        assert_eq!(saved, None);
     }
 }

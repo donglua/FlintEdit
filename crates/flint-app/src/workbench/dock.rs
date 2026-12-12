@@ -682,6 +682,7 @@ impl Workbench {
                     this.changes_panel.update(cx, |panel, cx| {
                         panel.set_message("", window, cx);
                         panel.amend = false;
+                        panel.pre_amend_draft = None;
                     });
                 }
                 ChangesEvent::Push => {
@@ -2274,6 +2275,7 @@ impl Workbench {
             handle.refresh_status(cx);
             handle.refresh_branches(cx);
             handle.refresh_stashes(cx);
+            handle.load_last_commit_message(cx);
             if let Some(p) = path {
                 handle.refresh_diff(p, cx);
             }
@@ -2435,6 +2437,8 @@ impl Workbench {
                             store_entity.update(cx, |s, cx| {
                                 handle.refresh_status(cx);
                                 handle.refresh_branches(cx);
+                                // 外部提交后 Amend 回填缓存也要跟上。
+                                handle.load_last_commit_message(cx);
                                 // 外部 `git stash push/pop` 只动 .git，
                                 // 不刷 stash 列表的话 NavRail 角标与
                                 // Stash 面板会一直停在旧计数（实机复现）。
@@ -3325,9 +3329,9 @@ impl Render for Workbench {
                     panel.try_commit(cx);
                 });
             }))
-            .on_action(cx.listener(|this, _: &ToggleAmend, _window, cx| {
+            .on_action(cx.listener(|this, _: &ToggleAmend, window, cx| {
                 this.changes_panel.update(cx, |panel, cx| {
-                    panel.toggle_amend(cx);
+                    panel.toggle_amend(window, cx);
                 });
             }))
             // `Cmd+Shift+P` 过去直接推送；现在改为打开推送弹窗（决策 #51）。
