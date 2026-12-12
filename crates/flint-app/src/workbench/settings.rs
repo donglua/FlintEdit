@@ -509,15 +509,37 @@ impl Render for SettingsModal {
             }
         }));
 
-        // 模态语义：遮罩盖住整个窗口。
+        // 卡片本身阻断鼠标穿透：点卡片内任意位置都不能落到遮罩上。
+        // `occlude` 让卡片的 hitbox 挡住其后元素，`stop_propagation`
+        // 再兜一层点击冒泡。
+        card = card
+            .occlude()
+            .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()));
+
+        // 模态语义：遮罩盖住整个窗口，卡片居中浮在遮罩之上。
         //
         // 1. 编辑器内容不可交互：遮罩带 `on_click`，命中测试拦在遮罩层，
         //    点编辑器既不会选中文字、也不会把焦点抢走；
-        // 2. 点击遮罩关闭：设置是确认式模态窗，点遮罩即视为放弃并关闭。
+        // 2. 点击遮罩（卡片之外）关闭：设置是确认式模态窗，点遮罩即
+        //    视为放弃并关闭；点卡片内选项只改设置、不关闭。
         //
-        // 遮罩是 `absolute` 的，不占 flex 布局位置；卡片由外层
-        // `Modal::into_overlay` 在窗口内垂直居中定位。
+        // 根元素必须自己撑满窗口（absolute + size_full）再 flex 居中卡片。
+        // 此前根元素是无尺寸的普通 div，在外层 overlay 的 flex 里收缩到
+        // 卡片大小，遮罩的 `size_full` 于是只覆盖卡片区域：点卡片外的
+        // 遮罩不关闭（遮罩根本没盖到那里，背景也不变暗），而选项行只有
+        // 约 24px 高，点偏到行间隙/卡片内边距就落到遮罩上、模态窗直接
+        // 关闭且设置不生效——实机复现即如此（点行正中心其实能生效，
+        // 点偏几像素就关窗丢设置）。遮罩 absolute 不占 flex 位置，卡片
+        // 由根元素的 flex 居中定位（外层 `Modal::into_overlay` 的居中
+        // 与此叠加无害）。
         div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
             .child(
                 overlay_backdrop(&colors)
                     .id("settings-modal-backdrop")
