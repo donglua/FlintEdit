@@ -25,6 +25,35 @@ use crate::ui_kit::theme;
 /// 高度统一为 40px，不再按视图类型各画各的。
 pub const TAB_BAR_HEIGHT_PX: f32 = 40.0;
 
+/// Blame 行的分组信息：连续同 oid 的行构成一组。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlameRowMeta {
+    /// 是否为组内首行（只有首行显示 oid/作者标签）。
+    pub is_group_start: bool,
+    /// 组序号（从 0 起），用于交替着色。
+    pub group_index: usize,
+    /// 是否未提交的本地行。
+    pub is_local: bool,
+}
+
+/// 计算每行 blame 的分组信息。
+pub fn blame_row_metas(lines: &[flint_core::git::blame::BlameLine]) -> Vec<BlameRowMeta> {
+    let mut out = Vec::with_capacity(lines.len());
+    let mut group_index = 0usize;
+    for (i, line) in lines.iter().enumerate() {
+        let is_group_start = i == 0 || lines[i - 1].oid != line.oid;
+        if is_group_start && i > 0 {
+            group_index += 1;
+        }
+        out.push(BlameRowMeta {
+            is_group_start,
+            group_index,
+            is_local: line.is_local(),
+        });
+    }
+    out
+}
+
 /// TabHost 向工作台发出的事件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabHostEvent {
@@ -44,6 +73,8 @@ pub enum TabHostEvent {
     GotoDefinitionAtCursor,
     /// 活动编辑器光标变化（1-based 行/列），供状态栏显示 Ln/Col。
     CursorChanged(Option<(usize, usize)>),
+    /// 点击 Blame 行：请求在 Git Log 中定位该提交。
+    BlameCommit(String),
     Toast(String),
 }
 
@@ -1663,21 +1694,65 @@ impl Render for TabHost {
                                     cx.processor(
                                         |this, range: std::ops::Range<usize>, _window, cx| {
                                             let colors = theme::colors(cx);
+                                            let metas = blame_row_metas(&this.blame_lines);
                                             let mut out = Vec::with_capacity(range.len());
                                             for idx in range {
                                                 let Some(line) = this.blame_lines.get(idx) else {
                                                     continue;
                                                 };
+                                                let meta = metas[idx];
+                                                // 分组着色：相邻组交替底色；本地未提交行
+                                                // 用选中底色 + Local 标记突出。
+                                                let bg = if meta.is_local {
+                                                    colors.selection_bg
+                                                } else if meta.group_index % 2 == 0 {
+                                                    colors.sidebar_bg
+                                                } else {
+                                                    colors.diff_hunk_bg
+                                                };
+                                                let label = if meta.is_local {
+                                                    if meta.is_group_start {
+                                                        "Local · 未提交".to_string()
+                                                    } else {
+                                                        String::new()
+                                                    }
+                                                } else if meta.is_group_start {
+                                                    format!(
+                                                        "{} · {}",
+                                                        line.short_oid, line.author
+                                                    )
+                                                } else {
+                                                    String::new()
+                                                };
+                                                let oid = line.oid.clone();
+                                                let clickable = !meta.is_local;
                                                 out.push(
                                                     div()
+                                                        .id(ElementId::Name(SharedString::from(
+                                                            format!("blame-row-{idx}"),
+                                                        )))
                                                         .h(px(19.))
                                                         .overflow_hidden()
+                                                        .bg(bg)
                                                         .text_xs()
-                                                        .text_color(colors.text_muted)
-                                                        .child(SharedString::from(format!(
-                                                            "{} · {}",
-                                                            line.short_oid, line.author
-                                                        ))),
+                                                        .text_color(if meta.is_local {
+                                                            colors.accent
+                                                        } else {
+                                                            colors.text_muted
+                                                        })
+                                                        .when(clickable, |d| d.cursor_pointer())
+                                                        .child(SharedString::from(label))
+                                                        .on_click(cx.listener(
+                                                            move |_, _, _, cx| {
+                                                                if clickable {
+                                                                    cx.emit(
+                                                                        TabHostEvent::BlameCommit(
+                                                                            oid.clone(),
+                                                                        ),
+                                                                    );
+                                                                }
+                                                            },
+                                                        )),
                                                 );
                                             }
                                             out
@@ -1739,6 +1814,38 @@ impl Render for TabHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn blame_line(oid: &str, lineno: usize) -> flint_core::git::blame::BlameLine {
+        flint_core::git::blame::BlameLine {
+            lineno,
+            oid: oid.to_string(),
+            short_oid: oid.chars().take(7).collect(),
+            author: "A".into(),
+            timestamp: 0,
+            summary: String::new(),
+        }
+    }
+
+    #[test]
+    fn blame_groups_consecutive_same_oid_and_marks_local() {
+        let lines = vec![
+            blame_line("aaaaaaa1", 1),
+            blame_line("aaaaaaa1", 2),
+            blame_line("bbbbbbb2", 3),
+            blame_line("0000000000000000000000000000000000000000", 4),
+            blame_line("0000000000000000000000000000000000000000", 5),
+        ];
+        let metas = blame_row_metas(&lines);
+        assert_eq!(
+            metas.iter().map(|m| m.is_group_start).collect::<Vec<_>>(),
+            vec![true, false, true, true, false]
+        );
+        assert_eq!(
+            metas.iter().map(|m| m.group_index).collect::<Vec<_>>(),
+            vec![0, 0, 1, 2, 2]
+        );
+        assert!(!metas[0].is_local && metas[3].is_local && metas[4].is_local);
+    }
 
     // ---- 惰性 Tab（RFC-003 §3.2 / Open Question 3）----
     //

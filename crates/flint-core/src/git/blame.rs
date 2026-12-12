@@ -29,6 +29,13 @@ pub struct BlameLine {
     pub summary: String,
 }
 
+impl BlameLine {
+    /// 是否为未提交的本地改动行（git 用全零 oid 标记）。
+    pub fn is_local(&self) -> bool {
+        !self.oid.is_empty() && self.oid.bytes().all(|b| b == b'0')
+    }
+}
+
 /// 解析 `git blame --line-porcelain -- <path>` 的输出。
 ///
 /// 每条记录的形态：
@@ -204,6 +211,20 @@ filename f.rs
         let lines = parse_blame_porcelain(sample);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].author, "Carol");
+    }
+
+    #[test]
+    fn uncommitted_lines_are_local() {
+        let sample = "0000000000000000000000000000000000000000 1 1 1
+author Not Committed Yet
+author-time 1700000400
+summary Version of f.rs from f.rs
+filename f.rs
+\tlocal edit
+";
+        let lines = parse_blame_porcelain(sample);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].is_local());
     }
 
     #[test]

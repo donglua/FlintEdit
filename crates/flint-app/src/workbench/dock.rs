@@ -912,7 +912,7 @@ impl Workbench {
 
         // 监听 TabHost 激活标签页变化 -> 同步状态栏编码/EOL。
         let tabs = self.tab_host.clone();
-        cx.subscribe(&tabs, |this, _, event: &TabHostEvent, cx| match event {
+        cx.subscribe_in(&tabs, window, |this, _, event: &TabHostEvent, window, cx| match event {
             // Cmd+Click 与 F12 走同一条路径：符号提取、候选面板、Toast
             // 全部共用，只是触发方式不同。
             TabHostEvent::GotoDefinitionAtCursor => {
@@ -950,6 +950,23 @@ impl Workbench {
                         sb.cursor = cursor;
                         cx.notify();
                     }
+                });
+            }
+            TabHostEvent::BlameCommit(oid) => {
+                // 点击 Blame 行跳转：打开 Git Log 抽屉并定位该提交。
+                let oid = oid.clone();
+                this.nav_rail_active = NavRailItem::GitLog;
+                this.open_git_graph(window, cx);
+                if let Some(graph) = this.graph_view.clone() {
+                    graph.update(cx, |view, cx| {
+                        view.select_commit(oid.clone(), cx);
+                        cx.notify();
+                    });
+                }
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                store_entity.update(cx, |_, cx| {
+                    handle.load_commit_diffs(oid, cx);
                 });
             }
             TabHostEvent::Toast(msg) => {
