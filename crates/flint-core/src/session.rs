@@ -61,6 +61,19 @@ pub struct SessionSnapshot {
     /// 用户的 Tab 与草稿会一起消失。
     #[serde(default)]
     pub recent_files: Vec<String>,
+    /// 文件树已展开的目录（仓库相对路径，落盘时排序，保证 JSON 可比对）。
+    ///
+    /// 与 `recent_files` 同理必须 `#[serde(default)]`：旧版 `state.json`
+    /// 没有这个字段，缺了默认值整份会话会被当作损坏隔离。
+    #[serde(default)]
+    pub expanded_dirs: Vec<String>,
+    /// 左栏当前面板标识：`"files"` / `"changes"` / `"stash"`。
+    ///
+    /// 空串表示未记录（旧版 `state.json`），恢复时回退文件面板；
+    /// 未知值同样回退，不让手改或未来版本写出的标识把左栏切到
+    /// 不存在的面板。`#[serde(default)]` 原因同上。
+    #[serde(default)]
+    pub left_panel: String,
 }
 
 impl SessionSnapshot {
@@ -341,6 +354,8 @@ mod tests {
             active_index: Some(0),
             commit_draft: "feat: 中文提交草稿".into(),
             recent_files: vec!["src/main.rs".into()],
+            expanded_dirs: vec!["src".into(), "src/git".into()],
+            left_panel: "changes".into(),
         }
     }
 
@@ -482,7 +497,24 @@ mod tests {
         assert_eq!(loaded.tabs.len(), 1);
         assert_eq!(loaded.commit_draft, "老草稿");
         assert!(loaded.recent_files.is_empty(), "缺失字段应回退空列表");
+        assert!(loaded.expanded_dirs.is_empty(), "缺失展开目录应回退空列表");
+        assert!(loaded.left_panel.is_empty(), "缺失左栏面板应回退空串");
         assert!(state.exists(), "旧格式不应被判定为损坏");
+    }
+
+    /// 展开目录与左栏面板随会话往返落盘，重启恢复靠这两项还原布局。
+    #[test]
+    fn expanded_dirs_and_left_panel_roundtrip() {
+        let dir = TempDir::new("layout_roundtrip");
+        let store = SessionStore::new(&dir.path);
+        let mut snap = sample();
+        snap.expanded_dirs = vec!["crates".into(), "crates/flint-app/src".into()];
+        snap.left_panel = "stash".into();
+
+        store.save_snapshot("/repo/a", &snap).unwrap();
+        let loaded = store.load_snapshot("/repo/a").expect("snapshot exists");
+        assert_eq!(loaded.expanded_dirs, snap.expanded_dirs);
+        assert_eq!(loaded.left_panel, "stash");
     }
 
     #[test]

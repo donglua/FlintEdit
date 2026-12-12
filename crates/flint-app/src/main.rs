@@ -12,6 +12,10 @@
 //!
 //! 退出路径：不弹确认框。窗口关闭与 `QuitApp` 都先同步刷盘
 //!（草稿 → 会话快照 → 窗口几何），失败只记日志，绝不阻塞退出。
+//! 单独关窗把该仓库移出重启恢复列表；退出应用则先保存全部窗口，
+//! 退出过程中的关窗不再改写恢复列表（见 `WindowManager::close_window`）。
+//! 无参数启动按 `windows.json` 恢复上次的仓库窗口（几何、Tab、
+//! 展开目录与左栏面板随会话恢复），列表为空或全部失效时开 cwd。
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -52,6 +56,10 @@ struct AppRuntime {
 
 impl AppRuntime {
     fn flush_all(&self, cx: &App) {
+        // 先标记退出：此后关窗 handler 不再把窗口移出恢复列表。
+        // `flush_all` 只在退出路径调用（`QuitApp` / `on_app_quit`），
+        // 在这里标记能覆盖全部退出入口，不依赖各入口记得先标记。
+        self.wm.borrow_mut().mark_quitting();
         let mgr = self.wm.borrow();
         for wb in self.workbenches.borrow().values() {
             let failures = wb.read(cx).flush_session(&self.session_store, cx);
@@ -110,9 +118,11 @@ fn main() {
             // - `flint <file>`：单文件秒开（不依赖 Git 仓库）；
             // - `flint <dir>`：按目录打开（是仓库则走 Git 工作台，否则走
             //   纯编辑模式 + 初始化横幅）；
-            // - `flint`（无参数）：cwd 是仓库则打开它，否则以 cwd 为目录
-            //   开一个带空草稿的窗口（恢复上次窗口是 Phase 4 会话恢复的事，
-            //   这里不假装已实现）。
+            // - `flint`（无参数）：先按 `windows.json` 恢复上次退出时
+            //   打开的仓库窗口（仍存在的逐个打开，几何 / Tab / 展开
+            //   目录 / 左栏面板随之恢复）；列表为空或全部失效时维持
+            //   原行为——cwd 是仓库则打开它，否则以 cwd 为目录开一个
+            //   带空草稿的窗口。
             let args: Vec<String> = std::env::args().skip(1).collect();
             match args.first() {
                 Some(first) => {
@@ -124,9 +134,20 @@ fn main() {
                     }
                 }
                 None => {
-                    let cwd =
-                        std::env::current_dir().unwrap_or_else(|_| ".".into());
-                    open_repo_window(cwd, runtime, cx, true);
+                    let saved = runtime.wm.borrow_mut().load_geometry();
+                    let restore = flint_app::window_manager::restorable_repo_paths(
+                        &saved,
+                        |path| path.is_dir(),
+                    );
+                    if restore.is_empty() {
+                        let cwd =
+                            std::env::current_dir().unwrap_or_else(|_| ".".into());
+                        open_repo_window(cwd, runtime, cx, true);
+                    } else {
+                        for repo_path in restore {
+                            open_repo_window(repo_path, runtime.clone(), cx, false);
+                        }
+                    }
                 }
             }
         });
@@ -272,10 +293,11 @@ fn open_repo_window(
                 eprintln!("[FlintEdit 关窗刷盘] {f}");
             }
             {
+                // 单独关窗：移出恢复列表后落盘；退出过程中的关窗：
+                // 只更新几何、恢复列表保持完整。判定在
+                // `WindowManager::close_window`，不在这里分叉。
                 let mut mgr = rt_close.wm.borrow_mut();
-                mgr.update_bounds(&root_close, wb_bounds);
-                let _ = mgr.save_geometry();
-                mgr.unregister(&root_close);
+                let _ = mgr.close_window(&root_close, wb_bounds);
             }
             rt_close.workbenches.borrow_mut().remove(&key_close);
             true
@@ -291,6 +313,9 @@ fn open_repo_window(
                     }
                     WorkbenchEvent::InitRepo(path) => {
                         init_repo_then_open(path.clone(), rt_ev.clone(), cx);
+                    }
+                    WorkbenchEvent::NewWindow => {
+                        open_empty_window_for(None, rt_ev.clone(), cx);
                     }
                     WorkbenchEvent::QuitApp => {
                         rt_ev.flush_all(cx);
@@ -350,6 +375,9 @@ fn open_empty_window_for(
                     WorkbenchEvent::InitRepo(path) => {
                         init_repo_then_open(path.clone(), rt_ev.clone(), cx);
                     }
+                    WorkbenchEvent::NewWindow => {
+                        open_empty_window_for(None, rt_ev.clone(), cx);
+                    }
                     WorkbenchEvent::QuitApp => {
                         rt_ev.flush_all(cx);
                         cx.quit();
@@ -387,6 +415,9 @@ fn finish_plain_window(
                 }
                 WorkbenchEvent::InitRepo(path) => {
                     init_repo_then_open(path.clone(), rt_ev.clone(), cx);
+                }
+                WorkbenchEvent::NewWindow => {
+                    open_empty_window_for(None, rt_ev.clone(), cx);
                 }
                 WorkbenchEvent::QuitApp => {
                     // 先刷本窗口，再刷已登记的仓库窗口，最后退出。
@@ -560,6 +591,7 @@ fn bind_keys(cx: &mut App) {
 
     cx.bind_keys([
         // 打开 / 文件
+        KeyBinding::new(k(M, "n"), NewWindow, None),
         KeyBinding::new(k(M, "p"), QuickOpen, None),
         KeyBinding::new(k(M, "o"), OpenRepo, None),
         KeyBinding::new(k(M, "s"), SaveFile, None),

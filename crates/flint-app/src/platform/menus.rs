@@ -196,6 +196,17 @@ pub mod app_actions {
             OpenSettings,
         ]
     );
+
+    // 多窗口：单独一批（每批 5 个上限，见模块末尾说明）。
+    // 处理在 `workbench/dock.rs` 发 `WorkbenchEvent::NewWindow`，
+    // 由 `main.rs` 开新空窗口；键位 macOS Cmd+N / 其它平台 Ctrl+N。
+    gpui_kit::actions!(
+        flint,
+        [
+            /// 新建窗口（空窗口，可在其中打开仓库）。
+            NewWindow,
+        ]
+    );
 }
 
 pub use app_actions::*;
@@ -223,6 +234,7 @@ pub fn install(cx: &mut App) {
     ]);
 
     let file_menu = Menu::new("文件").items([
+        MenuItem::action("新建窗口", NewWindow),
         MenuItem::action("打开仓库…", OpenRepo),
         MenuItem::action("保存", SaveFile),
         MenuItem::separator(),

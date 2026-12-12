@@ -56,6 +56,12 @@ pub enum WorkbenchEvent {
     /// 事件带路径而不是让 `Workbench` 自己执行 `git init`：初始化完成后要
     /// 重建整个 `RepoStore` 并开新窗口，那是 `main.rs` 的职责，不是视图的。
     InitRepo(PathBuf),
+    /// 新建空窗口（Cmd+N / Ctrl+N / 菜单「新建窗口」）。
+    ///
+    /// 与 `OpenRepo` 一样由 `main.rs` 执行：开窗与窗口注册表
+    /// 都在入口层，视图只表达意图。新窗口是空窗口，用户在其中
+    /// 用「打开仓库」选目录；已打开的仓库仍按仓库去重激活。
+    NewWindow,
     QuitApp,
 }
 
@@ -2576,13 +2582,29 @@ impl Workbench {
         .detach();
     }
 
-    /// 恢复上次会话的 Tab 与 Commit 草稿。
+    /// 恢复上次会话的 Tab、Commit 草稿与布局（展开目录、左栏面板）。
     pub fn restore_tabs(
         &mut self,
         snapshot: SessionSnapshot,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // 布局先恢复，且不依赖 Tab 是否存在：展开目录直接灌回文件树
+        // （文件列表异步加载回来后按同一集合摊平，顺序无关）；
+        // 左栏面板走与 NavRail 点击相同的 `select_nav_item`，
+        // Git 专属面板在非 Git 模式下由解析函数回退文件面板。
+        let expanded: std::collections::HashSet<String> =
+            snapshot.expanded_dirs.iter().cloned().collect();
+        self.left_panel.update(cx, |tree, cx| {
+            tree.expanded = expanded;
+            cx.notify();
+        });
+        let left_item =
+            parse_left_panel(&snapshot.left_panel, self.effective_mode(cx).is_git());
+        if left_item != NavRailItem::Files {
+            self.select_nav_item(left_item, window, cx);
+        }
+
         if !snapshot.commit_draft.is_empty() {
             let draft = snapshot.commit_draft.clone();
             self.repo_store.update(cx, |s, _| {
@@ -2659,11 +2681,19 @@ impl Workbench {
             .load_snapshot(&root_key)
             .map(|s| s.recent_files)
             .unwrap_or_default();
+        // 布局采集：展开目录排序后落盘（HashSet 迭代序不稳定，
+        // 排序保证 state.json 可比对）；左栏面板只记实际挂载的
+        // `left_shown`，GitLog / Settings 不是左栏面板、不入表。
+        let mut expanded_dirs: Vec<String> =
+            self.left_panel.read(cx).expanded.iter().cloned().collect();
+        expanded_dirs.sort();
         let snapshot = SessionSnapshot {
             tabs: data.tabs,
             active_index: data.active,
             commit_draft,
             recent_files,
+            expanded_dirs,
+            left_panel: left_panel_id(self.left_shown).to_string(),
         };
         ExitFlush {
             store,
@@ -3012,6 +3042,31 @@ fn nav_active_after_show_editor(active: NavRailItem, left_shown: NavRailItem) ->
         left_shown
     } else {
         active
+    }
+}
+
+/// 左栏面板的持久化标识（`state.json` 的 `left_panel`）。
+///
+/// 只覆盖能真正挂在左栏的三项；GitLog 是底栏抽屉、Settings 是
+/// 模态窗，都不是左栏面板，落盘时按文件面板记，恢复时不误切。
+fn left_panel_id(item: NavRailItem) -> &'static str {
+    match item {
+        NavRailItem::Changes => "changes",
+        NavRailItem::Stash => "stash",
+        _ => "files",
+    }
+}
+
+/// 解析持久化的左栏面板标识。
+///
+/// 空串（旧版 `state.json`）与未知值回退文件面板；Changes / Stash
+/// 只在 Git 模式恢复，非 Git 模式回退文件面板——与快捷键走
+/// `select_nav_item` 时的模式判定一致。
+fn parse_left_panel(id: &str, is_git: bool) -> NavRailItem {
+    match id {
+        "changes" if is_git => NavRailItem::Changes,
+        "stash" if is_git => NavRailItem::Stash,
+        _ => NavRailItem::Files,
     }
 }
 
@@ -3432,6 +3487,9 @@ impl Render for Workbench {
                 this.tab_host.update(cx, |host, cx| {
                     host.close_active(cx);
                 });
+            }))
+            .on_action(cx.listener(|_, _: &NewWindow, _window, cx| {
+                cx.emit(WorkbenchEvent::NewWindow);
             }))
             .on_action(cx.listener(|_, _: &QuitApp, _window, cx| {
                 cx.emit(WorkbenchEvent::QuitApp);
@@ -3950,6 +4008,21 @@ mod tests {
             nav_active_after_show_editor(NavRailItem::Stash, NavRailItem::Files),
             NavRailItem::Stash
         );
+    }
+
+    /// 左栏面板标识往返：三项可恢复，Git 专属项非 Git 模式回退，
+    /// 空串与未知值回退文件面板。
+    #[test]
+    fn left_panel_id_roundtrip_and_fallbacks() {
+        for item in [NavRailItem::Files, NavRailItem::Changes, NavRailItem::Stash] {
+            assert_eq!(parse_left_panel(left_panel_id(item), true), item);
+        }
+        assert_eq!(parse_left_panel("changes", false), NavRailItem::Files);
+        assert_eq!(parse_left_panel("stash", false), NavRailItem::Files);
+        assert_eq!(parse_left_panel("", true), NavRailItem::Files);
+        assert_eq!(parse_left_panel("gitlog", true), NavRailItem::Files);
+        assert_eq!(left_panel_id(NavRailItem::GitLog), "files");
+        assert_eq!(left_panel_id(NavRailItem::Settings), "files");
     }
 
     /// 布局常量必须为正且落在合理区间——写反会导致 dock 尺寸为 0 直接不可见。

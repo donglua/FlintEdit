@@ -48,6 +48,13 @@ pub struct WindowManager {
     store: Option<SessionStore>,
     /// 目前已知的窗口数量上限（防御性上限，不是产品约束）。
     max_windows: usize,
+    /// 是否已进入退出流程（`flush_all` 已保存全部窗口）。
+    ///
+    /// 区分「单独关一个窗口」与「退出应用时窗口被逐个关闭」：
+    /// 前者要把该仓库从重启恢复列表移除，后者绝不能——退出过程中
+    /// 每个关窗 handler 都按单独关窗处理的话，`windows.json` 会被
+    /// 逐个清空，重启恢复无从谈起。见 [`WindowManager::close_window`]。
+    quitting: bool,
 }
 
 /// 同时打开的窗口数上限。
@@ -63,6 +70,7 @@ impl WindowManager {
             recent: Vec::new(),
             store: None,
             max_windows: MAX_WINDOWS,
+            quitting: false,
         }
     }
 
@@ -125,6 +133,37 @@ impl WindowManager {
     /// 注销一个窗口（窗口关闭时调用）。
     pub fn unregister(&mut self, repo_root: impl AsRef<Path>) {
         self.entries.remove(&Self::key_for(repo_root));
+    }
+
+    /// 标记进入退出流程。此后关窗不再把窗口移出恢复列表。
+    ///
+    /// 由退出路径（`QuitApp` / `on_app_quit` 的 `flush_all`）在
+    /// 保存全部窗口之前调用；退出无确认框，标记后不会有取消路径。
+    pub fn mark_quitting(&mut self) {
+        self.quitting = true;
+    }
+
+    pub fn is_quitting(&self) -> bool {
+        self.quitting
+    }
+
+    /// 窗口关闭时的注册表收尾，返回落盘结果（失败不阻塞关窗）。
+    ///
+    /// - 单独关窗：注销该窗口后落盘，重启时不再恢复它；
+    /// - 退出过程中的关窗：只更新该窗口的最新几何并落盘，
+    ///   注册表保持完整——`windows.json` 仍是退出时的全部窗口，
+    ///   无参数重启逐个恢复。每个窗口关闭时都写一遍完整列表，
+    ///   最后一个关掉时列表里是全部窗口的最终几何。
+    pub fn close_window(
+        &mut self,
+        repo_root: impl AsRef<Path>,
+        bounds: WindowBoundsSnapshot,
+    ) -> Result<(), String> {
+        self.update_bounds(&repo_root, bounds);
+        if !self.quitting {
+            self.unregister(&repo_root);
+        }
+        self.save_geometry()
     }
 
     pub fn len(&self) -> usize {
@@ -206,6 +245,9 @@ pub fn snapshot_tabs(
         active_index,
         commit_draft,
         recent_files,
+        // 展开目录与左栏面板由 `Workbench::flush_session` 直接采集，
+        // 不经这个纯函数；这里留默认值。
+        ..Default::default()
     }
 }
 
@@ -246,12 +288,37 @@ impl<'a> ExitFlush<'a> {
     }
 }
 
+/// 从 `windows.json` 快照里挑出无参数启动要恢复的仓库路径。
+///
+/// 过滤规则：路径仍是存在的目录才恢复（仓库已被移动 / 删除的
+/// 条目静默丢弃，不开空窗口占位）；重复条目只留首个，保持
+/// 快照里的原有顺序。`exists` 抽成参数是为了可单测——
+/// 真实调用点传 `Path::is_dir`。
+pub fn restorable_repo_paths(
+    snapshot: &WindowsSnapshot,
+    exists: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut paths = Vec::new();
+    for window in &snapshot.windows {
+        if seen.contains(&window.repo_path) {
+            continue;
+        }
+        seen.push(window.repo_path.clone());
+        let path = PathBuf::from(&window.repo_path);
+        if exists(&path) {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
 /// 启动时决定「是否恢复上次会话」。
 ///
 /// 三种情况都返回 `None`，因为恢复的前提是仓库还在且快照可读：
 /// - 会话文件不存在（首次打开）
 /// - 会话文件损坏（已被内核改名为 `*.corrupt.<ts>`，`load_snapshot` 返回 None）
-/// - 快照里的 Tab 全部指向已不存在的文件
+/// - 快照里的 Tab 全部指向已不存在的文件，且没有展开目录 / 左栏面板布局可恢复
 ///
 /// 返回 `Some` 时，`tabs` 只包含仍然存在的文件——已删除文件的 Tab
 /// 静默丢弃比弹「文件找不到了」更符合「无感恢复」的定位。
@@ -278,8 +345,18 @@ pub fn restore_session(
         repo_root.join(&tab.path).is_file()
     });
 
-    if snapshot.tabs.is_empty() {
+    // Tab 全没了但展开目录 / 左栏面板还在时仍要恢复布局：
+    // 用户关掉全部 Tab 只留文件树展开状态，重启后不该回到全收起。
+    if snapshot.tabs.is_empty()
+        && snapshot.expanded_dirs.is_empty()
+        && snapshot.left_panel.is_empty()
+    {
         return None;
+    }
+
+    if snapshot.tabs.is_empty() {
+        snapshot.active_index = None;
+        return Some(snapshot);
     }
 
     snapshot.active_index = match active_path {
@@ -534,6 +611,7 @@ mod tests {
                 active_index: Some(0),
                 commit_draft: "wip".into(),
                 recent_files: Vec::new(),
+                ..Default::default()
             },
             drafts: vec![("src_main_rs".to_string(), "未保存内容".to_string())],
         };
@@ -588,6 +666,7 @@ mod tests {
                     active_index: Some(2),
                     commit_draft: String::new(),
                     recent_files: Vec::new(),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -627,6 +706,7 @@ mod tests {
                     active_index: Some(0),
                     commit_draft: String::new(),
                     recent_files: Vec::new(),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -682,6 +762,7 @@ mod tests {
                     active_index: Some(1), // 指向即将被丢弃的 Tab
                     commit_draft: String::new(),
                     recent_files: Vec::new(),
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -730,6 +811,7 @@ mod tests {
                     active_index: None,
                     commit_draft: "a".into(),
                     recent_files: Vec::new(),
+                    ..Default::default()
                 },
                 vec![("b1".into(), "content1".into())],
             ),
@@ -742,6 +824,7 @@ mod tests {
                     active_index: None,
                     commit_draft: "b".into(),
                     recent_files: Vec::new(),
+                    ..Default::default()
                 },
                 vec![("b2".into(), "content2".into())],
             ),
@@ -751,5 +834,115 @@ mod tests {
         assert!(failures.is_empty(), "不应有失败: {failures:?}");
         assert_eq!(store.load_draft("/repo/one", "b1").as_deref(), Some("content1"));
         assert_eq!(store.load_draft("/repo/two", "b2").as_deref(), Some("content2"));
+    }
+
+    // ---- 关窗与退出恢复列表 ----
+
+    fn wm_with_two_windows(dir: &TempDir) -> (WindowManager, SessionStore, PathBuf, PathBuf) {
+        let store = SessionStore::new(&dir.path);
+        let mut wm = WindowManager::new().with_store(store.clone());
+        let a = dir.path.join("alpha");
+        let b = dir.path.join("beta");
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        for root in [&a, &b] {
+            assert!(wm.register(WindowEntry {
+                repo_root: root.clone(),
+                handle: None,
+                bounds: bounds(&WindowManager::key_for(root), 1200.0),
+            }));
+        }
+        (wm, store, a, b)
+    }
+
+    /// 单独关一个窗口：它从恢复列表移除，另一个仍在。
+    #[test]
+    fn closing_one_window_removes_it_from_restore_list() {
+        let dir = TempDir::new("close_one");
+        let (mut wm, store, a, b) = wm_with_two_windows(&dir);
+
+        wm.close_window(&a, bounds(&WindowManager::key_for(&a), 900.0))
+            .unwrap();
+
+        let loaded = store.load_windows();
+        assert_eq!(loaded.windows.len(), 1);
+        assert_eq!(loaded.windows[0].repo_path, WindowManager::key_for(&b));
+        assert_eq!(wm.len(), 1);
+    }
+
+    /// 退出过程中逐个关窗：恢复列表保持完整，几何更新为最终值。
+    /// 这是重启恢复的前提——退出时把列表清空就无从恢复。
+    #[test]
+    fn closing_windows_during_quit_keeps_restore_list() {
+        let dir = TempDir::new("close_quit");
+        let (mut wm, store, a, b) = wm_with_two_windows(&dir);
+
+        wm.mark_quitting();
+        assert!(wm.is_quitting());
+        wm.close_window(&a, bounds(&WindowManager::key_for(&a), 900.0))
+            .unwrap();
+        // 第一个窗口关掉后列表仍须含两个窗口。
+        assert_eq!(store.load_windows().windows.len(), 2);
+        wm.close_window(&b, bounds(&WindowManager::key_for(&b), 1000.0))
+            .unwrap();
+
+        let loaded = store.load_windows();
+        assert_eq!(loaded.windows.len(), 2, "退出关窗不得清空恢复列表");
+        let widths: Vec<f32> = loaded.windows.iter().map(|w| w.width).collect();
+        assert!(
+            widths.contains(&900.0) && widths.contains(&1000.0),
+            "几何应为最终值: {widths:?}"
+        );
+        assert_eq!(wm.len(), 2);
+    }
+
+    /// 恢复列表过滤：失效路径丢弃、重复只留首个、顺序保持。
+    #[test]
+    fn restorable_paths_filter_missing_and_dedupe() {
+        let snapshot = WindowsSnapshot {
+            windows: vec![
+                bounds("/work/alpha", 800.0),
+                bounds("/work/gone", 800.0),
+                bounds("/work/beta", 800.0),
+                bounds("/work/alpha", 900.0),
+            ],
+            recent_repos: Vec::new(),
+        };
+        let paths = restorable_repo_paths(&snapshot, |p| p != Path::new("/work/gone"));
+        assert_eq!(
+            paths,
+            vec![PathBuf::from("/work/alpha"), PathBuf::from("/work/beta")]
+        );
+
+        // 全部失效时为空，调用方回退到 cwd 行为。
+        let none = restorable_repo_paths(&snapshot, |_| false);
+        assert!(none.is_empty());
+    }
+
+    /// 没有 Tab 但有展开目录 / 左栏面板时，会话仍应恢复布局。
+    #[test]
+    fn restore_session_keeps_layout_without_tabs() {
+        let dir = TempDir::new("restore_layout_only");
+        let store = SessionStore::new(&dir.path);
+        let repo = dir.path.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let repo_str = repo.to_string_lossy().into_owned();
+
+        store
+            .save_snapshot(
+                &repo_str,
+                &SessionSnapshot {
+                    expanded_dirs: vec!["src".into()],
+                    left_panel: "changes".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let restored = restore_session(&store, &repo, &repo_str).expect("布局应恢复");
+        assert!(restored.tabs.is_empty());
+        assert_eq!(restored.active_index, None);
+        assert_eq!(restored.expanded_dirs, vec!["src".to_string()]);
+        assert_eq!(restored.left_panel, "changes");
     }
 }
