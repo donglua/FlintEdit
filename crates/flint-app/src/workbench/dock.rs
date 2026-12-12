@@ -651,6 +651,7 @@ impl Workbench {
                     message,
                     amend,
                     all,
+                    push_after,
                 } => {
                     // 提交守卫在**进入写队列之前**完成（决策 #25 / #25b）。
                     //
@@ -676,7 +677,11 @@ impl Workbench {
                     let handle = StoreHandle::from_store(store_entity.read(cx));
                     store_entity.update(cx, |s, cx| {
                         s.pending_writes += 1;
-                        handle.commit(message, amend, all, cx);
+                        if push_after {
+                            handle.commit_and_push(message, all, cx);
+                        } else {
+                            handle.commit(message, amend, all, cx);
+                        }
                     });
                     // 提交发起后同步清空输入框（若失败用户可从日志回看；成功由 RepoStore 清 draft）。
                     this.changes_panel.update(cx, |panel, cx| {
@@ -3326,7 +3331,7 @@ impl Render for Workbench {
             }))
             .on_action(cx.listener(|this, _: &Commit, _window, cx| {
                 this.changes_panel.update(cx, |panel, cx| {
-                    panel.try_commit(cx);
+                    panel.try_commit(false, cx);
                 });
             }))
             .on_action(cx.listener(|this, _: &ToggleAmend, window, cx| {

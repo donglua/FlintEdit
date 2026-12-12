@@ -362,6 +362,9 @@ pub enum ChangesEvent {
         message: String,
         amend: bool,
         all: bool,
+        /// 提交成功后自动 Push（Amend 时恒为 false：改写已推送
+        /// 历史需要 force-with-lease，不走自动 Push）。
+        push_after: bool,
     },
     Push,
     Pull,
@@ -438,7 +441,7 @@ impl ChangesPanel {
             InputEvent::PressEnter {
                 secondary: true, ..
             } => {
-                this.try_commit(cx);
+                this.try_commit(false, cx);
             }
             _ => {}
         })
@@ -505,7 +508,9 @@ impl ChangesPanel {
         cx.notify();
     }
 
-    pub fn try_commit(&mut self, cx: &mut Context<Self>) {
+    pub fn try_commit(&mut self, push_after: bool, cx: &mut Context<Self>) {
+        // Amend + 自动 Push 需要 force-with-lease，超出本入口语义。
+        let push_after = push_after && !self.amend;
         let (has_staged, has_conflicts, blocked) = {
             let store = self.repo_store.read(cx);
             let (s, _) = store.grouped();
@@ -521,6 +526,7 @@ impl ChangesPanel {
                 message: self.message.clone(),
                 amend: self.amend,
                 all: self.commit_all,
+                push_after,
             });
             let _ = reason;
             return;
@@ -532,6 +538,7 @@ impl ChangesPanel {
                 message: self.message.clone(),
                 amend: self.amend,
                 all: self.commit_all,
+                push_after,
             });
         }
     }
@@ -1171,6 +1178,24 @@ impl Render for ChangesPanel {
             );
         }
 
+        // Amend 时不提供 Commit & Push：改写已推送历史需要
+        // force-with-lease，应走带预览的 PushDialog 显式确认。
+        let commit_and_push_button = (!self.amend).then(|| {
+            div()
+                .id("commit-and-push-button")
+                .px_2()
+                .py_1()
+                .rounded_sm()
+                .cursor_pointer()
+                .bg(if can { colors.accent } else { colors.diff_hunk_bg })
+                .text_xs()
+                .text_color(if can { colors.accent_fg } else { colors.text_muted })
+                .child("Commit & Push")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.try_commit(true, cx);
+                }))
+        });
+
         commit_panel = commit_panel.child(
             div()
                 .flex()
@@ -1189,9 +1214,10 @@ impl Render for ChangesPanel {
                         .text_color(if can { colors.accent_fg } else { colors.text_muted })
                         .child(if self.amend { "Amend" } else { "Commit" })
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.try_commit(cx);
+                            this.try_commit(false, cx);
                         })),
                 )
+                .children(commit_and_push_button)
                 .child(
                     div()
                         .id("commit-all-toggle")

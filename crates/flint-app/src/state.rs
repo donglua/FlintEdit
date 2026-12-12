@@ -962,6 +962,61 @@ impl StoreHandle {
         );
     }
 
+    /// 提交成功后自动 Push（Commit and Push 入口）。
+    ///
+    /// 两步在同一个写队列任务、同一把排他锁内串行执行：提交失败
+    /// 不 Push；Push 失败时提交保留在本地，合并后的 outcome 首行
+    /// 明确说明这一点（`spawn_logged_write` 会把首行做成 Toast，
+    /// 完整 stderr 进 Git 日志）。Push 走与变更面板 Push 按钮相同
+    /// 的 `repo.push(false)`（默认远端）；带预览的 PushDialog 仍是
+    /// 独立入口，本按钮的点击本身即推送确认，不再弹预览。
+    pub fn commit_and_push(
+        &self,
+        message: String,
+        all: bool,
+        cx: &mut Context<RepoStore>,
+    ) {
+        self.spawn_logged_write(
+            cx,
+            move |repo| {
+                repo.run_exclusive(|| {
+                    let commit = repo.commit(&message, all)?;
+                    if !commit.success {
+                        return Ok(commit);
+                    }
+                    let push = match repo.push(false) {
+                        Ok(outcome) => outcome,
+                        // 无远端等 Push 前置错误也要走合并 outcome：
+                        // 直接上抛会丢掉「提交已保留」的说明。
+                        Err(err) => CommandOutcome {
+                            command: "git push".to_string(),
+                            success: false,
+                            exit_code: match &err {
+                                GitError::CommandFailed { code, .. } => *code,
+                                _ => None,
+                            },
+                            stdout: String::new(),
+                            stderr: err.to_string(),
+                            duration_ms: 0,
+                        },
+                    };
+                    Ok(compose_commit_and_push_outcome(commit, push))
+                })
+            },
+            |outcome, store, cx| {
+                if outcome.success {
+                    store.commit_draft.clear();
+                    store.amend_mode = false;
+                    cx.emit(RepoEvent::Toast("提交并 Push 完成".to_string()));
+                } else if outcome.stderr.starts_with(COMMIT_KEPT_PUSH_FAILED) {
+                    // 提交已落地：草稿同样清掉，避免重复提交同一信息。
+                    store.commit_draft.clear();
+                    store.amend_mode = false;
+                }
+            },
+        );
+    }
+
     pub fn push(&self, set_upstream: bool, cx: &mut Context<RepoStore>) {
         self.spawn_logged_write(
             cx,
@@ -2667,6 +2722,33 @@ pub fn sync_summary(status: &RepoStatus) -> String {
     }
 }
 
+/// Commit and Push 中 Push 失败时 outcome 的首行说明。
+pub const COMMIT_KEPT_PUSH_FAILED: &str = "提交成功，Push 失败（提交已保留在本地）";
+
+/// 把 Commit 与 Push 两步结果合并成一条日志 outcome（纯逻辑）。
+///
+/// Push 失败时 stderr 首行固定为 [`COMMIT_KEPT_PUSH_FAILED`]，
+/// 后接 Push 的原始 stderr；成功时两步 stdout 拼接保留。
+pub fn compose_commit_and_push_outcome(
+    commit: CommandOutcome,
+    push: CommandOutcome,
+) -> CommandOutcome {
+    let success = commit.success && push.success;
+    let stderr = if push.success {
+        push.stderr.clone()
+    } else {
+        format!("{COMMIT_KEPT_PUSH_FAILED}：\n{}", push.stderr)
+    };
+    CommandOutcome {
+        command: format!("{} && {}", commit.command, push.command),
+        success,
+        exit_code: push.exit_code,
+        stdout: format!("{}{}", commit.stdout, push.stdout),
+        stderr,
+        duration_ms: commit.duration_ms + push.duration_ms,
+    }
+}
+
 /// 写任务完成后的合并刷新。
 ///
 /// 连续勾选多行会短时间内完成多次写，每次都全量刷新状态 + Diff 会浪费。
@@ -3245,5 +3327,42 @@ mod tests {
         }
         assert_eq!(list_tracked_files(&dir, 10).len(), 10);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- Commit and Push outcome 合并 ----
+
+    fn outcome(success: bool, stderr: &str) -> CommandOutcome {
+        CommandOutcome {
+            command: "git x".to_string(),
+            success,
+            exit_code: Some(if success { 0 } else { 1 }),
+            stdout: String::new(),
+            stderr: stderr.to_string(),
+            duration_ms: 5,
+        }
+    }
+
+    #[test]
+    fn commit_and_push_success_composes_both_steps() {
+        let merged =
+            compose_commit_and_push_outcome(outcome(true, ""), outcome(true, ""));
+        assert!(merged.success);
+        assert_eq!(merged.command, "git x && git x");
+        assert_eq!(merged.duration_ms, 10);
+    }
+
+    #[test]
+    fn commit_and_push_failure_states_commit_is_kept() {
+        let merged = compose_commit_and_push_outcome(
+            outcome(true, ""),
+            outcome(false, "! [rejected] main -> main (fetch first)"),
+        );
+        assert!(!merged.success);
+        assert!(
+            merged.stderr.starts_with(COMMIT_KEPT_PUSH_FAILED),
+            "首行必须说明提交已保留: {}",
+            merged.stderr
+        );
+        assert!(merged.stderr.contains("rejected"), "原始 stderr 必须保留");
     }
 }
