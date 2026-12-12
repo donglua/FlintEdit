@@ -519,24 +519,30 @@ impl Workbench {
         cx.subscribe(&repo_store, |this, _, event: &RepoEvent, cx| match event {
             RepoEvent::CommandFinished(outcome) => {
                 let outcome = outcome.clone();
-                let mut failure_summary = None;
+                // 状态栏失败文案只跟随**最近一条**命令的结果：失败才贴，
+                // 成功就清。此前按 `has_unseen_failure` 判定，失败后任何
+                // 一条后续命令（哪怕成功，如 Fetch）都会把上一条失败文案
+                // 重新贴回状态栏，看起来像新操作也失败了（审计小问题）。
+                // 失败记录本身仍留在底栏日志里，清的只是状态栏摘要与
+                // 未读标记。
+                let failure_summary = if outcome.success {
+                    None
+                } else {
+                    Some(format!("命令失败：{} (点击查看)", outcome.command))
+                };
+                let succeeded = outcome.success;
                 this.bottom_bar.update(cx, |bar, cx| {
                     bar.record(outcome, cx);
-                    if bar.log.has_unseen_failure {
-                        failure_summary = bar.log.last_failure().map(|f| {
-                            format!(
-                                "命令失败：{} (点击查看)",
-                                f.command
-                            )
-                        });
+                    if succeeded {
+                        bar.log.mark_seen();
                     }
                 });
-                if let Some(summary) = failure_summary {
-                    this.status_bar.update(cx, |sb, cx| {
-                        sb.last_failure = Some(summary);
+                this.status_bar.update(cx, |sb, cx| {
+                    if sb.last_failure != failure_summary {
+                        sb.last_failure = failure_summary;
                         cx.notify();
-                    });
-                }
+                    }
+                });
             }
             RepoEvent::MergeFailed(err) => {
                 let err = err.clone();
@@ -552,7 +558,7 @@ impl Workbench {
             RepoEvent::Toast(msg) => {
                 let msg = msg.clone();
                 this.status_bar.update(cx, |sb, cx| {
-                    sb.toast = Some(msg);
+                    sb.set_toast(msg, cx);
                     cx.notify();
                 });
             }
@@ -900,7 +906,7 @@ impl Workbench {
             TabHostEvent::Toast(msg) => {
                 let msg = msg.clone();
                 this.status_bar.update(cx, |sb, cx| {
-                    sb.toast = Some(msg);
+                    sb.set_toast(msg, cx);
                     cx.notify();
                 });
             }
@@ -1827,7 +1833,7 @@ impl Workbench {
 
     fn toast(&mut self, msg: String, cx: &mut Context<Self>) {
         self.status_bar.update(cx, |sb, cx| {
-            sb.toast = Some(msg);
+            sb.set_toast(msg, cx);
             cx.notify();
         });
     }
@@ -2610,7 +2616,7 @@ impl Workbench {
     fn select_nav_item(&mut self, item: NavRailItem, window: &mut Window, cx: &mut Context<Self>) {
         if item.git_only() && !self.effective_mode(cx).is_git() {
             self.status_bar.update(cx, |sb, cx| {
-                sb.toast = Some("当前不是 Git 仓库，该面板不可用".to_string());
+                sb.set_toast("当前不是 Git 仓库，该面板不可用".to_string(), cx);
                 cx.notify();
             });
             return;
@@ -3456,7 +3462,7 @@ impl Render for Workbench {
                     }
                     None => {
                         this.status_bar.update(cx, |sb, cx| {
-                            sb.toast = Some("当前没有冲突文件".to_string());
+                            sb.set_toast("当前没有冲突文件".to_string(), cx);
                             cx.notify();
                         });
                     }
@@ -3490,7 +3496,7 @@ impl Render for Workbench {
                     }
                     None => {
                         this.status_bar.update(cx, |sb, cx| {
-                            sb.toast = Some("没有选中的文件".to_string());
+                            sb.set_toast("没有选中的文件".to_string(), cx);
                             cx.notify();
                         });
                     }

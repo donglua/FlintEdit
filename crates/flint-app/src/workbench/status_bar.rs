@@ -85,6 +85,9 @@ pub struct StatusBar {
     pub last_failure: Option<String>,
     /// 最近操作提示（Toast）。
     pub toast: Option<String>,
+    /// Toast 世代号：自动过期定时器靠它判断自己清的是不是当前这条，
+    /// 避免旧定时器把新提示提前清掉。
+    toast_generation: u64,
     /// 撤销栈是否非空（非空时在状态栏显示「撤销回滚」）。
     pub can_undo_discard: bool,
     /// 活动编辑器光标（1-based 行/列）；无活动编辑器时隐藏 Ln/Col。
@@ -109,12 +112,39 @@ impl StatusBar {
             degrade_reason: None,
             last_failure: None,
             toast: None,
+            toast_generation: 0,
             can_undo_discard: false,
             cursor: None,
             loading: false,
             encoding_menu_open: false,
             pending_convert: None,
         }
+    }
+
+    /// 显示一条操作提示，6 秒后自动清除。
+    ///
+    /// 此前 Toast 只写不清：Push 被拒的 `To <remote>` 一行会一直挂在
+    /// 状态栏，直到下一条提示把它顶掉，用户无从判断它是不是刚发生的
+    /// （审计小问题「状态栏错误文案残留」的一半）。失败摘要
+    /// （`last_failure`）不在此列：它由命令结果驱动，成功即清。
+    pub fn set_toast(&mut self, msg: String, cx: &mut Context<Self>) {
+        self.toast = Some(msg);
+        self.toast_generation = self.toast_generation.wrapping_add(1);
+        let generation = self.toast_generation;
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            executor
+                .timer(std::time::Duration::from_secs(6))
+                .await;
+            let _ = this.update(cx, |sb, cx| {
+                if sb.toast_generation == generation && sb.toast.is_some() {
+                    sb.toast = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// 从 `RepoStore` 同步一次展示状态。
