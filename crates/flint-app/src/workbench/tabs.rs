@@ -16,7 +16,7 @@ use crate::ui_kit::prelude::*;
 use flint_core::session::{SessionStore, TabSnapshot};
 use flint_core::text::encoding::{DecodedText, EncodingChoice, LineEnding};
 
-use crate::state::{Debounce, LazyTabMeta, RepoStore, TabStore};
+use crate::state::{Debounce, LazyTabMeta, RepoStore, TabStore, TextFingerprint};
 use crate::ui_kit::motion;
 use crate::ui_kit::theme;
 
@@ -433,7 +433,8 @@ impl TabHost {
             path: path.to_string(),
             display,
             editor: None,
-            saved_text: SharedString::from(String::new()),
+            saved_fingerprint: TextFingerprint::empty(),
+            dirty: false,
             large_file: false,
             encoding: String::new(),
             line_ending: "LF",
@@ -512,7 +513,8 @@ impl TabHost {
             path: path.to_string(),
             display,
             editor: None,
-            saved_text: SharedString::from(String::new()),
+            saved_fingerprint: TextFingerprint::empty(),
+            dirty: false,
             large_file: false,
             encoding: String::new(),
             line_ending: "LF",
@@ -632,7 +634,8 @@ impl TabHost {
                 path,
                 display,
                 editor: None,
-                saved_text: SharedString::from(String::new()),
+                saved_fingerprint: TextFingerprint::empty(),
+                dirty: false,
                 large_file: false,
                 encoding: String::new(),
                 line_ending: "LF",
@@ -838,8 +841,9 @@ impl TabHost {
         }
 
         let policy = crate::ui_kit::editor_host::policy_for(path, &decoded);
-        let saved_text = decoded.text.clone();
-        let initial_text = draft.unwrap_or_else(|| saved_text.clone());
+        let saved_fingerprint = TextFingerprint::of(&decoded.text);
+        let initial_text = draft.unwrap_or_else(|| decoded.text.clone());
+        let initial_dirty = !saved_fingerprint.matches(&initial_text);
 
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx);
@@ -854,8 +858,17 @@ impl TabHost {
             state.set_value(initial_text, window, cx);
         });
 
-        cx.subscribe(&editor, |host, _editor, event: &InputEvent, cx| {
+        cx.subscribe(&editor, |host, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                // 脏标记只在变更时按指纹重算，渲染路径不再比较全文。
+                let current = editor.read(cx).value();
+                if let Some(tab) = host.tabs.tabs.iter_mut().find(|t| {
+                    t.editor
+                        .as_ref()
+                        .is_some_and(|e| e.entity_id() == editor.entity_id())
+                }) {
+                    tab.refresh_dirty(&current);
+                }
                 host.draft_debounce.touch();
                 cx.notify();
             }
@@ -886,7 +899,8 @@ impl TabHost {
             path: path.to_string(),
             display,
             editor: Some(editor),
-            saved_text: SharedString::from(saved_text),
+            saved_fingerprint,
+            dirty: initial_dirty,
             large_file: policy.large_file,
             encoding: decoded.encoding.label(),
             line_ending: decoded.line_ending.label(),
@@ -1145,8 +1159,9 @@ impl TabHost {
         };
 
         let policy = crate::ui_kit::editor_host::policy_for(&path, &decoded);
-        let saved_text = decoded.text.clone();
-        let initial_text = draft.unwrap_or_else(|| saved_text.clone());
+        let saved_fingerprint = TextFingerprint::of(&decoded.text);
+        let initial_text = draft.unwrap_or_else(|| decoded.text.clone());
+        let initial_dirty = !saved_fingerprint.matches(&initial_text);
 
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx);
@@ -1167,8 +1182,17 @@ impl TabHost {
             }
         });
 
-        cx.subscribe(&editor, |host, _editor, event: &InputEvent, cx| {
+        cx.subscribe(&editor, |host, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                // 脏标记只在变更时按指纹重算，渲染路径不再比较全文。
+                let current = editor.read(cx).value();
+                if let Some(tab) = host.tabs.tabs.iter_mut().find(|t| {
+                    t.editor
+                        .as_ref()
+                        .is_some_and(|e| e.entity_id() == editor.entity_id())
+                }) {
+                    tab.refresh_dirty(&current);
+                }
                 host.draft_debounce.touch();
                 cx.notify();
             }
@@ -1191,7 +1215,8 @@ impl TabHost {
 
         let tab = &mut self.tabs.tabs[index];
         tab.editor = Some(editor);
-        tab.saved_text = SharedString::from(saved_text);
+        tab.saved_fingerprint = saved_fingerprint;
+        tab.dirty = initial_dirty;
         tab.large_file = policy.large_file;
         tab.encoding = decoded.encoding.label();
         tab.line_ending = decoded.line_ending.label();
@@ -1375,7 +1400,14 @@ impl TabHost {
                 match res {
                     Ok(()) => {
                         if let Some(idx) = host.tabs.find(&path) {
-                            host.tabs.tabs[idx].saved_text = SharedString::from(text);
+                            let tab = &mut host.tabs.tabs[idx];
+                            tab.mark_saved(&text);
+                            // 保存期间又有编辑时，当前文本与刚保存的基线
+                            // 不一致，脏标记必须保留。
+                            if let Some(editor) = tab.editor.clone() {
+                                let current = editor.read(cx).value();
+                                tab.refresh_dirty(&current);
+                            }
                         }
                         cx.emit(TabHostEvent::Toast(format!("已保存 {path}")));
                     }
@@ -1532,7 +1564,7 @@ impl TabHost {
         editor.update(cx, |state, cx| {
             state.set_value(text.clone(), window, cx);
         });
-        tab.saved_text = SharedString::from(text);
+        tab.mark_saved(&text);
         tab.encoding = decoded.encoding.label();
         tab.encoding_choice = decoded.encoding;
         tab.line_ending = decoded.line_ending.label();
@@ -1617,7 +1649,11 @@ impl TabHost {
                     Ok(()) => {
                         if let Some(idx) = host.tabs.find(&path) {
                             let tab = &mut host.tabs.tabs[idx];
-                            tab.saved_text = SharedString::from(text_for_bg);
+                            tab.mark_saved(&text_for_bg);
+                            if let Some(editor) = tab.editor.clone() {
+                                let current = editor.read(cx).value();
+                                tab.refresh_dirty(&current);
+                            }
                             tab.encoding = encoding_for_bg.label();
                             tab.encoding_choice = encoding_for_bg;
                             tab.has_bom = has_bom;
@@ -1661,8 +1697,17 @@ impl TabHost {
             state.set_value(content.clone(), window, cx);
         });
 
-        cx.subscribe(&editor, |host, _editor, event: &InputEvent, cx| {
+        cx.subscribe(&editor, |host, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                // 脏标记只在变更时按指纹重算，渲染路径不再比较全文。
+                let current = editor.read(cx).value();
+                if let Some(tab) = host.tabs.tabs.iter_mut().find(|t| {
+                    t.editor
+                        .as_ref()
+                        .is_some_and(|e| e.entity_id() == editor.entity_id())
+                }) {
+                    tab.refresh_dirty(&current);
+                }
                 host.draft_debounce.touch();
                 cx.notify();
             }
@@ -1688,7 +1733,9 @@ impl TabHost {
             path,
             display,
             editor: Some(editor),
-            saved_text: SharedString::from(String::new()),
+            saved_fingerprint: TextFingerprint::empty(),
+            // 草稿无落盘基线：内容非空即脏，与旧「value != 空串」一致。
+            dirty: !content.is_empty(),
             large_file: false,
             encoding: "UTF-8".to_string(),
             line_ending: "LF",
@@ -2849,7 +2896,8 @@ mod tests {
             path: path.to_string(),
             display: path.rsplit('/').next().unwrap_or(path).to_string(),
             editor: None,
-            saved_text: SharedString::from(String::new()),
+            saved_fingerprint: TextFingerprint::empty(),
+            dirty: false,
             large_file: false,
             encoding: String::new(),
             line_ending: "LF",
@@ -2879,7 +2927,7 @@ mod tests {
         }
     }
 
-    /// 惰性 Tab 的 `saved_text` 是空串、`editor` 是 `None`。
+    /// 惰性 Tab 的保存指纹为空文本、`editor` 是 `None`。
     /// `is_dirty` 必须采信快照而不是「空串 != 空串」，否则恢复出来的
     /// 每个 Tab 都会被标成干净的，退出时草稿就不写了。
     #[test]

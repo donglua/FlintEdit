@@ -2477,6 +2477,45 @@ impl Default for UndoRing {
     }
 }
 
+/// 文本指纹：字节长度 + 两个独立 64 位哈希。
+///
+/// 用途是替代「保存一份已保存全文」做脏判定。双哈希加长度使误判
+/// （改动后指纹恰好相同）的概率可忽略；指纹本身不参与持久化，
+/// 跨进程稳定性不作要求，但算法是确定的，测试可复现。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextFingerprint {
+    pub byte_len: usize,
+    hash_a: u64,
+    hash_b: u64,
+}
+
+impl TextFingerprint {
+    pub fn of(text: &str) -> Self {
+        // FNV-1a 与一个多项式滚动哈希，参数不同、雪崩特性互补。
+        let mut a: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut b: u64 = 0x9e37_79b9_7f4a_7c15;
+        for &byte in text.as_bytes() {
+            a ^= u64::from(byte);
+            a = a.wrapping_mul(0x0000_0100_0000_01b3);
+            b = b.wrapping_mul(0x100_0000_01b3) ^ u64::from(byte).wrapping_add(0x9e37_79b9);
+            b ^= b >> 29;
+        }
+        Self {
+            byte_len: text.len(),
+            hash_a: a,
+            hash_b: b,
+        }
+    }
+
+    pub fn empty() -> Self {
+        Self::of("")
+    }
+
+    pub fn matches(&self, text: &str) -> bool {
+        self.byte_len == text.len() && *self == Self::of(text)
+    }
+}
+
 /// 一个打开的文件 Tab。
 ///
 /// `editor` 是 `Option`：会话恢复时**只有 `active_index` 指向的那一个 Tab**
@@ -2496,8 +2535,13 @@ pub struct Tab {
     /// 所有读取它的地方都必须先过 [`Tab::editor_entity`]，不要直接 `unwrap`：
     /// 未激活的 Tab 在退出时仍要被原样写回快照。
     pub editor: Option<Entity<EditorState>>,
-    /// 打开时的原始内容，用于判断 `is_dirty`。
-    pub saved_text: SharedString,
+    /// 已保存文本的指纹（长度 + 双哈希），用于判断 `is_dirty`。
+    /// 不保存全文：编辑器已持有一份 rope，再存一份完整文本等于每个
+    /// Tab 的常驻内存翻倍，大文件尤其明显。
+    pub saved_fingerprint: TextFingerprint,
+    /// 脏标记缓存。只在编辑变更、保存、重读时按指纹重算，
+    /// 渲染路径直接读它，不再逐帧拷贝并比较全文。
+    pub dirty: bool,
     /// 是否大文件降级模式（关高亮与折叠）。
     pub large_file: bool,
     /// 编码与换行符，用于无损写回。
@@ -2535,11 +2579,23 @@ impl Tab {
     /// 惰性 Tab 没有编辑器可读，只能采信会话快照里的 `is_dirty`：
     /// 那份标记是上次退出时算出来的，且对应草稿仍完整躺在 SessionStore 里，
     /// 所以它不仅是个近似值，而是唯一的真相来源。
-    pub fn is_dirty(&self, cx: &App) -> bool {
+    pub fn is_dirty(&self, _cx: &App) -> bool {
         match &self.editor {
-            Some(editor) => editor.read(cx).value() != self.saved_text,
+            Some(_) => self.dirty,
             None => self.lazy.as_ref().is_some_and(|m| m.snapshot.is_dirty),
         }
+    }
+
+    /// 记录一份刚保存（或刚从磁盘读入）的文本为干净基线。
+    pub fn mark_saved(&mut self, text: &str) {
+        self.saved_fingerprint = TextFingerprint::of(text);
+        self.dirty = false;
+    }
+
+    /// 按当前编辑器文本重算脏标记。编辑变更事件里调用，
+    /// 撤销回保存点时指纹重新相等，脏标记随之清除。
+    pub fn refresh_dirty(&mut self, current_text: &str) {
+        self.dirty = !self.saved_fingerprint.matches(current_text);
     }
 
     /// 显示名，供 Tab 条渲染。
@@ -3501,5 +3557,14 @@ mod tests {
             merged.stderr
         );
         assert!(merged.stderr.contains("rejected"), "原始 stderr 必须保留");
+    }
+    #[test]
+    fn text_fingerprint_matches_only_identical_text() {
+        let fp = TextFingerprint::of("fn main() {}\n");
+        assert!(fp.matches("fn main() {}\n"));
+        assert!(!fp.matches("fn main() {} \n"));
+        assert!(!fp.matches("fn main() {}\n\n"));
+        assert!(TextFingerprint::empty().matches(""));
+        assert!(!TextFingerprint::empty().matches("x"));
     }
 }
