@@ -813,3 +813,28 @@ Linux 对照（instabox 无 GPU VM、Xvfb + lavapipe，release，
 剩余首帧仍几乎全部是平台建窗；菜单与内容填充任务在
 首帧后约 19–20 ms 执行（任务调度间隔，Linux 上菜单
 安装本身为空操作）。
+
+
+## 十三、包体积构成与优化（2026-12-13）
+
+语法高亮补齐后 macOS `.dmg` 实测 11,551,111 B
+（11.02 MiB），超出 ≤ 11 MiB 门禁。构成核对：release
+profile 已为 `opt-level=3` + fat LTO + `codegen-units=1` +
+`strip="symbols"` + `panic="abort"`，无剩余开关收益；
+Linux 二进制 `.rodata` 约 18.6 MB（语法表为主）、
+`.text` 约 31 MB。图标 `FlintEdit.icns` 909,291 B 中
+各尺寸 PNG 为真彩色，渐变背景使无损重压无收益。
+
+优化（不改门禁、不裁剪语法覆盖）：
+
+| 项 | 变化 | 收益 |
+| :--- | :--- | ---: |
+| 图标量化 | iconset + `assets/icons/` PNG 以 pngquant quality 85–98 量化，`.icns` 909,291 → 439,644 B | 约 −0.45 MiB（`.dmg` 内近等额） |
+| `.dmg` 压缩级别 | UDZO 加 `-imagekey zlib-level=9` | 待真机实测，只增打包耗时 |
+| Linux 压缩级别 | xz `-6` → `-9e`，脚本增加 ≤ 11 MiB 门禁判定 | 二进制 xz 11,092,880 → 10,696,828 B |
+
+Linux 实测（instabox，release 二进制 51,810,704 B）：
+`FlintEdit-0.1.0-linux-x86_64.tar.xz` 10,710,120 B
+（10.21 MiB）≤ 11 MiB ✅。macOS `.dmg` 按图标收益
+估算约 10.6 MiB 以下（zlib-level=9 收益未计），
+**待真机打包确认**，确认前不判定通过。

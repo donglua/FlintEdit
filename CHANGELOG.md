@@ -37,6 +37,15 @@
 
 ### Changed
 
+- **包体积优化**：应用图标 PNG 以 pngquant（quality 85–98）
+  量化，`FlintEdit.icns` 由 909,291 B 降至 439,644 B，
+  iconset 与 `assets/icons/` 同步量化；macOS `.dmg` 改用
+  UDZO `zlib-level=9`，Linux `.tar.xz` 改用 xz `-9e` 并
+  增加与 macOS 一致的 ≤ 11 MiB 门禁判定。Linux 实测
+  `.tar.xz` 10,710,120 B（10.21 MiB）；macOS `.dmg` 估算
+  由 11.02 MiB 降至约 10.6 MiB 以下，待真机打包确认。
+  门禁数值不变，语法高亮覆盖不变。
+
 - **macOS 打包**：`scripts/package_macos.sh` 打 `.dmg` 优先
   `diskutil image create from --format UDZO --volumeName`
   （`hdiutil create` 已弃用），旧系统不支持时回退 `hdiutil`；
