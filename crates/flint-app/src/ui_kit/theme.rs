@@ -593,6 +593,27 @@ pub const fn resolve_variant(preference: ThemePreference, system_dark: bool) -> 
     preference.resolve(system_dark)
 }
 
+/// 上次实际应用的主题指纹（变体 + 两档字号打包），`u64::MAX` 表示
+/// 尚未应用。启动路径会连续应用两次主题（开窗前 `install` 默认深色、
+/// `Workbench::new` 按存储偏好纠正）；偏好解析结果与默认一致时
+/// 第二次是纯重复劳动（`Theme::change` 重载组件库主题），用指纹
+/// 跳过。字号或变体任一变化都会让指纹不同，设置变更不受影响。
+static LAST_APPLIED_THEME: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(u64::MAX);
+
+fn theme_fingerprint(variant: ThemeVariant, ui_px: f32, mono_px: f32) -> u64 {
+    // 三个输入各占不重叠的位段：变体 1 bit、两档字号各取 f32 位
+    // 表示的低 31 bit（字号在 11–20px 内，符号位恒 0、指数段由
+    // 尾数与低位共同区分，足够判等）。
+    let variant_bit = match variant {
+        ThemeVariant::Dark => 0u64,
+        ThemeVariant::Light => 1u64,
+    };
+    (variant_bit << 62)
+        | (((ui_px.to_bits() & 0x7fff_ffff) as u64) << 31)
+        | (mono_px.to_bits() & 0x7fff_ffff) as u64
+}
+
 /// 双轨同步（RFC §4.2 不变量）：`AtomicU8` 与 `gpui-kit` 全局 `Theme`
 /// 必须在同一次调用里一起更新，否则外壳与编辑器/输入框会深浅分裂。
 ///
@@ -600,6 +621,12 @@ pub const fn resolve_variant(preference: ThemePreference, system_dark: bool) -> 
 /// 明确说 closing 里改 `mode` 会加载该模式注册的主题并**覆盖**颜色，
 /// 所以模式切换必须发生在颜色编辑之前），再 `Theme::update` 覆写语义色。
 pub fn apply_theme(cx: &mut App, variant: ThemeVariant) {
+    let (ui_px, mono_px) = font_sizes();
+    let fingerprint = theme_fingerprint(variant, ui_px, mono_px);
+    if LAST_APPLIED_THEME.load(std::sync::atomic::Ordering::Relaxed) == fingerprint {
+        return;
+    }
+    LAST_APPLIED_THEME.store(fingerprint, std::sync::atomic::Ordering::Relaxed);
     set_variant(variant);
     Theme::change(variant.mode(), None, cx);
 
@@ -1394,6 +1421,16 @@ mod tests {
         assert_eq!(ThemePreference::Dark.as_str(), "dark");
         assert_eq!(ThemeVariant::Dark.mode(), ThemeMode::Dark);
         assert_eq!(ThemeVariant::Light.mode(), ThemeMode::Light);
+    }
+
+    #[test]
+    fn theme_fingerprint_distinguishes_variant_and_sizes() {
+        let base = theme_fingerprint(ThemeVariant::Dark, 13.0, 13.0);
+        assert_eq!(base, theme_fingerprint(ThemeVariant::Dark, 13.0, 13.0));
+        assert_ne!(base, theme_fingerprint(ThemeVariant::Light, 13.0, 13.0));
+        assert_ne!(base, theme_fingerprint(ThemeVariant::Dark, 14.0, 13.0));
+        assert_ne!(base, theme_fingerprint(ThemeVariant::Dark, 13.0, 14.0));
+        assert_ne!(base, u64::MAX, "指纹不得与未应用哨兵冲突");
     }
 
     /// 字号存储默认 13px，写后读回一致（Phase 4 设置的底座）。
