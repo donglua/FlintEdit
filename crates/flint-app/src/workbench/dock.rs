@@ -3187,6 +3187,18 @@ fn branch_pill_label(
     }
 }
 
+/// 顶部栏项目切换器文案：有项目显示项目名；空状态显示明确的
+/// 打开动作，不显示应用名——紧邻窗口控制按钮时，应用名加下拉
+/// 箭头容易被误读为应用菜单或窗口标题。省略号表示点击后打开
+/// 目录选择器，与菜单项的省略号约定一致。
+fn project_switcher_label(project_name: &str) -> String {
+    if project_name.is_empty() {
+        "Open Project…".to_string()
+    } else {
+        project_name.to_string()
+    }
+}
+
 /// 切回编辑器后的 NavRail 高亮。
 ///
 /// GitLog 高亮对应的是中心拓扑图，不是左栏面板；离开拓扑图后
@@ -3472,8 +3484,9 @@ impl Render for Workbench {
         // `main::window_options`），本栏即标题栏：常驻渲染，左侧为
         // 红绿灯预留空间（全屏时收回），空白区可拖拽移窗、双击
         // 走系统标题栏双击语义。Linux 原生标题栏之下、内容区顶部，
-        // 形态不变。非 Git 或分支未读到时只保留项目名/应用名与
-        // 搜索、设置入口，分支与同步动作不画。分支胶囊点击沿用
+        // 形态不变。非 Git 或分支未读到时只保留项目切换器与
+        // 搜索、设置入口，分支与同步动作不画；未打开项目时切换器
+        // 显示打开动作（见 `project_switcher_label`）。分支胶囊点击沿用
         // BranchPopover（与 ⌘B / 菜单同一入口）；标签入口两平台一致。
         let branch_pill = {
             let store = self.repo_store.read(cx);
@@ -3486,7 +3499,8 @@ impl Render for Workbench {
                 )
             })
         };
-        // 项目名：仓库根目录名，点击打开目录选择器切换仓库。
+        // 项目名：仓库根目录名；为空表示未打开项目。点击打开
+        // 目录选择器打开或切换项目。
         let project_name = self
             .repo_store
             .read(cx)
@@ -3552,13 +3566,17 @@ impl Render for Workbench {
                         .hover(|s| s.bg(colors.surface_active))
                         .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(colors.text)
-                        .child(icon(FlintIconName::FolderGit2))
-                        .child(SharedString::from(if project_name.is_empty() {
-                            "FlintEdit".to_string()
+                        .child(icon(if project_name.is_empty() {
+                            FlintIconName::FolderOpen
                         } else {
-                            project_name.clone()
+                            FlintIconName::FolderGit2
                         }))
-                        .child(icon(FlintIconName::ChevronDown))
+                        .child(SharedString::from(project_switcher_label(&project_name)))
+                        // 下拉箭头只在有项目时出现：空状态是打开动作，
+                        // 不是可展开的项目菜单。
+                        .when(!project_name.is_empty(), |d| {
+                            d.child(icon(FlintIconName::ChevronDown))
+                        })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.open_repo_picker(cx);
                         })),
@@ -4391,6 +4409,14 @@ mod tests {
             Some("feature/x")
         );
         assert_eq!(branch_pill_label("", Some("origin/main"), 1, 1), None);
+    }
+
+    /// 项目切换器文案：有项目显示项目名，空状态显示打开动作，
+    /// 不显示应用名。
+    #[test]
+    fn project_switcher_label_cases() {
+        assert_eq!(project_switcher_label("FlintEdit"), "FlintEdit");
+        assert_eq!(project_switcher_label(""), "Open Project…");
     }
 
     /// 单面板组切换判定：同面板不重建，异面板重建，强制必重建。
