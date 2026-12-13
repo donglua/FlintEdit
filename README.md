@@ -11,7 +11,7 @@ macOS 优先、Linux 一等兼容的纯 Rust（GPUI）极速轻量文本 / 代�
 
 FlintEdit 源自 [`donglua/JetGit`](https://github.com/donglua/JetGit) 深化而来：从 JetGit 迁移纯 Rust 底座（`crates/jetgit-core`、`crates/jetgit-app`、`scripts/bench_gpui.sh`），改名为 `flint-core` / `flint-app`；旧 Tauri 壳（`src/`、`src-tauri/`）留在 JetGit 归档，不迁入本仓。
 
-规划与架构见 [docs/rfcs/001-bootstrap-and-ui-architecture.md](docs/rfcs/001-bootstrap-and-ui-architecture.md)（RFC-001，Accepted）。
+规划与架构见 [docs/rfcs/001-bootstrap-and-ui-architecture.md](docs/rfcs/001-bootstrap-and-ui-architecture.md)（RFC-001，Accepted）。版本规划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
 ## 性能门禁
 
@@ -37,6 +37,7 @@ FlintEdit/
 │   ├── rfcs/
 │   │   └── 001-bootstrap-and-ui-architecture.md
 │   ├── BENCHMARKS.md
+│   ├── ROADMAP.md                 # 版本规划（v0.2 内置终端等）
 │   ├── FEATURE_AUDIT.md           # 功能对齐审计与修复批次进度
 │   └── linux.md                   # Linux 兼容规划（Phase 1）
 ├── scripts/
