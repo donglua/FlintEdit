@@ -25,6 +25,24 @@ use crate::ui_kit::theme;
 /// 高度统一为 40px，不再按视图类型各画各的。
 pub const TAB_BAR_HEIGHT_PX: f32 = 40.0;
 
+/// TabBar 溢出状态：左右两侧是否还有被滚出可见区的 Tab。
+///
+/// `offset_x` 为 GPUI 滚动偏移（0 到 `-max_offset_x`），
+/// `max_offset_x` 为可滚动总量。容差 1px 吸收亚像素取整，
+/// 避免滚到尽头时箭头还闪烁出现。
+pub fn tab_overflow_state(offset_x: f32, max_offset_x: f32) -> (bool, bool) {
+    let can_scroll_left = offset_x < -1.0;
+    let can_scroll_right = max_offset_x > 1.0 && offset_x > -max_offset_x + 1.0;
+    (can_scroll_left, can_scroll_right)
+}
+
+/// 点击溢出箭头后的目标偏移：按视口宽度的 80% 步进并钳制在
+/// `[-max_offset_x, 0]`。`direction` 为 -1（向左看）或 1（向右看）。
+pub fn tab_scroll_target(offset_x: f32, max_offset_x: f32, viewport_w: f32, direction: f32) -> f32 {
+    let step = (viewport_w * 0.8).max(80.0);
+    (offset_x - direction * step).clamp(-max_offset_x.max(0.0), 0.0)
+}
+
 /// Blame 行的分组信息：连续同 oid 的行构成一组。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlameRowMeta {
@@ -139,6 +157,11 @@ pub struct TabHost {
     md_modes: HashMap<String, super::markdown_preview::MdMode>,
     /// Markdown 预览列的滚动句柄（切换模式不丢位置）。
     md_scroll: ScrollHandle,
+    /// TabBar 横向滚动句柄：Tab 多到溢出时横向滚动而不是硬截断。
+    tab_scroll: ScrollHandle,
+    /// 上一帧激活 Tab 的标识（是否 Diff 页 + 文件路径），用于只在
+    /// 激活项变化时把激活 Tab 滚进可见区，不与手动滚动打架。
+    last_active_key: Option<(bool, String)>,
     /// 图片 Tab 的视图状态（按路径记）。图片 Tab 不建编辑器实体，
     /// `Tab::editor` 与 `Tab::lazy` 均为 `None`；保存路径对无编辑器
     /// Tab 本就是空操作，脏标记恒为假。
@@ -227,6 +250,8 @@ impl TabHost {
             showing_diff: false,
             md_modes: HashMap::new(),
             md_scroll: ScrollHandle::new(),
+            tab_scroll: ScrollHandle::new(),
+            last_active_key: None,
             image_views: HashMap::new(),
             binary_views: HashMap::new(),
         }
@@ -1833,9 +1858,38 @@ impl Render for TabHost {
                 )));
         }
 
+        // 激活项变化时把激活 Tab 滚进可见区（打开新 Tab、键盘切换、
+        // 快速打开跳转都走这里）。只在标识变化时触发，手动滚轮
+        // 浏览其它 Tab 不会被拉回。子元素下标：Diff 芯片占首位
+        // （存在时），文件 Tab 依次其后。`scroll_to_item` 做最小
+        // 滚动：已可见时不动。
+        let active_key = (
+            self.showing_diff,
+            self.tabs
+                .tabs
+                .get(self.tabs.active)
+                .map(|t| t.path.clone())
+                .unwrap_or_default(),
+        );
+        if self.last_active_key.as_ref() != Some(&active_key) {
+            self.last_active_key = Some(active_key);
+            let child_ix = if self.showing_diff {
+                0
+            } else {
+                self.tabs.active + usize::from(self.diff_view.is_some())
+            };
+            self.tab_scroll.scroll_to_item(child_ix);
+        }
+
         // Tab 条（单层统一 40px，见 `TAB_BAR_HEIGHT_PX`）：首位是 Diff
         // Tab（Phase 4），其后是文件 Tab。中心 Dock 组里只有 TabHost
         // 一个面板，gpui-kit 的分组条不会出现。
+        // Tab 多到溢出时横向滚动（滚轮/触控板，GPUI 把纵向滚轮
+        // 映射到横向），边缘箭头提示并可点击步进，不再硬截断。
+        let (can_scroll_left, can_scroll_right) = tab_overflow_state(
+            f32::from(self.tab_scroll.offset().x),
+            f32::from(self.tab_scroll.max_offset().x),
+        );
         let mut bar = div()
             .flex()
             .flex_row()
@@ -1846,6 +1900,16 @@ impl Render for TabHost {
             .border_b_1()
             .border_color(colors.border)
             .overflow_hidden();
+        let mut scroll_area = div()
+            .id("tab-bar-scroll")
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_x_scroll()
+            .track_scroll(&self.tab_scroll);
 
         // Diff 芯片与文件 Tab 共用圆角卡片式样式（docs/DESIGN.md §8）：
         // 激活为 editor_bg 底 + 顶部 2px accent 线 + 顶部圆角、底部与
@@ -1867,6 +1931,7 @@ impl Render for TabHost {
                 .px_2p5()
                 .ml_1()
                 .h_full()
+                .flex_shrink_0()
                 .cursor_pointer()
                 .rounded_tl(px(theme::RADIUS_LG))
                 .rounded_tr(px(theme::RADIUS_LG))
@@ -1888,7 +1953,7 @@ impl Render for TabHost {
             } else {
                 chip.hover(|s| s.bg(colors.surface_hover))
             };
-            bar = bar.child(chip);
+            scroll_area = scroll_area.child(chip);
         }
 
         for (i, tab) in self.tabs.tabs.iter().enumerate() {
@@ -1970,6 +2035,7 @@ impl Render for TabHost {
                 .px_2p5()
                 .ml_1()
                 .h_full()
+                .flex_shrink_0()
                 .cursor_pointer()
                 .rounded_tl(px(theme::RADIUS_LG))
                 .rounded_tr(px(theme::RADIUS_LG))
@@ -1995,7 +2061,57 @@ impl Render for TabHost {
             } else {
                 tab_el.hover(|s| s.bg(colors.surface_hover))
             };
-            bar = bar.child(tab_el);
+            scroll_area = scroll_area.child(tab_el);
+        }
+
+        // 溢出箭头：仅在对应方向还有滚出可见区的 Tab 时出现，
+        // 既是提示也是步进按钮（按视口 80% 滚动）。样式遵循
+        // DESIGN.md：chrome 底、次要文字、悬停 surface_hover。
+        let overflow_arrow = |id: &'static str,
+                              icon_name: FlintIconName,
+                              direction: f32,
+                              cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(24.))
+                .h_full()
+                .flex_shrink_0()
+                .cursor_pointer()
+                .text_color(colors.text_muted)
+                .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
+                .child(icon(icon_name))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let offset = this.tab_scroll.offset();
+                    let target = tab_scroll_target(
+                        f32::from(offset.x),
+                        f32::from(this.tab_scroll.max_offset().x),
+                        f32::from(this.tab_scroll.bounds().size.width),
+                        direction,
+                    );
+                    this.tab_scroll
+                        .set_offset(Point::new(px(target), offset.y));
+                    cx.notify();
+                }))
+        };
+        if can_scroll_left {
+            bar = bar.child(overflow_arrow(
+                "tab-scroll-left",
+                FlintIconName::ChevronLeft,
+                -1.0,
+                cx,
+            ));
+        }
+        bar = bar.child(scroll_area);
+        if can_scroll_right {
+            bar = bar.child(overflow_arrow(
+                "tab-scroll-right",
+                FlintIconName::ChevronRight,
+                1.0,
+                cx,
+            ));
         }
 
         // Markdown 模式分段控件：活动 Tab 是 .md 时出现在 TabBar 右侧，
@@ -2045,7 +2161,7 @@ impl Render for TabHost {
                         })),
                 );
             }
-            bar = bar.child(div().flex_1()).child(segmented);
+            bar = bar.child(segmented);
         }
 
         // Diff 页：直接画注入的 Diff 视图，不走下面的编辑器体。
@@ -2511,6 +2627,31 @@ impl Render for TabHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_overflow_state_reports_hidden_sides() {
+        // 未溢出：两侧都无箭头。
+        assert_eq!(tab_overflow_state(0.0, 0.0), (false, false));
+        // 溢出且在最左：只有右箭头。
+        assert_eq!(tab_overflow_state(0.0, 300.0), (false, true));
+        // 滚到中间：两侧都有。
+        assert_eq!(tab_overflow_state(-150.0, 300.0), (true, true));
+        // 滚到尽头：只有左箭头（1px 容差内不闪烁）。
+        assert_eq!(tab_overflow_state(-300.0, 300.0), (true, false));
+        assert_eq!(tab_overflow_state(-299.5, 300.0), (true, false));
+    }
+
+    #[test]
+    fn tab_scroll_target_steps_and_clamps() {
+        // 向右看：偏移变负，按视口 80% 步进。
+        assert_eq!(tab_scroll_target(0.0, 500.0, 400.0, 1.0), -320.0);
+        // 步进不越过尽头。
+        assert_eq!(tab_scroll_target(-400.0, 500.0, 400.0, 1.0), -500.0);
+        // 向左看回到 0 为止。
+        assert_eq!(tab_scroll_target(-100.0, 500.0, 400.0, -1.0), 0.0);
+        // 窄视口有最小步进。
+        assert_eq!(tab_scroll_target(0.0, 500.0, 50.0, 1.0), -80.0);
+    }
 
     fn blame_line(oid: &str, lineno: usize) -> flint_core::git::blame::BlameLine {
         flint_core::git::blame::BlameLine {
