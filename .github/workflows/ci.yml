@@ -24,11 +24,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # 仓库使用 SHA-256 对象格式，checkout 默认按完整提交 SHA
-          # 拉取会失败；改按分支名检出。
-          ref: ${{ github.head_ref || github.ref_name }}
+      # 仓库使用 SHA-256 对象格式，actions/checkout 按提交 SHA 拉取会失败
+      # （couldn't find remote ref <64 位 SHA>），改用 git clone 后按 ref 拉取。
+      - name: Clone repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" .
+          git fetch --depth 1 origin "${{ github.ref }}"
+          git checkout -q FETCH_HEAD
 
       # 依赖清单与 docs/linux.md §3 一致。
       - name: Install system dependencies
@@ -65,11 +69,15 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # 仓库使用 SHA-256 对象格式，checkout 默认按完整提交 SHA
-          # 拉取会失败；改按分支名检出。
-          ref: ${{ github.head_ref || github.ref_name }}
+      # 仓库使用 SHA-256 对象格式，actions/checkout 按提交 SHA 拉取会失败
+      # （couldn't find remote ref <64 位 SHA>），改用 git clone 后按 ref 拉取。
+      - name: Clone repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" .
+          git fetch --depth 1 origin "${{ github.ref }}"
+          git checkout -q FETCH_HEAD
 
       # 工具链由仓库根目录 rust-toolchain.toml 决定，rustup 按文件自动安装。
       - name: Show toolchain
