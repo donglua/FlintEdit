@@ -372,6 +372,30 @@ impl GitRepo {
         })
     }
 
+    /// 读取 HEAD（`HEAD:<path>`）中的原始内容。路径不在 HEAD 时
+    /// 返回 `Ok(None)`（新增文件）；空仓库同理。
+    pub fn read_head_blob(&self, rel_path: &str) -> Result<Option<Vec<u8>>> {
+        let spec = format!("HEAD:{rel_path}");
+        let mut cmd = self.git_command();
+        cmd.args(["show", &spec]);
+        let output = self.run_command(cmd, TimeoutClass::Read, &["show", &spec])?;
+        if output.status.success() {
+            return Ok(Some(output.stdout));
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("does not exist")
+            || stderr.contains("exists on disk, but not in")
+            || stderr.contains("invalid object name")
+            || stderr.contains("unknown revision")
+        {
+            return Ok(None);
+        }
+        Err(GitError::CommandFailed {
+            code: output.status.code(),
+            stderr: stderr.trim().to_string(),
+        })
+    }
+
     /// 将内存中的编辑文本与 Index 基准（`:0:<path>`）直接对比生成 `FileDiff`，
     /// 用于 Diff 右侧原地编辑时 200ms 防抖实时重算，不污染用户工作区。
     ///

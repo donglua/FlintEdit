@@ -19,6 +19,7 @@ use std::sync::Arc;
 use flint_core::git::actions::{BranchEntry, CommandOutcome};
 use flint_core::git::align::{align_file_diff, AlignedDiffRow};
 use flint_core::git::blame::BlameLine;
+use flint_core::binary::{BinaryCompare, BinarySide};
 use flint_core::git::diff::FileDiff;
 use flint_core::git::history::{CommitDetail, HistoryPage};
 use flint_core::git::merge::MergeFile;
@@ -121,6 +122,10 @@ pub struct RepoStore {
     pub diff_error: Option<String>,
     /// 该文件的 Index 侧 Diff（已暂存），供 Unstage 使用。
     pub staged_file_diff: Option<Arc<FileDiff>>,
+    /// 二进制 Diff 对比（工作区侧：旧为 Index、新为工作区文件）。
+    pub worktree_binary_compare: Option<Arc<BinaryCompare>>,
+    /// 二进制 Diff 对比（暂存侧：旧为 HEAD、新为 Index）。
+    pub staged_binary_compare: Option<Arc<BinaryCompare>>,
     /// Diff 更新代数（每次 diff 刷新递增）。
     pub diff_generation: u64,
 
@@ -295,6 +300,8 @@ impl RepoStore {
             active_file_diff: None,
             diff_error: None,
             staged_file_diff: None,
+            worktree_binary_compare: None,
+            staged_binary_compare: None,
             diff_generation: 0,
             branches: Vec::new(),
             tags: Vec::new(),
@@ -345,6 +352,8 @@ impl RepoStore {
             active_file_diff: None,
             diff_error: None,
             staged_file_diff: None,
+            worktree_binary_compare: None,
+            staged_binary_compare: None,
             diff_generation: 0,
             branches: Vec::new(),
             tags: Vec::new(),
@@ -578,12 +587,48 @@ impl StoreHandle {
         let path_for_bg = path.clone();
 
         cx.spawn(async move |this, cx| {
-            let (worktree, staged) = cx
+            let (worktree, staged, worktree_compare, staged_compare) = cx
                 .background_executor()
                 .spawn(async move {
                     let worktree = repo.diff_file(&path_for_bg, false, 3);
                     let staged = repo.diff_file(&path_for_bg, true, 3);
-                    (worktree, staged)
+                    // 二进制对比只在对应侧确为二进制时取字节：
+                    // 工作区侧旧为 Index、新为工作区文件；
+                    // 暂存侧旧为 HEAD、新为 Index。
+                    let is_binary = |d: &Result<Option<FileDiff>, _>| {
+                        matches!(d, Ok(Some(fd)) if fd.is_binary)
+                    };
+                    let worktree_compare = if is_binary(&worktree) {
+                        Some(BinaryCompare {
+                            old: repo
+                                .read_index_blob(&path_for_bg)
+                                .ok()
+                                .flatten()
+                                .map(BinarySide::from_bytes),
+                            new: std::fs::read(repo.root().join(&path_for_bg))
+                                .ok()
+                                .map(BinarySide::from_bytes),
+                        })
+                    } else {
+                        None
+                    };
+                    let staged_compare = if is_binary(&staged) {
+                        Some(BinaryCompare {
+                            old: repo
+                                .read_head_blob(&path_for_bg)
+                                .ok()
+                                .flatten()
+                                .map(BinarySide::from_bytes),
+                            new: repo
+                                .read_index_blob(&path_for_bg)
+                                .ok()
+                                .flatten()
+                                .map(BinarySide::from_bytes),
+                        })
+                    } else {
+                        None
+                    };
+                    (worktree, staged, worktree_compare, staged_compare)
                 })
                 .await;
 
@@ -622,6 +667,8 @@ impl StoreHandle {
                         store.staged_file_diff = None;
                     }
                 }
+                store.worktree_binary_compare = worktree_compare.map(Arc::new);
+                store.staged_binary_compare = staged_compare.map(Arc::new);
                 store.diff_generation = store.diff_generation.wrapping_add(1);
                 cx.notify();
             })

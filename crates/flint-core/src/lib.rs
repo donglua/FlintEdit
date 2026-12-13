@@ -8,6 +8,7 @@
 
 pub mod error;
 pub mod git;
+pub mod binary;
 pub mod image;
 pub mod markdown;
 pub mod search;

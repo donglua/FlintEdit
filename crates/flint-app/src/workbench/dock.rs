@@ -367,12 +367,20 @@ impl Workbench {
         // 监听 RepoStore 状态变化：同步 EditableDiff 与窗口标题。
         let repo_store_for_obs = self.repo_store.clone();
         cx.observe_in(&repo_store_for_obs, window, |this, store, window, cx| {
-            let (diff_gen, viewing_staged, path, rows, file_diff, branch, root) = {
+            let (diff_gen, viewing_staged, path, rows, file_diff, binary_compare, branch, root) = {
                 let s = store.read(cx);
-                let (rows, file_diff) = if s.viewing_staged {
-                    (s.staged_diff.clone(), s.staged_file_diff.clone())
+                let (rows, file_diff, binary_compare) = if s.viewing_staged {
+                    (
+                        s.staged_diff.clone(),
+                        s.staged_file_diff.clone(),
+                        s.staged_binary_compare.clone(),
+                    )
                 } else {
-                    (s.worktree_diff.clone(), s.active_file_diff.clone())
+                    (
+                        s.worktree_diff.clone(),
+                        s.active_file_diff.clone(),
+                        s.worktree_binary_compare.clone(),
+                    )
                 };
                 (
                     s.diff_generation,
@@ -380,6 +388,7 @@ impl Workbench {
                     s.active_path.clone(),
                     rows,
                     file_diff,
+                    binary_compare,
                     s.branch_name().to_string(),
                     s.root_key().to_string(),
                 )
@@ -398,6 +407,7 @@ impl Workbench {
                     diff.read_only = false;
                     diff.viewing_staged = viewing_staged;
                     diff.load(p, r, file_diff);
+                    diff.set_binary_compare(binary_compare);
                     cx.notify();
                 });
             }

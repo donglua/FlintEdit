@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use crate::ui_kit::prelude::*;
 
+use flint_core::binary::{BinaryCompare, BinarySide};
 use flint_core::git::align::{AlignedDiffRow, AlignedRowKind, InlineSpan};
 use flint_core::git::diff::{DiffHunk, FileDiff};
 use flint_core::git::patch::{select_by_file_lines, LineSelection};
@@ -801,6 +802,8 @@ pub struct EditableDiff {
     pub unified_rows: Vec<UnifiedRow>,
     /// 原始 `FileDiff`，补丁合成需要它。
     pub file_diff: Option<Arc<FileDiff>>,
+    /// 二进制 Diff 对比数据（图片前后对比 / 信息对比）。
+    pub binary_compare: Option<Arc<BinaryCompare>>,
     pub mode: DiffMode,
     pub selection: DiffSelection,
     /// 当前 Hunk 跳转位置（`rows` 里的下标）。
@@ -851,6 +854,7 @@ impl EditableDiff {
             rows: Arc::new(Vec::new()),
             unified_rows: Vec::new(),
             file_diff: None,
+            binary_compare: None,
             mode: DiffMode::SideBySide,
             selection: DiffSelection::default(),
             current_row: 0,
@@ -905,6 +909,11 @@ impl EditableDiff {
             self.edit_editor = None;
             self.edit_debounce = crate::state::Debounce::new(std::time::Duration::from_millis(200));
         }
+    }
+
+    /// 设置二进制对比数据（由工作台随 Diff 同步注入）。
+    pub fn set_binary_compare(&mut self, compare: Option<Arc<BinaryCompare>>) {
+        self.binary_compare = compare;
     }
 
     /// 进入右侧原地编辑模式（无窗口版本，供单测与纯状态路径使用）。
@@ -1096,6 +1105,122 @@ impl Default for EditableDiff {
     }
 }
 
+/// 二进制对比主体：左右两栏（旧 / 新）。
+fn render_binary_compare(
+    compare: &BinaryCompare,
+    colors: &crate::ui_kit::theme::FlintEditColors,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_row()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .child(render_binary_side("旧版本", compare.old.as_ref(), colors))
+        .child(
+            div()
+                .w(px(1.))
+                .h_full()
+                .bg(colors.border),
+        )
+        .child(render_binary_side("新版本", compare.new.as_ref(), colors))
+        .into_any_element()
+}
+
+fn render_binary_side(
+    title: &str,
+    side: Option<&BinarySide>,
+    colors: &crate::ui_kit::theme::FlintEditColors,
+) -> AnyElement {
+    let mut col = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .p_3()
+        .gap_2()
+        .child(
+            div()
+                .text_sm()
+                .text_color(colors.text)
+                .child(title.to_string()),
+        );
+    let Some(side) = side else {
+        return col
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(colors.text_muted)
+                    .child("（不存在）"),
+            )
+            .into_any_element();
+    };
+    let mut info = format!(
+        "{} · {}",
+        side.image
+            .map(|i| i.format.label().to_string())
+            .unwrap_or_else(|| side.card.format.label().to_string()),
+        crate::workbench::image_view::format_byte_size(side.card.byte_len)
+    );
+    if let Some(image) = side.image {
+        if let (Some(w), Some(h)) = (image.width, image.height) {
+            info.push_str(&format!(" · {w} × {h}"));
+        }
+    }
+    col = col.child(
+        div()
+            .text_xs()
+            .text_color(colors.text_muted)
+            .child(info),
+    );
+    if let (Some(image), Some(bytes)) = (side.image, side.image_bytes.clone()) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_IMAGE_ID: AtomicU64 = AtomicU64::new(1);
+        let format = match image.format {
+            flint_core::image::ImageFormat::Png => ImageFormat::Png,
+            flint_core::image::ImageFormat::Jpeg => ImageFormat::Jpeg,
+            flint_core::image::ImageFormat::Gif => ImageFormat::Gif,
+            flint_core::image::ImageFormat::WebP => ImageFormat::Webp,
+            flint_core::image::ImageFormat::Svg => ImageFormat::Svg,
+        };
+        let source = Arc::new(Image {
+            format,
+            bytes,
+            id: NEXT_IMAGE_ID.fetch_add(1, Ordering::Relaxed),
+        });
+        col = col.child(
+            div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .child(crate::workbench::image_view::checkerboard(colors))
+                .child(img(source).max_w_full().max_h_full()),
+        );
+    } else {
+        let mut hex = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .text_xs()
+            .text_color(colors.text_muted);
+        for line in &side.card.hex_lines {
+            hex = hex.child(div().child(line.clone()));
+        }
+        if side.card.truncated {
+            hex = hex.child(div().child("…（预览已截断）"));
+        }
+        col = col.child(hex);
+    }
+    col.into_any_element()
+}
+
 impl Render for EditableDiff {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
@@ -1122,6 +1247,19 @@ impl Render for EditableDiff {
                 path: self.path.clone(),
                 content: self.edit_draft.clone(),
             });
+        }
+
+        // 二进制 Diff：图片显示前后对比，其余显示信息与十六进制预览。
+        if self.file_diff.as_ref().is_some_and(|fd| fd.is_binary) {
+            if let Some(compare) = self.binary_compare.clone() {
+                return div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .bg(colors.editor_bg)
+                    .child(render_diff_toolbar(self, &colors, cx))
+                    .child(render_binary_compare(&compare, &colors));
+            }
         }
 
         if self.rows.is_empty() && !self.editing_right {

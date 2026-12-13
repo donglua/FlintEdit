@@ -143,6 +143,8 @@ pub struct TabHost {
     /// `Tab::editor` 与 `Tab::lazy` 均为 `None`；保存路径对无编辑器
     /// Tab 本就是空操作，脏标记恒为假。
     image_views: HashMap<String, super::image_view::ImageTabState>,
+    /// 二进制 Tab 的信息卡（按路径记）。与图片 Tab 同理不建编辑器。
+    binary_views: HashMap<String, flint_core::binary::BinaryCard>,
 }
 
 /// 把一行文本里的 **UTF-8 字节偏移** 换算成 **UTF-16 码元偏移**。
@@ -222,6 +224,7 @@ impl TabHost {
             md_modes: HashMap::new(),
             md_scroll: ScrollHandle::new(),
             image_views: HashMap::new(),
+            binary_views: HashMap::new(),
         }
     }
 
@@ -353,6 +356,86 @@ impl TabHost {
         self.emit_active_tab(cx);
         self.sync_blame_for_active(cx);
         cx.notify();
+    }
+
+    /// 活动 Tab 是否为二进制信息卡。
+    pub fn active_is_binary(&self) -> bool {
+        !self.showing_diff
+            && self
+                .tabs
+                .active_tab()
+                .is_some_and(|tab| self.binary_views.contains_key(&tab.path))
+    }
+
+    /// 若文件内容为二进制则打开信息卡 Tab 并返回真。
+    /// 只读文件头 8 KiB 判定与预览，不读全文。
+    pub fn open_binary_tab_if_binary(
+        &mut self,
+        path: &str,
+        root: &Path,
+        activate_tab: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use std::io::Read;
+        if let Some(existing) = self.tabs.find(path) {
+            if self.binary_views.contains_key(path) {
+                self.record_recent_file(path, cx);
+                if activate_tab {
+                    self.activate(existing, None, cx);
+                }
+                return true;
+            }
+            return false;
+        }
+        let abs_path = root.join(path);
+        let Ok(meta) = std::fs::metadata(&abs_path) else {
+            return false;
+        };
+        if !meta.is_file() {
+            return false;
+        }
+        let mut head = Vec::new();
+        let Ok(file) = std::fs::File::open(&abs_path) else {
+            return false;
+        };
+        if file.take(8192).read_to_end(&mut head).is_err()
+            || !flint_core::binary::is_binary_bytes(&head)
+        {
+            return false;
+        }
+        self.binary_views.insert(
+            path.to_string(),
+            flint_core::binary::BinaryCard::from_bytes(&head, meta.len()),
+        );
+        self.record_recent_file(path, cx);
+        let display = path.rsplit('/').next().unwrap_or(path).to_string();
+        self.tabs.tabs.push(crate::state::Tab {
+            path: path.to_string(),
+            display,
+            editor: None,
+            saved_text: SharedString::from(String::new()),
+            large_file: false,
+            encoding: String::new(),
+            line_ending: "LF",
+            encoding_choice: EncodingChoice::Utf8,
+            line_ending_kind: LineEnding::Lf,
+            has_bom: false,
+            guard: flint_core::text::encoding::LargeFileGuard {
+                large_file_mode: false,
+                has_overlong_line: false,
+                byte_len: 0,
+                longest_line_bytes: 0,
+            },
+            lazy: None,
+        });
+        if activate_tab || self.tabs.tabs.len() == 1 {
+            self.tabs.active = self.tabs.tabs.len() - 1;
+        }
+        self.showing_diff = false;
+        self.emit_active_tab(cx);
+        self.sync_blame_for_active(cx);
+        cx.notify();
+        true
     }
 
     /// 设置活动图片 Tab 的缩放模式（图片工具栏入口）。
@@ -514,6 +597,9 @@ impl TabHost {
             self.open_image_tab(&path, &root, activate_tab, cx);
             return;
         }
+        if self.open_binary_tab_if_binary(&path, &root, activate_tab, cx) {
+            return;
+        }
         if let Some(existing) = self.tabs.find(&path) {
             // 惰性恢复留下的占位 Tab 也要能被「打开同一文件」命中：
             // 需要激活时走 `activate`；仅预热但不切换焦点时，只记
@@ -617,6 +703,9 @@ impl TabHost {
     ) {
         if flint_core::image::is_image_path(path) {
             self.open_image_tab(path, root, true, cx);
+            return;
+        }
+        if self.open_binary_tab_if_binary(path, root, true, cx) {
             return;
         }
         if let Some(existing) = self.tabs.find(path) {
@@ -744,6 +833,7 @@ impl TabHost {
         // 图片 Tab 没有编辑器也不需要 materialize。
         if self.tabs.tabs[index].editor.is_none()
             && !flint_core::image::is_image_path(&self.tabs.tabs[index].path)
+            && !self.binary_views.contains_key(&self.tabs.tabs[index].path)
         {
             match window {
                 Some(window) => self.materialize_lazy(index, window, cx),
@@ -955,8 +1045,11 @@ impl TabHost {
         self.tabs.close(index);
         // 图片视图状态随 Tab 关闭释放，重开时重新探测文件头。
         self.image_views.remove(&closed_path);
+        self.binary_views.remove(&closed_path);
         let active_is_lazy = self.tabs.active_tab().is_some_and(|t| {
-            t.editor.is_none() && !flint_core::image::is_image_path(&t.path)
+            t.editor.is_none()
+                && !flint_core::image::is_image_path(&t.path)
+                && !self.binary_views.contains_key(&t.path)
         });
         self.pending_materialize = reconcile_pending_after_close(
             self.pending_materialize,
@@ -1015,6 +1108,14 @@ impl TabHost {
                         state.abs_path = root.join(&new_path);
                     }
                     self.image_views.insert(new_path, state);
+                }
+            }
+        }
+        let binary_keys: Vec<String> = self.binary_views.keys().cloned().collect();
+        for key in binary_keys {
+            if let Some(new_path) = crate::workbench::file_tree::remap_prefix(&key, from, to) {
+                if let Some(card) = self.binary_views.remove(&key) {
+                    self.binary_views.insert(new_path, card);
                 }
             }
         }
@@ -1495,7 +1596,10 @@ impl TabHost {
         self.blame_path = None;
         if self.blame_visible {
             if let Some(path) = current {
-                if !is_scratch_path(&path) && !flint_core::image::is_image_path(&path) {
+                if !is_scratch_path(&path)
+                        && !flint_core::image::is_image_path(&path)
+                        && !self.binary_views.contains_key(&path)
+                    {
                     cx.emit(TabHostEvent::BlameNeeded(path));
                 }
             }
@@ -1980,6 +2084,51 @@ impl Render for TabHost {
                         .child(bar)
                         .child(toolbar)
                         .child(viewport);
+                }
+            }
+        }
+
+        // 二进制 Tab：信息卡（格式 / 大小 / 十六进制预览）。
+        if self.active_is_binary() {
+            if let Some(path) = self.tabs.active_tab().map(|t| t.path.clone()) {
+                if let Some(card) = self.binary_views.get(&path) {
+                    let mut body = div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .p_4()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(colors.text)
+                                .child(format!(
+                                    "{} · {}",
+                                    card.format.label(),
+                                    super::image_view::format_byte_size(card.byte_len)
+                                )),
+                        );
+                    let mut hex = div()
+                        .flex()
+                        .flex_col()
+                        .text_xs()
+                        .text_color(colors.text_muted);
+                    for line in &card.hex_lines {
+                        hex = hex.child(div().child(line.clone()));
+                    }
+                    if card.truncated {
+                        hex = hex.child(div().child("…（预览已截断）"));
+                    }
+                    body = body.child(hex);
+                    return div()
+                        .flex()
+                        .flex_col()
+                        .size_full()
+                        .bg(colors.editor_bg)
+                        .child(bar)
+                        .child(body);
                 }
             }
         }
