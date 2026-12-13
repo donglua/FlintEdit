@@ -31,6 +31,11 @@
 
 ### Changed
 
+- **macOS 打包**：`scripts/package_macos.sh` 打 `.dmg` 优先
+  `diskutil image create from --format UDZO --volumeName`
+  （`hdiutil create` 已弃用），旧系统不支持时回退 `hdiutil`；
+  卷名、UDZO 格式与 11 MiB 门禁不变。
+
 - **Markdown 默认模式**：打开 .md / .markdown 文件默认进入
   Preview 预览模式；Source / Split / Preview 分段控件与
   Cmd/Ctrl+Shift+V 循环切换不变，同一文件在会话内切换过的
