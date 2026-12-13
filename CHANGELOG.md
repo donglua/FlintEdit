@@ -26,6 +26,11 @@
 
 ### Changed
 
+- **Markdown 默认模式**：打开 .md / .markdown 文件默认进入
+  Preview 预览模式；Source / Split / Preview 分段控件与
+  Cmd/Ctrl+Shift+V 循环切换不变，同一文件在会话内切换过的
+  模式保持不变。
+
 - **字号覆盖**：界面与编辑器字号改为全区域随设置缩放。代码区域
   （编辑器、Diff/合并代码行、Markdown 源码与预览）走编辑器字号，
   行号/Hunk 头/Blame/搜索代码片段走编辑器字号 -1；Tab、列表、
