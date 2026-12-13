@@ -8,6 +8,12 @@
 
 ### Fixed
 
+- **macOS .dmg 内容结构**：镜像源目录改为包含 FlintEdit.app
+  的 staging 目录（附 Applications 链接），不再把 .app 本身
+  作为源目录导致镜像内只有 Contents；打包后挂载校验根目录
+  含 FlintEdit.app。hdiutil 弃用 WARNING 保留说明，未验证的
+  diskutil 路径移除。
+
 - **列表文字对比度**：文件树与变更列表的文件名改用主文本色
   （目录 semibold 强调），不再用次要灰；新增中间层
   text_secondary 供非激活 Tab 与状态栏面包屑使用，深浅主题

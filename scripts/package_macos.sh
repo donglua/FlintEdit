@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# macOS 打包脚本：release 构建 -> 组装 FlintEdit.app -> 打 .dmg。
-# .dmg 优先 diskutil image create（hdiutil create 已弃用），
-# 旧系统无 diskutil image 或不支持 --volumeName 时回退 hdiutil。
+# macOS 打包脚本：release 构建 -> 组装 FlintEdit.app -> hdiutil 打 .dmg。
+# hdiutil create 在新系统会打印弃用 WARNING，但仍可用；diskutil image
+# create 的源目录语义未经真机验证，不使用，避免镜像内容结构错误。
 #
 # 用法: bash scripts/package_macos.sh [--version <v>] [--skip-build]
 # 示例: bash scripts/package_macos.sh --version v0.1.0
@@ -13,7 +13,7 @@ set -euo pipefail
 #              Contents/Resources/FlintEdit.icns
 #
 # 说明:
-# - 只能在 macOS 上运行（依赖 diskutil 或 hdiutil）。脚本不做代码签名与公证，
+# - 只能在 macOS 上运行（依赖 hdiutil）。脚本不做代码签名与公证，
 #   产出的 .app / .dmg 未签名，首次打开需在系统设置中放行。
 # - 仓库快照推送不保留文件可执行位，克隆后请用 bash 运行本脚本，
 #   不要依赖 ./scripts/package_macos.sh 的执行位。
@@ -56,19 +56,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ "$(uname -s)" == "Darwin" ]] || die "本脚本只能在 macOS 上运行（依赖 diskutil 或 hdiutil）"
-# diskutil image create from 需支持 --volumeName 才与 hdiutil -volname 等价；
-# 探针只看帮助文本，不实际创建镜像。
-USE_DISKUTIL=0
-DISKUTIL_HELP=""
-if command -v diskutil >/dev/null 2>&1; then
-  DISKUTIL_HELP="$(diskutil image create from --help 2>&1 || true)"
-fi
-if [[ "$DISKUTIL_HELP" == *"--volumeName"* ]]; then
-  USE_DISKUTIL=1
-elif ! command -v hdiutil >/dev/null 2>&1; then
-  die "未找到可用的 diskutil image 或 hdiutil"
-fi
+[[ "$(uname -s)" == "Darwin" ]] || die "本脚本只能在 macOS 上运行（依赖 hdiutil）"
+command -v hdiutil >/dev/null 2>&1 || die "未找到 hdiutil"
 
 # ---- 版本 ------------------------------------------------------------------
 
@@ -152,16 +141,27 @@ mkdir -p release-assets
 DMG_PATH="release-assets/FlintEdit-${VERSION}-macos-${ARCH}.dmg"
 rm -f "$DMG_PATH"
 
+# -srcfolder 的内容成为镜像根目录：必须指向包含 FlintEdit.app 的
+# staging 目录，指向 .app 本身会让镜像里只有 Contents。
+DMG_STAGE="$STAGE_DIR/dmg"
+mkdir -p "$DMG_STAGE"
+cp -R "$APP_DIR" "$DMG_STAGE/FlintEdit.app"
+ln -s /Applications "$DMG_STAGE/Applications"
+
 printf '==> 打包 %s\n' "$DMG_PATH"
-if [[ "$USE_DISKUTIL" -eq 1 ]]; then
-  # 与 hdiutil -volname/-srcfolder/-format UDZO 等价；diskutil 不能覆盖
-  # 已存在目标，上文 rm -f 已处理。默认格式为 ULFO，须显式 UDZO。
-  diskutil image create from --format UDZO --volumeName "FlintEdit" \
-    "$APP_DIR" "$DMG_PATH" >/dev/null
-else
-  hdiutil create -volname "FlintEdit" -srcfolder "$APP_DIR" \
-    -ov -format UDZO "$DMG_PATH" >/dev/null
+hdiutil create -volname "FlintEdit" -srcfolder "$DMG_STAGE" \
+  -ov -format UDZO "$DMG_PATH" >/dev/null
+
+# 打包后校验：挂载镜像断言根目录含 FlintEdit.app 及其可执行文件。
+MOUNT_DIR="$STAGE_DIR/mount"
+mkdir -p "$MOUNT_DIR"
+hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint "$MOUNT_DIR" >/dev/null
+if [[ ! -x "$MOUNT_DIR/FlintEdit.app/Contents/MacOS/flint" ]]; then
+  hdiutil detach "$MOUNT_DIR" >/dev/null || true
+  die ".dmg 校验失败：根目录缺少 FlintEdit.app"
 fi
+hdiutil detach "$MOUNT_DIR" >/dev/null
+printf '    .dmg 校验: FlintEdit.app 存在\n'
 
 DMG_BYTES="$(stat -f %z "$DMG_PATH")"
 DMG_MIB="$(awk -v b="$DMG_BYTES" 'BEGIN { printf "%.2f", b / 1048576 }')"
