@@ -92,7 +92,7 @@ impl Render for BottomBar {
             list = list.child(
                 div()
                     .p_2()
-                    .text_sm()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .text_color(colors.text_muted)
                     .child("暂无 Git 命令记录。执行 Stage / Commit / Pull 等操作后会显示在这里。"),
             );
@@ -108,7 +108,11 @@ impl Render for BottomBar {
                 .enumerate()
             {
                 let failed = !outcome.success;
-                let color = if failed { colors.danger } else { colors.text_muted };
+                let color = if failed {
+                    colors.danger
+                } else {
+                    colors.text_muted
+                };
                 let bg = if failed {
                     colors.log_error
                 } else {
@@ -129,7 +133,7 @@ impl Render for BottomBar {
                     .bg(bg)
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(color)
                             .child(SharedString::from(summary_line(outcome))),
                     );
@@ -138,7 +142,7 @@ impl Render for BottomBar {
                 if failed && !outcome.stderr.is_empty() {
                     row = row.child(
                         div()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.danger)
                             .child(SharedString::from(outcome.stderr.clone())),
                     );
@@ -165,7 +169,7 @@ impl Render for BottomBar {
                     .border_color(colors.border)
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
                             .child(SharedString::from(format!(
                                 "Git 命令 · {} 条",

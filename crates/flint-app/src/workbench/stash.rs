@@ -201,7 +201,7 @@ impl Render for StashPanel {
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.diff_hunk_bg)
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
                     .child("刷新")
                     .on_click(cx.listener(|_, _, _, cx| {
@@ -215,7 +215,7 @@ impl Render for StashPanel {
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.accent)
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.accent_fg)
                     .child("+ 新建")
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -260,7 +260,7 @@ impl Render for StashPanel {
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.text_muted)
                                 .child("不勾选则新建的文件会留在工作区"),
                         ),
@@ -278,7 +278,7 @@ impl Render for StashPanel {
                                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.accent)
-                                .text_xs()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.accent_fg)
                                 .child("创建")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -293,7 +293,7 @@ impl Render for StashPanel {
                                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.diff_hunk_bg)
-                                .text_xs()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.text_muted)
                                 .child("取消")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -315,7 +315,7 @@ impl Render for StashPanel {
             list = list.child(
                 div()
                     .p_2()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
                     .child("没有 Stash 记录"),
             );
@@ -359,7 +359,7 @@ impl Render for StashPanel {
                             .min_w_0()
                             .overflow_hidden()
                             .cursor_pointer()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text)
                             .child(SharedString::from(format!("{reference}  {message}")))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -371,7 +371,7 @@ impl Render for StashPanel {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
                             .child(SharedString::from(entry.branch.clone())),
                     ),
@@ -382,7 +382,7 @@ impl Render for StashPanel {
                 row = row
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.danger)
                             .child(SharedString::from(
                                 confirm.as_ref().map(|(t, _)| t.clone()).unwrap_or_default(),
@@ -403,7 +403,7 @@ impl Render for StashPanel {
                                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.danger)
-                                    .text_xs()
+                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                     .text_color(colors.accent_fg)
                                     .child("确认删除")
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -422,7 +422,7 @@ impl Render for StashPanel {
                                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.diff_hunk_bg)
-                                    .text_xs()
+                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                     .text_color(colors.text_muted)
                                     .child("取消")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -446,7 +446,7 @@ impl Render for StashPanel {
                                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.diff_hunk_bg)
-                                .text_xs()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.accent)
                                 .child("Apply")
                                 .on_click(cx.listener(move |_, _, _, cx| {
@@ -462,7 +462,7 @@ impl Render for StashPanel {
                                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.diff_hunk_bg)
-                                .text_xs()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.status_added)
                                 .child("Pop")
                                 .on_click(cx.listener(move |_, _, _, cx| {
@@ -478,7 +478,7 @@ impl Render for StashPanel {
                                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.diff_hunk_bg)
-                                .text_xs()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.danger)
                                 .child("Drop")
                                 .on_click(cx.listener(move |this, _, _, cx| {

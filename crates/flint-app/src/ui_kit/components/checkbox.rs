@@ -32,7 +32,12 @@ pub fn checkbox(checked: bool, label: impl Into<SharedString>, palette: &FlintEd
         .gap_2()
         .cursor_pointer()
         .child(checkbox_box(checked, palette))
-        .child(div().text_xs().text_color(palette.text).child(label.into()))
+        .child(
+            div()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                .text_color(palette.text)
+                .child(label.into()),
+        )
 }
 
 /// 只有方框、没有标签的复选框（Phase 3：Diff 行级勾选）。

@@ -339,13 +339,17 @@ impl Render for BranchPopover {
             .overflow_hidden();
 
         if rows.is_empty() {
-            list = list.child(div().p_2().text_sm().text_color(colors.text_muted).child(
-                if self.query.trim().is_empty() {
-                    "没有分支"
-                } else {
-                    "没有匹配的分支；回车可新建同名分支"
-                },
-            ));
+            list = list.child(
+                div()
+                    .p_2()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                    .text_color(colors.text_muted)
+                    .child(if self.query.trim().is_empty() {
+                        "没有分支"
+                    } else {
+                        "没有匹配的分支；回车可新建同名分支"
+                    }),
+            );
         }
 
         let mut prev_remote: Option<bool> = None;
@@ -357,7 +361,7 @@ impl Render for BranchPopover {
                     div()
                         .px_2()
                         .pt_1()
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
                         .child(if b.is_remote {
                             "远程分支"
@@ -389,7 +393,12 @@ impl Render for BranchPopover {
                     })));
 
             if is_head {
-                row = row.child(div().text_xs().text_color(colors.text_muted).child("当前"));
+                row = row.child(
+                    div()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .child("当前"),
+                );
             }
 
             if is_remote {
@@ -543,7 +552,7 @@ impl Render for BranchPopover {
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.log_error)
                     .child(div().flex_1().child(SharedString::from(prompt)))
                     .child(
@@ -620,7 +629,7 @@ fn confirm_chip(
         .py_0p5()
         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
         .cursor_pointer()
-        .text_xs()
+        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
         .text_color(colors.text_muted)
         .hover(|s| s.bg(colors.surface_hover))
         .child(label)
@@ -665,7 +674,7 @@ fn action_chip(
         .py_0p5()
         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
         .cursor_pointer()
-        .text_xs()
+        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
         .text_color(colors.text_muted)
         .hover(|s| s.bg(colors.surface_hover))
         .child(label)

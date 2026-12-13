@@ -170,7 +170,7 @@ impl Render for QuickOpen {
             list = list.child(
                 div()
                     .p_2()
-                    .text_sm()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .text_color(colors.text_muted)
                     .child("没有匹配的文件"),
             );
@@ -192,7 +192,7 @@ impl Render for QuickOpen {
                     .cursor_pointer()
                     .bg(bg)
                     .hover(|s| s.bg(colors.surface_hover))
-                    .text_sm()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .text_color(if is_active {
                         colors.text
                     } else {
@@ -207,71 +207,73 @@ impl Render for QuickOpen {
             );
         }
 
-        let mut card =
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .w(px(560.))
-                .p_2()
-                .bg(colors.sidebar_bg)
-                .border_1()
-                .border_color(colors.border)
-                .rounded(px(crate::ui_kit::theme::RADIUS_XL))
-                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                    match ev.keystroke.key.as_str() {
-                        "up" => {
-                            this.move_up();
-                            cx.notify();
-                        }
-                        "down" => {
-                            this.move_down();
-                            cx.notify();
-                        }
-                        "escape" => {
-                            this.hide();
-                            cx.emit(QuickOpenEvent::Dismiss);
-                            cx.notify();
-                        }
-                        "enter" => {
-                            if let Some(p) = this.accept() {
-                                this.hide();
-                                cx.emit(QuickOpenEvent::OpenFile(p));
-                                cx.notify();
-                            }
-                        }
-                        _ => {}
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .w(px(560.))
+            .p_2()
+            .bg(colors.sidebar_bg)
+            .border_1()
+            .border_color(colors.border)
+            .rounded(px(crate::ui_kit::theme::RADIUS_XL))
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                match ev.keystroke.key.as_str() {
+                    "up" => {
+                        this.move_up();
+                        cx.notify();
                     }
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .px_2()
-                        .py_1()
-                        .child(div().text_xs().text_color(colors.text_muted).child(
-                            SharedString::from(format!(
+                    "down" => {
+                        this.move_down();
+                        cx.notify();
+                    }
+                    "escape" => {
+                        this.hide();
+                        cx.emit(QuickOpenEvent::Dismiss);
+                        cx.notify();
+                    }
+                    "enter" => {
+                        if let Some(p) = this.accept() {
+                            this.hide();
+                            cx.emit(QuickOpenEvent::OpenFile(p));
+                            cx.notify();
+                        }
+                    }
+                    _ => {}
+                }
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .px_2()
+                    .py_1()
+                    .child(
+                        div()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .child(SharedString::from(format!(
                                 "快速打开：{} 个候选",
                                 self.candidates.len()
-                            )),
-                        ))
-                        .child(
-                            div()
-                                .id("qo-close")
-                                .px_1()
-                                .cursor_pointer()
-                                .text_xs()
-                                .text_color(colors.text_muted)
-                                .child("Esc 关闭")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.hide();
-                                    cx.emit(QuickOpenEvent::Dismiss);
-                                    cx.notify();
-                                })),
-                        ),
-                );
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .id("qo-close")
+                            .px_1()
+                            .cursor_pointer()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .child("Esc 关闭")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.hide();
+                                cx.emit(QuickOpenEvent::Dismiss);
+                                cx.notify();
+                            })),
+                    ),
+            );
 
         if let Some(input) = &self.input {
             card = card.child(Input::new(input));

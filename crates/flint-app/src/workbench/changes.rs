@@ -600,7 +600,7 @@ impl Render for ChangesPanel {
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.diff_hunk_bg)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
                         .child(SharedString::from(match self.mode {
                             ChangesViewMode::Tree => "树视图",
@@ -628,7 +628,7 @@ impl Render for ChangesPanel {
                             .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
                             .child(icon(FlintIconName::RefreshCw))
                             .child("Fetch")
@@ -645,7 +645,7 @@ impl Render for ChangesPanel {
                             .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
                             .child(icon(FlintIconName::ArrowDownToLine))
                             .child("Pull")
@@ -662,7 +662,7 @@ impl Render for ChangesPanel {
                             .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
                             .child(icon(FlintIconName::ArrowUpFromLine))
                             .child("Push")
@@ -694,7 +694,7 @@ impl Render for ChangesPanel {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.status_conflicted)
                             .child(SharedString::from(banner_label)),
                     )
@@ -716,7 +716,7 @@ impl Render for ChangesPanel {
                                     } else {
                                         colors.accent
                                     })
-                                    .text_xs()
+                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                     .text_color(if has_conflicts {
                                         colors.text_muted
                                     } else {
@@ -735,7 +735,7 @@ impl Render for ChangesPanel {
                                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.danger)
-                                    .text_xs()
+                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                     .text_color(colors.accent_fg)
                                     .child("中止")
                                     .on_click(cx.listener(|_, _, _, cx| {
@@ -750,7 +750,7 @@ impl Render for ChangesPanel {
                     .px_2()
                     .py_0p5()
                     .bg(colors.log_error)
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.status_conflicted)
                     .child("存在未解决冲突"),
             );
@@ -771,34 +771,36 @@ impl Render for ChangesPanel {
                 ChangeSide::Unstaged => colors.status_modified,
             };
 
-            let mut group_hdr =
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .px_2()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(colors.border)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(colors.text)
-                                    .child(SharedString::from(side.label())),
-                            )
-                            .child(div().text_xs().text_color(count_color).child(
-                                SharedString::from(
+            let mut group_hdr = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(colors.border)
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                                .text_color(colors.text)
+                                .child(SharedString::from(side.label())),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                                .text_color(count_color)
+                                .child(SharedString::from(
                                     rows.iter().filter(|r| !r.is_dir).count().to_string(),
-                                ),
-                            )),
-                    );
+                                )),
+                        ),
+                );
 
             if !file_paths.is_empty() {
                 let all_paths = file_paths.clone();
@@ -812,7 +814,7 @@ impl Render for ChangesPanel {
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.diff_hunk_bg)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
                         .child(match side {
                             ChangeSide::Unstaged => "全部暂存",
@@ -836,7 +838,7 @@ impl Render for ChangesPanel {
                     div()
                         .px_2()
                         .py_1()
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
                         .child("（无）"),
                 );
@@ -906,7 +908,7 @@ impl Render for ChangesPanel {
                         div()
                             .flex_1()
                             .overflow_hidden()
-                            .text_sm()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size()))
                             .text_color(text_color)
                             .child(SharedString::from(label)),
                     );
@@ -922,7 +924,7 @@ impl Render for ChangesPanel {
                         .px_1()
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
                         .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                         // Phase 3：暂存 / 取消暂存用 `FlintIcons` 的 Plus /
@@ -956,7 +958,7 @@ impl Render for ChangesPanel {
                             .px_1()
                             .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
                             .hover(|s| s.bg(colors.surface_hover))
                             // Phase 3：「加入 .gitignore」用 `FlintIcons` 的 Ban
@@ -979,7 +981,7 @@ impl Render for ChangesPanel {
                             .px_1()
                             .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.danger)
                             .hover(|s| s.bg(colors.log_error))
                             // Phase 3：丢弃用 `FlintIcons` 的 X，**不用 Unicode「✕」替身**。
@@ -994,7 +996,7 @@ impl Render for ChangesPanel {
                 line = line.child(
                     div()
                         .w(px(10.))
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(status_color)
                         .child(SharedString::from(glyph)),
                 );
@@ -1026,7 +1028,7 @@ impl Render for ChangesPanel {
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.chrome_bg)
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
                     .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                     .child(SharedString::from(*short))
@@ -1052,7 +1054,7 @@ impl Render for ChangesPanel {
                     .justify_between()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
                             .child(if self.amend {
                                 "Amend 上次提交"
@@ -1077,7 +1079,7 @@ impl Render for ChangesPanel {
                                     } else {
                                         colors.chrome_bg
                                     })
-                                    .text_xs()
+                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                     .text_color(colors.text_muted)
                                     .child("历史")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1096,7 +1098,7 @@ impl Render for ChangesPanel {
                                     } else {
                                         colors.chrome_bg
                                     })
-                                    .text_xs()
+                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                     .text_color(colors.text_muted)
                                     .child("Amend")
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -1120,7 +1122,7 @@ impl Render for ChangesPanel {
             if message_history.is_empty() {
                 history_list = history_list.child(
                     div()
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
                         .child("暂无历史提交信息"),
                 );
@@ -1137,7 +1139,7 @@ impl Render for ChangesPanel {
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .overflow_hidden()
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
                         .hover(|st| st.bg(colors.surface_hover).text_color(colors.text))
                         .child(SharedString::from(history_entry_label(entry)))
@@ -1164,7 +1166,7 @@ impl Render for ChangesPanel {
         if let Some(err) = self.error.clone() {
             commit_panel = commit_panel.child(
                 div()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.danger)
                     .child(SharedString::from(err)),
             );
@@ -1173,7 +1175,7 @@ impl Render for ChangesPanel {
         if let Some(reason) = reason {
             commit_panel = commit_panel.child(
                 div()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
                     .child(SharedString::from(reason)),
             );
@@ -1193,7 +1195,7 @@ impl Render for ChangesPanel {
                 } else {
                     colors.diff_hunk_bg
                 })
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(if can {
                     colors.accent_fg
                 } else {
@@ -1223,7 +1225,7 @@ impl Render for ChangesPanel {
                         } else {
                             colors.diff_hunk_bg
                         })
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(if can {
                             colors.accent_fg
                         } else {
@@ -1247,7 +1249,7 @@ impl Render for ChangesPanel {
                         } else {
                             colors.chrome_bg
                         })
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
                         .child("全部(-a)")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1270,7 +1272,7 @@ impl Render for ChangesPanel {
                     .bg(colors.log_error)
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text)
                             .child(SharedString::from(discard_confirm_text(&target))),
                     )
@@ -1288,7 +1290,7 @@ impl Render for ChangesPanel {
                                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.chrome_bg)
-                                    .text_xs()
+                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                     .text_color(colors.text)
                                     .child("取消")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1303,7 +1305,7 @@ impl Render for ChangesPanel {
                                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.danger)
-                                    .text_xs()
+                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                     .text_color(colors.text)
                                     .child("确认丢弃")
                                     .on_click(cx.listener(move |this, _, _, cx| {

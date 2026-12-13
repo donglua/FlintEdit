@@ -581,6 +581,34 @@ pub fn font_sizes() -> (f32, f32) {
     )
 }
 
+/// 界面正文字号（设置值，默认 13px）：Tab、列表行、按钮、面板头。
+pub fn ui_font_size() -> f32 {
+    font_sizes().0
+}
+
+/// 界面次要字号（界面字号 -2，默认 11px）：状态栏、徽标、辅助说明。
+/// 随界面字号等比偏移，不写死，避免改设置后层级脱节。
+pub fn ui_font_size_xs() -> f32 {
+    (font_sizes().0 - 2.).max(9.)
+}
+
+/// 编辑器代码字号（设置值，默认 14px）：编辑器正文、Diff/合并代码行、
+/// Markdown 源码与预览正文、代码片段。代码区域一律走此值，不用界面字号。
+pub fn editor_font_size() -> f32 {
+    font_sizes().1
+}
+
+/// 编辑器次要字号（编辑器字号 -1，默认 13px）：行号、Hunk 头、代码块语言标。
+pub fn editor_font_size_sm() -> f32 {
+    (font_sizes().1 - 1.).max(9.)
+}
+
+/// 编辑器代码行高：字号 ×1.5（与编辑器组件行高一致），下限 20px。Diff/合并虚拟列表行高走此值，
+/// 字号调大时行高同步放大，不截断字形。
+pub fn editor_line_height() -> f32 {
+    (font_sizes().1 * 1.5).round().max(20.)
+}
+
 /// 写字号（调用方负责夹取到合法范围，见 `workbench::settings` 的常量）。
 pub fn set_font_sizes(ui_px: f32, mono_px: f32) {
     UI_FONT_SIZE_BITS.store(ui_px.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -1439,8 +1467,17 @@ mod tests {
         assert_eq!(font_sizes(), (13.0, 14.0));
         set_font_sizes(15.0, 16.0);
         assert_eq!(font_sizes(), (15.0, 16.0));
+        set_font_sizes(15.0, 16.0);
+        assert_eq!(ui_font_size(), 15.0);
+        assert_eq!(ui_font_size_xs(), 13.0);
+        assert_eq!(editor_font_size(), 16.0);
+        assert_eq!(editor_font_size_sm(), 15.0);
+        assert_eq!(editor_line_height(), 24.0);
         set_font_sizes(13.0, 14.0);
         assert_eq!(font_sizes(), (13.0, 14.0));
+        assert_eq!(ui_font_size_xs(), 11.0);
+        assert_eq!(editor_font_size_sm(), 13.0);
+        assert_eq!(editor_line_height(), 21.0);
     }
 
     /// 移植自 TS `orders surfaces by depth so panels separate without borders`。

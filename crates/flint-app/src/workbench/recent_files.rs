@@ -159,13 +159,17 @@ impl Render for RecentFiles {
         let mut list = div().flex().flex_col().max_h(px(360.)).overflow_hidden();
 
         if visible.is_empty() {
-            list = list.child(div().p_2().text_sm().text_color(colors.text_muted).child(
-                if self.candidates.is_empty() {
-                    "还没有最近打开的文件"
-                } else {
-                    "没有匹配的最近文件"
-                },
-            ));
+            list = list.child(
+                div()
+                    .p_2()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                    .text_color(colors.text_muted)
+                    .child(if self.candidates.is_empty() {
+                        "还没有最近打开的文件"
+                    } else {
+                        "没有匹配的最近文件"
+                    }),
+            );
         }
 
         for (i, path) in visible.iter().enumerate() {
@@ -184,7 +188,7 @@ impl Render for RecentFiles {
                     .cursor_pointer()
                     .bg(bg)
                     .hover(|s| s.bg(colors.surface_hover))
-                    .text_sm()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .text_color(if is_active {
                         colors.text
                     } else {
@@ -241,35 +245,40 @@ impl Render for RecentFiles {
             inner = inner.child(Input::new(input));
         }
 
-        let card =
-            inner
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .px_2()
-                        .py_1()
-                        .child(div().text_xs().text_color(colors.text_muted).child(
-                            SharedString::from(format!("最近打开：{} 个", self.candidates.len())),
-                        ))
-                        .child(
-                            div()
-                                .id("rf-close")
-                                .px_1()
-                                .cursor_pointer()
-                                .text_xs()
-                                .text_color(colors.text_muted)
-                                .child("Esc 关闭")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.hide();
-                                    cx.emit(RecentFilesEvent::Dismiss);
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .child(list);
+        let card = inner
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .px_2()
+                    .py_1()
+                    .child(
+                        div()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .child(SharedString::from(format!(
+                                "最近打开：{} 个",
+                                self.candidates.len()
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .id("rf-close")
+                            .px_1()
+                            .cursor_pointer()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .child("Esc 关闭")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.hide();
+                                cx.emit(RecentFilesEvent::Dismiss);
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(list);
 
         crate::workbench::dialog::overlay("recent-files", card).into_any_element()
     }

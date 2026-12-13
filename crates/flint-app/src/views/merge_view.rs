@@ -414,7 +414,7 @@ impl Render for MergeView {
                         .flex_1()
                         .items_center()
                         .justify_center()
-                        .text_sm()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(colors.text_muted)
                         .child("从变更列表打开一个冲突文件以解决冲突"),
                 );
@@ -437,7 +437,7 @@ impl Render for MergeView {
             .border_color(colors.border)
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text)
                     .child(SharedString::from(path.clone())),
             );
@@ -445,7 +445,7 @@ impl Render for MergeView {
         if is_binary {
             toolbar = toolbar.child(
                 div()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.warning)
                     .child("二进制冲突：只能整文件二选一"),
             );
@@ -453,7 +453,7 @@ impl Render for MergeView {
             toolbar = toolbar
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(if unresolved == 0 {
                             colors.success
                         } else {
@@ -469,7 +469,7 @@ impl Render for MergeView {
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.diff_hunk_bg)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text)
                         .child("全部采纳我方")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -485,7 +485,7 @@ impl Render for MergeView {
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.diff_hunk_bg)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text)
                         .child("全部采纳对方")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -501,7 +501,7 @@ impl Render for MergeView {
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.diff_hunk_bg)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.accent)
                         .child("下一处未解决")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -534,7 +534,7 @@ impl Render for MergeView {
                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .when(can_finish, |d| d.cursor_pointer().bg(colors.accent))
                 .when(!can_finish, |d| d.bg(colors.diff_hunk_bg))
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(if can_finish {
                     colors.accent_fg
                 } else {
@@ -574,7 +574,7 @@ impl Render for MergeView {
                         .p_4()
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size()))
                                 .text_color(colors.text)
                                 .child("这个文件的冲突无法按行解决，请选择保留哪一侧："),
                         )
@@ -586,7 +586,7 @@ impl Render for MergeView {
                                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.merge_ours_bg)
-                                .text_sm()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size()))
                                 .text_color(colors.text)
                                 .child("保留我方 (Ours)")
                                 .on_click(cx.listener(move |_, _, _, cx| {
@@ -604,7 +604,7 @@ impl Render for MergeView {
                                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.merge_theirs_bg)
-                                .text_sm()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size()))
                                 .text_color(colors.text)
                                 .child("采用对方 (Theirs)")
                                 .on_click(cx.listener(move |_, _, _, cx| {
@@ -627,7 +627,7 @@ impl Render for MergeView {
             .bg(colors.chrome_bg)
             .border_b_1()
             .border_color(colors.border)
-            .text_xs()
+            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
             .text_color(colors.text_muted)
             .child(div().flex_1().child("Ours（我方）"))
             .child(div().flex_1().child("Result（结果）"))
@@ -669,9 +669,15 @@ impl Render for MergeView {
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
-                                .child(div().text_xs().text_color(colors.text).child(
-                                    SharedString::from(format!("手工编辑区域 #{}", region_idx + 1)),
-                                ))
+                                .child(
+                                    div()
+                                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                                        .text_color(colors.text)
+                                        .child(SharedString::from(format!(
+                                            "手工编辑区域 #{}",
+                                            region_idx + 1
+                                        ))),
+                                )
                                 .child(
                                     div()
                                         .flex()
@@ -685,7 +691,9 @@ impl Render for MergeView {
                                                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                                 .cursor_pointer()
                                                 .bg(colors.accent)
-                                                .text_xs()
+                                                .text_size(px(
+                                                    crate::ui_kit::theme::ui_font_size_xs(),
+                                                ))
                                                 .text_color(colors.accent_fg)
                                                 .child("应用")
                                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -701,7 +709,9 @@ impl Render for MergeView {
                                                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                                 .cursor_pointer()
                                                 .bg(colors.diff_hunk_bg)
-                                                .text_xs()
+                                                .text_size(px(
+                                                    crate::ui_kit::theme::ui_font_size_xs(),
+                                                ))
                                                 .text_color(colors.text_muted)
                                                 .child("取消")
                                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -729,7 +739,7 @@ impl Render for MergeView {
                         .px_2()
                         .py_1()
                         .bg(colors.log_error)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.danger)
                         .child(SharedString::from(err)),
                 )
@@ -762,7 +772,7 @@ fn render_merge_row(
                 .bg(region_bg(kind, resolved, colors))
                 .border_t_1()
                 .border_color(colors.border)
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::editor_font_size()))
                 .text_color(if kind == MergeRegionKind::Conflict && !resolved {
                     colors.status_conflicted
                 } else {
@@ -786,7 +796,7 @@ fn render_merge_row(
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.merge_ours_bg)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::editor_font_size()))
                         .text_color(colors.text)
                         .child("采用我方")
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -806,7 +816,7 @@ fn render_merge_row(
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.merge_theirs_bg)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::editor_font_size()))
                         .text_color(colors.text)
                         .child("采用对方")
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -828,7 +838,7 @@ fn render_merge_row(
                             .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::editor_font_size()))
                             .text_color(colors.text)
                             .child("两边都留")
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -849,7 +859,7 @@ fn render_merge_row(
                             .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::editor_font_size()))
                             .text_color(colors.accent)
                             .child("编辑结果")
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -883,7 +893,7 @@ fn render_merge_row(
                     .min_w_0()
                     .px_1()
                     .overflow_hidden()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::editor_font_size()))
                     .text_color(fg)
                     .bg(bg_override.unwrap_or(bg));
                 c = match content {
@@ -900,7 +910,7 @@ fn render_merge_row(
                 .flex()
                 .flex_row()
                 .w_full()
-                .h(px(20.))
+                .h(px(crate::ui_kit::theme::editor_line_height()))
                 .child(cell(ours, colors.text, None))
                 .child(
                     div()

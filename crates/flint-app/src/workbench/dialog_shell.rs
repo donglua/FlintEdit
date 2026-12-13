@@ -75,10 +75,15 @@ pub fn header(title: impl Into<SharedString>, hint: impl Into<SharedString>, cx:
         .justify_between()
         .px_2()
         .py_1()
-        .child(div().text_sm().text_color(colors.text).child(title.into()))
         .child(
             div()
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                .text_color(colors.text)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
                 .child(hint.into()),
         )
@@ -100,5 +105,5 @@ pub fn list_row(id: impl Into<SharedString>, active: bool, cx: &App) -> Stateful
             colors.editor_bg
         })
         .hover(|s| s.bg(colors.surface_hover))
-        .text_sm()
+        .text_size(px(crate::ui_kit::theme::ui_font_size()))
 }

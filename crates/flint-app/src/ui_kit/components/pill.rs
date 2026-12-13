@@ -54,7 +54,7 @@ pub fn pill(text: impl Into<SharedString>, tone: PillTone, palette: &FlintEditCo
         .py_0()
         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
         .bg(bg)
-        .text_xs()
+        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
         .text_color(fg)
         .child(text.into())
 }

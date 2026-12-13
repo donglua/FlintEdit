@@ -320,13 +320,17 @@ impl Render for TagDialog {
             .overflow_hidden();
 
         if rows.is_empty() {
-            list = list.child(div().p_2().text_sm().text_color(colors.text_muted).child(
-                if self.query.trim().is_empty() {
-                    "还没有标签；输入名字后回车即可创建"
-                } else {
-                    "没有匹配的标签"
-                },
-            ));
+            list = list.child(
+                div()
+                    .p_2()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                    .text_color(colors.text_muted)
+                    .child(if self.query.trim().is_empty() {
+                        "还没有标签；输入名字后回车即可创建"
+                    } else {
+                        "没有匹配的标签"
+                    }),
+            );
         }
 
         for (i, t) in rows.iter().enumerate() {
@@ -458,7 +462,7 @@ impl Render for TagDialog {
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.log_error)
                     .child(div().flex_1().child(SharedString::from(prompt)))
                     .child(
@@ -525,7 +529,7 @@ fn confirm_chip(
         .py_0p5()
         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
         .cursor_pointer()
-        .text_xs()
+        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
         .text_color(colors.text_muted)
         .hover(|s| s.bg(colors.surface_hover))
         .child(label)

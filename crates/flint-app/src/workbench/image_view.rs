@@ -163,7 +163,7 @@ pub fn image_element(state: &ImageTabState, colors: &FlintEditColors) -> AnyElem
             .items_center()
             .justify_center()
             .p_4()
-            .text_sm()
+            .text_size(px(crate::ui_kit::theme::ui_font_size()))
             .text_color(muted)
             .child("无法解码该图片")
             .into_any_element()

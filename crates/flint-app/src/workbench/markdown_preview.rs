@@ -241,7 +241,7 @@ pub fn render_preview(
     if blocks.is_empty() {
         column = column.child(
             div()
-                .text_sm()
+                .text_size(px(crate::ui_kit::theme::ui_font_size()))
                 .text_color(colors.text_muted)
                 .child("（空文档）"),
         );
@@ -260,7 +260,7 @@ pub fn render_preview(
     if truncated {
         column = column.child(
             div()
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.warning)
                 .child("文档超过 1 MiB，预览只渲染前段。"),
         );
@@ -289,12 +289,14 @@ fn render_block(
     let my_id = *block_id;
     match block {
         MdBlock::Heading { level, spans } => {
+            // 标题按编辑器字号等比缩放（基准 14px 时 26/22/18/16/14）。
+            let base = crate::ui_kit::theme::editor_font_size();
             let size = match level {
-                1 => 26.,
-                2 => 22.,
-                3 => 18.,
-                4 => 16.,
-                _ => 14.,
+                1 => base + 12.,
+                2 => base + 8.,
+                3 => base + 4.,
+                4 => base + 2.,
+                _ => base,
             };
             let mut el = div()
                 .w_full()
@@ -318,8 +320,8 @@ fn render_block(
             }
             div()
                 .w_full()
-                .text_size(px(14.))
-                .line_height(px(22.))
+                .text_size(px(crate::ui_kit::theme::editor_font_size()))
+                .line_height(px(crate::ui_kit::theme::editor_font_size() * 1.57))
                 .text_color(colors.text)
                 .child(inline_element(spans, colors, mono, on_link, block_id))
                 .into_any_element()
@@ -339,8 +341,8 @@ fn render_block(
                 };
                 let mut body = div().flex().flex_col().gap_1().flex_1().min_w_0().child(
                     div()
-                        .text_size(px(14.))
-                        .line_height(px(22.))
+                        .text_size(px(crate::ui_kit::theme::editor_font_size()))
+                        .line_height(px(crate::ui_kit::theme::editor_font_size() * 1.57))
                         .text_color(if item.checked == Some(true) {
                             colors.text_muted
                         } else {
@@ -363,8 +365,8 @@ fn render_block(
                             div()
                                 .w(px(22.))
                                 .flex_shrink_0()
-                                .text_size(px(14.))
-                                .line_height(px(22.))
+                                .text_size(px(crate::ui_kit::theme::editor_font_size()))
+                                .line_height(px(crate::ui_kit::theme::editor_font_size() * 1.57))
                                 .text_color(colors.text_muted)
                                 .child(marker),
                         )
@@ -378,7 +380,7 @@ fn render_block(
             if let Some(lang) = lang {
                 code = code.child(
                     div()
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
                         .pb_1()
                         .child(lang.clone()),
@@ -389,8 +391,8 @@ fn render_block(
                     div()
                         .whitespace_nowrap()
                         .font_family(mono.to_string())
-                        .text_size(px(13.))
-                        .line_height(px(19.))
+                        .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
+                        .line_height(px(crate::ui_kit::theme::editor_line_height()))
                         .text_color(colors.text)
                         .child(if line.is_empty() {
                             " ".to_string()
@@ -443,8 +445,8 @@ fn render_block(
                     .min_w_0()
                     .px_2()
                     .py_1()
-                    .text_size(px(13.))
-                    .line_height(px(19.))
+                    .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
+                    .line_height(px(crate::ui_kit::theme::editor_line_height()))
                     .text_color(colors.text)
                     .child(inline_element(spans, colors, mono, on_link, block_id));
                 if bold {
@@ -580,8 +582,8 @@ fn render_paragraph_with_images(
         }
         let el = div()
             .w_full()
-            .text_size(px(14.))
-            .line_height(px(22.))
+            .text_size(px(crate::ui_kit::theme::editor_font_size()))
+            .line_height(px(crate::ui_kit::theme::editor_font_size() * 1.57))
             .text_color(colors.text)
             .child(inline_element(run, colors, mono, on_link, block_id));
         run.clear();
@@ -617,7 +619,7 @@ fn render_md_image(
             .bg(colors.sidebar_bg)
             .px_3()
             .py_2()
-            .text_xs()
+            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
             .text_color(colors.text_muted)
             .child(note)
             .into_any_element()
@@ -650,7 +652,7 @@ fn render_md_image(
                 .bg(sidebar)
                 .px_3()
                 .py_2()
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(muted)
                 .child(fallback_note.clone())
                 .into_any_element()
@@ -659,7 +661,7 @@ fn render_md_image(
     if !alt.is_empty() {
         column = column.child(
             div()
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
                 .child(alt.to_string()),
         );

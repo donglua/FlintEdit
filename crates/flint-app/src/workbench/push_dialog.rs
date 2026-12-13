@@ -383,7 +383,12 @@ impl Render for PushDialog {
 
         // 远端列表
         let mut remote_row = div().flex().flex_row().items_center().gap_2().px_2().py_1();
-        remote_row = remote_row.child(div().text_xs().text_color(colors.text_muted).child("远端"));
+        remote_row = remote_row.child(
+            div()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                .text_color(colors.text_muted)
+                .child("远端"),
+        );
         for (i, r) in self.remotes.iter().enumerate() {
             let selected = i == self.remote_index;
             remote_row = remote_row.child(
@@ -395,7 +400,7 @@ impl Render for PushDialog {
                     .py_0p5()
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .bg(if selected {
                         colors.selection_bg
                     } else {
@@ -424,7 +429,7 @@ impl Render for PushDialog {
         if self.remotes.is_empty() {
             remote_row = remote_row.child(
                 div()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.log_error)
                     .child("（无远端）"),
             );
@@ -434,21 +439,30 @@ impl Render for PushDialog {
         // 预览内容
         if let Some(p) = &self.preview {
             let mut summary = div().flex().flex_col().gap_1().px_2().py_1();
-            summary = summary.child(div().text_sm().text_color(colors.text).child(
-                SharedString::from(format!("{} → {}/{}", p.branch, p.remote, p.branch)),
-            ));
-            summary = summary.child(div().text_xs().text_color(colors.text_muted).child(
-                SharedString::from(format!(
-                    "领先 {} 个提交 · 落后 {} 个提交{}",
-                    p.ahead,
-                    p.behind,
-                    if self.refreshed {
-                        "（已联网刷新）"
-                    } else {
-                        "（本地缓存）"
-                    }
-                )),
-            ));
+            summary = summary.child(
+                div()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                    .text_color(colors.text)
+                    .child(SharedString::from(format!(
+                        "{} → {}/{}",
+                        p.branch, p.remote, p.branch
+                    ))),
+            );
+            summary = summary.child(
+                div()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_color(colors.text_muted)
+                    .child(SharedString::from(format!(
+                        "领先 {} 个提交 · 落后 {} 个提交{}",
+                        p.ahead,
+                        p.behind,
+                        if self.refreshed {
+                            "（已联网刷新）"
+                        } else {
+                            "（本地缓存）"
+                        }
+                    ))),
+            );
             card = card.child(summary);
 
             // 待推提交列表
@@ -463,7 +477,7 @@ impl Render for PushDialog {
                     div()
                         .px_2()
                         .py_1()
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
                         .child("没有待推送的提交"),
                 );
@@ -474,7 +488,7 @@ impl Render for PushDialog {
                     div()
                         .px_2()
                         .py_0p5()
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
                         .child(SharedString::from(format!("{short}  {}", c.summary))),
                 );
@@ -485,7 +499,7 @@ impl Render for PushDialog {
                 div()
                     .px_2()
                     .py_1()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
                     .child("正在计算预览…（按 F 联网刷新）"),
             );
@@ -502,7 +516,7 @@ impl Render for PushDialog {
                 .px_2()
                 .py_1()
                 .cursor_pointer()
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(if self.force_with_lease {
                     colors.log_error
                 } else {
@@ -524,7 +538,7 @@ impl Render for PushDialog {
                 div()
                     .px_2()
                     .py_1()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
                     .child(SharedString::from(w)),
             );
@@ -535,7 +549,7 @@ impl Render for PushDialog {
                 div()
                     .px_2()
                     .py_1()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.log_error)
                     .child(prompt),
             );
@@ -559,7 +573,7 @@ impl Render for PushDialog {
                         .py_1()
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
                         .hover(|s| s.bg(colors.surface_hover))
                         .child("联网刷新 (F)")
@@ -576,7 +590,7 @@ impl Render for PushDialog {
                         .py_1()
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .bg(if can {
                             colors.selection_bg
                         } else {

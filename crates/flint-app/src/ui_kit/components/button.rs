@@ -151,10 +151,16 @@ impl FlintButton {
         button = button.text_color(text_color);
         match self.size {
             ButtonSize::Sm => {
-                button = button.px_2().py_1().text_xs();
+                button = button
+                    .px_2()
+                    .py_1()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()));
             }
             ButtonSize::Md => {
-                button = button.px_3().py_1().text_sm();
+                button = button
+                    .px_3()
+                    .py_1()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()));
             }
         }
         if !self.disabled {

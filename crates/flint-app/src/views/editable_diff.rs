@@ -1159,7 +1159,7 @@ fn render_binary_side(
         .gap_2()
         .child(
             div()
-                .text_sm()
+                .text_size(px(crate::ui_kit::theme::ui_font_size()))
                 .text_color(colors.text)
                 .child(title.to_string()),
         );
@@ -1167,7 +1167,7 @@ fn render_binary_side(
         return col
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .text_color(colors.text_muted)
                     .child("（不存在）"),
             )
@@ -1185,7 +1185,12 @@ fn render_binary_side(
             info.push_str(&format!(" · {w} × {h}"));
         }
     }
-    col = col.child(div().text_xs().text_color(colors.text_muted).child(info));
+    col = col.child(
+        div()
+            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+            .text_color(colors.text_muted)
+            .child(info),
+    );
     if let (Some(image), Some(bytes)) = (side.image, side.image_bytes.clone()) {
         let format = match image.format {
             flint_core::image::ImageFormat::Png => ImageFormat::Png,
@@ -1220,7 +1225,7 @@ fn render_binary_side(
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .text_xs()
+            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
             .text_color(colors.text_muted);
         for line in &side.card.hex_lines {
             hex = hex.child(div().child(line.clone()));
@@ -1287,7 +1292,7 @@ impl Render for EditableDiff {
                         .flex_1()
                         .items_center()
                         .justify_center()
-                        .text_sm()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(colors.text_muted)
                         .child(if self.path.is_empty() {
                             "选择左侧的变更文件以查看 Diff"
@@ -1314,7 +1319,7 @@ impl Render for EditableDiff {
                 .min_h_0()
                 .items_center()
                 .justify_center()
-                .text_sm()
+                .text_size(px(crate::ui_kit::theme::ui_font_size()))
                 .text_color(colors.text_muted)
                 .child("与暂存区内容一致（无未暂存差异）")
         } else {
@@ -1458,7 +1463,7 @@ impl Render for EditableDiff {
                     .px_2()
                     .py_1()
                     .bg(colors.chrome_bg)
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(if self.edit_dirty {
                         colors.status_modified
                     } else {
@@ -1479,7 +1484,7 @@ impl Render for EditableDiff {
                     div()
                         .flex_1()
                         .p_2()
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
                         .child("编辑器不可用（无窗口上下文）"),
                 ),
@@ -1525,7 +1530,7 @@ fn render_diff_toolbar(
     let mut left = div().flex().flex_row().items_center().gap_2();
     left = left.child(
         div()
-            .text_xs()
+            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
             .text_color(colors.text)
             .child(SharedString::from(if this.path.is_empty() {
                 "Diff 视图".to_string()
@@ -1546,7 +1551,7 @@ fn render_diff_toolbar(
                 } else {
                     colors.selection_bg
                 })
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(if this.viewing_staged {
                     colors.chrome_bg
                 } else {
@@ -1575,7 +1580,7 @@ fn render_diff_toolbar(
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.accent)
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.accent_fg)
                     .child(SharedString::from(format!("取消暂存 {selected_count} 行")))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1596,7 +1601,7 @@ fn render_diff_toolbar(
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.accent)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.accent_fg)
                         .child(SharedString::from(format!("暂存 {selected_count} 行")))
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1615,7 +1620,7 @@ fn render_diff_toolbar(
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.danger)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.accent_fg)
                         .child(SharedString::from(format!("回滚 {selected_count} 行")))
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1638,7 +1643,7 @@ fn render_diff_toolbar(
                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .cursor_pointer()
                 .bg(colors.diff_hunk_bg)
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
                 .child("清空")
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1661,7 +1666,7 @@ fn render_diff_toolbar(
                 } else {
                     colors.diff_hunk_bg
                 })
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(if this.edit_dirty {
                     colors.accent_fg
                 } else {
@@ -1730,7 +1735,7 @@ fn render_diff_toolbar(
                 } else {
                     colors.diff_hunk_bg
                 })
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(if this.editing_right {
                     colors.chrome_bg
                 } else {
@@ -1764,7 +1769,7 @@ fn render_diff_toolbar(
                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .cursor_pointer()
                 .bg(colors.diff_hunk_bg)
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text)
                 .child(SharedString::from(match this.mode {
                     DiffMode::SideBySide => "并排",
@@ -1839,7 +1844,7 @@ fn render_hunk_header(
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.selection_bg)
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                     .text_color(colors.text)
                     .child(icon(FlintIconName::Minus))
                     .child("Unstage Hunk")
@@ -1865,7 +1870,7 @@ fn render_hunk_header(
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.selection_bg)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                         .text_color(colors.text)
                         .child(icon(FlintIconName::Plus))
                         .child("Stage Hunk")
@@ -1889,7 +1894,7 @@ fn render_hunk_header(
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.log_error)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                         .text_color(colors.danger)
                         .child(icon(FlintIconName::Undo2))
                         .child("Rollback Hunk")
@@ -1904,7 +1909,7 @@ fn render_hunk_header(
     }
 
     let mut header = div()
-        .h(px(20.))
+        .h(px(crate::ui_kit::theme::editor_line_height()))
         .w_full()
         .px_2()
         .flex()
@@ -1918,14 +1923,14 @@ fn render_hunk_header(
         })
         .child(
             div()
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                 .text_color(colors.text_muted)
                 .child(SharedString::from(label)),
         );
     if let Some(range) = range_text {
         header = header.child(
             div()
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                 .text_color(colors.text_muted)
                 .child(SharedString::from(range)),
         );
@@ -1942,7 +1947,7 @@ fn render_inline_text(
     let mut row = div().flex().flex_row().flex_1().overflow_hidden();
     for (slice, highlighted) in highlight_slices(content, spans) {
         let mut seg = div()
-            .text_xs()
+            .text_size(px(crate::ui_kit::theme::editor_font_size()))
             .text_color(text_color)
             .child(SharedString::from(slice));
         if highlighted {
@@ -2083,7 +2088,7 @@ fn render_side_by_side_row(
     };
 
     div()
-        .h(px(20.))
+        .h(px(crate::ui_kit::theme::editor_line_height()))
         .w_full()
         .flex()
         .flex_row()
@@ -2117,7 +2122,7 @@ fn render_side_by_side_row(
                         .h_full()
                         .px_1()
                         .bg(colors.gutter_bg)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::editor_font_size()))
                         .text_color(colors.gutter_text)
                         .child(SharedString::from(left_no)),
                 )
@@ -2150,7 +2155,7 @@ fn render_side_by_side_row(
                         .h_full()
                         .px_1()
                         .bg(colors.gutter_bg)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::editor_font_size()))
                         .text_color(colors.gutter_text)
                         .child(SharedString::from(right_no)),
                 )
@@ -2182,7 +2187,7 @@ fn render_unified_row(
             new_no,
             content,
         } => div()
-            .h(px(20.))
+            .h(px(crate::ui_kit::theme::editor_line_height()))
             .w_full()
             .flex()
             .flex_row()
@@ -2194,7 +2199,7 @@ fn render_unified_row(
                     .w(px(40.))
                     .px_1()
                     .bg(colors.gutter_bg)
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::editor_font_size()))
                     .text_color(colors.gutter_text)
                     .child(SharedString::from(old_no.to_string())),
             )
@@ -2203,14 +2208,14 @@ fn render_unified_row(
                     .w(px(40.))
                     .px_1()
                     .bg(colors.gutter_bg)
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::editor_font_size()))
                     .text_color(colors.gutter_text)
                     .child(SharedString::from(new_no.to_string())),
             )
             .child(
                 div()
                     .w(px(16.))
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::editor_font_size()))
                     .text_color(colors.text_muted)
                     .child(" "),
             )
@@ -2218,7 +2223,7 @@ fn render_unified_row(
                 div()
                     .flex_1()
                     .overflow_hidden()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::editor_font_size()))
                     .text_color(colors.text)
                     .child(SharedString::from(content.clone())),
             )
@@ -2230,7 +2235,7 @@ fn render_unified_row(
         } => {
             let checked = this.selection.is_line_selected(*old_no, Side::Left);
             div()
-                .h(px(20.))
+                .h(px(crate::ui_kit::theme::editor_line_height()))
                 .w_full()
                 .flex()
                 .flex_row()
@@ -2258,7 +2263,7 @@ fn render_unified_row(
                         .w(px(40.))
                         .px_1()
                         .bg(colors.gutter_bg)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::editor_font_size()))
                         .text_color(colors.gutter_text)
                         .child(SharedString::from(old_no.to_string())),
                 )
@@ -2266,7 +2271,7 @@ fn render_unified_row(
                 .child(
                     div()
                         .w(px(16.))
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::editor_font_size()))
                         .text_color(colors.status_deleted)
                         .child("-"),
                 )
@@ -2285,7 +2290,7 @@ fn render_unified_row(
         } => {
             let checked = this.selection.is_line_selected(*new_no, Side::Right);
             div()
-                .h(px(20.))
+                .h(px(crate::ui_kit::theme::editor_line_height()))
                 .w_full()
                 .flex()
                 .flex_row()
@@ -2314,14 +2319,14 @@ fn render_unified_row(
                         .w(px(40.))
                         .px_1()
                         .bg(colors.gutter_bg)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::editor_font_size()))
                         .text_color(colors.gutter_text)
                         .child(SharedString::from(new_no.to_string())),
                 )
                 .child(
                     div()
                         .w(px(16.))
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::editor_font_size()))
                         .text_color(colors.status_added)
                         .child("+"),
                 )

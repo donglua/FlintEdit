@@ -290,7 +290,7 @@ impl Render for DefinitionPicker {
                     .gap_0p5()
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size()))
                             .text_color(if is_active {
                                 colors.text
                             } else {
@@ -300,7 +300,7 @@ impl Render for DefinitionPicker {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
                             .child(row.detail.clone()),
                     )
@@ -320,7 +320,7 @@ impl Render for DefinitionPicker {
                 div()
                     .px_2()
                     .py_1()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
                     .child(SharedString::from(format!(
                         "还有 {} 处未显示",
@@ -382,7 +382,7 @@ impl Render for DefinitionPicker {
                         div()
                             .px_2()
                             .py_1()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
                             .child(SharedString::from(format!(
                                 "「{}」有 {} 处定义，选择要跳转的位置",

@@ -339,7 +339,7 @@ impl Render for FindInFilesPanel {
                 .size_full()
                 .p_3()
                 .bg(colors.editor_bg)
-                .text_sm()
+                .text_size(px(crate::ui_kit::theme::ui_font_size()))
                 .text_color(colors.text_muted)
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
@@ -378,7 +378,7 @@ impl Render for FindInFilesPanel {
                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .cursor_pointer()
                 .bg(case_bg)
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(if self.case_sensitive {
                     colors.text
                 } else {
@@ -415,7 +415,7 @@ impl Render for FindInFilesPanel {
         let status_bar = div()
             .px_2()
             .py_1()
-            .text_xs()
+            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
             .text_color(colors.text_muted)
             .child(SharedString::from(summary));
 
@@ -443,7 +443,7 @@ impl Render for FindInFilesPanel {
                     .cursor_pointer()
                     .bg(bg)
                     .hover(|s| s.bg(colors.surface_hover))
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                     .text_color(if is_active {
                         colors.text
                     } else {
@@ -461,7 +461,7 @@ impl Render for FindInFilesPanel {
                 div()
                     .px_2()
                     .py_1()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
                     .child(SharedString::from(format!(
                         "还有 {} 条未显示，请缩小查询词",

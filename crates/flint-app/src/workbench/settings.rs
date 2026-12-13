@@ -220,7 +220,7 @@ impl SettingsModal {
             .px_2()
             .py_1()
             .cursor_pointer()
-            .text_sm()
+            .text_size(px(crate::ui_kit::theme::ui_font_size()))
             .text_color(if selected {
                 colors.text
             } else {
@@ -269,7 +269,7 @@ impl SettingsModal {
             .px_2()
             .py_1()
             .cursor_pointer()
-            .text_sm()
+            .text_size(px(crate::ui_kit::theme::ui_font_size()))
             .text_color(if selected {
                 colors.text
             } else {
@@ -312,7 +312,7 @@ impl SettingsModal {
             .justify_between()
             .px_2()
             .py_1()
-            .text_sm()
+            .text_size(px(crate::ui_kit::theme::ui_font_size()))
             .text_color(colors.text)
             .child(SharedString::from(label.to_string()))
             .child(
@@ -342,7 +342,7 @@ impl SettingsModal {
                             .w(px(28.))
                             .flex()
                             .justify_center()
-                            .text_sm()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size()))
                             .text_color(colors.text)
                             .child(SharedString::from(format!("{current:.0}"))),
                     )
@@ -388,7 +388,7 @@ impl SettingsModal {
             .px_2()
             .pt_2()
             .pb_1()
-            .text_xs()
+            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
             .text_color(colors.text_muted)
             .child(SharedString::from(label.to_string()))
     }
@@ -417,7 +417,12 @@ impl Render for SettingsModal {
             .justify_between()
             .px_2()
             .py_1()
-            .child(div().text_sm().text_color(colors.text).child("设置"))
+            .child(
+                div()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                    .text_color(colors.text)
+                    .child("设置"),
+            )
             .child(
                 div()
                     .flex()
@@ -426,7 +431,7 @@ impl Render for SettingsModal {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
                             .child("Esc 关闭"),
                     )
@@ -466,7 +471,7 @@ impl Render for SettingsModal {
                 div()
                     .px_2()
                     .py_2()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
                     .child(SharedString::from(format!(
                         "设置保存在 {}",

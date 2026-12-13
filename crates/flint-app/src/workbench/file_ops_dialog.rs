@@ -392,7 +392,7 @@ impl Render for FileOpsDialog {
             shell::header(mode.title(), "回车确认 · Esc 取消", cx).into_any_element(),
             div()
                 .px_2()
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
                 .child(SharedString::from(mode.context()))
                 .into_any_element(),
@@ -406,7 +406,7 @@ impl Render for FileOpsDialog {
             children.push(
                 div()
                     .px_2()
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.log_error)
                     .child(SharedString::from(error.clone()))
                     .into_any_element(),
@@ -452,7 +452,7 @@ impl Render for FileOpsDialog {
                 .py_1()
                 .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                 .cursor_pointer()
-                .text_sm()
+                .text_size(px(crate::ui_kit::theme::ui_font_size()))
                 .bg(if primary {
                     colors.accent
                 } else {
