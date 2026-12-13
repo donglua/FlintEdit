@@ -7,8 +7,10 @@
 //! 3. `ui_kit::init(cx)` 初始化组件图层 + 装 Darcula 主题。
 //!    `theme::install` 内部先切 Dark 模式再覆写颜色——顺序反了颜色会被模式覆盖。
 //! 4. `bind_keys()` 注册快捷键。必须在开窗前，否则第一批按键没绑定。
-//! 5. 装原生菜单栏（仅 macOS）。
-//! 6. 开窗并装配 `Workbench`。
+//! 5. 开窗并装配 `Workbench`。
+//! 6. 装原生菜单栏（仅 macOS）。菜单不参与首帧渲染，安装任务排在
+//!    建窗任务之后，不占首帧路径；菜单等价键在安装完成前由
+//!    `bind_keys` 的全局绑定兜底。
 //!
 //! 退出路径：不弹确认框。窗口关闭与 `QuitApp` 都先同步刷盘
 //!（草稿 → 会话快照 → 窗口几何），失败只记日志，绝不阻塞退出。
@@ -93,57 +95,69 @@ fn main() {
     let prefetch = spawn_startup_prefetch(args, session_store.clone(), write_queue.clone());
     let mut prefetch = Some(prefetch);
 
-    gpui_kit::application()
-        .with_assets(AppAssets)
-        .run(move |cx| {
-            startup_trace::mark(stage::APP_RUN_ENTER);
+    let app = gpui_kit::application().with_assets(AppAssets);
+    startup_trace::mark(stage::APP_CONSTRUCTED);
+    app.run(move |cx| {
+        startup_trace::mark(stage::APP_RUN_ENTER);
 
-            ui_kit::init(cx);
-            startup_trace::mark(stage::UI_KIT_INIT_DONE);
+        ui_kit::init(cx);
+        startup_trace::mark(stage::UI_KIT_INIT_DONE);
 
-            bind_keys(cx);
-            menus::install(cx);
-            startup_trace::mark(stage::KEYS_AND_MENUS_DONE);
+        bind_keys(cx);
+        startup_trace::mark(stage::KEYS_DONE);
 
-            let wm = WindowManager::new().with_store((*session_store).clone());
-            let runtime = Rc::new(AppRuntime {
-                session_store: session_store.clone(),
-                write_queue: write_queue.clone(),
-                wm: RefCell::new(wm),
-                workbenches: RefCell::new(HashMap::new()),
-            });
+        let wm = WindowManager::new().with_store((*session_store).clone());
+        let runtime = Rc::new(AppRuntime {
+            session_store: session_store.clone(),
+            write_queue: write_queue.clone(),
+            wm: RefCell::new(wm),
+            workbenches: RefCell::new(HashMap::new()),
+        });
 
-            // macOS Dock / 系统 Quit 路径兜底：退出前同步刷盘全部窗口。
-            let rt_quit = runtime.clone();
-            cx.on_app_quit(move |cx| {
-                rt_quit.flush_all(cx);
-                async {}
-            })
-            .detach();
+        // macOS Dock / 系统 Quit 路径兜底：退出前同步刷盘全部窗口。
+        let rt_quit = runtime.clone();
+        cx.on_app_quit(move |cx| {
+            rt_quit.flush_all(cx);
+            async {}
+        })
+        .detach();
 
-            // join 预取线程。平台初始化通常比 git 子进程 + 文件读取慢，
-            // 这里一般直接拿到结果；`prefetch_done → prefetch_joined`
-            // 的差值即预取未被遮住的等待，bench 日志可直接读出。
-            let prefetched = prefetch
-                .take()
-                .and_then(|handle| handle.join().ok())
-                .unwrap_or_default();
-            startup_trace::mark_once(stage::PREFETCH_JOINED);
-            runtime
-                .wm
-                .borrow_mut()
-                .seed_geometry_cache(prefetched.saved);
+        // join 预取线程。平台初始化通常比 git 子进程 + 文件读取慢，
+        // 这里一般直接拿到结果；`prefetch_done → prefetch_joined`
+        // 的差值即预取未被遮住的等待，bench 日志可直接读出。
+        let prefetched = prefetch
+            .take()
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default();
+        startup_trace::mark_once(stage::PREFETCH_JOINED);
+        runtime
+            .wm
+            .borrow_mut()
+            .seed_geometry_cache(prefetched.saved);
 
-            if let Some(path) = prefetched.single_file {
-                open_single_file_window(path, runtime, cx);
-                return;
-            }
+        if let Some(path) = prefetched.single_file {
+            open_single_file_window(path, runtime, cx);
+        } else {
             for window in prefetched.windows {
                 let path = window.path.clone();
                 let open_untitled = window.open_untitled;
                 open_repo_window(path, runtime.clone(), cx, open_untitled, Some(window));
             }
-        });
+        }
+        startup_trace::mark_once(stage::WINDOW_OPEN_REQUESTED);
+
+        // 原生菜单延迟安装：`open_window` 内部是 spawn + 同步建窗，
+        // 本任务排在建窗任务之后执行，菜单注册（macOS 实测与
+        // bind_keys 合计约 15 ms）不再占首帧路径。安装完成前
+        // 快捷键由全局绑定处理，行为不变。
+        cx.spawn(async move |cx| {
+            cx.update(|cx| {
+                menus::install(cx);
+                startup_trace::mark_once(stage::MENUS_DONE);
+            });
+        })
+        .detach();
+    });
 }
 
 /// 启动预取结果：首批窗口的打开状态与恢复快照。
@@ -341,20 +355,35 @@ fn open_repo_window(
 
     gpui_kit::open_window(options, cx, move |window, cx| {
         startup_trace::mark_once(stage::WINDOW_CLOSURE_ENTER);
-        let session_store = rt_for_win.session_store.clone();
+        // 渐进式加载：首帧只呈现最小壳（`Workbench::new` 的占位
+        // store + 面板骨架，布局尺寸与最终一致，不白屏不跳动），
+        // 仓库接入与 Tab 恢复排到建窗任务之后异步填充。建窗闭包
+        // 返回后平台同步绘制首帧，本任务在此之后才执行。
         let view = cx.new(|cx| {
-            let mut wb = Workbench::new(window, cx);
+            let wb = Workbench::new(window, cx);
             startup_trace::mark_once(stage::WORKBENCH_NEW_DONE);
-            wb.attach_repo(store, session_store, window, cx);
-            startup_trace::mark_once(stage::ATTACH_REPO_DONE);
             wb
         });
-
-        if let Some(snapshot) = restore {
-            view.update(cx, |wb, cx| {
-                wb.restore_tabs(snapshot, window, cx);
-            });
-            startup_trace::mark_once(stage::RESTORE_TABS_DONE);
+        {
+            let session_store = rt_for_win.session_store.clone();
+            let handle = window.window_handle();
+            let view_fill = view.clone();
+            cx.spawn(async move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    view_fill.update(cx, |wb, cx| {
+                        wb.attach_repo(store, session_store, window, cx);
+                    });
+                    startup_trace::mark_once(stage::ATTACH_REPO_DONE);
+                    if let Some(snapshot) = restore {
+                        view_fill.update(cx, |wb, cx| {
+                            wb.restore_tabs(snapshot, window, cx);
+                        });
+                        startup_trace::mark_once(stage::RESTORE_TABS_DONE);
+                    }
+                    startup_trace::mark_once(stage::CONTENT_READY);
+                });
+            })
+            .detach();
         }
 
         // 记录真实窗口句柄与当前几何。

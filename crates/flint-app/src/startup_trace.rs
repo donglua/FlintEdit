@@ -52,6 +52,10 @@ pub const EAGER_ENV_VAR: &str = "FLINT_EAGER_RESTORE";
 pub mod stage {
     /// `main()` 首行，进程启动基准 `0 ms`。
     pub const MAIN_ENTER: &str = "main_enter";
+    /// `application().with_assets(..)` 构造完成、`run` 调用前。
+    /// 与 `app_run_enter` 的差值是平台运行循环启动成本，
+    /// 与 `main_enter` 的差值是平台对象构造本身。
+    pub const APP_CONSTRUCTED: &str = "app_constructed";
     /// 启动预取线程完成（仓库打开 + 几何/会话读取，与平台初始化并行）。
     /// 由预取线程打印，出现位置可能在 `app_run_enter` 前后。
     pub const PREFETCH_DONE: &str = "prefetch_done";
@@ -59,11 +63,16 @@ pub mod stage {
     pub const APP_RUN_ENTER: &str = "app_run_enter";
     /// `ui_kit::init(cx)` 返回后，含组件图层与 `theme::install`。
     pub const UI_KIT_INIT_DONE: &str = "ui_kit_init_done";
-    /// `bind_keys(cx)` + `menus::install(cx)` 返回后。
-    pub const KEYS_AND_MENUS_DONE: &str = "keys_and_menus_done";
+    /// `bind_keys(cx)` 返回后。原生菜单安装已延迟到首窗打开
+    /// 请求之后（见 `menus_done`），不在首帧路径上。
+    pub const KEYS_DONE: &str = "keys_done";
     /// 主线程 join 预取线程返回后；与 `prefetch_done` 的差值即
     /// 预取未被平台初始化完全遮住、仍暴露在首帧路径上的等待。
     pub const PREFETCH_JOINED: &str = "prefetch_joined";
+    /// 首批窗口的打开请求已全部提交（`open_window` 返回）后。
+    /// 与 `window_closure_enter` 的差值是平台建窗 + 任务调度成本，
+    /// 应用侧同步工作不在其中。
+    pub const WINDOW_OPEN_REQUESTED: &str = "window_open_requested";
     /// 首个窗口的建窗闭包入口（平台窗口已创建，控制树未建）。
     /// 与 `prefetch_joined` 的差值是平台建窗本身的成本。
     pub const WINDOW_CLOSURE_ENTER: &str = "window_closure_enter";
@@ -75,25 +84,38 @@ pub mod stage {
     pub const RESTORE_TABS_DONE: &str = "restore_tabs_done";
     /// NSWindow 创建 + `Workbench::new` 构造完成（窗口尚未出图）。
     pub const WINDOW_OPENED: &str = "window_opened";
-    /// `Workbench::render` 首次返回前——**真实首帧可交互指标（主门禁）**。
+    /// `Workbench::render` 首次返回前——**壳首帧指标（主门禁）**。
+    /// 渐进式加载下首帧呈现的是最小壳（主题底色、TabBar 与面板
+    /// 骨架，尺寸与最终布局一致），仓库接入与 Tab 恢复在首帧后
+    /// 异步填充；内容就绪时刻见 `content_ready`，两者不得混用。
     pub const FIRST_RENDER_DONE: &str = "first_render_done";
+    /// 仓库接入与会话 Tab 恢复完成，内容已填充（Git 状态等后台
+    /// 刷新仍可能在途，业务数据就绪见 `initial_status_ready`）。
+    pub const CONTENT_READY: &str = "content_ready";
+    /// 原生菜单栏安装完成。菜单不参与首帧渲染，安装任务排在
+    /// 建窗任务之后，名义时刻在首帧之后。
+    pub const MENUS_DONE: &str = "menus_done";
     /// 首轮 `git status` 回填 `ChangesPanel`，业务数据首屏就绪。
     pub const INITIAL_STATUS_READY: &str = "initial_status_ready";
 
     /// 全部阶段名，按名义发生顺序。测试与脚本解析共用。
-    pub const ALL: [&str; 13] = [
+    pub const ALL: [&str; 17] = [
         MAIN_ENTER,
+        APP_CONSTRUCTED,
         PREFETCH_DONE,
         APP_RUN_ENTER,
         UI_KIT_INIT_DONE,
-        KEYS_AND_MENUS_DONE,
+        KEYS_DONE,
         PREFETCH_JOINED,
+        WINDOW_OPEN_REQUESTED,
         WINDOW_CLOSURE_ENTER,
         WORKBENCH_NEW_DONE,
         ATTACH_REPO_DONE,
         RESTORE_TABS_DONE,
         WINDOW_OPENED,
         FIRST_RENDER_DONE,
+        CONTENT_READY,
+        MENUS_DONE,
         INITIAL_STATUS_READY,
     ];
 }
@@ -318,10 +340,10 @@ mod tests {
         for name in stage::ALL {
             assert!(seen.insert(name), "阶段名重复: {name}");
         }
-        assert_eq!(stage::ALL.len(), 13, "观测点数量变更须同步脚本与文档");
+        assert_eq!(stage::ALL.len(), 17, "观测点数量变更须同步脚本与文档");
         assert_eq!(stage::ALL[0], stage::MAIN_ENTER);
-        assert_eq!(stage::ALL[11], stage::FIRST_RENDER_DONE);
-        assert_eq!(stage::ALL[12], stage::INITIAL_STATUS_READY);
+        assert_eq!(stage::ALL[13], stage::FIRST_RENDER_DONE);
+        assert_eq!(stage::ALL[16], stage::INITIAL_STATUS_READY);
     }
 
     /// 埋点名必须能让 `awk` / `grep` / `sed` 直接按列切分：

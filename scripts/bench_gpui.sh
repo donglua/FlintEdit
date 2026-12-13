@@ -762,8 +762,11 @@ phys_footprint_mb() {
 #
 # 应用内埋点格式（crates/flint-app/src/main.rs，由 FLINT_STARTUP_TRACE=1 开启）：
 #   [startup] first_render_done        123 ms
-# 阶段名可用：main_enter / app_run_enter / ui_kit_init_done / keys_and_menus_done /
-#             window_opened / first_render_done / initial_status_ready
+# 阶段名可用：main_enter / app_constructed / prefetch_done / app_run_enter /
+#             ui_kit_init_done / keys_done / prefetch_joined /
+#             window_open_requested / window_closure_enter / workbench_new_done /
+#             attach_repo_done / restore_tabs_done / window_opened /
+#             first_render_done / menus_done / initial_status_ready
 parse_trace_stage() {
   local logfile="$1" stage="$2"
   if [[ ! -f "$logfile" ]]; then
