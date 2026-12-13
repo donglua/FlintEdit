@@ -189,12 +189,11 @@ macOS（macos-latest），均执行
 macOS GUI、IME 与打包不在 CI 范围内，仍待实机验证。
 
 仓库使用 SHA-256 对象格式（提交 SHA 为 64 位十六进制）。
-`actions/checkout` 以 SHA-1 初始化本地仓库，拉取时会报
-`mismatched algorithms: client sha1; server sha256`，因此
-workflow 不使用该 action，改为显式
-`git init --object-format=sha256` 后按触发 ref 拉取并检出
-`FETCH_HEAD`；访问令牌经 HTTP extraheader 传递，不写入
-remote URL 配置。本地克隆需 git 2.40 或更新版本。
+workflow 使用 `actions/checkout@v6` 检出：该 action 自
+v6.0.3 起支持 SHA-256 仓库初始化，旧版以 SHA-1 初始化会报
+`mismatched algorithms: client sha1; server sha256`。后续步骤
+不推送，检出时关闭凭据持久化（`persist-credentials: false`）。
+本地克隆需 git 2.40 或更新版本。
 
 Linux CI 镜像的 glibc 高于发布兼容口径（2.35），CI 产物不得
 用作发布包。发布构建固定 glibc 2.35 口径时常用 ubuntu-22.04
