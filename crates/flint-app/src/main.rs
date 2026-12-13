@@ -30,7 +30,9 @@ use flint_app::ui_kit::prelude::*;
 use flint_app::ui_kit::{self, app_data_dir};
 use flint_app::window_manager::{WindowEntry, WindowManager};
 use flint_app::workbench::{Workbench, WorkbenchEvent, WorkspaceMode};
-use flint_core::session::{SessionStore, WindowBoundsSnapshot};
+use flint_core::session::{
+    SessionSnapshot, SessionStore, WindowBoundsSnapshot, WindowsSnapshot,
+};
 use flint_core::RepoWriteQueue;
 
 /// 应用标识。
@@ -60,14 +62,13 @@ impl AppRuntime {
         // `flush_all` 只在退出路径调用（`QuitApp` / `on_app_quit`），
         // 在这里标记能覆盖全部退出入口，不依赖各入口记得先标记。
         self.wm.borrow_mut().mark_quitting();
-        let mgr = self.wm.borrow();
         for wb in self.workbenches.borrow().values() {
             let failures = wb.read(cx).flush_session(&self.session_store, cx);
             for f in failures {
                 eprintln!("[FlintEdit 退出刷盘] {f}");
             }
         }
-        if let Err(err) = mgr.save_geometry() {
+        if let Err(err) = self.wm.borrow_mut().save_geometry() {
             eprintln!("[FlintEdit 窗口几何落盘失败] {err}");
         }
     }
@@ -79,91 +80,188 @@ fn main() {
     startup_trace::init();
     startup_trace::mark(stage::MAIN_ENTER);
 
-    gpui_kit::application()
-        .with_assets(AppAssets)
-        .run(|cx| {
-            startup_trace::mark(stage::APP_RUN_ENTER);
+    // 会话存储与跨窗口共享的写队列：整进程各一份。
+    // 写队列必须是全局单例——每个窗口各建一份的话，
+    // 两个窗口写同一仓库时仍会撞 `.index.lock`。
+    let session_store = Arc::new(SessionStore::new(app_data_dir()));
+    let write_queue = Arc::new(RepoWriteQueue::new());
 
-            ui_kit::init(cx);
-            startup_trace::mark(stage::UI_KIT_INIT_DONE);
+    // 启动预取：仓库打开（git 子进程）、窗口几何与会话快照读取
+    // 全部是与 GPUI 平台初始化无关的同步 I/O，放到后台线程与
+    // `application().run` 的平台初始化（NSApplication / Metal /
+    // 字体系统）并行，主线程在开窗前 join。预取只做读取与打开，
+    // 不改变任何打开语义：失败路径与同步打开完全一致。
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let prefetch = spawn_startup_prefetch(args, session_store.clone(), write_queue.clone());
+    let mut prefetch = Some(prefetch);
 
-            bind_keys(cx);
-            menus::install(cx);
-            startup_trace::mark(stage::KEYS_AND_MENUS_DONE);
+    gpui_kit::application().with_assets(AppAssets).run(move |cx| {
+        startup_trace::mark(stage::APP_RUN_ENTER);
 
-            // 会话存储与跨窗口共享的写队列：整进程各一份。
-            // 写队列必须是全局单例——每个窗口各建一份的话，
-            // 两个窗口写同一仓库时仍会撞 `.index.lock`。
-            let session_store = Arc::new(SessionStore::new(app_data_dir()));
-            let write_queue = Arc::new(RepoWriteQueue::new());
-            let wm = WindowManager::new().with_store((*session_store).clone());
+        ui_kit::init(cx);
+        startup_trace::mark(stage::UI_KIT_INIT_DONE);
 
-            let runtime = Rc::new(AppRuntime {
-                session_store,
-                write_queue,
-                wm: RefCell::new(wm),
-                workbenches: RefCell::new(HashMap::new()),
-            });
+        bind_keys(cx);
+        menus::install(cx);
+        startup_trace::mark(stage::KEYS_AND_MENUS_DONE);
 
-            // macOS Dock / 系统 Quit 路径兜底：退出前同步刷盘全部窗口。
-            let rt_quit = runtime.clone();
-            cx.on_app_quit(move |cx| {
-                rt_quit.flush_all(cx);
-                async {}
-            })
-            .detach();
+        let wm = WindowManager::new().with_store((*session_store).clone());
+        let runtime = Rc::new(AppRuntime {
+            session_store: session_store.clone(),
+            write_queue: write_queue.clone(),
+            wm: RefCell::new(wm),
+            workbenches: RefCell::new(HashMap::new()),
+        });
 
-            // 命令行分流（RFC-001 §2.2 CLI 一体化入口，Phase 2 落地）：
-            //
-            // - `flint <file>`：单文件秒开（不依赖 Git 仓库）；
-            // - `flint <dir>`：按目录打开（是仓库则走 Git 工作台，否则走
-            //   纯编辑模式 + 初始化横幅）；
-            // - `flint`（无参数）：先按 `windows.json` 恢复上次退出时
-            //   打开的仓库窗口（仍存在的逐个打开，几何 / Tab / 展开
-            //   目录 / 左栏面板随之恢复）；列表为空或全部失效时维持
-            //   原行为——cwd 是仓库则打开它，否则以 cwd 为目录开一个
-            //   带空草稿的窗口。
-            let args: Vec<String> = std::env::args().skip(1).collect();
-            match args.first() {
-                Some(first) => {
-                    let path = PathBuf::from(first);
-                    if path.is_file() {
-                        open_single_file_window(path, runtime, cx);
-                    } else {
-                        open_repo_window(path, runtime, cx, false);
-                    }
-                }
-                None => {
-                    let saved = runtime.wm.borrow_mut().load_geometry();
-                    let restore = flint_app::window_manager::restorable_repo_paths(
-                        &saved,
-                        |path| path.is_dir(),
-                    );
-                    if restore.is_empty() {
-                        let cwd =
-                            std::env::current_dir().unwrap_or_else(|_| ".".into());
-                        open_repo_window(cwd, runtime, cx, true);
-                    } else {
-                        for repo_path in restore {
-                            open_repo_window(repo_path, runtime.clone(), cx, false);
-                        }
-                    }
+        // macOS Dock / 系统 Quit 路径兜底：退出前同步刷盘全部窗口。
+        let rt_quit = runtime.clone();
+        cx.on_app_quit(move |cx| {
+            rt_quit.flush_all(cx);
+            async {}
+        })
+        .detach();
+
+        // join 预取线程。平台初始化通常比 git 子进程 + 文件读取慢，
+        // 这里一般直接拿到结果；`prefetch_done → prefetch_joined`
+        // 的差值即预取未被遮住的等待，bench 日志可直接读出。
+        let prefetched = prefetch
+            .take()
+            .and_then(|handle| handle.join().ok())
+            .unwrap_or_default();
+        startup_trace::mark_once(stage::PREFETCH_JOINED);
+        runtime
+            .wm
+            .borrow_mut()
+            .seed_geometry_cache(prefetched.saved);
+
+        if let Some(path) = prefetched.single_file {
+            open_single_file_window(path, runtime, cx);
+            return;
+        }
+        for window in prefetched.windows {
+            let path = window.path.clone();
+            let open_untitled = window.open_untitled;
+            open_repo_window(path, runtime.clone(), cx, open_untitled, Some(window));
+        }
+    });
+}
+
+/// 启动预取结果：首批窗口的打开状态与恢复快照。
+#[derive(Default)]
+struct StartupPrefetch {
+    /// `windows.json` 快照（播种几何缓存，免主线程再读盘）。
+    saved: WindowsSnapshot,
+    /// 单文件启动路径（`flint <file>`），与 `windows` 互斥。
+    single_file: Option<PathBuf>,
+    /// 待打开的仓库/目录窗口，顺序与同步打开一致。
+    windows: Vec<PrefetchedWindow>,
+}
+
+/// 一个窗口的预取结果。
+struct PrefetchedWindow {
+    path: PathBuf,
+    open_untitled: bool,
+    /// 仓库打开结果；错误只保留展示文本，失败分支与同步打开一致。
+    store: Result<RepoStore, String>,
+    /// 会话恢复快照（仓库打开成功时预读）。
+    restore: Option<SessionSnapshot>,
+}
+
+/// 在后台线程执行启动预取。命令行分流（RFC-001 §2.2）与同步
+/// 打开保持同一判定：
+///
+/// - `flint <file>`：单文件秒开（不依赖 Git 仓库）；
+/// - `flint <dir>`：按目录打开（是仓库则走 Git 工作台，否则走
+///   纯编辑模式 + 初始化横幅）；
+/// - `flint`（无参数）：先按 `windows.json` 恢复上次退出时
+///   打开的仓库窗口；列表为空或全部失效时打开 cwd（带空草稿）。
+fn spawn_startup_prefetch(
+    args: Vec<String>,
+    session_store: Arc<SessionStore>,
+    write_queue: Arc<RepoWriteQueue>,
+) -> std::thread::JoinHandle<StartupPrefetch> {
+    std::thread::spawn(move || {
+        let saved = session_store.load_windows();
+        let mut result = StartupPrefetch {
+            saved,
+            single_file: None,
+            windows: Vec::new(),
+        };
+
+        let targets: Vec<(PathBuf, bool)> = match args.first() {
+            Some(first) => {
+                let path = PathBuf::from(first);
+                if path.is_file() {
+                    result.single_file = Some(path);
+                    Vec::new()
+                } else {
+                    vec![(path, false)]
                 }
             }
-        });
+            None => {
+                let restore = flint_app::window_manager::restorable_repo_paths(
+                    &result.saved,
+                    |path| path.is_dir(),
+                );
+                if restore.is_empty() {
+                    let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
+                    vec![(cwd, true)]
+                } else {
+                    restore.into_iter().map(|path| (path, false)).collect()
+                }
+            }
+        };
+
+        for (path, open_untitled) in targets {
+            let store = RepoStore::open(&path, write_queue.clone())
+                .map_err(|err| err.to_string());
+            let restore = store.as_ref().ok().and_then(|store| {
+                let root = store.root()?;
+                flint_app::window_manager::restore_session(
+                    &session_store,
+                    root,
+                    &root.to_string_lossy(),
+                )
+            });
+            result.windows.push(PrefetchedWindow {
+                path,
+                open_untitled,
+                store,
+                restore,
+            });
+        }
+
+        startup_trace::mark_once(stage::PREFETCH_DONE);
+        result
+    })
 }
 
 /// 打开一个仓库窗口。若该仓库已有窗口，直接激活已有窗口而不重复创建。
 ///
 /// `open_untitled`：仓库打不开、且路径是个真实目录时，是否顺带开一个
 /// 空草稿 Tab。无参数启动（cwd 不是仓库）时为 true；其它入口为 false。
+///
+/// `prefetched`：启动预取线程已打开的仓库与恢复快照（仅首批窗口）；
+/// 运行期入口传 `None`，在此同步打开。
 fn open_repo_window(
     repo_path: PathBuf,
     runtime: Rc<AppRuntime>,
     cx: &mut App,
     open_untitled: bool,
+    prefetched: Option<PrefetchedWindow>,
 ) {
-    let store = match RepoStore::open(&repo_path, runtime.write_queue.clone()) {
+    // 外层 Option 区分「未预取」与「预取确认无恢复快照」：
+    // 后者不能再同步读一遍盘得出同样的 None。
+    let (prefetched_store, prefetched_restore) = match prefetched {
+        Some(window) => (Some(window.store), Some(window.restore)),
+        None => (None, None),
+    };
+    let store_result = match prefetched_store {
+        Some(result) => result,
+        None => RepoStore::open(&repo_path, runtime.write_queue.clone())
+            .map_err(|err| err.to_string()),
+    };
+    let store = match store_result {
         Ok(store) => store,
         Err(err) => {
             // 打不开仓库不是致命错误。Phase 2 之前这里一律开空窗口 +
@@ -192,7 +290,10 @@ fn open_repo_window(
         .existing(&repo_root)
         .and_then(|e| e.handle)
     {
-        if handle.update(cx, |_, window, _| window.activate_window()).is_ok() {
+        if handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+        {
             return;
         }
         // 句柄已失效，清理后重开。
@@ -207,11 +308,14 @@ fn open_repo_window(
         .iter()
         .find(|w| w.repo_path == key || w.repo_path == repo_root.to_string_lossy())
         .cloned();
-    let restore = flint_app::window_manager::restore_session(
-        &runtime.session_store,
-        &repo_root,
-        &repo_root.to_string_lossy(),
-    );
+    let restore = match prefetched_restore {
+        Some(snapshot) => snapshot,
+        None => flint_app::window_manager::restore_session(
+            &runtime.session_store,
+            &repo_root,
+            &repo_root.to_string_lossy(),
+        ),
+    };
 
     let bounds = geometry.map(|g| Bounds {
         origin: point(px(g.x), px(g.y)),
@@ -236,10 +340,13 @@ fn open_repo_window(
     let key_for_win = key.clone();
 
     gpui_kit::open_window(options, cx, move |window, cx| {
+        startup_trace::mark_once(stage::WINDOW_CLOSURE_ENTER);
         let session_store = rt_for_win.session_store.clone();
         let view = cx.new(|cx| {
             let mut wb = Workbench::new(window, cx);
+            startup_trace::mark_once(stage::WORKBENCH_NEW_DONE);
             wb.attach_repo(store, session_store, window, cx);
+            startup_trace::mark_once(stage::ATTACH_REPO_DONE);
             wb
         });
 
@@ -247,6 +354,7 @@ fn open_repo_window(
             view.update(cx, |wb, cx| {
                 wb.restore_tabs(snapshot, window, cx);
             });
+            startup_trace::mark_once(stage::RESTORE_TABS_DONE);
         }
 
         // 记录真实窗口句柄与当前几何。
@@ -306,10 +414,12 @@ fn open_repo_window(
         // 订阅工作台全局事件（打开新仓库 / 退出应用）。
         let rt_ev = rt_for_win.clone();
         window
-            .subscribe(&view, cx, move |_, event: &WorkbenchEvent, _window, cx| {
-                match event {
+            .subscribe(
+                &view,
+                cx,
+                move |_, event: &WorkbenchEvent, _window, cx| match event {
                     WorkbenchEvent::OpenRepo(path) => {
-                        open_repo_window(path.clone(), rt_ev.clone(), cx, false);
+                        open_repo_window(path.clone(), rt_ev.clone(), cx, false, None);
                     }
                     WorkbenchEvent::InitRepo(path) => {
                         init_repo_then_open(path.clone(), rt_ev.clone(), cx);
@@ -321,8 +431,8 @@ fn open_repo_window(
                         rt_ev.flush_all(cx);
                         cx.quit();
                     }
-                }
-            })
+                },
+            )
             .detach();
 
         // `window_opened`：NSWindow 创建 + `Workbench::new` + `attach_repo`
@@ -367,10 +477,12 @@ fn open_empty_window_for(
         });
         let rt_ev = runtime.clone();
         window
-            .subscribe(&view, cx, move |_, event: &WorkbenchEvent, _window, cx| {
-                match event {
+            .subscribe(
+                &view,
+                cx,
+                move |_, event: &WorkbenchEvent, _window, cx| match event {
                     WorkbenchEvent::OpenRepo(path) => {
-                        open_repo_window(path.clone(), rt_ev.clone(), cx, false);
+                        open_repo_window(path.clone(), rt_ev.clone(), cx, false, None);
                     }
                     WorkbenchEvent::InitRepo(path) => {
                         init_repo_then_open(path.clone(), rt_ev.clone(), cx);
@@ -382,8 +494,8 @@ fn open_empty_window_for(
                         rt_ev.flush_all(cx);
                         cx.quit();
                     }
-                }
-            })
+                },
+            )
             .detach();
         startup_trace::mark(stage::WINDOW_OPENED);
         view
@@ -411,7 +523,7 @@ fn finish_plain_window(
         .subscribe(&view, cx, move |_, event: &WorkbenchEvent, _window, cx| {
             match event {
                 WorkbenchEvent::OpenRepo(path) => {
-                    open_repo_window(path.clone(), rt_ev.clone(), cx, false);
+                    open_repo_window(path.clone(), rt_ev.clone(), cx, false, None);
                 }
                 WorkbenchEvent::InitRepo(path) => {
                     init_repo_then_open(path.clone(), rt_ev.clone(), cx);
@@ -421,8 +533,7 @@ fn finish_plain_window(
                 }
                 WorkbenchEvent::QuitApp => {
                     // 先刷本窗口，再刷已登记的仓库窗口，最后退出。
-                    let failures =
-                        view_quit.read(cx).flush_session(&rt_ev.session_store, cx);
+                    let failures = view_quit.read(cx).flush_session(&rt_ev.session_store, cx);
                     for f in failures {
                         eprintln!("[FlintEdit 退出刷盘] {f}");
                     }
@@ -435,7 +546,9 @@ fn finish_plain_window(
     let rt_close = runtime.clone();
     let view_close = view.clone();
     window.on_window_should_close(cx, move |_, cx| {
-        let failures = view_close.read(cx).flush_session(&rt_close.session_store, cx);
+        let failures = view_close
+            .read(cx)
+            .flush_session(&rt_close.session_store, cx);
         for f in failures {
             eprintln!("[FlintEdit 关窗刷盘] {f}");
         }
@@ -547,7 +660,7 @@ fn init_repo_then_open(dir: PathBuf, runtime: Rc<AppRuntime>, cx: &mut App) {
                 // 用 `open_repo_window` 而不是就地复用当前 `Workbench`：
                 // `RepoStore` 需要从头构建（写队列、watcher、会话都要重来），
                 // 复用空 store 会漏掉那些初始化步骤。
-                cx.update(|cx| open_repo_window(dir, runtime, cx, false));
+                cx.update(|cx| open_repo_window(dir, runtime, cx, false, None));
             }
             Err(e) => {
                 eprintln!("初始化仓库失败 {}：{e}", dir_for_err.display());
@@ -570,8 +683,16 @@ fn bind_keys(cx: &mut App) {
     use gpui_kit::KeyBinding;
 
     // 主修饰键写法。macOS 的 GPUI 把 Cmd 映射为 `platform` 修饰位。
-    const M: &str = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
-    const MS: &str = if cfg!(target_os = "macos") { "cmd-shift" } else { "ctrl-shift" };
+    const M: &str = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    const MS: &str = if cfg!(target_os = "macos") {
+        "cmd-shift"
+    } else {
+        "ctrl-shift"
+    };
     // Fetch 让位给 Find in Files 后的新前缀（决策 #6 / §9）。
     //
     // 与 M / MS 一样按平台展开而不是写死 `cmd-`：非 macOS 上主修饰键是

@@ -43,17 +43,36 @@ pub const ENV_VAR: &str = "FLINT_STARTUP_TRACE";
 /// 差异，数字不可比。等 P0 门禁结论落定后可以删掉它。
 pub const EAGER_ENV_VAR: &str = "FLINT_EAGER_RESTORE";
 
-/// 七个标准观测点的阶段名。集中成常量是为了让「埋点名」与
+/// 标准观测点的阶段名。集中成常量是为了让「埋点名」与
 /// `scripts/bench_gpui.sh` 的解析规则只有一处真相，不会在两边漂移。
+///
+/// 除最初的七个观测点外，后续细化了预取与建窗内部的阶段：
+/// 平台初始化（`main_enter → app_run_enter`）与仓库打开/会话恢复
+/// 并行后，只有把两条线分别打点，才能判断首帧时间花在哪条线上。
 pub mod stage {
     /// `main()` 首行，进程启动基准 `0 ms`。
     pub const MAIN_ENTER: &str = "main_enter";
+    /// 启动预取线程完成（仓库打开 + 几何/会话读取，与平台初始化并行）。
+    /// 由预取线程打印，出现位置可能在 `app_run_enter` 前后。
+    pub const PREFETCH_DONE: &str = "prefetch_done";
     /// `application().run(|cx| ...)` 回调入口，含 Metal / NSApplication 冷启。
     pub const APP_RUN_ENTER: &str = "app_run_enter";
     /// `ui_kit::init(cx)` 返回后，含组件图层与 `theme::install`。
     pub const UI_KIT_INIT_DONE: &str = "ui_kit_init_done";
     /// `bind_keys(cx)` + `menus::install(cx)` 返回后。
     pub const KEYS_AND_MENUS_DONE: &str = "keys_and_menus_done";
+    /// 主线程 join 预取线程返回后；与 `prefetch_done` 的差值即
+    /// 预取未被平台初始化完全遮住、仍暴露在首帧路径上的等待。
+    pub const PREFETCH_JOINED: &str = "prefetch_joined";
+    /// 首个窗口的建窗闭包入口（平台窗口已创建，控制树未建）。
+    /// 与 `prefetch_joined` 的差值是平台建窗本身的成本。
+    pub const WINDOW_CLOSURE_ENTER: &str = "window_closure_enter";
+    /// 首个窗口的 `Workbench::new` 构造完成（面板实体已建）。
+    pub const WORKBENCH_NEW_DONE: &str = "workbench_new_done";
+    /// 首个窗口 `attach_repo` 返回后（刷新已异步发起，不含 git 结果）。
+    pub const ATTACH_REPO_DONE: &str = "attach_repo_done";
+    /// 首个窗口会话 Tab 恢复完成（无恢复快照时不打印）。
+    pub const RESTORE_TABS_DONE: &str = "restore_tabs_done";
     /// NSWindow 创建 + `Workbench::new` 构造完成（窗口尚未出图）。
     pub const WINDOW_OPENED: &str = "window_opened";
     /// `Workbench::render` 首次返回前——**真实首帧可交互指标（主门禁）**。
@@ -61,12 +80,18 @@ pub mod stage {
     /// 首轮 `git status` 回填 `ChangesPanel`，业务数据首屏就绪。
     pub const INITIAL_STATUS_READY: &str = "initial_status_ready";
 
-    /// 全部阶段名，按发生顺序。测试与脚本解析共用。
-    pub const ALL: [&str; 7] = [
+    /// 全部阶段名，按名义发生顺序。测试与脚本解析共用。
+    pub const ALL: [&str; 13] = [
         MAIN_ENTER,
+        PREFETCH_DONE,
         APP_RUN_ENTER,
         UI_KIT_INIT_DONE,
         KEYS_AND_MENUS_DONE,
+        PREFETCH_JOINED,
+        WINDOW_CLOSURE_ENTER,
+        WORKBENCH_NEW_DONE,
+        ATTACH_REPO_DONE,
+        RESTORE_TABS_DONE,
         WINDOW_OPENED,
         FIRST_RENDER_DONE,
         INITIAL_STATUS_READY,
@@ -79,6 +104,9 @@ pub struct StartupTrace {
     t0: Instant,
     first_render_logged: AtomicBool,
     initial_status_logged: AtomicBool,
+    /// `mark_once` 已打过的阶段名集合。预取线程与主线程都会打点，
+    /// 需要 `Mutex` 而不是 `RefCell`。
+    once_logged: std::sync::Mutex<std::collections::HashSet<&'static str>>,
 }
 
 impl StartupTrace {
@@ -92,6 +120,7 @@ impl StartupTrace {
             t0: Instant::now(),
             first_render_logged: AtomicBool::new(false),
             initial_status_logged: AtomicBool::new(false),
+            once_logged: std::sync::Mutex::new(std::collections::HashSet::new()),
         }
     }
 
@@ -134,6 +163,22 @@ impl StartupTrace {
             self.print(stage, ms);
         } else {
             eprintln!("[startup] {stage:<24} {ms:>4} ms  {suffix}");
+        }
+    }
+
+    /// 同一阶段只打第一次。建窗内部的阶段点在每个新窗口都会走到，
+    /// 但启动测量只关心首个窗口；后续窗口重复打印只会淹没日志。
+    pub fn mark_once(&self, stage: &'static str) {
+        if !self.enabled {
+            return;
+        }
+        let first = self
+            .once_logged
+            .lock()
+            .map(|mut seen| seen.insert(stage))
+            .unwrap_or(false);
+        if first {
+            self.print(stage, self.t0.elapsed().as_millis());
         }
     }
 
@@ -199,6 +244,11 @@ pub fn mark_with(stage: &'static str, describe: impl FnOnce() -> String) {
     trace().mark_with(stage, describe);
 }
 
+/// 同一阶段只打第一次（单例的语法糖）。
+pub fn mark_once(stage: &'static str) {
+    trace().mark_once(stage);
+}
+
 /// 是否应走老的非惰性路径（`FLINT_EAGER_RESTORE=1`）。
 pub fn eager_restore_from_env() -> bool {
     std::env::var_os(EAGER_ENV_VAR).is_some()
@@ -231,6 +281,16 @@ mod tests {
     }
 
     #[test]
+    fn mark_once_latches_per_stage() {
+        let trace = StartupTrace::new(true);
+        trace.mark_once(stage::WORKBENCH_NEW_DONE);
+        trace.mark_once(stage::WORKBENCH_NEW_DONE);
+        trace.mark_once(stage::ATTACH_REPO_DONE);
+        let seen = trace.once_logged.lock().unwrap();
+        assert_eq!(seen.len(), 2, "同一阶段重复打点应被闩锁挡住");
+    }
+
+    #[test]
     fn initial_status_marks_only_once() {
         let trace = StartupTrace::new(true);
         trace.mark_initial_status_once();
@@ -258,10 +318,10 @@ mod tests {
         for name in stage::ALL {
             assert!(seen.insert(name), "阶段名重复: {name}");
         }
-        assert_eq!(stage::ALL.len(), 7, "RFC-003 §3.1 定义了 7 个观测点");
+        assert_eq!(stage::ALL.len(), 13, "观测点数量变更须同步脚本与文档");
         assert_eq!(stage::ALL[0], stage::MAIN_ENTER);
-        assert_eq!(stage::ALL[5], stage::FIRST_RENDER_DONE);
-        assert_eq!(stage::ALL[6], stage::INITIAL_STATUS_READY);
+        assert_eq!(stage::ALL[11], stage::FIRST_RENDER_DONE);
+        assert_eq!(stage::ALL[12], stage::INITIAL_STATUS_READY);
     }
 
     /// 埋点名必须能让 `awk` / `grep` / `sed` 直接按列切分：

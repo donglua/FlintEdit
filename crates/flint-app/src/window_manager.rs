@@ -14,7 +14,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use flint_core::session::{SessionSnapshot, SessionStore, TabSnapshot, WindowBoundsSnapshot, WindowsSnapshot};
+use flint_core::session::{
+    SessionSnapshot, SessionStore, TabSnapshot, WindowBoundsSnapshot, WindowsSnapshot,
+};
 
 use crate::ui_kit::*;
 
@@ -55,6 +57,10 @@ pub struct WindowManager {
     /// 每个关窗 handler 都按单独关窗处理的话，`windows.json` 会被
     /// 逐个清空，重启恢复无从谈起。见 [`WindowManager::close_window`]。
     quitting: bool,
+    /// `windows.json` 的进程内缓存。启动路径要读它两次（恢复列表
+    /// 与每个窗口的几何），文件只由本进程写入，缓存后只读一次盘；
+    /// `save_geometry` 同步更新缓存，读到的永远是最新一份。
+    cached_geometry: Option<WindowsSnapshot>,
 }
 
 /// 同时打开的窗口数上限。
@@ -71,6 +77,7 @@ impl WindowManager {
             store: None,
             max_windows: MAX_WINDOWS,
             quitting: false,
+            cached_geometry: None,
         }
     }
 
@@ -185,15 +192,9 @@ impl WindowManager {
     /// 把当前所有窗口几何写成 `windows.json`。
     ///
     /// 写盘失败**不阻塞退出**：窗口几何丢一次无所谓，卡住退出才是灾难。
-    pub fn save_geometry(&self) -> Result<(), String> {
-        let Some(store) = self.store.as_ref() else {
-            return Ok(());
-        };
-        let mut windows: Vec<WindowBoundsSnapshot> = self
-            .entries
-            .values()
-            .map(|e| e.bounds.clone())
-            .collect();
+    pub fn save_geometry(&mut self) -> Result<(), String> {
+        let mut windows: Vec<WindowBoundsSnapshot> =
+            self.entries.values().map(|e| e.bounds.clone()).collect();
         // HashMap 迭代顺序不稳定，排序保证写出的 JSON 可比对。
         windows.sort_by(|a, b| a.repo_path.cmp(&b.repo_path));
 
@@ -201,15 +202,33 @@ impl WindowManager {
             windows,
             recent_repos: self.recent.clone(),
         };
+        // 先更新缓存再写盘：写盘失败时进程内状态仍以最新几何为准，
+        // 后续 load_geometry 不应读回盘上的旧值。
+        self.cached_geometry = Some(snapshot.clone());
+        let Some(store) = self.store.as_ref() else {
+            return Ok(());
+        };
         store.save_windows(&snapshot).map_err(|e| e.to_string())
     }
 
-    /// 启动时读回窗口几何与最近仓库。
+    /// 启动时读回窗口几何与最近仓库。首次读盘后走进程内缓存，
+    /// 启动路径多次调用只付一次文件 I/O。
     pub fn load_geometry(&mut self) -> WindowsSnapshot {
-        match self.store.as_ref() {
+        if let Some(cached) = &self.cached_geometry {
+            return cached.clone();
+        }
+        let loaded = match self.store.as_ref() {
             Some(store) => store.load_windows(),
             None => WindowsSnapshot::default(),
-        }
+        };
+        self.cached_geometry = Some(loaded.clone());
+        loaded
+    }
+
+    /// 用外部已读到的快照播种几何缓存（启动预取线程并行读盘后
+    /// 交回主线程，避免主线程再读一次）。
+    pub fn seed_geometry_cache(&mut self, snapshot: WindowsSnapshot) {
+        self.cached_geometry = Some(snapshot);
     }
 }
 
@@ -394,7 +413,7 @@ impl AppExitState {
     }
 
     /// Cmd+Q / 窗口关闭时调用。返回失败项描述。
-    pub fn flush_all(&self) -> Vec<String> {
+    pub fn flush_all(&mut self) -> Vec<String> {
         let mut failures = Vec::new();
 
         for (repo_root, (snapshot, drafts)) in &self.per_repo {
@@ -673,7 +692,11 @@ mod tests {
 
         let restored = restore_session(&store, &repo, &repo_str).expect("应能恢复");
         let paths: Vec<&str> = restored.tabs.iter().map(|t| t.path.as_str()).collect();
-        assert_eq!(paths, vec!["src/main.rs", "scratch:1"], "已删除文件应被丢弃");
+        assert_eq!(
+            paths,
+            vec!["src/main.rs", "scratch:1"],
+            "已删除文件应被丢弃"
+        );
         // 原 active_index 是 2（scratch:1），删掉 gone.rs 后它在第 1 位。
         // 若沿用旧下标 2 就会越界，改成 0 又会跳到错误的 Tab，
         // 因此必须按路径跟踪到新位置。
@@ -798,6 +821,39 @@ mod tests {
     }
 
     #[test]
+    fn load_geometry_uses_cache_after_first_read() {
+        let dir = TempDir::new("geomcache");
+        let store = SessionStore::new(&dir.path);
+        let mut wm = WindowManager::new().with_store(store.clone());
+
+        // 播种后 load_geometry 不再读盘：盘上写入别的值也不受影响。
+        wm.seed_geometry_cache(WindowsSnapshot {
+            windows: vec![bounds("/work/seeded", 1024.0)],
+            recent_repos: Vec::new(),
+        });
+        store
+            .save_windows(&WindowsSnapshot {
+                windows: vec![bounds("/work/on-disk", 800.0)],
+                recent_repos: Vec::new(),
+            })
+            .unwrap();
+        let loaded = wm.load_geometry();
+        assert_eq!(loaded.windows.len(), 1);
+        assert_eq!(loaded.windows[0].repo_path, "/work/seeded");
+
+        // save_geometry 同步更新缓存，后续读到的是刚保存的几何。
+        assert!(wm.register(WindowEntry {
+            repo_root: dir.path.clone(),
+            handle: None,
+            bounds: bounds("/work/alpha", 1440.0),
+        }));
+        wm.save_geometry().unwrap();
+        let loaded = wm.load_geometry();
+        assert_eq!(loaded.windows.len(), 1);
+        assert_eq!(loaded.windows[0].repo_path, "/work/alpha");
+    }
+
+    #[test]
     fn exit_state_flushes_every_repo() {
         let dir = TempDir::new("exitall");
         let store = Arc::new(SessionStore::new(&dir.path));
@@ -832,8 +888,14 @@ mod tests {
 
         let failures = state.flush_all();
         assert!(failures.is_empty(), "不应有失败: {failures:?}");
-        assert_eq!(store.load_draft("/repo/one", "b1").as_deref(), Some("content1"));
-        assert_eq!(store.load_draft("/repo/two", "b2").as_deref(), Some("content2"));
+        assert_eq!(
+            store.load_draft("/repo/one", "b1").as_deref(),
+            Some("content1")
+        );
+        assert_eq!(
+            store.load_draft("/repo/two", "b2").as_deref(),
+            Some("content2")
+        );
     }
 
     // ---- 关窗与退出恢复列表 ----
