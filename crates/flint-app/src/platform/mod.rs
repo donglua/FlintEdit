@@ -138,7 +138,6 @@ pub fn is_git_internal(path: &str) -> bool {
 /// 无条件取 `parent()` 的话，对目录点「在文件管理器中显示」
 /// 会打开它的上一级，用户还得再双击一次——等于没定位。
 /// 抽成纯函数是为了能单测（真调 `xdg-open` 会在测试机上弹窗口）。
-#[cfg(any(target_os = "linux", test))]
 fn linux_reveal_target(full_path: &std::path::Path, is_dir: bool) -> &std::path::Path {
     if is_dir {
         full_path
