@@ -5,10 +5,12 @@
 //! 先把嵌套 span 展平成带组合样式的叶子段，再生成高亮区间，这样
 //! 段落换行由文本系统负责，不会出现 flex 子项溢出。
 //!
-//! 范围说明：图片只画占位（alt 文本 + 边框），不加载本地/远程字节；
-//! 链接只着色加下划线，不可点击。两者都不引入网络与解码依赖。
+//! 范围说明：本地图片按 Markdown 文件所在目录解析相对路径并真加载；
+//! 远程图片（http/https/data）不发起网络请求，只画占位，避免预览
+//! 渲染触发外联。链接只着色加下划线，不可点击。
 
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 
 use crate::ui_kit::prelude::*;
 use flint_core::markdown::{MdAlign, MdBlock, MdSpan};
@@ -52,12 +54,14 @@ impl MdMode {
 pub const MAX_PREVIEW_BYTES: usize = 1024 * 1024;
 
 /// 渲染整篇预览（可滚动列）。`scroll` 由 TabHost 持有，切换模式
-/// 不丢滚动位置。
+/// 不丢滚动位置。`base_dir` 是 Markdown 文件所在目录，
+/// 本地图片的相对路径以它为基准解析。
 pub fn render_preview(
     source: &str,
     colors: &FlintEditColors,
     mono_family: &str,
     scroll: &ScrollHandle,
+    base_dir: Option<&Path>,
 ) -> AnyElement {
     let (text, truncated) = if source.len() > MAX_PREVIEW_BYTES {
         let mut end = MAX_PREVIEW_BYTES;
@@ -87,7 +91,7 @@ pub fn render_preview(
     }
     let mut block_id = 0usize;
     for block in &blocks {
-        column = column.child(render_block(block, colors, mono_family, &mut block_id));
+        column = column.child(render_block(block, colors, mono_family, base_dir, &mut block_id));
     }
     if truncated {
         column = column.child(
@@ -113,6 +117,7 @@ fn render_block(
     block: &MdBlock,
     colors: &FlintEditColors,
     mono: &str,
+    base_dir: Option<&Path>,
     block_id: &mut usize,
 ) -> AnyElement {
     *block_id += 1;
@@ -138,13 +143,20 @@ fn render_block(
             }
             el.into_any_element()
         }
-        MdBlock::Paragraph { spans } => div()
-            .w_full()
-            .text_size(px(14.))
-            .line_height(px(22.))
-            .text_color(colors.text)
-            .child(inline_element(spans, colors, mono))
-            .into_any_element(),
+        MdBlock::Paragraph { spans } => {
+            // 段落含图片时按图片切分：文本段照常排版，
+            // 本地图片真加载为块级元素，远程图片画占位。
+            if spans.iter().any(|s| matches!(s, MdSpan::Image { .. })) {
+                return render_paragraph_with_images(spans, colors, mono, base_dir);
+            }
+            div()
+                .w_full()
+                .text_size(px(14.))
+                .line_height(px(22.))
+                .text_color(colors.text)
+                .child(inline_element(spans, colors, mono))
+                .into_any_element()
+        }
         MdBlock::List {
             ordered,
             start,
@@ -170,7 +182,7 @@ fn render_block(
                         .child(inline_element(&item.spans, colors, mono)),
                 );
                 for child in &item.children {
-                    body = body.child(render_block(child, colors, mono, block_id));
+                    body = body.child(render_block(child, colors, mono, base_dir, block_id));
                 }
                 list = list.child(
                     div()
@@ -236,7 +248,7 @@ fn render_block(
         MdBlock::Quote { blocks } => {
             let mut inner = div().flex().flex_col().gap_2().flex_1().min_w_0();
             for child in blocks {
-                inner = inner.child(render_block(child, colors, mono, block_id));
+                inner = inner.child(render_block(child, colors, mono, base_dir, block_id));
             }
             div()
                 .flex()
@@ -308,6 +320,178 @@ fn render_block(
             .bg(colors.border_strong)
             .into_any_element(),
     }
+}
+
+/// 把 Markdown 图片地址解析成本地路径。
+///
+/// 远程地址（http/https/data 等带 scheme 的）一律返回 `None`：
+/// 预览渲染不发起网络请求。本地相对路径以 Markdown 文件所在
+/// 目录为基准；`file://` 前缀剥离；百分号编码解码；
+/// 查询串与片段对本地文件无意义，一并去掉。
+pub fn resolve_local_image(url: &str, base_dir: Option<&Path>) -> Option<PathBuf> {
+    let url = url.trim();
+    if url.is_empty() {
+        return None;
+    }
+    let path_part = if let Some(rest) = url.strip_prefix("file://") {
+        rest
+    } else if has_scheme(url) {
+        return None;
+    } else {
+        url
+    };
+    let path_part = path_part
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(path_part);
+    let decoded = percent_decode(path_part);
+    if decoded.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(&decoded);
+    if path.is_absolute() {
+        Some(path)
+    } else {
+        base_dir.map(|base| base.join(path))
+    }
+}
+
+/// 是否带 URI scheme（`http:`、`data:` 等）。
+/// Windows 盘符式单字母不算 scheme。
+fn has_scheme(url: &str) -> bool {
+    match url.split_once(':') {
+        Some((scheme, _)) => {
+            scheme.len() > 1
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+                && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        }
+        None => false,
+    }
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && (bytes[i + 1] as char).is_ascii_hexdigit()
+            && (bytes[i + 2] as char).is_ascii_hexdigit()
+        {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("0");
+            out.push(u8::from_str_radix(hex, 16).unwrap_or(b'%'));
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// 含图片的段落：文本段与图片块纵向堆叠。
+fn render_paragraph_with_images(
+    spans: &[MdSpan],
+    colors: &FlintEditColors,
+    mono: &str,
+    base_dir: Option<&Path>,
+) -> AnyElement {
+    let mut column = div().flex().flex_col().gap_2().w_full();
+    let mut text_run: Vec<MdSpan> = Vec::new();
+    let flush_text = |column: Div, run: &mut Vec<MdSpan>| -> Div {
+        if run.is_empty() {
+            return column;
+        }
+        let el = div()
+            .w_full()
+            .text_size(px(14.))
+            .line_height(px(22.))
+            .text_color(colors.text)
+            .child(inline_element(run, colors, mono));
+        run.clear();
+        column.child(el)
+    };
+    for span in spans {
+        match span {
+            MdSpan::Image { alt, url } => {
+                column = flush_text(column, &mut text_run);
+                column = column.child(render_md_image(alt, url, colors, base_dir));
+            }
+            other => text_run.push(other.clone()),
+        }
+    }
+    column = flush_text(column, &mut text_run);
+    column.into_any_element()
+}
+
+/// 单张 Markdown 图片：本地真加载（限宽限高、保持比例），
+/// 远程或解码失败画占位并注明 alt/地址。
+fn render_md_image(
+    alt: &str,
+    url: &str,
+    colors: &FlintEditColors,
+    base_dir: Option<&Path>,
+) -> AnyElement {
+    let placeholder = |colors: &FlintEditColors, note: String| {
+        div()
+            .w_full()
+            .rounded_md()
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.sidebar_bg)
+            .px_3()
+            .py_2()
+            .text_xs()
+            .text_color(colors.text_muted)
+            .child(note)
+            .into_any_element()
+    };
+    let Some(path) = resolve_local_image(url, base_dir) else {
+        let label = if alt.is_empty() {
+            format!("[图片 {url}]（远程图片不加载）")
+        } else {
+            format!("[图片 {alt}]（远程图片不加载）")
+        };
+        return placeholder(colors, label);
+    };
+    let muted = colors.text_muted;
+    let border = colors.border;
+    let sidebar = colors.sidebar_bg;
+    let fallback_note = if alt.is_empty() {
+        format!("[图片 {url}]（无法加载）")
+    } else {
+        format!("[图片 {alt}]（无法加载）")
+    };
+    let image = img(path)
+        .max_w_full()
+        .max_h(px(480.))
+        .with_fallback(move || {
+            div()
+                .w_full()
+                .rounded_md()
+                .border_1()
+                .border_color(border)
+                .bg(sidebar)
+                .px_3()
+                .py_2()
+                .text_xs()
+                .text_color(muted)
+                .child(fallback_note.clone())
+                .into_any_element()
+        });
+    let mut column = div().flex().flex_col().gap_1().w_full().child(image);
+    if !alt.is_empty() {
+        column = column.child(
+            div()
+                .text_xs()
+                .text_color(colors.text_muted)
+                .child(alt.to_string()),
+        );
+    }
+    column.into_any_element()
 }
 
 /// 叶子段的组合样式（展平嵌套 span 后每段一份）。
@@ -484,6 +668,33 @@ mod tests {
             MdMode::ALL.map(MdMode::label),
             ["Source", "Split", "Preview"]
         );
+    }
+
+    #[test]
+    fn local_image_resolution() {
+        let base = Path::new("/repo/docs");
+        assert_eq!(
+            resolve_local_image("img/a.png", Some(base)),
+            Some(PathBuf::from("/repo/docs/img/a.png"))
+        );
+        assert_eq!(
+            resolve_local_image("../assets/a%20b.png", Some(base)),
+            Some(PathBuf::from("/repo/docs/../assets/a b.png"))
+        );
+        assert_eq!(
+            resolve_local_image("/abs/a.png", Some(base)),
+            Some(PathBuf::from("/abs/a.png"))
+        );
+        assert_eq!(
+            resolve_local_image("file:///abs/a.png", Some(base)),
+            Some(PathBuf::from("/abs/a.png"))
+        );
+        // 远程地址不加载：预览渲染不发起网络请求。
+        assert_eq!(resolve_local_image("https://example.com/a.png", Some(base)), None);
+        assert_eq!(resolve_local_image("http://example.com/a.png", Some(base)), None);
+        assert_eq!(resolve_local_image("data:image/png;base64,AAAA", Some(base)), None);
+        assert_eq!(resolve_local_image("", Some(base)), None);
+        assert_eq!(resolve_local_image("img/a.png", None), None);
     }
 
     #[test]

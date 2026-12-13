@@ -2154,11 +2154,20 @@ impl Render for TabHost {
                     super::markdown_preview::MdMode::Preview
                     | super::markdown_preview::MdMode::Split => {
                         let text = editor.read(cx).value().to_string();
+                        // 本地图片相对路径以 Markdown 文件所在目录为基准。
+                        let base_dir = match (&self.repo_root, self.tabs.active_tab()) {
+                            (Some(root), Some(tab)) => root
+                                .join(&tab.path)
+                                .parent()
+                                .map(|p| p.to_path_buf()),
+                            _ => None,
+                        };
                         let preview = super::markdown_preview::render_preview(
                             &text,
                             &colors,
                             theme::mono_font_family(cx),
                             &self.md_scroll,
+                            base_dir.as_deref(),
                         );
                         if mode == super::markdown_preview::MdMode::Preview {
                             div()
