@@ -223,6 +223,13 @@ fn needs_rebuild<T: PartialEq>(shown: T, target: T, force: bool) -> bool {
     force || shown != target
 }
 
+/// `Cmd/Ctrl+W` 是否应先关闭中心特殊面板（合并解决器 / 全局
+/// 搜索）回编辑器，而不是关闭其后的文件 Tab。Git Log 是底部
+/// 抽屉、不占中心，关闭走 NavRail 再次点击，不在此列。
+fn close_tab_returns_to_editor(center: CenterKind) -> bool {
+    center != CenterKind::Editor
+}
+
 impl Workbench {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // `DockSkin::dock_area` 一次性建好带皮肤的 DockArea 与它的设置句柄。
@@ -3566,10 +3573,16 @@ impl Render for Workbench {
                     host.save_active(cx);
                 });
             }))
-            .on_action(cx.listener(|this, _: &CloseTab, _window, cx| {
-                this.tab_host.update(cx, |host, cx| {
-                    host.close_active(cx);
-                });
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                if close_tab_returns_to_editor(this.center_shown) {
+                    this.show_editor(window, cx);
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                } else {
+                    this.tab_host.update(cx, |host, cx| {
+                        host.close_active(cx);
+                    });
+                }
             }))
             .on_action(cx.listener(|_, _: &NewWindow, _window, cx| {
                 cx.emit(WorkbenchEvent::NewWindow);
@@ -4144,6 +4157,16 @@ mod tests {
             false
         ));
         assert!(needs_rebuild(CenterKind::Editor, CenterKind::Merge, false));
+    }
+
+    /// Cmd/Ctrl+W 在中心特殊面板（合并解决器 / 全局搜索）时
+    /// 先回编辑器，不误关文件 Tab；编辑器中心时正常关 Tab
+    /// （Diff / 图片 / Markdown 等由 TabHost 内部判定）。
+    #[test]
+    fn close_tab_returns_to_editor_for_center_panels() {
+        assert!(close_tab_returns_to_editor(CenterKind::Merge));
+        assert!(close_tab_returns_to_editor(CenterKind::FindInFiles));
+        assert!(!close_tab_returns_to_editor(CenterKind::Editor));
     }
 
     /// 从拓扑图切回编辑器时，GitLog 高亮回到左栏当前面板；

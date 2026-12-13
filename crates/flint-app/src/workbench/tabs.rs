@@ -43,6 +43,29 @@ pub fn tab_scroll_target(offset_x: f32, max_offset_x: f32, viewport_w: f32, dire
     (offset_x - direction * step).clamp(-max_offset_x.max(0.0), 0.0)
 }
 
+/// `Cmd/Ctrl+W` 的关闭目标：显示 Diff 页时关 Diff，
+/// 否则关当前文件 Tab，无 Tab 时无操作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseActiveTarget {
+    Diff,
+    File(usize),
+    None,
+}
+
+pub fn close_active_target(
+    showing_diff: bool,
+    active: usize,
+    tab_count: usize,
+) -> CloseActiveTarget {
+    if showing_diff {
+        CloseActiveTarget::Diff
+    } else if active < tab_count {
+        CloseActiveTarget::File(active)
+    } else {
+        CloseActiveTarget::None
+    }
+}
+
 /// Blame 行的分组信息：连续同 oid 的行构成一组。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlameRowMeta {
@@ -142,6 +165,13 @@ pub struct TabHost {
     diff_view: Option<Entity<crate::views::EditableDiff>>,
     /// 当前是否正在显示 Diff Tab（而不是编辑器 Tab）。
     showing_diff: bool,
+    /// Diff Tab 是否已打开（芯片是否出现在 TabBar）。
+    ///
+    /// 与 `showing_diff` 分开：Diff 只在用户从变更列表 / Stash
+    /// 预览显式打开时才出现，无变更或未打开时 TabBar 不占位；
+    /// 打开后切到文件 Tab 芯片仍保留，可点回；关闭后芯片消失，
+    /// 下次打开重新出现。
+    diff_open: bool,
     /// 待 materialize 的惰性 Tab 下标。
     ///
     /// `activate()` 在 Dock 的点选回调里被调用，那条路径拿不到 `&mut Window`，
@@ -251,6 +281,7 @@ impl TabHost {
             pending_materialize: None,
             diff_view: None,
             showing_diff: false,
+            diff_open: false,
             md_modes: HashMap::new(),
             md_scroll: ScrollHandle::new(),
             tab_scroll: ScrollHandle::new(),
@@ -272,9 +303,29 @@ impl TabHost {
     /// 能走到这里（Diff 芯片只在 `diff_view.is_some()` 时才画）。
     pub fn show_diff(&mut self, cx: &mut Context<Self>) {
         if self.diff_view.is_some() {
+            self.diff_open = true;
             self.showing_diff = true;
             cx.notify();
         }
+    }
+
+    /// 关闭 Diff Tab：芯片从 TabBar 消失，回到当前文件 Tab
+    /// （无文件 Tab 时回空状态）。Diff 内容本身保留在视图里，
+    /// 下次打开时由调用方重新加载，不依赖这里清理。
+    pub fn close_diff(&mut self, cx: &mut Context<Self>) {
+        if !self.diff_open && !self.showing_diff {
+            return;
+        }
+        self.diff_open = false;
+        self.showing_diff = false;
+        self.emit_active_tab(cx);
+        self.sync_blame_for_active(cx);
+        cx.notify();
+    }
+
+    /// Diff Tab 是否已打开（芯片是否应出现在 TabBar）。
+    pub fn is_diff_open(&self) -> bool {
+        self.diff_open && self.diff_view.is_some()
     }
 
     /// 回到编辑器 Tab。
@@ -1167,10 +1218,14 @@ impl TabHost {
         cx.notify();
     }
 
-    /// 关闭当前激活 Tab。
+    /// 关闭当前激活 Tab。正在显示 Diff 页时关 Diff 本身，
+    /// 不误关其后的文件 Tab；图片 / 二进制 / Markdown 都是
+    /// 普通文件 Tab，走同一条关闭路径。
     pub fn close_active(&mut self, cx: &mut Context<Self>) {
-        if !self.tabs.tabs.is_empty() {
-            self.close(self.tabs.active, cx);
+        match close_active_target(self.showing_diff, self.tabs.active, self.tabs.tabs.len()) {
+            CloseActiveTarget::Diff => self.close_diff(cx),
+            CloseActiveTarget::File(index) => self.close(index, cx),
+            CloseActiveTarget::None => {}
         }
     }
 
@@ -1884,7 +1939,7 @@ impl Render for TabHost {
             let child_ix = if self.showing_diff {
                 0
             } else {
-                self.tabs.active + usize::from(self.diff_view.is_some())
+                self.tabs.active + usize::from(self.is_diff_open())
             };
             self.tab_scroll.scroll_to_item(child_ix);
         }
@@ -1923,15 +1978,22 @@ impl Render for TabHost {
         // 激活为 editor_bg 底 + 顶部 2px accent 线 + 顶部圆角、底部与
         // 编辑区连通；非激活透明底、次要文字，悬停 surface_hover。
         // Tab 间不画竖分隔线，靠底色与间距区分。
-        if self.diff_view.is_some() {
+        if self.is_diff_open() {
             let is_active = self.showing_diff;
             let fg = if is_active && window_focused {
                 colors.text
             } else {
                 colors.text_muted
             };
+            // 关闭按钮与文件 Tab 同规则：激活常显、悬停显形。
+            let close_fg = if is_active {
+                colors.text_muted
+            } else {
+                transparent_black()
+            };
             let mut chip = div()
                 .id("tab-diff")
+                .group("tab-group-diff")
                 .flex()
                 .flex_row()
                 .items_center()
@@ -1953,6 +2015,27 @@ impl Render for TabHost {
                         .text_color(fg)
                         .when(is_active, |d| d.font_weight(FontWeight::BOLD))
                         .child("Diff"),
+                )
+                .child(
+                    div()
+                        .id("tab-close-diff")
+                        .w(px(16.))
+                        .h(px(16.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(theme::RADIUS_SM))
+                        .cursor_pointer()
+                        .text_size(px(theme::TEXT_SM))
+                        .text_color(close_fg)
+                        .group_hover("tab-group-diff", |s| s.text_color(colors.text_muted))
+                        .hover(|s| s.bg(colors.surface_active).text_color(colors.text))
+                        .child("×")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.close_diff(cx);
+                        })),
                 );
             chip = if is_active {
                 chip.bg(colors.editor_bg)
@@ -2020,6 +2103,7 @@ impl Render for TabHost {
                         .hover(|s| s.bg(colors.surface_active).text_color(colors.text))
                         .child("×")
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
                             this.close(i, cx);
                         })),
                 );
@@ -2654,6 +2738,16 @@ mod tests {
         // 滚到尽头：只有左箭头（1px 容差内不闪烁）。
         assert_eq!(tab_overflow_state(-300.0, 300.0), (true, false));
         assert_eq!(tab_overflow_state(-299.5, 300.0), (true, false));
+    }
+
+    #[test]
+    fn close_active_targets_diff_before_file_tabs() {
+        // 显示 Diff 页时 Cmd/Ctrl+W 关 Diff，不误关文件 Tab。
+        assert_eq!(close_active_target(true, 2, 3), CloseActiveTarget::Diff);
+        assert_eq!(close_active_target(false, 2, 3), CloseActiveTarget::File(2));
+        assert_eq!(close_active_target(false, 0, 0), CloseActiveTarget::None);
+        // 无文件 Tab 但 Diff 已打开时仍可关 Diff 回空状态。
+        assert_eq!(close_active_target(true, 0, 0), CloseActiveTarget::Diff);
     }
 
     #[test]
