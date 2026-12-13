@@ -178,13 +178,22 @@ bash scripts/bench_gpui.sh --linux   # Linux：构建 + 启动/内存 + .tar.xz 
 - [ ] Wayland 与 X11 真实桌面会话各跑一遍（目前 GUI 验证在
       Xvfb 虚拟显示下完成，不等于桌面会话验收）。
 
-## 7. CI：尚未接入，glibc 方案待决策
+## 7. CI：已接入构建与测试，发布 glibc 方案待决策
 
-仓库目前没有 CI。Linux 构建固定 glibc 2.35 口径时常用
-ubuntu-22.04 镜像，但该镜像将于 **2027-04-17 完全停止支持**。
-接 CI 时须先定迁移方案，三选一（尚未决策）：
+`.github/workflows/ci.yml` 在 push 与 pull_request 到 main 时
+运行两个 job：Linux（ubuntu-24.04，依赖清单与 §3 一致）与
+macOS（macos-latest），均执行
+`cargo build --workspace --locked` 与
+`cargo test --workspace --locked`，工具链由
+`rust-toolchain.toml` 决定。CI 只做构建与测试，不产出发布包；
+macOS GUI、IME 与打包不在 CI 范围内，仍待实机验证。
 
-1. glibc 2.35 容器内构建（保旧版兼容，CI 复杂度最高）；
+Linux CI 镜像的 glibc 高于发布兼容口径（2.35），CI 产物不得
+用作发布包。发布构建固定 glibc 2.35 口径时常用 ubuntu-22.04
+镜像，但该镜像将于 **2027-04-17 完全停止支持**。发布构建的
+迁移方案三选一（尚未决策）：
+
+1. glibc 2.35 容器内构建（保旧版兼容，复杂度最高）；
 2. 改 ubuntu-24.04（放弃 Ubuntu 22.04 / Debian 12 旧版兼容）；
 3. musl 静态构建（兼容面最广，GPUI/wgpu 动态库依赖需验证）。
 

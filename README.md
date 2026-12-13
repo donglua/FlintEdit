@@ -56,6 +56,11 @@ FlintEdit/
 
 ## 验证状态（Linux 与 macOS 分开）
 
+CI（`.github/workflows/ci.yml`）在 push 与 pull_request 到
+main 时运行 Linux（ubuntu-24.04）与 macOS（macos-latest）
+构建与全量测试。CI 不产出发布包；发布构建的 glibc 方案尚未
+决策，macOS GUI、IME 与打包不在 CI 范围内。
+
 功能对齐审计与修复批次 1–4 的逐项判定见 [docs/FEATURE_AUDIT.md](docs/FEATURE_AUDIT.md)。
 **v0.1.0 尚未发布**，未打标签。
 
