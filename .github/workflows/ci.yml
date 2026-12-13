@@ -24,19 +24,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      # 仓库使用 SHA-256 对象格式，actions/checkout 以 SHA-1 初始化会失败
-      # （mismatched algorithms: client sha1; server sha256），改为显式
-      # 以 sha256 初始化后按 ref 拉取。令牌经 extraheader 传递，
-      # 不写入 remote URL 配置。
+      # 仓库使用 SHA-256 对象格式；actions/checkout v6 起支持
+      # SHA-256 仓库初始化（v6.0.3 修复），旧版以 SHA-1 初始化会
+      # 报 mismatched algorithms。后续步骤不推送，关闭凭据持久化。
       - name: Check out repository
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          git init -q --object-format=sha256 .
-          git remote add origin "https://github.com/${{ github.repository }}.git"
-          auth=$(printf "x-access-token:%s" "$GH_TOKEN" | base64 | tr -d '\n')
-          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" fetch --depth 1 origin "${{ github.ref }}"
-          git checkout -q FETCH_HEAD
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       # 依赖清单与 docs/linux.md §3 一致。
       - name: Install system dependencies
@@ -73,19 +67,13 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
-      # 仓库使用 SHA-256 对象格式，actions/checkout 以 SHA-1 初始化会失败
-      # （mismatched algorithms: client sha1; server sha256），改为显式
-      # 以 sha256 初始化后按 ref 拉取。令牌经 extraheader 传递，
-      # 不写入 remote URL 配置。
+      # 仓库使用 SHA-256 对象格式；actions/checkout v6 起支持
+      # SHA-256 仓库初始化（v6.0.3 修复），旧版以 SHA-1 初始化会
+      # 报 mismatched algorithms。后续步骤不推送，关闭凭据持久化。
       - name: Check out repository
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          git init -q --object-format=sha256 .
-          git remote add origin "https://github.com/${{ github.repository }}.git"
-          auth=$(printf "x-access-token:%s" "$GH_TOKEN" | base64 | tr -d '\n')
-          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" fetch --depth 1 origin "${{ github.ref }}"
-          git checkout -q FETCH_HEAD
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       # 工具链由仓库根目录 rust-toolchain.toml 决定，rustup 按文件自动安装。
       - name: Show toolchain
