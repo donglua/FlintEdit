@@ -174,6 +174,8 @@ fn main() {
 
         if let Some(path) = prefetched.single_file {
             open_single_file_window(path, runtime, cx);
+        } else if prefetched.windows.is_empty() {
+            open_empty_window_for(None, runtime, cx);
         } else {
             for window in prefetched.windows {
                 let path = window.path.clone();
@@ -225,7 +227,7 @@ struct PrefetchedWindow {
 /// - `flint <dir>`：按目录打开（是仓库则走 Git 工作台，否则走
 ///   纯编辑模式 + 初始化横幅）；
 /// - `flint`（无参数）：先按 `windows.json` 恢复上次退出时
-///   打开的仓库窗口；列表为空或全部失效时打开 cwd（带空草稿）。
+///   打开的仓库窗口；列表为空或全部失效时打开空窗口，不默认打开当前目录（图形界面启动时 cwd 可能是根目录）。
 fn spawn_startup_prefetch(
     args: Vec<String>,
     session_store: Arc<SessionStore>,
@@ -255,8 +257,7 @@ fn spawn_startup_prefetch(
                         path.is_dir()
                     });
                 if restore.is_empty() {
-                    let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
-                    vec![(cwd, true)]
+                    Vec::new()
                 } else {
                     restore.into_iter().map(|path| (path, false)).collect()
                 }
