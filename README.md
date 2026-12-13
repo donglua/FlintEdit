@@ -38,6 +38,7 @@ FlintEdit/
 │   ├── rfcs/
 │   │   └── 001-bootstrap-and-ui-architecture.md
 │   ├── BENCHMARKS.md
+│   ├── ROADMAP.md                 # 版本规划（v0.2 内置终端等）
 │   ├── FEATURE_AUDIT.md           # 功能对齐审计与修复批次进度
 │   └── linux.md                   # Linux 兼容规划（Phase 1）
 ├── scripts/
