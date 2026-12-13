@@ -26,6 +26,37 @@ use crate::ui_kit::theme;
 /// 高度统一为 40px，不再按视图类型各画各的。
 pub const TAB_BAR_HEIGHT_PX: f32 = 40.0;
 
+/// 同时保留的编辑器实体上限。
+///
+/// 一个实体持有一份 rope、一套高亮器（编译后的 query 与语法树）
+/// 与折叠/撤销状态。会话恢复已惰性化，但逐个点开的 Tab 会把实体
+/// 一直留住，打开几十个文件后常驻内存随 Tab 数线性增长。超过上限
+/// 时把干净的非激活 Tab 退回惰性占位（光标与滚动保留，内容重读
+/// 磁盘；撤销栈与折叠状态随实体释放）。脏 Tab 与草稿永不淘汰。
+pub const MAX_MATERIALIZED_EDITORS: usize = 6;
+
+/// 选出应淘汰的 Tab 下标：已建实体、干净、非草稿、非激活，
+/// 按与激活 Tab 的距离从远到近，直到实体数降到上限。
+pub fn editor_eviction_candidates(
+    tabs: &[(bool, bool, bool)],
+    active: usize,
+    cap: usize,
+) -> Vec<usize> {
+    let materialized = tabs.iter().filter(|t| t.0).count();
+    if materialized <= cap {
+        return Vec::new();
+    }
+    let mut candidates: Vec<usize> = tabs
+        .iter()
+        .enumerate()
+        .filter(|(i, t)| t.0 && !t.1 && !t.2 && *i != active)
+        .map(|(i, _)| i)
+        .collect();
+    candidates.sort_by_key(|i| std::cmp::Reverse(i.abs_diff(active)));
+    candidates.truncate(materialized - cap);
+    candidates
+}
+
 /// TabBar 溢出状态：左右两侧是否还有被滚出可见区的 Tab。
 ///
 /// `offset_x` 为 GPUI 滚动偏移（0 到 `-max_offset_x`），
@@ -673,6 +704,43 @@ impl TabHost {
         self.tabs.tabs.iter().filter(|t| t.editor.is_some()).count()
     }
 
+    /// 把超出上限的干净非激活编辑器退回惰性占位，释放 rope 与高亮器。
+    fn evict_excess_editors(&mut self, cx: &mut Context<Self>) {
+        let flags: Vec<(bool, bool, bool)> = self
+            .tabs
+            .tabs
+            .iter()
+            .map(|t| (t.editor.is_some(), t.dirty, is_scratch_path(&t.path)))
+            .collect();
+        let victims =
+            editor_eviction_candidates(&flags, self.tabs.active, MAX_MATERIALIZED_EDITORS);
+        for idx in victims {
+            let tab = &mut self.tabs.tabs[idx];
+            let Some(editor) = tab.editor.take() else {
+                continue;
+            };
+            let (cursor_line, cursor_col, scroll_top) = {
+                let state = editor.read(cx);
+                let pos = state.cursor_position();
+                (
+                    pos.line as usize + 1,
+                    pos.character as usize + 1,
+                    state.scroll_y_f64() as f32,
+                )
+            };
+            tab.lazy = Some(LazyTabMeta {
+                snapshot: TabSnapshot {
+                    path: tab.path.clone(),
+                    cursor_line,
+                    cursor_col,
+                    scroll_top,
+                    is_dirty: false,
+                },
+                scratch: false,
+            });
+        }
+    }
+
     /// 惰性 Tab 数量（占位、尚未建编辑器）。
     pub fn lazy_tab_count(&self) -> usize {
         self.tabs.tabs.iter().filter(|t| t.editor.is_none()).count()
@@ -913,6 +981,7 @@ impl TabHost {
         if activate_tab || self.tabs.tabs.len() == 1 {
             self.tabs.active = self.tabs.tabs.len() - 1;
         }
+        self.evict_excess_editors(cx);
         self.emit_active_tab(cx);
         self.sync_blame_for_active(cx);
         cx.notify();
@@ -949,6 +1018,7 @@ impl TabHost {
                 }
             }
         }
+        self.evict_excess_editors(cx);
         self.emit_active_tab(cx);
         self.sync_blame_for_active(cx);
         cx.notify();
@@ -2816,6 +2886,21 @@ impl Render for TabHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editor_eviction_keeps_active_dirty_and_scratch() {
+        // (已建实体, 脏, 草稿)：10 个实体、上限 6，激活下标 5。
+        let mut tabs = vec![(true, false, false); 10];
+        tabs[0].1 = true; // 脏，保留
+        tabs[9].2 = true; // 草稿，保留
+        let victims = editor_eviction_candidates(&tabs, 5, 6);
+        assert_eq!(victims.len(), 4);
+        assert!(!victims.contains(&0) && !victims.contains(&9) && !victims.contains(&5));
+        // 距离激活最远的先淘汰。
+        assert_eq!(victims[0], 1);
+        // 未超上限不淘汰。
+        assert!(editor_eviction_candidates(&tabs[..6], 0, 6).is_empty());
+    }
 
     #[test]
     fn tab_overflow_state_reports_hidden_sides() {
