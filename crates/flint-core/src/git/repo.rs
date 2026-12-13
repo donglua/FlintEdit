@@ -1,5 +1,5 @@
-use crate::git::diff::{parse_unified_diff, FileDiff};
 use crate::error::{GitError, Result};
+use crate::git::diff::{parse_unified_diff, FileDiff};
 use crate::git::patch::{build_partial_patch, LineSelection, PatchDirection};
 use crate::git::status::{detect_in_progress_op, parse_porcelain_v2_z, RepoStatus};
 use crate::write_queue::RepoWriteQueue;
@@ -24,11 +24,20 @@ pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(60);
 /// 鉴权失败**立刻**报错返回，超时只是兜底「ssh 卡在半开连接」这类无响应场景。
 pub const DEFAULT_NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// 轮询子进程退出状态的间隔。
+/// 轮询子进程退出状态的起始间隔与上限。
 ///
-/// 10ms 在「超时判定精度」与「空转开销」之间取平衡：一次 `git status`
-/// 通常 20~50ms 内结束，此时最多多等 10ms，用户完全无感。
-const POLL_INTERVAL: Duration = Duration::from_millis(10);
+/// 固定间隔轮询会给每条快速命令都加上接近一个间隔的等待：`rev-parse`
+/// 这类命令几毫秒就退出，固定 10ms 轮询等于每次白等数毫秒，启动路径
+/// 与每次状态刷新都付这笔钱。自适应退避从 250µs 起步、逐轮翻倍、
+/// 上限 5ms：快速命令几乎不等，长命令的轮询频率仍可忽略。
+const POLL_INTERVAL_START: Duration = Duration::from_micros(250);
+const POLL_INTERVAL_MAX: Duration = Duration::from_millis(5);
+
+/// 第 `round` 轮轮询前的等待时长（纯函数，便于单测锁定退避曲线）。
+fn poll_interval(round: u32) -> Duration {
+    let scaled = POLL_INTERVAL_START.saturating_mul(1u32.checked_shl(round).unwrap_or(u32::MAX));
+    scaled.min(POLL_INTERVAL_MAX)
+}
 
 /// 子进程退出后，等待管道读线程把剩余数据搬完的宽限期。
 ///
@@ -130,10 +139,44 @@ impl GitRepo {
         Self::open_with_git(path, "git")
     }
 
+    /// 打开仓库，git 可执行文件按候选表自动定位。
+    ///
+    /// 与先 [`resolve_git_program`] 探测（多跑一次 `git --version`
+    /// 子进程）再打开相比，这里直接用候选表逐个尝试真正的
+    /// `rev-parse`：常见情形（PATH 里有 git）只 spawn 一次；
+    /// 只有 spawn 本身失败（`NotFound`，如 GUI 进程 PATH 缺失
+    /// Homebrew 路径）才落到下一个候选。命令已执行但失败
+    /// （不是仓库等）立即返回，不再换候选重试——换一个 git
+    /// 二进制也不会改变结论。
+    pub fn open_auto(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_with_candidates(path.as_ref(), &git_program_candidates())
+    }
+
+    fn open_with_candidates(path: &Path, candidates: &[String]) -> Result<Self> {
+        let mut last_not_found: Option<GitError> = None;
+        for candidate in candidates {
+            match Self::open_with_git(path, candidate.clone()) {
+                Ok(repo) => return Ok(repo),
+                Err(err @ GitError::Io(_))
+                    if matches!(&err, GitError::Io(e) if e.kind() == std::io::ErrorKind::NotFound) =>
+                {
+                    last_not_found = Some(err);
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        Err(last_not_found.unwrap_or_else(|| {
+            GitError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "no git executable found in candidate paths",
+            ))
+        }))
+    }
+
     /// 指定 git 可执行文件路径打开仓库。
     ///
-    /// macOS 从 Finder 启动的 GUI 进程不继承用户 shell 的 PATH，
-    /// 常常找不到 Homebrew 的 git；调用方应先用 [`resolve_git_program`] 探测。
+    /// 不确定 git 路径时用 [`GitRepo::open_auto`] 按候选表定位，
+    /// 不要先探测再打开（多一次子进程）。
     pub fn open_with_git(path: impl AsRef<Path>, git_program: impl Into<String>) -> Result<Self> {
         let git_program = git_program.into();
         let dir = path.as_ref();
@@ -416,11 +459,8 @@ impl GitRepo {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "flint_memdiff_{}_{}",
-            std::process::id(),
-            nonce
-        ));
+        let tmp_dir =
+            std::env::temp_dir().join(format!("flint_memdiff_{}_{}", std::process::id(), nonce));
         std::fs::create_dir_all(&tmp_dir)?;
         let old_path = tmp_dir.join("old");
         let new_path = tmp_dir.join("new");
@@ -617,7 +657,8 @@ impl GitRepo {
 ///   只能靠 `Arc<Mutex<Child>>` 共享，反而引入锁竞争与 `kill` 时机的不确定性。
 /// - 轮询版由同一线程持有 `Child`，超时后 `kill` + `wait` 的因果完全确定。
 ///
-/// 轮询本身的空转开销被 `POLL_INTERVAL` 摊薄，相对每次 git 调用的进程启动成本可忽略。
+/// 轮询间隔自适应退避（见 `poll_interval`）：快速命令几乎不等，
+/// 长命令的空转开销相对进程启动成本可忽略。
 ///
 /// `stdin_data` 为 `Some` 时在写线程里喂入并立即关闭管道：既满足 `git apply`
 /// 通过 stdin 收补丁的需要，也避免父进程写大补丁时与子进程的输出互相阻塞。
@@ -651,6 +692,7 @@ fn run_command_with_timeout(
 
     let started = Instant::now();
     let mut timed_out = false;
+    let mut poll_round: u32 = 0;
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
@@ -666,7 +708,8 @@ fn run_command_with_timeout(
             timed_out = true;
             break;
         }
-        std::thread::sleep(POLL_INTERVAL);
+        std::thread::sleep(poll_interval(poll_round));
+        poll_round = poll_round.saturating_add(1);
     }
 
     // 从 try_wait 拿到了退出状态后仍要 wait 一次，回收僵尸进程。
@@ -780,10 +823,32 @@ fn collect_partial_stderr(
     sink.lock().map(|guard| guard.clone()).unwrap_or_default()
 }
 
+/// git 可执行文件候选表：PATH > 各平台常见安装位置。
+///
+/// macOS 从 Finder 启动的 GUI 进程不继承用户 shell 的 PATH，
+/// 常常找不到 Homebrew 的 git，因此常见位置必须在表里兜底。
+fn git_program_candidates() -> Vec<String> {
+    [
+        "git",
+        "/opt/homebrew/bin/git",
+        "/usr/local/bin/git",
+        "/usr/bin/git",
+        r"C:\Program Files\Git\cmd\git.exe",
+        r"C:\Program Files (x86)\Git\cmd\git.exe",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
 /// 探测可用的 git 可执行文件。
 ///
-/// 依次尝试：显式配置 > PATH > 各平台常见安装位置。
+/// 依次尝试：显式配置 > [`git_program_candidates`]。
 /// 找到的第一个能成功执行 `git --version` 的路径即返回。
+///
+/// 打开仓库的路径优先用 [`GitRepo::open_auto`]：它把探测与
+/// `rev-parse` 合并成一次 spawn。本函数保留给「只需要 git
+/// 路径、不打开仓库」的调用方（如 `git init`）。
 pub fn resolve_git_program(configured: Option<&str>) -> Option<String> {
     let mut candidates: Vec<String> = Vec::new();
     if let Some(p) = configured {
@@ -791,18 +856,7 @@ pub fn resolve_git_program(configured: Option<&str>) -> Option<String> {
             candidates.push(p.trim().to_string());
         }
     }
-    candidates.push("git".to_string());
-    candidates.extend(
-        [
-            "/opt/homebrew/bin/git",
-            "/usr/local/bin/git",
-            "/usr/bin/git",
-            r"C:\Program Files\Git\cmd\git.exe",
-            r"C:\Program Files (x86)\Git\cmd\git.exe",
-        ]
-        .into_iter()
-        .map(str::to_string),
-    );
+    candidates.extend(git_program_candidates());
 
     candidates.into_iter().find(|candidate| {
         Command::new(candidate)
@@ -930,7 +984,10 @@ mod tests {
         );
 
         let gr = GitRepo::open(repo.path()).unwrap();
-        let wt = gr.diff_file("demo.rs", false, 3).unwrap().expect("worktree diff");
+        let wt = gr
+            .diff_file("demo.rs", false, 3)
+            .unwrap()
+            .expect("worktree diff");
         assert_eq!(wt.hunks.len(), 2, "expected two separate hunks");
 
         // 只选中第二个 Hunk 中的新增行 "line9_extra"。
@@ -947,7 +1004,10 @@ mod tests {
         gr.stage_lines(&wt, &selection).expect("stage single line");
 
         // Index 里应只有这一行新增。
-        let staged = gr.diff_file("demo.rs", true, 3).unwrap().expect("staged diff");
+        let staged = gr
+            .diff_file("demo.rs", true, 3)
+            .unwrap()
+            .expect("staged diff");
         let staged_adds: Vec<&str> = staged
             .hunks
             .iter()
@@ -1032,7 +1092,10 @@ mod tests {
             .unwrap()
             .expect("diff for non-ascii path");
         gr.stage_lines(&wt, &select_entire_file(&wt)).unwrap();
-        assert!(gr.diff_file("docs/旧 文档 名.md", true, 3).unwrap().is_some());
+        assert!(gr
+            .diff_file("docs/旧 文档 名.md", true, 3)
+            .unwrap()
+            .is_some());
     }
 
     /// 未跟踪文件经 `add -N` 后可做行级暂存。
@@ -1205,10 +1268,7 @@ mod tests {
         let mut second = crate::git::patch::LineSelection::new();
         second.insert(0, std::collections::HashSet::from([2usize]));
         let stale_result = repo.stage_lines(&stale, &second);
-        assert!(
-            stale_result.is_err(),
-            "过期快照应被 git 拒绝，实际却成功了"
-        );
+        assert!(stale_result.is_err(), "过期快照应被 git 拒绝，实际却成功了");
 
         // 正确做法：用 stage_lines_fresh，在排他区内重读快照再合成补丁。
         let ok = repo.stage_lines_fresh("a.txt", |fresh| {
@@ -1229,6 +1289,51 @@ mod tests {
     }
 
     #[test]
+    fn poll_interval_backs_off_and_caps() {
+        assert_eq!(poll_interval(0), Duration::from_micros(250));
+        assert_eq!(poll_interval(1), Duration::from_micros(500));
+        assert_eq!(poll_interval(4), Duration::from_millis(4));
+        assert_eq!(poll_interval(5), POLL_INTERVAL_MAX);
+        assert_eq!(poll_interval(100), POLL_INTERVAL_MAX);
+    }
+
+    #[test]
+    fn open_with_candidates_skips_missing_binaries() {
+        let repo = TempRepo::new("open_candidates");
+        let candidates = vec![
+            "/nonexistent/flintedit-test-git".to_string(),
+            "git".to_string(),
+        ];
+        let opened = GitRepo::open_with_candidates(&repo.dir, &candidates)
+            .expect("missing first candidate must fall through to git");
+        assert_eq!(opened.git_program(), "git");
+    }
+
+    #[test]
+    fn open_with_candidates_does_not_retry_after_command_failure() {
+        // 不是仓库时 git 已成功执行并返回失败：换候选重试只会把
+        // CommandFailed 换成 NotFound，掩盖真实原因，必须立即返回。
+        let dir = std::env::temp_dir().join(format!(
+            "flint_core_not_repo_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create non-repo dir");
+        let candidates = vec![
+            "git".to_string(),
+            "/nonexistent/flintedit-test-git".to_string(),
+        ];
+        let err = GitRepo::open_with_candidates(&dir, &candidates)
+            .expect_err("non-repo directory must fail");
+        assert!(
+            matches!(err, GitError::CommandFailed { .. }),
+            "expected CommandFailed, got {err:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn resolve_git_program_finds_a_working_binary() {
         let found = resolve_git_program(None);
         assert!(found.is_some(), "expected to locate a git binary");
@@ -1240,9 +1345,7 @@ mod tests {
         let repo = TempRepo::new("crlf_roundtrip");
         // 固定关掉宿主机的 core.autocrlf（例如 input），保证仓库真实存储并输出 CRLF。
         repo.git(&["config", "core.autocrlf", "false"]);
-        let base = (1..=10)
-            .map(|i| format!("line{i}\r\n"))
-            .collect::<String>();
+        let base = (1..=10).map(|i| format!("line{i}\r\n")).collect::<String>();
         repo.write("win.txt", &base);
         repo.commit_all("init crlf");
 
@@ -1459,9 +1562,7 @@ mod tests {
     fn crlf_multi_hunk_multi_line_stage_keeps_exact_lines() {
         let repo = TempRepo::new("crlf_multi");
         repo.git(&["config", "core.autocrlf", "false"]);
-        let base = (1..=12)
-            .map(|i| format!("line{i}\r\n"))
-            .collect::<String>();
+        let base = (1..=12).map(|i| format!("line{i}\r\n")).collect::<String>();
         repo.write("win.txt", &base);
         repo.commit_all("init crlf");
 
@@ -1471,7 +1572,10 @@ mod tests {
         repo.write("win.txt", modified);
 
         let gr = GitRepo::open(repo.path()).unwrap();
-        let wt = gr.diff_file("win.txt", false, 3).unwrap().expect("worktree diff");
+        let wt = gr
+            .diff_file("win.txt", false, 3)
+            .unwrap()
+            .expect("worktree diff");
         assert_eq!(wt.hunks.len(), 2, "应拆成两个 Hunk");
 
         // 分别取 Hunk0 与 Hunk1 的目标新增行（新文件行号）。
@@ -1500,16 +1604,15 @@ mod tests {
         };
         assert_ne!(hunk_of(line_a), hunk_of(line_b), "两行应分属不同 Hunk");
 
-        let sel = select_by_file_lines(
-            &wt,
-            &HashSet::new(),
-            &HashSet::from([line_a, line_b]),
-        );
+        let sel = select_by_file_lines(&wt, &HashSet::new(), &HashSet::from([line_a, line_b]));
         gr.stage_lines_fresh("win.txt", |_| sel.clone())
             .expect("跨 Hunk 暂存两行");
 
         // `git diff --cached` 必须恰好包含这两行，且都带 `\r`。
-        let staged = gr.diff_file("win.txt", true, 3).unwrap().expect("staged diff");
+        let staged = gr
+            .diff_file("win.txt", true, 3)
+            .unwrap()
+            .expect("staged diff");
         let staged_adds: Vec<&str> = staged
             .hunks
             .iter()
@@ -1549,9 +1652,7 @@ mod tests {
     fn crlf_unstage_restores_worktree_bytes_exactly() {
         let repo = TempRepo::new("crlf_bytes");
         repo.git(&["config", "core.autocrlf", "false"]);
-        let base = (1..=10)
-            .map(|i| format!("line{i}\r\n"))
-            .collect::<String>();
+        let base = (1..=10).map(|i| format!("line{i}\r\n")).collect::<String>();
         repo.write("win.txt", &base);
         repo.commit_all("init crlf");
 
@@ -1575,7 +1676,10 @@ mod tests {
         let sel = select_by_file_lines(&wt, &HashSet::new(), &HashSet::from([target]));
         gr.stage_lines(&wt, &sel).expect("暂存单行");
 
-        let staged = gr.diff_file("win.txt", true, 3).unwrap().expect("staged diff");
+        let staged = gr
+            .diff_file("win.txt", true, 3)
+            .unwrap()
+            .expect("staged diff");
         gr.unstage_lines(&staged, &select_entire_file(&staged))
             .expect("unstage");
 
@@ -1590,7 +1694,10 @@ mod tests {
         // 「CR 数量对但错位」这种更隐蔽的损坏。
         let cr_count = after.iter().filter(|b| **b == b'\r').count();
         let lf_count = after.iter().filter(|b| **b == b'\n').count();
-        assert_eq!(cr_count, lf_count, "每个 LF 前都应有 CR，实际 CR={cr_count} LF={lf_count}");
+        assert_eq!(
+            cr_count, lf_count,
+            "每个 LF 前都应有 CR，实际 CR={cr_count} LF={lf_count}"
+        );
         let bare_lf = after
             .windows(2)
             .filter(|w| w[1] == b'\n' && w[0] != b'\r')
@@ -1614,7 +1721,10 @@ mod tests {
         let modified_bytes = fs::read(repo.path().join("w.txt")).unwrap();
 
         let gr = GitRepo::open(repo.path()).unwrap();
-        let wt = gr.diff_file("w.txt", false, 3).unwrap().expect("worktree diff");
+        let wt = gr
+            .diff_file("w.txt", false, 3)
+            .unwrap()
+            .expect("worktree diff");
 
         // 无末尾换行应在 diff 里被标记出来。
         assert!(
@@ -1639,13 +1749,19 @@ mod tests {
             .and_then(|l| l.new_lineno)
             .expect("定位新增行");
         let mut sel = sel;
-        for (hunk, lines) in select_by_file_lines(&wt, &HashSet::new(), &HashSet::from([add_lineno])) {
+        for (hunk, lines) in
+            select_by_file_lines(&wt, &HashSet::new(), &HashSet::from([add_lineno]))
+        {
             sel.entry(hunk).or_default().extend(lines);
         }
 
-        gr.stage_lines(&wt, &sel).expect("暂存 CRLF 无尾换行的替换对");
+        gr.stage_lines(&wt, &sel)
+            .expect("暂存 CRLF 无尾换行的替换对");
 
-        let staged = gr.diff_file("w.txt", true, 3).unwrap().expect("staged diff");
+        let staged = gr
+            .diff_file("w.txt", true, 3)
+            .unwrap()
+            .expect("staged diff");
         let deletes: Vec<&str> = staged
             .hunks
             .iter()
@@ -1668,10 +1784,7 @@ mod tests {
             .expect("unstage");
         let after = fs::read(repo.path().join("w.txt")).unwrap();
         assert_eq!(after, modified_bytes, "工作区字节应原样保留");
-        assert!(
-            !after.ends_with(b"\n"),
-            "末尾换行符缺失这一性质必须保持"
-        );
+        assert!(!after.ends_with(b"\n"), "末尾换行符缺失这一性质必须保持");
     }
 
     #[test]

@@ -16,19 +16,19 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use flint_core::binary::{BinaryCompare, BinarySide};
 use flint_core::git::actions::{BranchEntry, CommandOutcome};
 use flint_core::git::align::{align_file_diff, AlignedDiffRow};
 use flint_core::git::blame::BlameLine;
-use flint_core::binary::{BinaryCompare, BinarySide};
 use flint_core::git::diff::FileDiff;
 use flint_core::git::history::{CommitDetail, HistoryPage};
 use flint_core::git::merge::MergeFile;
-use flint_core::git::push::PullStrategy;
-use flint_core::git::stash::StashEntry;
 use flint_core::git::patch::{
     build_partial_patch, select_by_file_lines, select_entire_file, select_entire_hunk,
     PatchDirection,
 };
+use flint_core::git::push::PullStrategy;
+use flint_core::git::stash::StashEntry;
 use flint_core::git::status::{FileStatusEntry, RepoStatus};
 use flint_core::text::encoding::{DecodedText, EncodingChoice, LargeFileGuard, LineEnding};
 use flint_core::Result as CoreResult;
@@ -282,9 +282,9 @@ impl RepoStore {
 impl RepoStore {
     /// 打开仓库并挂上共享写队列。
     pub fn open(path: impl AsRef<Path>, write_queue: Arc<RepoWriteQueue>) -> CoreResult<Self> {
-        let git_program = flint_core::resolve_git_program(None).unwrap_or_else(|| "git".into());
-        let repo = GitRepo::open_with_git(path.as_ref(), git_program)?
-            .with_write_queue(write_queue);
+        // open_auto 把 git 定位与 rev-parse 合并为一次子进程调用；
+        // 先探测 git --version 再打开会在启动路径上多 spawn 一次。
+        let repo = GitRepo::open_auto(path.as_ref())?.with_write_queue(write_queue);
         let root_key = repo.root().to_string_lossy().into_owned();
         Ok(Self {
             repo: Some(repo),
@@ -453,7 +453,10 @@ impl RepoStore {
 
     /// 变更文件列表；仓库干净时为空。
     pub fn entries(&self) -> &[FileStatusEntry] {
-        self.status.as_ref().map(|s| s.entries.as_slice()).unwrap_or(&[])
+        self.status
+            .as_ref()
+            .map(|s| s.entries.as_slice())
+            .unwrap_or(&[])
     }
 
     /// 指定路径当前是否处于未解决冲突态（以 `RepoStatus` 的最新快照为准）。
@@ -595,9 +598,8 @@ impl StoreHandle {
                     // 二进制对比只在对应侧确为二进制时取字节：
                     // 工作区侧旧为 Index、新为工作区文件；
                     // 暂存侧旧为 HEAD、新为 Index。
-                    let is_binary = |d: &Result<Option<FileDiff>, _>| {
-                        matches!(d, Ok(Some(fd)) if fd.is_binary)
-                    };
+                    let is_binary =
+                        |d: &Result<Option<FileDiff>, _>| matches!(d, Ok(Some(fd)) if fd.is_binary);
                     let worktree_compare = if is_binary(&worktree) {
                         Some(BinaryCompare {
                             old: repo
@@ -787,7 +789,9 @@ impl StoreHandle {
                     store.undo_ring.push(entry);
                     cx.emit(RepoEvent::Toast(msg));
                 } else {
-                    cx.emit(RepoEvent::Toast(format!("已删除未跟踪文件 {path_for_undo}")));
+                    cx.emit(RepoEvent::Toast(format!(
+                        "已删除未跟踪文件 {path_for_undo}"
+                    )));
                 }
             },
         );
@@ -858,10 +862,8 @@ impl StoreHandle {
                         .diff_file(&path, false, 3)?
                         .ok_or(GitError::EmptyPatch)?;
                     let sel = select_by_file_lines(&diff, &old_lines, &new_lines);
-                    let forward_patch =
-                        build_partial_patch(&diff, &sel, PatchDirection::Forward)?;
-                    let reverse_patch =
-                        build_partial_patch(&diff, &sel, PatchDirection::Reverse)?;
+                    let forward_patch = build_partial_patch(&diff, &sel, PatchDirection::Forward)?;
+                    let reverse_patch = build_partial_patch(&diff, &sel, PatchDirection::Reverse)?;
                     repo.apply_patch(&reverse_patch, false, true)?;
                     Ok(UndoEntry {
                         path: path_for_undo,
@@ -942,10 +944,8 @@ impl StoreHandle {
                         .find(|h| h.index == hunk_index)
                         .ok_or(GitError::EmptyPatch)?;
                     let sel = select_entire_hunk(hunk);
-                    let forward_patch =
-                        build_partial_patch(&diff, &sel, PatchDirection::Forward)?;
-                    let reverse_patch =
-                        build_partial_patch(&diff, &sel, PatchDirection::Reverse)?;
+                    let forward_patch = build_partial_patch(&diff, &sel, PatchDirection::Forward)?;
+                    let reverse_patch = build_partial_patch(&diff, &sel, PatchDirection::Reverse)?;
                     repo.apply_patch(&reverse_patch, false, true)?;
                     Ok(UndoEntry {
                         path: path_for_undo,
@@ -981,13 +981,7 @@ impl StoreHandle {
     }
 
     /// 提交 / Amend。
-    pub fn commit(
-        &self,
-        message: String,
-        amend: bool,
-        all: bool,
-        cx: &mut Context<RepoStore>,
-    ) {
+    pub fn commit(&self, message: String, amend: bool, all: bool, cx: &mut Context<RepoStore>) {
         // 守卫在 `dock.rs` 的调用点完成（那里能在 `update` 闭包外读到实体状态）。
         // 此处不再重复判断：`StoreHandle` 刻意不持有 `RepoStore`（否则触发 GPUI
         // 重入 abort），拿不到 `status`。
@@ -1021,12 +1015,7 @@ impl StoreHandle {
     /// 完整 stderr 进 Git 日志）。Push 走与变更面板 Push 按钮相同
     /// 的 `repo.push(false)`（默认远端）；带预览的 PushDialog 仍是
     /// 独立入口，本按钮的点击本身即推送确认，不再弹预览。
-    pub fn commit_and_push(
-        &self,
-        message: String,
-        all: bool,
-        cx: &mut Context<RepoStore>,
-    ) {
+    pub fn commit_and_push(&self, message: String, all: bool, cx: &mut Context<RepoStore>) {
         self.spawn_logged_write(
             cx,
             move |repo| {
@@ -1129,9 +1118,7 @@ impl StoreHandle {
                 if outcome.success {
                     let handle = StoreHandle::from_store(store);
                     handle.refresh_branches(cx);
-                    cx.emit(RepoEvent::Toast(format!(
-                        "已切换至分支 {name_for_toast}"
-                    )));
+                    cx.emit(RepoEvent::Toast(format!("已切换至分支 {name_for_toast}")));
                 }
             },
         );
@@ -1298,12 +1285,7 @@ impl StoreHandle {
     }
 
     /// 新建标签。`message` 为空串表示轻量标签。
-    pub fn create_tag(
-        &self,
-        name: String,
-        message: String,
-        cx: &mut Context<RepoStore>,
-    ) {
+    pub fn create_tag(&self, name: String, message: String, cx: &mut Context<RepoStore>) {
         self.create_tag_at(name, message, None, cx);
     }
 
@@ -1356,9 +1338,7 @@ impl StoreHandle {
     pub fn push_tag(&self, name: String, remote: Option<String>, cx: &mut Context<RepoStore>) {
         self.spawn_logged_write(
             cx,
-            move |repo| {
-                repo.run_exclusive(|| repo.push_tag(&name, remote.as_deref()))
-            },
+            move |repo| repo.run_exclusive(|| repo.push_tag(&name, remote.as_deref())),
             |outcome, _, cx| {
                 if outcome.success {
                     cx.emit(RepoEvent::Toast("标签已推送".to_string()));
@@ -1700,12 +1680,7 @@ impl StoreHandle {
     /// 结果写回 `worktree_diff` + `diff_generation`，与 `refresh_diff` 同一
     /// 数据通路 —— 因此防抖重算与普通刷新对 UI 完全同构，`dock.rs` 不需要
     /// 为「实时预览」单独开一条渲染分支。
-    pub fn recompute_live_diff(
-        &self,
-        path: String,
-        content: String,
-        cx: &mut Context<RepoStore>,
-    ) {
+    pub fn recompute_live_diff(&self, path: String, content: String, cx: &mut Context<RepoStore>) {
         let Some(repo) = self.repo.clone() else {
             return;
         };
@@ -1953,12 +1928,7 @@ impl StoreHandle {
     }
 
     /// 写回已解决的冲突内容并 `git add`。
-    pub fn resolve_merge_file(
-        &self,
-        path: String,
-        content: String,
-        cx: &mut Context<RepoStore>,
-    ) {
+    pub fn resolve_merge_file(&self, path: String, content: String, cx: &mut Context<RepoStore>) {
         let Some(repo) = self.repo.clone() else {
             return;
         };
@@ -2140,7 +2110,10 @@ impl StoreHandle {
     /// Apply / Pop 一条 stash。
     pub fn apply_stash(&self, index: usize, pop: bool, cx: &mut Context<RepoStore>) {
         self.spawn_write(
-            format!("git stash {} stash@{{{index}}}", if pop { "pop" } else { "apply" }),
+            format!(
+                "git stash {} stash@{{{index}}}",
+                if pop { "pop" } else { "apply" }
+            ),
             cx,
             move |repo| {
                 repo.run_exclusive(|| {
@@ -2653,9 +2626,7 @@ pub fn fuzzy_score(needle: &str, haystack: &str) -> Option<i32> {
                     score += 5;
                 }
                 // 词首命中（路径分隔符、下划线、连字符之后）加分。
-                if hi == 0
-                    || matches!(hay_lower[hi - 1], '/' | '_' | '-' | '.')
-                {
+                if hi == 0 || matches!(hay_lower[hi - 1], '/' | '_' | '-' | '.') {
                     score += 8;
                 }
                 score += 1;
@@ -2712,7 +2683,6 @@ const SKIP_DIRS: &[&str] = &[
 /// 但必须跳过 `.git`、`target`、`node_modules` 等噪声目录，
 /// 否则在一个 Rust 项目里会扫出几万个构建产物。
 pub fn list_tracked_files(root: &Path, limit: usize) -> Vec<String> {
-
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
 
@@ -3383,11 +3353,16 @@ mod tests {
         std::fs::create_dir_all(dir.join(".git/objects")).unwrap();
 
         let dirs = list_repo_dirs(&dir, 100);
-        assert!(dirs.contains(&"empty".to_string()), "空目录必须出现: {dirs:?}");
+        assert!(
+            dirs.contains(&"empty".to_string()),
+            "空目录必须出现: {dirs:?}"
+        );
         assert!(dirs.contains(&"src".to_string()));
         assert!(dirs.contains(&"src/git".to_string()));
         assert!(
-            !dirs.iter().any(|d| d.starts_with("target") || d.starts_with(".git")),
+            !dirs
+                .iter()
+                .any(|d| d.starts_with("target") || d.starts_with(".git")),
             "噪声目录不应进入文件树: {dirs:?}"
         );
 
