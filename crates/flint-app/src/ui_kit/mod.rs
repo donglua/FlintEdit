@@ -10,6 +10,7 @@
 pub mod components;
 pub mod editor_host;
 pub mod icons;
+pub mod motion;
 pub mod theme;
 
 /// 业务代码统一从这里拿 GPUI 类型。
@@ -25,7 +26,8 @@ pub mod theme;
 /// 这正是防腐层该有的样子：上游新增类型不会自动流进来。
 pub mod prelude {
     pub use gpui_kit::{
-        div, img, px, relative, rgb, rgba, size, transparent_black, white, AnyElement, AnyView,
+        div, img, px, relative, rgb, rgba, size, transparent_black, white, Animation,
+        AnimationExt as _, AnyElement, AnyView, SpringAnimation, SpringConfig,
         App, AppContext as _, Bounds, BoxShadow, ClickEvent, Context, Div, ElementId, Entity,
         EntityId, EventEmitter, ExternalPaths, FocusHandle, Focusable, Hsla, Image, ImageFormat,
         InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, Menu, MenuItem,
