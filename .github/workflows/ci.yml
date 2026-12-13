@@ -24,14 +24,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      # 仓库使用 SHA-256 对象格式，actions/checkout 按提交 SHA 拉取会失败
-      # （couldn't find remote ref <64 位 SHA>），改用 git clone 后按 ref 拉取。
-      - name: Clone repository
+      # 仓库使用 SHA-256 对象格式，actions/checkout 以 SHA-1 初始化会失败
+      # （mismatched algorithms: client sha1; server sha256），改为显式
+      # 以 sha256 初始化后按 ref 拉取。令牌经 extraheader 传递，
+      # 不写入 remote URL 配置。
+      - name: Check out repository
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" .
-          git fetch --depth 1 origin "${{ github.ref }}"
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          auth=$(printf "x-access-token:%s" "$GH_TOKEN" | base64 | tr -d '\n')
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" fetch --depth 1 origin "${{ github.ref }}"
           git checkout -q FETCH_HEAD
 
       # 依赖清单与 docs/linux.md §3 一致。
@@ -69,14 +73,18 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
-      # 仓库使用 SHA-256 对象格式，actions/checkout 按提交 SHA 拉取会失败
-      # （couldn't find remote ref <64 位 SHA>），改用 git clone 后按 ref 拉取。
-      - name: Clone repository
+      # 仓库使用 SHA-256 对象格式，actions/checkout 以 SHA-1 初始化会失败
+      # （mismatched algorithms: client sha1; server sha256），改为显式
+      # 以 sha256 初始化后按 ref 拉取。令牌经 extraheader 传递，
+      # 不写入 remote URL 配置。
+      - name: Check out repository
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" .
-          git fetch --depth 1 origin "${{ github.ref }}"
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          auth=$(printf "x-access-token:%s" "$GH_TOKEN" | base64 | tr -d '\n')
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" fetch --depth 1 origin "${{ github.ref }}"
           git checkout -q FETCH_HEAD
 
       # 工具链由仓库根目录 rust-toolchain.toml 决定，rustup 按文件自动安装。
