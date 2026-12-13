@@ -56,7 +56,7 @@ pub enum DiffEvent {
         path: String,
         hunk_index: usize,
     },
-    ToggleStagedSide,
+    SetDiffScope(crate::state::DiffScope),
     /// 进入编辑模式，请求工作台读盘提供编辑区初值。
     ///
     /// 视图自己不读盘：读文件是 I/O，必须走后台线程；而 `EditableDiff`
@@ -823,6 +823,10 @@ pub struct EditableDiff {
     pub path: String,
     /// 当前是否展示已暂存侧（`true` 时显示 `取消暂存`，`false` 时显示 `暂存 / 回滚`）。
     pub viewing_staged: bool,
+    /// 当前 Diff 视图口径（Uncommitted 只读核对，不提供行级暂存）。
+    pub scope: crate::state::DiffScope,
+    /// 视图口径下拉菜单是否展开。
+    pub scope_menu_open: bool,
     /// 是否只读（例如纯展示态、Commit 历史预览）。
     pub read_only: bool,
     /// 是否处于右侧原地编辑模式。
@@ -871,6 +875,8 @@ impl EditableDiff {
             current_row: 0,
             path: String::new(),
             viewing_staged: false,
+            scope: crate::state::DiffScope::Unstaged,
+            scope_menu_open: false,
             read_only: false,
             editing_right: false,
             edit_dirty: false,
@@ -1296,10 +1302,8 @@ impl Render for EditableDiff {
                         .text_color(colors.text_muted)
                         .child(if self.path.is_empty() {
                             "选择左侧的变更文件以查看 Diff"
-                        } else if self.viewing_staged {
-                            "该文件暂无已暂存差异"
                         } else {
-                            "该文件工作区暂无未暂存差异"
+                            self.scope.empty_text()
                         }),
                 );
         }
@@ -1525,7 +1529,10 @@ fn render_diff_toolbar(
     cx: &mut Context<EditableDiff>,
 ) -> AnyElement {
     let selected_count = this.selection.old_lines.len() + this.selection.new_lines.len();
-    let has_sel = selected_count > 0 && !this.path.is_empty() && !this.read_only;
+    let has_sel = selected_count > 0
+        && !this.path.is_empty()
+        && !this.read_only
+        && this.scope != crate::state::DiffScope::Uncommitted;
 
     let mut left = div().flex().flex_row().items_center().gap_2();
     left = left.child(
@@ -1538,34 +1545,45 @@ fn render_diff_toolbar(
                 this.path.clone()
             })),
     );
-    if !this.path.is_empty() {
-        left = left.child(
+    if !this.path.is_empty() && !this.read_only {
+        if let Some(fd) = this.file_diff.as_ref() {
+            let (adds, dels) = fd.stats();
+            left = left
+                .child(
+                    div()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(colors.status_added)
+                        .child(SharedString::from(format!("+{adds}"))),
+                )
+                .child(
+                    div()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(colors.status_deleted)
+                        .child(SharedString::from(format!("-{dels}"))),
+                );
+        }
+        let scope_picker = div().relative().flex().flex_col().child(
             div()
-                .id("diff-side-toggle")
+                .id("diff-scope-toggle")
                 .px_2()
                 .py_0p5()
                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .cursor_pointer()
-                .bg(if this.viewing_staged {
-                    colors.status_added
-                } else {
-                    colors.selection_bg
-                })
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .bg(colors.selection_bg)
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                .text_color(if this.viewing_staged {
-                    colors.chrome_bg
-                } else {
-                    colors.text
-                })
-                .child(if this.viewing_staged {
-                    "已暂存 (点击切工作区)"
-                } else {
-                    "工作区 (点击切已暂存)"
-                })
-                .on_click(cx.listener(|_, _, _, cx| {
-                    cx.emit(DiffEvent::ToggleStagedSide);
+                .text_color(colors.text)
+                .child(this.scope.label())
+                .child(icon(FlintIconName::ChevronDown))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.scope_menu_open = !this.scope_menu_open;
+                    cx.notify();
                 })),
         );
+        left = left.child(scope_picker);
     }
 
     let mut right = div().flex().flex_row().items_center().gap_1();
@@ -1781,7 +1799,7 @@ fn render_diff_toolbar(
                 })),
         );
 
-    div()
+    let toolbar = div()
         .flex()
         .flex_row()
         .items_center()
@@ -1792,7 +1810,59 @@ fn render_diff_toolbar(
         .border_b_1()
         .border_color(colors.border)
         .child(left)
-        .child(right)
+        .child(right);
+    if !this.scope_menu_open || this.path.is_empty() || this.read_only {
+        return toolbar.into_any_element();
+    }
+    // 下拉菜单以工具栏下展开行呈现：绝对定位会被后续 body 兄弟节点盖住，
+    // 展开行保证可见可点，代价是内容下移一行。
+    let mut menu = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .px_2()
+        .py_1()
+        .bg(colors.chrome_bg)
+        .border_b_1()
+        .border_color(colors.border);
+    for scope in crate::state::DiffScope::ALL {
+        let selected = scope == this.scope;
+        menu = menu.child(
+            div()
+                .id(ElementId::Name(SharedString::from(format!(
+                    "diff-scope-{}",
+                    scope.label()
+                ))))
+                .px_3()
+                .py_1()
+                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                .cursor_pointer()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .bg(if selected {
+                    colors.selection_bg
+                } else {
+                    colors.chrome_bg
+                })
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                .text_color(colors.text)
+                .child(if selected { "✓" } else { " " })
+                .child(scope.label())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.scope_menu_open = false;
+                    cx.emit(DiffEvent::SetDiffScope(scope));
+                    cx.notify();
+                })),
+        );
+    }
+    div()
+        .flex()
+        .flex_col()
+        .child(toolbar)
+        .child(menu)
         .into_any_element()
 }
 
@@ -1829,7 +1899,10 @@ fn render_hunk_header(
     // Phase 3 紧凑图标栏：操作按钮用 `FlintIcons` 图标 + 短文案，
     // 不再是纯文本按钮。
     let mut actions = div().flex().flex_row().items_center().gap_1();
-    if !this.read_only && !this.path.is_empty() {
+    if !this.read_only
+        && !this.path.is_empty()
+        && this.scope != crate::state::DiffScope::Uncommitted
+    {
         if this.viewing_staged {
             actions = actions.child(
                 div()
@@ -2004,7 +2077,9 @@ fn render_side_by_side_row(
         );
     }
 
-    let selectable = row.is_selectable() && !this.read_only;
+    let selectable = row.is_selectable()
+        && !this.read_only
+        && this.scope != crate::state::DiffScope::Uncommitted;
 
     let left_bg = match row.kind {
         AlignedRowKind::Deleted | AlignedRowKind::Modified => colors.diff_del_bg,

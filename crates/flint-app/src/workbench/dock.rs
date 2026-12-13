@@ -172,7 +172,7 @@ pub struct Workbench {
     center_shown: CenterKind,
     /// 上一次同步给 `EditableDiff` 的代数，防止重复刷新清空选区。
     last_diff_gen: u64,
-    last_viewing_staged: bool,
+    last_diff_scope: crate::state::DiffScope,
     /// 上一次同步给拓扑图的历史代数。
     last_history_gen: u64,
     /// 上一次同步给拓扑图的提交文件列表代数。
@@ -321,7 +321,7 @@ impl Workbench {
             left_shown: NavRailItem::Files,
             center_shown: CenterKind::Editor,
             last_diff_gen: 0,
-            last_viewing_staged: false,
+            last_diff_scope: crate::state::DiffScope::Unstaged,
             last_history_gen: 0,
             last_commit_diffs_gen: 0,
             last_stash_diff_gen: 0,
@@ -382,24 +382,28 @@ impl Workbench {
         // 监听 RepoStore 状态变化：同步 EditableDiff 与窗口标题。
         let repo_store_for_obs = self.repo_store.clone();
         cx.observe_in(&repo_store_for_obs, window, |this, store, window, cx| {
-            let (diff_gen, viewing_staged, path, rows, file_diff, binary_compare, branch, root) = {
+            let (diff_gen, diff_scope, path, rows, file_diff, binary_compare, branch, root) = {
                 let s = store.read(cx);
-                let (rows, file_diff, binary_compare) = if s.viewing_staged {
-                    (
-                        s.staged_diff.clone(),
-                        s.staged_file_diff.clone(),
-                        s.staged_binary_compare.clone(),
-                    )
-                } else {
-                    (
+                let (rows, file_diff, binary_compare) = match s.diff_scope {
+                    crate::state::DiffScope::Uncommitted => (
+                        s.uncommitted_diff.clone(),
+                        s.uncommitted_file_diff.clone(),
+                        s.uncommitted_binary_compare.clone(),
+                    ),
+                    crate::state::DiffScope::Unstaged => (
                         s.worktree_diff.clone(),
                         s.active_file_diff.clone(),
                         s.worktree_binary_compare.clone(),
-                    )
+                    ),
+                    crate::state::DiffScope::Staged => (
+                        s.staged_diff.clone(),
+                        s.staged_file_diff.clone(),
+                        s.staged_binary_compare.clone(),
+                    ),
                 };
                 (
                     s.diff_generation,
-                    s.viewing_staged,
+                    s.diff_scope,
                     s.active_path.clone(),
                     rows,
                     file_diff,
@@ -413,14 +417,15 @@ impl Workbench {
                 window.set_window_title(&window_title(&root, &branch));
             }
 
-            if diff_gen != this.last_diff_gen || viewing_staged != this.last_viewing_staged {
+            if diff_gen != this.last_diff_gen || diff_scope != this.last_diff_scope {
                 this.last_diff_gen = diff_gen;
-                this.last_viewing_staged = viewing_staged;
+                this.last_diff_scope = diff_scope;
                 this.diff_view.update(cx, |diff, cx| {
                     let p = path.unwrap_or_default();
                     let r = rows.unwrap_or_else(|| Arc::new(Vec::new()));
                     diff.read_only = false;
-                    diff.viewing_staged = viewing_staged;
+                    diff.scope = diff_scope;
+                    diff.viewing_staged = diff_scope == crate::state::DiffScope::Staged;
                     diff.load(p, r, file_diff);
                     diff.set_binary_compare(binary_compare);
                     cx.notify();
@@ -499,6 +504,7 @@ impl Workbench {
                     build_stash_preview(&stash_diffs);
                 this.diff_view.update(cx, |diff, cx| {
                     diff.read_only = true;
+                    diff.scope = crate::state::DiffScope::Unstaged;
                     diff.viewing_staged = false;
                     diff.load(preview_path, Arc::new(preview_rows), preview_file_diff);
                     cx.notify();
@@ -655,7 +661,11 @@ impl Workbench {
                         is_untracked,
                     } => {
                         let handle = store_entity.update(cx, |s, _| {
-                            s.viewing_staged = staged;
+                            s.diff_scope = if staged {
+                                crate::state::DiffScope::Staged
+                            } else {
+                                crate::state::DiffScope::Unstaged
+                            };
                             if is_untracked && !staged {
                                 s.pending_writes += 1;
                             }
@@ -847,9 +857,9 @@ impl Workbench {
                         handle.discard_hunk(path, hunk_index, cx);
                     });
                 }
-                DiffEvent::ToggleStagedSide => {
+                DiffEvent::SetDiffScope(scope) => {
                     store_entity.update(cx, |s, cx| {
-                        s.viewing_staged = !s.viewing_staged;
+                        s.diff_scope = scope;
                         cx.notify();
                     });
                 }
@@ -2465,7 +2475,7 @@ impl Workbench {
 
         // 切仓库前重置各视图增量同步游标，避免新仓库代数为 0 时被旧游标跳过。
         self.last_diff_gen = 0;
-        self.last_viewing_staged = false;
+        self.last_diff_scope = crate::state::DiffScope::Unstaged;
         self.last_history_gen = 0;
         self.last_commit_diffs_gen = 0;
         self.last_stash_diff_gen = 0;

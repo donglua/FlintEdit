@@ -28,6 +28,40 @@ use flint_core::git::patch::{
     PatchDirection,
 };
 use flint_core::git::push::PullStrategy;
+
+/// 单文件 Diff 的三种视图口径。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DiffScope {
+    /// 工作区与 HEAD（暂存 + 未暂存合并），只读核对用。
+    Uncommitted,
+    /// 工作区与 Index（可 Stage / Discard）。
+    #[default]
+    Unstaged,
+    /// Index 与 HEAD（可 Unstage）。
+    Staged,
+}
+
+impl DiffScope {
+    pub fn label(self) -> &'static str {
+        match self {
+            DiffScope::Uncommitted => "Uncommitted",
+            DiffScope::Unstaged => "Unstaged",
+            DiffScope::Staged => "Staged",
+        }
+    }
+    pub fn empty_text(self) -> &'static str {
+        match self {
+            DiffScope::Uncommitted => "该文件暂无未提交差异",
+            DiffScope::Unstaged => "该文件工作区暂无未暂存差异",
+            DiffScope::Staged => "该文件暂无已暂存差异",
+        }
+    }
+    pub const ALL: [DiffScope; 3] = [
+        DiffScope::Uncommitted,
+        DiffScope::Unstaged,
+        DiffScope::Staged,
+    ];
+}
 use flint_core::git::stash::StashEntry;
 use flint_core::git::status::{FileStatusEntry, RepoStatus};
 use flint_core::text::encoding::{DecodedText, EncodingChoice, LargeFileGuard, LineEnding};
@@ -111,8 +145,8 @@ pub struct RepoStore {
     pub status_error: Option<String>,
     /// 当前在 Diff 视图里展示的文件（仓库相对路径）。
     pub active_path: Option<String>,
-    /// 当前 Diff 视图查看哪一侧：`false` 为工作区（可 Stage/Discard），`true` 为暂存区（可 Unstage）。
-    pub viewing_staged: bool,
+    /// 当前 Diff 视图口径（Uncommitted / Unstaged / Staged）。
+    pub diff_scope: DiffScope,
     /// `active_path` 的工作区 Diff（未暂存侧）。
     pub worktree_diff: Option<Arc<Vec<AlignedDiffRow>>>,
     /// `active_path` 的暂存区 Diff（已暂存侧）。
@@ -126,6 +160,11 @@ pub struct RepoStore {
     pub worktree_binary_compare: Option<Arc<BinaryCompare>>,
     /// 二进制 Diff 对比（暂存侧：旧为 HEAD、新为 Index）。
     pub staged_binary_compare: Option<Arc<BinaryCompare>>,
+    /// `active_path` 的未提交 Diff（工作区 vs HEAD）。
+    pub uncommitted_diff: Option<Arc<Vec<AlignedDiffRow>>>,
+    pub uncommitted_file_diff: Option<Arc<FileDiff>>,
+    /// 二进制 Diff 对比（未提交侧：旧为 HEAD、新为工作区文件）。
+    pub uncommitted_binary_compare: Option<Arc<BinaryCompare>>,
     /// Diff 更新代数（每次 diff 刷新递增）。
     pub diff_generation: u64,
 
@@ -294,7 +333,7 @@ impl RepoStore {
             status_generation: 0,
             status_error: None,
             active_path: None,
-            viewing_staged: false,
+            diff_scope: DiffScope::Unstaged,
             worktree_diff: None,
             staged_diff: None,
             active_file_diff: None,
@@ -302,6 +341,9 @@ impl RepoStore {
             staged_file_diff: None,
             worktree_binary_compare: None,
             staged_binary_compare: None,
+            uncommitted_diff: None,
+            uncommitted_file_diff: None,
+            uncommitted_binary_compare: None,
             diff_generation: 0,
             branches: Vec::new(),
             tags: Vec::new(),
@@ -346,7 +388,7 @@ impl RepoStore {
             status_generation: 0,
             status_error: None,
             active_path: None,
-            viewing_staged: false,
+            diff_scope: DiffScope::Unstaged,
             worktree_diff: None,
             staged_diff: None,
             active_file_diff: None,
@@ -354,6 +396,9 @@ impl RepoStore {
             staged_file_diff: None,
             worktree_binary_compare: None,
             staged_binary_compare: None,
+            uncommitted_diff: None,
+            uncommitted_file_diff: None,
+            uncommitted_binary_compare: None,
             diff_generation: 0,
             branches: Vec::new(),
             tags: Vec::new(),
@@ -590,11 +635,19 @@ impl StoreHandle {
         let path_for_bg = path.clone();
 
         cx.spawn(async move |this, cx| {
-            let (worktree, staged, worktree_compare, staged_compare) = cx
+            let (
+                worktree,
+                staged,
+                uncommitted,
+                worktree_compare,
+                staged_compare,
+                uncommitted_compare,
+            ) = cx
                 .background_executor()
                 .spawn(async move {
                     let worktree = repo.diff_file(&path_for_bg, false, 3);
                     let staged = repo.diff_file(&path_for_bg, true, 3);
+                    let uncommitted = repo.diff_file_uncommitted(&path_for_bg, 3);
                     // 二进制对比只在对应侧确为二进制时取字节：
                     // 工作区侧旧为 Index、新为工作区文件；
                     // 暂存侧旧为 HEAD、新为 Index。
@@ -630,7 +683,28 @@ impl StoreHandle {
                     } else {
                         None
                     };
-                    (worktree, staged, worktree_compare, staged_compare)
+                    let uncommitted_compare = if is_binary(&uncommitted) {
+                        Some(BinaryCompare {
+                            old: repo
+                                .read_head_blob(&path_for_bg)
+                                .ok()
+                                .flatten()
+                                .map(BinarySide::from_bytes),
+                            new: std::fs::read(repo.root().join(&path_for_bg))
+                                .ok()
+                                .map(BinarySide::from_bytes),
+                        })
+                    } else {
+                        None
+                    };
+                    (
+                        worktree,
+                        staged,
+                        uncommitted,
+                        worktree_compare,
+                        staged_compare,
+                        uncommitted_compare,
+                    )
                 })
                 .await;
 
@@ -669,8 +743,19 @@ impl StoreHandle {
                         store.staged_file_diff = None;
                     }
                 }
+                match uncommitted.ok().flatten() {
+                    Some(file_diff) => {
+                        store.uncommitted_diff = Some(Arc::new(align_file_diff(&file_diff)));
+                        store.uncommitted_file_diff = Some(Arc::new(file_diff));
+                    }
+                    None => {
+                        store.uncommitted_diff = None;
+                        store.uncommitted_file_diff = None;
+                    }
+                }
                 store.worktree_binary_compare = worktree_compare.map(Arc::new);
                 store.staged_binary_compare = staged_compare.map(Arc::new);
+                store.uncommitted_binary_compare = uncommitted_compare.map(Arc::new);
                 store.diff_generation = store.diff_generation.wrapping_add(1);
                 cx.notify();
             })
@@ -688,7 +773,7 @@ impl StoreHandle {
             move |repo| repo.run_exclusive(|| repo.add_intent_to_add(&path)),
             move |store, _| {
                 store.active_path = Some(path_for_diff);
-                store.viewing_staged = false;
+                store.diff_scope = DiffScope::Unstaged;
             },
         );
     }

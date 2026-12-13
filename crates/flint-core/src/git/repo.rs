@@ -157,8 +157,7 @@ impl GitRepo {
         for candidate in candidates {
             match Self::open_with_git(path, candidate.clone()) {
                 Ok(repo) => return Ok(repo),
-                Err(err @ GitError::Io(_))
-                    if matches!(&err, GitError::Io(e) if e.kind() == std::io::ErrorKind::NotFound) =>
+                Err(err @ GitError::Io(_)) if matches!(&err, GitError::Io(e) if e.kind() == std::io::ErrorKind::NotFound) =>
                 {
                     last_not_found = Some(err);
                 }
@@ -385,6 +384,39 @@ impl GitRepo {
         args.push(rel_path);
 
         let raw = self.run_string(&args)?;
+        Ok(parse_unified_diff(&raw).into_iter().next())
+    }
+
+    /// 读取单文件未提交 Diff：工作区与 HEAD 的差异（暂存与未暂存合并）。
+    ///
+    /// 空仓库无 HEAD 时以空树为基准，语义与「全部内容均为新增」一致。
+    pub fn diff_file_uncommitted(
+        &self,
+        rel_path: &str,
+        context_lines: usize,
+    ) -> Result<Option<FileDiff>> {
+        let unified = format!("--unified={context_lines}");
+        let raw = match self.run_string(&[
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            unified.as_str(),
+            "HEAD",
+            "--",
+            rel_path,
+        ]) {
+            Ok(raw) => raw,
+            Err(_) => self.run_string(&[
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                unified.as_str(),
+                // Git 空树对象，空仓库时作为 HEAD 的替代基准。
+                "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+                "--",
+                rel_path,
+            ])?,
+        };
         Ok(parse_unified_diff(&raw).into_iter().next())
     }
 
@@ -965,6 +997,30 @@ mod tests {
 
         let n = st.entries.iter().find(|e| e.path == "new.txt").unwrap();
         assert_eq!(n.unstaged, FileStatusKind::Untracked);
+    }
+
+    #[test]
+    fn uncommitted_diff_merges_staged_and_unstaged() {
+        let repo = TempRepo::new("uncommitted");
+        repo.write("a.txt", "one\ntwo\nthree\n");
+        repo.commit_all("init");
+        repo.write("a.txt", "one\nTWO\nthree\n");
+        let gr = GitRepo::open(repo.path()).unwrap();
+        gr.stage_file("a.txt").unwrap();
+        repo.write("a.txt", "one\nTWO\nthree\nfour\n");
+        let all = gr
+            .diff_file_uncommitted("a.txt", 3)
+            .unwrap()
+            .expect("uncommitted");
+        assert_eq!(all.stats(), (2, 1), "暂存与未暂存合并统计");
+        assert_eq!(
+            gr.diff_file("a.txt", true, 3).unwrap().unwrap().stats(),
+            (1, 1)
+        );
+        assert_eq!(
+            gr.diff_file("a.txt", false, 3).unwrap().unwrap().stats(),
+            (1, 0)
+        );
     }
 
     /// 核心能力验收：跨 Hunk 只暂存一行，再精准撤出该行。
