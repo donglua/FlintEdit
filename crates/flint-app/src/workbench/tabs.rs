@@ -1711,6 +1711,24 @@ pub fn encode_with_choice(
     .encode()
 }
 
+
+/// Tab 文件类型徽标：16×16 色块 + 缩写白字（docs/DESIGN.md §7）。
+fn file_badge_element(label: &str, bg: Hsla) -> Div {
+    div()
+        .w(px(16.))
+        .h(px(16.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(theme::RADIUS_SM))
+        .bg(bg)
+        .text_size(px(8.))
+        .font_weight(FontWeight::BOLD)
+        .text_color(white())
+        .child(SharedString::from(label.to_string()))
+}
+
 impl Render for TabHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 惰性 Tab 的 materialize 在这里补做。
@@ -1773,102 +1791,153 @@ impl Render for TabHost {
             .border_color(colors.border)
             .overflow_hidden();
 
-        // Diff 芯片：与文件 Tab 同一条、同一高度，是 TabHost 里的一页，
-        // 不是 Dock 面板。未注入 Diff 视图时不画（`set_diff_view` 之前）。
+        // Diff 芯片与文件 Tab 共用圆角卡片式样式（docs/DESIGN.md §8）：
+        // 激活为 editor_bg 底 + 顶部 2px accent 线 + 顶部圆角、底部与
+        // 编辑区连通；非激活透明底、次要文字，悬停 surface_hover。
+        // Tab 间不画竖分隔线，靠底色与间距区分。
         if self.diff_view.is_some() {
-            let diff_bg = if self.showing_diff {
-                colors.editor_bg
-            } else {
-                colors.chrome_bg
-            };
-            let diff_fg = if self.showing_diff && window_focused {
-                colors.text
-            } else {
-                colors.text_muted
-            };
-            bar = bar.child(
-                div()
-                    .id("tab-diff")
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .px_2()
-                    .h_full()
-                    .cursor_pointer()
-                    .bg(diff_bg)
-                    .border_r_1()
-                    .border_color(colors.border)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_diff(cx);
-                    }))
-                    .child(div().text_sm().text_color(diff_fg).child("Diff")),
-            );
-        }
-
-        for (i, tab) in self.tabs.tabs.iter().enumerate() {
-            let is_active = i == self.tabs.active;
-            let bg = if is_active {
-                colors.editor_bg
-            } else {
-                colors.chrome_bg
-            };
+            let is_active = self.showing_diff;
             let fg = if is_active && window_focused {
                 colors.text
             } else {
                 colors.text_muted
             };
-            // 脏标记是 8px 实心圆点（Phase 4），不是标题字符串里的
-            // `●`：干净时用 Tab 底色隐形，保持标题对齐（沿用 Phase 3
-            // 分支标记的写法，见 `workbench/changes.rs`）。
+            let mut chip = div()
+                .id("tab-diff")
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1p5()
+                .px_2p5()
+                .ml_1()
+                .h_full()
+                .cursor_pointer()
+                .rounded_tl(px(theme::RADIUS_LG))
+                .rounded_tr(px(theme::RADIUS_LG))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_diff(cx);
+                }))
+                .child(file_badge_element("±", theme::diff_badge_bg()))
+                .child(
+                    div()
+                        .text_size(px(theme::TEXT_SM))
+                        .text_color(fg)
+                        .when(is_active, |d| d.font_weight(FontWeight::BOLD))
+                        .child("Diff"),
+                );
+            chip = if is_active {
+                chip.bg(colors.editor_bg)
+                    .border_t_2()
+                    .border_color(colors.accent)
+            } else {
+                chip.hover(|s| s.bg(colors.surface_hover))
+            };
+            bar = bar.child(chip);
+        }
+
+        for (i, tab) in self.tabs.tabs.iter().enumerate() {
+            let is_active = i == self.tabs.active && !self.showing_diff;
+            let fg = if is_active && window_focused {
+                colors.text
+            } else {
+                colors.text_muted
+            };
             let dirty = tab.is_dirty(cx);
-            bar = bar.child(
-                div()
-                    .id(ElementId::Name(SharedString::from(format!("tab-{i}"))))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .px_2()
-                    .h_full()
-                    .cursor_pointer()
-                    .bg(bg)
-                    .border_r_1()
-                    .border_color(colors.border)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        // 无窗口上下文：`activate` 会把 materialize 意图
-                        // 记下来，由下一帧 `render` 补做。
-                        this.activate(i, None, cx);
-                    }))
-                    .child(
+            let group_name = format!("tab-group-{i}");
+            // 脏标记与关闭按钮同位：静止显示 8px accent 圆点（脏时）或
+            // 隐藏的 ×，悬停 Tab 时 × 显形、圆点隐去；激活 Tab 的 ×
+            // 常显。占位尺寸固定，标题不跳动。
+            let close_fg = if is_active {
+                colors.text_muted
+            } else {
+                transparent_black()
+            };
+            let trailing = div()
+                .relative()
+                .w(px(16.))
+                .h(px(16.))
+                .flex_shrink_0()
+                .when(dirty, |d| {
+                    d.child(
                         div()
+                            .absolute()
+                            .top(px(4.))
+                            .left(px(4.))
                             .w(px(8.))
                             .h(px(8.))
                             .rounded_full()
-                            .flex_shrink_0()
-                            .bg(if dirty { colors.accent } else { bg }),
+                            .bg(colors.accent)
+                            .group_hover(group_name.clone(), |s| s.opacity(0.)),
                     )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(fg)
-                            .child(tab.title()),
-                    )
-                    .child(
-                        div()
-                            .id(ElementId::Name(SharedString::from(format!("tab-close-{i}"))))
-                            .px_1()
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(colors.text_muted)
-                            .hover(|s| s.bg(colors.diff_hunk_bg).text_color(colors.text))
-                            .child("×")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.close(i, cx);
-                            })),
-                    ),
-            );
+                })
+                .child(
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!("tab-close-{i}"))))
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w(px(16.))
+                        .h(px(16.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(theme::RADIUS_SM))
+                        .cursor_pointer()
+                        .text_size(px(theme::TEXT_SM))
+                        .text_color(close_fg)
+                        .group_hover(group_name.clone(), |s| s.text_color(colors.text_muted))
+                        .hover(|s| s.bg(colors.surface_active).text_color(colors.text))
+                        .child("×")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.close(i, cx);
+                        })),
+                );
+            let extension = Path::new(&tab.path)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("");
+            let (badge_label, badge_bg) = theme::file_badge(extension);
+            let badge_label = if badge_label.is_empty() {
+                extension.chars().take(2).collect::<String>()
+            } else {
+                badge_label.to_string()
+            };
+            let mut tab_el = div()
+                .id(ElementId::Name(SharedString::from(format!("tab-{i}"))))
+                .group(group_name)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1p5()
+                .px_2p5()
+                .ml_1()
+                .h_full()
+                .cursor_pointer()
+                .rounded_tl(px(theme::RADIUS_LG))
+                .rounded_tr(px(theme::RADIUS_LG))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    // 无窗口上下文：`activate` 会把 materialize 意图
+                    // 记下来，由下一帧 `render` 补做。
+                    this.activate(i, None, cx);
+                }))
+                .child(file_badge_element(&badge_label, badge_bg))
+                .child(
+                    div()
+                        .text_size(px(theme::TEXT_SM))
+                        .text_color(fg)
+                        .when(is_active, |d| d.font_weight(FontWeight::BOLD))
+                        .child(tab.title()),
+                )
+                .child(trailing);
+            tab_el = if is_active {
+                tab_el
+                    .bg(colors.editor_bg)
+                    .border_t_2()
+                    .border_color(colors.accent)
+            } else {
+                tab_el.hover(|s| s.bg(colors.surface_hover))
+            };
+            bar = bar.child(tab_el);
         }
 
         // Markdown 模式分段控件：活动 Tab 是 .md 时出现在 TabBar 右侧，
@@ -1883,7 +1952,7 @@ impl Render for TabHost {
                 .gap_1()
                 .mx_2()
                 .p_1()
-                .rounded_md()
+                .rounded(px(theme::RADIUS_MD))
                 .bg(colors.sidebar_bg)
                 .border_1()
                 .border_color(colors.border)
