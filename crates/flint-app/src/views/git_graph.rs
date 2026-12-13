@@ -76,10 +76,7 @@ pub fn filter_graph_rows(rows: &[GraphRow], query: &str) -> Vec<GraphRow> {
                 || row.oid.to_lowercase().contains(&needle)
                 || row.summary.to_lowercase().contains(&needle)
                 || row.author.to_lowercase().contains(&needle)
-                || row
-                    .refs
-                    .iter()
-                    .any(|r| r.to_lowercase().contains(&needle))
+                || row.refs.iter().any(|r| r.to_lowercase().contains(&needle))
         })
         .cloned()
         .collect()
@@ -294,9 +291,8 @@ impl GitGraphView {
     /// 载入选中提交的完整详情。
     pub fn load_commit_detail(&mut self, detail: Option<CommitDetail>) {
         // 只接受与当前选中一致的详情，防快速切换时旧详情串台。
-        self.commit_detail = detail.filter(|d| {
-            self.selected_oid.as_deref() == Some(d.oid.as_str())
-        });
+        self.commit_detail =
+            detail.filter(|d| self.selected_oid.as_deref() == Some(d.oid.as_str()));
     }
 
     /// 方向键移动选中：`delta` 为 +1（下）/ -1（上），不回绕。
@@ -378,13 +374,7 @@ impl Render for GitGraphView {
             if self.file_filter.is_none() {
                 let mut chips = div().flex().flex_row().items_center().gap_1();
                 let all_active = self.branch_filter.is_none();
-                chips = chips.child(branch_chip(
-                    "全部",
-                    all_active,
-                    None,
-                    &colors,
-                    cx,
-                ));
+                chips = chips.child(branch_chip("全部", all_active, None, &colors, cx));
                 for name in self.branches.iter().take(8) {
                     let active = self.branch_filter.as_deref() == Some(name.as_str());
                     chips = chips.child(branch_chip(
@@ -518,15 +508,9 @@ impl Render for GitGraphView {
                                 .text_color(colors.text)
                                 .child(SharedString::from(detail.message.clone())),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(colors.text_muted)
-                                .child(SharedString::from(format!(
-                                    "{} · {}",
-                                    detail.author, detail.date
-                                ))),
-                        ),
+                        .child(div().text_xs().text_color(colors.text_muted).child(
+                            SharedString::from(format!("{} · {}", detail.author, detail.date)),
+                        )),
                 );
             }
         }
@@ -571,7 +555,11 @@ impl Render for GitGraphView {
                         colors.sidebar_bg
                     })
                     .text_xs()
-                    .text_color(if is_active { colors.text } else { colors.text_muted })
+                    .text_color(if is_active {
+                        colors.text
+                    } else {
+                        colors.text_muted
+                    })
                     .child(SharedString::from(label))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_file(i, cx);
@@ -638,7 +626,7 @@ impl Render for GitGraphView {
                                     .id("graph-reset-hard-cancel")
                                     .px_2()
                                     .py_0p5()
-                                    .rounded_sm()
+                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.chrome_bg)
                                     .text_xs()
@@ -654,7 +642,7 @@ impl Render for GitGraphView {
                                     .id("graph-reset-hard-confirm")
                                     .px_2()
                                     .py_0p5()
-                                    .rounded_sm()
+                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.danger)
                                     .text_xs()
@@ -672,43 +660,38 @@ impl Render for GitGraphView {
         }
 
         root.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().flex_1().min_h_0().child(list))
-                            .children(show_more.then(|| {
-                                div()
-                                    .id("git-graph-more")
-                                    .px_2()
-                                    .py_1()
-                                    .cursor_pointer()
-                                    .bg(colors.diff_hunk_bg)
-                                    .text_xs()
-                                    .text_color(colors.accent)
-                                    .child("加载更多")
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.emit(GitGraphEvent::LoadMore);
-                                    }))
-                            })),
-                    )
-                    .child(files)
-                    .when(self.selected_file.is_some(), |d| {
-                        d.child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().flex_1().min_h_0().child(list))
+                        .children(show_more.then(|| {
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(self.diff_view.clone()),
-                        )
-                    }),
-            )
+                                .id("git-graph-more")
+                                .px_2()
+                                .py_1()
+                                .cursor_pointer()
+                                .bg(colors.diff_hunk_bg)
+                                .text_xs()
+                                .text_color(colors.accent)
+                                .child("加载更多")
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.emit(GitGraphEvent::LoadMore);
+                                }))
+                        })),
+                )
+                .child(files)
+                .when(self.selected_file.is_some(), |d| {
+                    d.child(div().flex_1().min_w_0().child(self.diff_view.clone()))
+                }),
+        )
     }
 }
 
@@ -769,7 +752,11 @@ fn branch_chip(
         } else {
             colors.diff_hunk_bg
         })
-        .text_color(if active { colors.accent } else { colors.text_muted })
+        .text_color(if active {
+            colors.accent
+        } else {
+            colors.text_muted
+        })
         .child(label)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.branch_filter = filter.clone();
@@ -905,14 +892,18 @@ fn render_graph_row(
         info = info.child(
             div()
                 .px_1()
-                .rounded_sm()
+                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .bg(if is_head {
                     colors.accent
                 } else {
                     colors.diff_hunk_bg
                 })
                 .text_xs()
-                .text_color(if is_head { colors.accent_fg } else { colors.text })
+                .text_color(if is_head {
+                    colors.accent_fg
+                } else {
+                    colors.text
+                })
                 .child(SharedString::from(r.clone())),
         );
     }
@@ -950,7 +941,9 @@ fn render_graph_row(
     let weak_for_menu = cx.weak_entity();
     let weak_for_menu_reset = weak_for_menu.clone();
     div()
-        .id(ElementId::Name(SharedString::from(format!("graph-row-{idx}"))))
+        .id(ElementId::Name(SharedString::from(format!(
+            "graph-row-{idx}"
+        ))))
         .flex()
         .flex_row()
         .items_center()
@@ -1005,28 +998,31 @@ fn render_graph_row(
                 PopupMenuItem::new("Cherry-pick 到此分支")
                     .on_click(move |_, _, app| e1(GitGraphEvent::CherryPick(o1.clone()), app)),
             )
-            .item(PopupMenuItem::new("Revert 此提交").on_click(move |_, _, app| {
-                e2(
-                    GitGraphEvent::Revert {
-                        oid: o2.clone(),
-                        is_merge,
-                    },
-                    app,
-                )
-            }))
-            .separator()
-            .item(PopupMenuItem::new(
-                "Reset Soft 到此提交（改动回到已暂存）",
+            .item(
+                PopupMenuItem::new("Revert 此提交").on_click(move |_, _, app| {
+                    e2(
+                        GitGraphEvent::Revert {
+                            oid: o2.clone(),
+                            is_merge,
+                        },
+                        app,
+                    )
+                }),
             )
-            .on_click(move |_, _, app| {
-                e6(
-                    GitGraphEvent::Reset {
-                        oid: o6.clone(),
-                        mode: ResetMode::Soft,
+            .separator()
+            .item(
+                PopupMenuItem::new("Reset Soft 到此提交（改动回到已暂存）").on_click(
+                    move |_, _, app| {
+                        e6(
+                            GitGraphEvent::Reset {
+                                oid: o6.clone(),
+                                mode: ResetMode::Soft,
+                            },
+                            app,
+                        )
                     },
-                    app,
-                )
-            }))
+                ),
+            )
             .item(
                 PopupMenuItem::new("Reset Mixed 到此提交（改动回到未暂存）").on_click(
                     move |_, _, app| {

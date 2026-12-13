@@ -33,11 +33,16 @@ pub fn panel_header(
         .flex()
         .items_center()
         .justify_between()
-        .px_2()
+        .px_3()
         .bg(palette.chrome_bg)
         .border_b_1()
         .border_color(palette.border)
-        .child(div().text_sm().text_color(palette.text).child(title.into()))
+        .child(
+            div()
+                .text_size(px(crate::ui_kit::theme::TEXT_SM))
+                .text_color(palette.text)
+                .child(title.into()),
+        )
         .child(actions_row)
 }
 

@@ -128,7 +128,11 @@ impl RecentFiles {
         if n == 0 {
             return;
         }
-        self.active = if self.active == 0 { n - 1 } else { self.active - 1 };
+        self.active = if self.active == 0 {
+            n - 1
+        } else {
+            self.active - 1
+        };
     }
 
     /// 回车确认：返回选中路径。
@@ -155,17 +159,13 @@ impl Render for RecentFiles {
         let mut list = div().flex().flex_col().max_h(px(360.)).overflow_hidden();
 
         if visible.is_empty() {
-            list = list.child(
-                div()
-                    .p_2()
-                    .text_sm()
-                    .text_color(colors.text_muted)
-                    .child(if self.candidates.is_empty() {
-                        "还没有最近打开的文件"
-                    } else {
-                        "没有匹配的最近文件"
-                    }),
-            );
+            list = list.child(div().p_2().text_sm().text_color(colors.text_muted).child(
+                if self.candidates.is_empty() {
+                    "还没有最近打开的文件"
+                } else {
+                    "没有匹配的最近文件"
+                },
+            ));
         }
 
         for (i, path) in visible.iter().enumerate() {
@@ -183,9 +183,13 @@ impl Render for RecentFiles {
                     .py_1()
                     .cursor_pointer()
                     .bg(bg)
-                    .hover(|s| s.bg(colors.diff_hunk_bg))
+                    .hover(|s| s.bg(colors.surface_hover))
                     .text_sm()
-                    .text_color(if is_active { colors.text } else { colors.text_muted })
+                    .text_color(if is_active {
+                        colors.text
+                    } else {
+                        colors.text_muted
+                    })
                     .child(SharedString::from(path.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.hide();
@@ -206,7 +210,7 @@ impl Render for RecentFiles {
             .bg(colors.sidebar_bg)
             .border_1()
             .border_color(colors.border)
-            .rounded_md()
+            .rounded(px(crate::ui_kit::theme::RADIUS_XL))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 match ev.keystroke.key.as_str() {
                     "up" => {
@@ -237,40 +241,35 @@ impl Render for RecentFiles {
             inner = inner.child(Input::new(input));
         }
 
-        let card = inner
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .px_2()
-                    .py_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(colors.text_muted)
-                            .child(SharedString::from(format!(
-                                "最近打开：{} 个",
-                                self.candidates.len()
-                            ))),
-                    )
-                    .child(
-                        div()
-                            .id("rf-close")
-                            .px_1()
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(colors.text_muted)
-                            .child("Esc 关闭")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.hide();
-                                cx.emit(RecentFilesEvent::Dismiss);
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(list);
+        let card =
+            inner
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .px_2()
+                        .py_1()
+                        .child(div().text_xs().text_color(colors.text_muted).child(
+                            SharedString::from(format!("最近打开：{} 个", self.candidates.len())),
+                        ))
+                        .child(
+                            div()
+                                .id("rf-close")
+                                .px_1()
+                                .cursor_pointer()
+                                .text_xs()
+                                .text_color(colors.text_muted)
+                                .child("Esc 关闭")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.hide();
+                                    cx.emit(RecentFilesEvent::Dismiss);
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(list);
 
         crate::workbench::dialog::overlay("recent-files", card).into_any_element()
     }

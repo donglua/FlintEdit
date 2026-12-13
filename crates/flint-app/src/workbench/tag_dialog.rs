@@ -77,27 +77,26 @@ impl TagDialog {
         let message_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("附注消息（留空则为轻量标签）"));
 
-        cx.subscribe(&input, |this, state, event: &InputEvent, cx| {
-            match event {
-                InputEvent::Change => {
-                    let q = state.read(cx).value().to_string();
-                    this.set_query(q);
+        cx.subscribe(&input, |this, state, event: &InputEvent, cx| match event {
+            InputEvent::Change => {
+                let q = state.read(cx).value().to_string();
+                this.set_query(q);
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => {
+                if let Some(ev) = this.accept() {
+                    this.hide();
+                    cx.emit(ev);
                     cx.notify();
                 }
-                InputEvent::PressEnter { .. } => {
-                    if let Some(ev) = this.accept() {
-                        this.hide();
-                        cx.emit(ev);
-                        cx.notify();
-                    }
-                }
-                _ => {}
             }
+            _ => {}
         })
         .detach();
 
-        cx.subscribe(&message_input, |this, state, event: &InputEvent, cx| {
-            match event {
+        cx.subscribe(
+            &message_input,
+            |this, state, event: &InputEvent, cx| match event {
                 InputEvent::Change => {
                     this.new_message = state.read(cx).value().to_string();
                     cx.notify();
@@ -110,8 +109,8 @@ impl TagDialog {
                     }
                 }
                 _ => {}
-            }
-        })
+            },
+        )
         .detach();
 
         let mut this = Self::new();
@@ -208,7 +207,11 @@ impl TagDialog {
         if n == 0 {
             return;
         }
-        self.active = if self.active == 0 { n - 1 } else { self.active - 1 };
+        self.active = if self.active == 0 {
+            n - 1
+        } else {
+            self.active - 1
+        };
         self.intent = TagIntent::None;
     }
 
@@ -274,12 +277,12 @@ impl TagDialog {
 
     pub fn confirm_prompt(&self) -> Option<String> {
         match &self.intent {
-            TagIntent::ConfirmDelete(n) => {
-                Some(format!("确认删除标签 {n}？标签删除不可恢复（y 确认 / n 取消）"))
-            }
-            TagIntent::ConfirmPush(n) => {
-                Some(format!("确认推送标签 {n} 到远端？可能触发远端 CI 与发布流程（y 确认 / n 取消）"))
-            }
+            TagIntent::ConfirmDelete(n) => Some(format!(
+                "确认删除标签 {n}？标签删除不可恢复（y 确认 / n 取消）"
+            )),
+            TagIntent::ConfirmPush(n) => Some(format!(
+                "确认推送标签 {n} 到远端？可能触发远端 CI 与发布流程（y 确认 / n 取消）"
+            )),
             TagIntent::None => None,
         }
     }
@@ -317,17 +320,13 @@ impl Render for TagDialog {
             .overflow_hidden();
 
         if rows.is_empty() {
-            list = list.child(
-                div()
-                    .p_2()
-                    .text_sm()
-                    .text_color(colors.text_muted)
-                    .child(if self.query.trim().is_empty() {
-                        "还没有标签；输入名字后回车即可创建"
-                    } else {
-                        "没有匹配的标签"
-                    }),
-            );
+            list = list.child(div().p_2().text_sm().text_color(colors.text_muted).child(
+                if self.query.trim().is_empty() {
+                    "还没有标签；输入名字后回车即可创建"
+                } else {
+                    "没有匹配的标签"
+                },
+            ));
         }
 
         for (i, t) in rows.iter().enumerate() {
@@ -336,41 +335,43 @@ impl Render for TagDialog {
             let kind = if t.is_annotated { "附注" } else { "轻量" };
             let short = t.target_oid.chars().take(7).collect::<String>();
 
-            let row = shell::list_row(
-                SharedString::from(format!("tag-row-{i}")),
-                is_active,
-                cx,
-            )
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .text_color(if is_active { colors.text } else { colors.text_muted })
-            .child(div().flex_1().child(SharedString::from(format!(
-                "{name}   {short}   [{kind}]"
-            ))))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap_1()
-                    .child(confirm_chip(
-                        "推送",
-                        "tag-push",
-                        i,
-                        colors,
-                        cx,
-                        TagIntent::ConfirmPush(name.clone()),
-                    ))
-                    .child(confirm_chip(
-                        "删除",
-                        "tag-del",
-                        i,
-                        colors,
-                        cx,
-                        TagIntent::ConfirmDelete(name.clone()),
-                    )),
-            );
+            let row = shell::list_row(SharedString::from(format!("tag-row-{i}")), is_active, cx)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .text_color(if is_active {
+                    colors.text
+                } else {
+                    colors.text_muted
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .child(SharedString::from(format!("{name}   {short}   [{kind}]"))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_1()
+                        .child(confirm_chip(
+                            "推送",
+                            "tag-push",
+                            i,
+                            colors,
+                            cx,
+                            TagIntent::ConfirmPush(name.clone()),
+                        ))
+                        .child(confirm_chip(
+                            "删除",
+                            "tag-del",
+                            i,
+                            colors,
+                            cx,
+                            TagIntent::ConfirmDelete(name.clone()),
+                        )),
+                );
 
             list = list.child(row);
         }
@@ -470,7 +471,7 @@ impl Render for TagDialog {
                                     .id("tag-confirm-yes")
                                     .px_2()
                                     .py_0p5()
-                                    .rounded_sm()
+                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.log_error)
                                     .text_color(colors.text)
@@ -488,7 +489,7 @@ impl Render for TagDialog {
                                     .id("tag-confirm-no")
                                     .px_2()
                                     .py_0p5()
-                                    .rounded_sm()
+                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.border)
                                     .text_color(colors.text)
@@ -522,11 +523,11 @@ fn confirm_chip(
         ))))
         .px_1()
         .py_0p5()
-        .rounded_sm()
+        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
         .cursor_pointer()
         .text_xs()
         .text_color(colors.text_muted)
-        .hover(|s| s.bg(colors.border))
+        .hover(|s| s.bg(colors.surface_hover))
         .child(label)
         .on_click(cx.listener(move |this, _, window, cx| {
             // 高亮先移到被点的行，保证「确认的就是点的那一行」。

@@ -204,7 +204,11 @@ pub struct CursorContext {
 impl TabHost {
     /// `repo_store` 仅用于初始化时的完整性检查；打开文件所需的仓库根路径
     /// 由调用方显式传入（见 [`Self::open_path_async`]）。
-    pub fn new(_repo_store: Entity<RepoStore>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        _repo_store: Entity<RepoStore>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             focus: cx.focus_handle(),
             tabs: TabStore::new(),
@@ -439,11 +443,7 @@ impl TabHost {
     }
 
     /// 设置活动图片 Tab 的缩放模式（图片工具栏入口）。
-    pub fn set_image_zoom(
-        &mut self,
-        zoom: super::image_view::ZoomMode,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn set_image_zoom(&mut self, zoom: super::image_view::ZoomMode, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.active_tab() {
             if let Some(state) = self.image_views.get_mut(&tab.path) {
                 state.zoom = zoom;
@@ -572,11 +572,7 @@ impl TabHost {
     /// 启动埋点用它证明「惰性化真的生效了」——数字比断言更直观：
     /// 期望值是 `1/N`（N 为恢复的 Tab 总数）。
     pub fn materialized_tab_count(&self) -> usize {
-        self.tabs
-            .tabs
-            .iter()
-            .filter(|t| t.editor.is_some())
-            .count()
+        self.tabs.tabs.iter().filter(|t| t.editor.is_some()).count()
     }
 
     /// 惰性 Tab 数量（占位、尚未建编辑器）。
@@ -885,7 +881,12 @@ impl TabHost {
         let line = line_number.saturating_sub(1) as u32;
         // 字节偏移 → UTF-16 码元偏移。取该行原文来换算，因为换算依赖
         // 行内实际字符（同一字节数在不同内容下对应的码元数不同）。
-        let line_text = editor.read(cx).value().lines().nth(line as usize).map(str::to_string);
+        let line_text = editor
+            .read(cx)
+            .value()
+            .lines()
+            .nth(line as usize)
+            .map(str::to_string);
         let character = match line_text.as_deref() {
             Some(text) => byte_col_to_utf16(text, column) as u32,
             // 拿不到行文本时退回原值：至少行号是对的，列可能偏但不 panic。
@@ -903,12 +904,7 @@ impl TabHost {
     /// 1. **幂等**：已 materialize 的 Tab 直接返回，不重建（重建会丢撤消栈）。
     /// 2. **不重复订阅**：`cx.subscribe` 只在这一次注册，其它路径不得再挂。
     /// 3. **光标与滚动从 `TabSnapshot` 恢复**，1-based → 0-based 转换只在这里做。
-    pub fn materialize_lazy(
-        &mut self,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn materialize_lazy(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         // 先消费待办标记：即使后续读盘失败也不能把它留在 `Some(index)`，
         // 否则 `render` 会在每一帧上重复同步 `fs::read`。
         if self.pending_materialize == Some(index) {
@@ -1080,11 +1076,7 @@ impl TabHost {
         let mut changed = false;
         for tab in &mut self.tabs.tabs {
             if let Some(new_path) = crate::workbench::file_tree::remap_prefix(&tab.path, from, to) {
-                tab.display = new_path
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&new_path)
-                    .to_string();
+                tab.display = new_path.rsplit('/').next().unwrap_or(&new_path).to_string();
                 if let Some(lazy) = &mut tab.lazy {
                     lazy.snapshot.path = new_path.clone();
                 }
@@ -1093,8 +1085,7 @@ impl TabHost {
             }
         }
         if let Some(blame_path) = &self.blame_path {
-            if let Some(new_path) =
-                crate::workbench::file_tree::remap_prefix(blame_path, from, to)
+            if let Some(new_path) = crate::workbench::file_tree::remap_prefix(blame_path, from, to)
             {
                 self.blame_path = Some(new_path);
             }
@@ -1285,7 +1276,8 @@ impl TabHost {
                         // 既无 lazy 又无 editor：只可能出现在构造途中，
                         // 退化为安全值而不是 panic。
                         None => (1, 1, 0.0),
-                    };                    TabSnapshot {
+                    };
+                    TabSnapshot {
                         path: t.path.clone(),
                         cursor_line,
                         cursor_col,
@@ -1355,7 +1347,8 @@ impl TabHost {
         let Ok(bytes) = std::fs::read(&full) else {
             return;
         };
-        let decoded = flint_core::text::encoding::detect_encoding(&bytes, Some(encoding.encoding_name()));
+        let decoded =
+            flint_core::text::encoding::detect_encoding(&bytes, Some(encoding.encoding_name()));
         let text = decoded.text.clone();
         editor.update(cx, |state, cx| {
             state.set_value(text.clone(), window, cx);
@@ -1379,11 +1372,7 @@ impl TabHost {
     ///
     /// 因此 UI 侧（状态栏）必须为 Convert 提供二次确认。本方法自身不做确认，
     /// 只负责执行——它是「已经确认过」之后才被调用的路径。
-    pub fn convert_active_encoding(
-        &mut self,
-        encoding: EncodingChoice,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn convert_active_encoding(&mut self, encoding: EncodingChoice, cx: &mut Context<Self>) {
         let Some(root) = self.repo_root.clone() else {
             return;
         };
@@ -1406,9 +1395,7 @@ impl TabHost {
             None => {
                 let full = root.join(&path);
                 match std::fs::read(&full) {
-                    Ok(bytes) => {
-                        flint_core::text::encoding::detect_encoding(&bytes, None).text
-                    }
+                    Ok(bytes) => flint_core::text::encoding::detect_encoding(&bytes, None).text,
                     Err(e) => {
                         cx.emit(TabHostEvent::Toast(format!("读取 {path} 失败：{e}")));
                         return;
@@ -1460,9 +1447,7 @@ impl TabHost {
                                 meta.snapshot.is_dirty = false;
                             }
                         }
-                        cx.emit(TabHostEvent::Toast(format!(
-                            "已按 {label} 转码写回 {path}"
-                        )));
+                        cx.emit(TabHostEvent::Toast(format!("已按 {label} 转码写回 {path}")));
                         host.emit_active_tab(cx);
                     }
                     Err(e) => {
@@ -1519,10 +1504,7 @@ impl TabHost {
         })
         .detach();
 
-        let display = path
-            .strip_prefix("scratch:")
-            .unwrap_or(&path)
-            .to_string();
+        let display = path.strip_prefix("scratch:").unwrap_or(&path).to_string();
         self.tabs.tabs.push(crate::state::Tab {
             path,
             display,
@@ -1597,9 +1579,9 @@ impl TabHost {
         if self.blame_visible {
             if let Some(path) = current {
                 if !is_scratch_path(&path)
-                        && !flint_core::image::is_image_path(&path)
-                        && !self.binary_views.contains_key(&path)
-                    {
+                    && !flint_core::image::is_image_path(&path)
+                    && !self.binary_views.contains_key(&path)
+                {
                     cx.emit(TabHostEvent::BlameNeeded(path));
                 }
             }
@@ -1711,7 +1693,6 @@ pub fn encode_with_choice(
     .encode()
 }
 
-
 /// Tab 文件类型徽标：16×16 色块 + 缩写白字（docs/DESIGN.md §7）。
 fn file_badge_element(label: &str, bg: Hsla) -> Div {
     div()
@@ -1766,15 +1747,10 @@ impl Render for TabHost {
                         .text_color(colors.text_muted)
                         .child("FlintEdit"),
                 )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(colors.text_muted)
-                        .child(format!(
-                            "从左侧选择一个文件，或用 {}+P 快速打开",
-                            crate::platform::shortcut_hint_name()
-                        )),
-                );
+                .child(div().text_sm().text_color(colors.text_muted).child(format!(
+                    "从左侧选择一个文件，或用 {}+P 快速打开",
+                    crate::platform::shortcut_hint_name()
+                )));
         }
 
         // Tab 条（单层统一 40px，见 `TAB_BAR_HEIGHT_PX`）：首位是 Diff
@@ -1872,7 +1848,9 @@ impl Render for TabHost {
                 })
                 .child(
                     div()
-                        .id(ElementId::Name(SharedString::from(format!("tab-close-{i}"))))
+                        .id(ElementId::Name(SharedString::from(format!(
+                            "tab-close-{i}"
+                        ))))
                         .absolute()
                         .top_0()
                         .left_0()
@@ -1967,7 +1945,7 @@ impl Render for TabHost {
                         ))))
                         .px_2()
                         .py_1()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .text_xs()
                         .bg(if selected {
@@ -2028,36 +2006,37 @@ impl Render for TabHost {
                 if let Some(state) = self.image_views.get(&path) {
                     use super::image_view::ZoomMode;
                     let zoom = state.zoom;
-                    let zoom_button = |id: &'static str,
-                                       label: String,
-                                       selected: bool,
-                                       action: ZoomMode,
-                                       cx: &mut Context<Self>| {
-                        div()
-                            .id(id)
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .text_xs()
-                            .bg(if selected {
-                                colors.surface_active
-                            } else {
-                                colors.sidebar_bg
-                            })
-                            .text_color(if selected {
-                                colors.text
-                            } else {
-                                colors.text_muted
-                            })
-                            .hover(|style| {
-                                style.bg(colors.surface_hover).text_color(colors.text)
-                            })
-                            .child(label)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set_image_zoom(action, cx);
-                            }))
-                    };
+                    let zoom_button =
+                        |id: &'static str,
+                         label: String,
+                         selected: bool,
+                         action: ZoomMode,
+                         cx: &mut Context<Self>| {
+                            div()
+                                .id(id)
+                                .px_2()
+                                .py_1()
+                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                                .cursor_pointer()
+                                .text_xs()
+                                .bg(if selected {
+                                    colors.surface_active
+                                } else {
+                                    colors.sidebar_bg
+                                })
+                                .text_color(if selected {
+                                    colors.text
+                                } else {
+                                    colors.text_muted
+                                })
+                                .hover(|style| {
+                                    style.bg(colors.surface_hover).text_color(colors.text)
+                                })
+                                .child(label)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_image_zoom(action, cx);
+                                }))
+                        };
                     let toolbar = div()
                         .flex()
                         .flex_row()
@@ -2169,16 +2148,11 @@ impl Render for TabHost {
                         .w_full()
                         .p_4()
                         .gap_2()
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(colors.text)
-                                .child(format!(
-                                    "{} · {}",
-                                    card.format.label(),
-                                    super::image_view::format_byte_size(card.byte_len)
-                                )),
-                        );
+                        .child(div().text_sm().text_color(colors.text).child(format!(
+                            "{} · {}",
+                            card.format.label(),
+                            super::image_view::format_byte_size(card.byte_len)
+                        )));
                     let mut hex = div()
                         .flex()
                         .flex_col()
@@ -2293,10 +2267,7 @@ impl Render for TabHost {
                                                         String::new()
                                                     }
                                                 } else if meta.is_group_start {
-                                                    format!(
-                                                        "{} · {}",
-                                                        line.short_oid, line.author
-                                                    )
+                                                    format!("{} · {}", line.short_oid, line.author)
                                                 } else {
                                                     String::new()
                                                 };
@@ -2374,10 +2345,9 @@ impl Render for TabHost {
                         let text = editor.read(cx).value().to_string();
                         // 本地图片相对路径以 Markdown 文件所在目录为基准。
                         let base_dir = match (&self.repo_root, self.tabs.active_tab()) {
-                            (Some(root), Some(tab)) => root
-                                .join(&tab.path)
-                                .parent()
-                                .map(|p| p.to_path_buf()),
+                            (Some(root), Some(tab)) => {
+                                root.join(&tab.path).parent().map(|p| p.to_path_buf())
+                            }
                             _ => None,
                         };
                         let preview = super::markdown_preview::render_preview(
@@ -2412,12 +2382,7 @@ impl Render for TabHost {
                                         .min_h_0()
                                         .child(source_el),
                                 )
-                                .child(
-                                    div()
-                                        .w(px(1.))
-                                        .flex_shrink_0()
-                                        .bg(colors.border),
-                                )
+                                .child(div().w(px(1.)).flex_shrink_0().bg(colors.border))
                                 .child(preview)
                                 .into_any_element()
                         }
@@ -2579,7 +2544,10 @@ mod tests {
     /// 否则 materialize 时会去 `fs::read("scratch:1")` 然后静默失败。
     #[test]
     fn lazy_meta_marks_scratch_buffers() {
-        let scratch = lazy_tab("scratch:untitled-1", snap("scratch:untitled-1", 1, 1, 0.0, true));
+        let scratch = lazy_tab(
+            "scratch:untitled-1",
+            snap("scratch:untitled-1", 1, 1, 0.0, true),
+        );
         let file = lazy_tab("src/main.rs", snap("src/main.rs", 1, 1, 0.0, false));
 
         assert!(scratch.lazy.as_ref().unwrap().scratch);
@@ -2590,8 +2558,12 @@ mod tests {
     #[test]
     fn materialized_and_lazy_counts_are_complementary() {
         let mut store = TabStore::new();
-        store.tabs.push(lazy_tab("a.rs", snap("a.rs", 1, 1, 0.0, false)));
-        store.tabs.push(lazy_tab("b.rs", snap("b.rs", 1, 1, 0.0, false)));
+        store
+            .tabs
+            .push(lazy_tab("a.rs", snap("a.rs", 1, 1, 0.0, false)));
+        store
+            .tabs
+            .push(lazy_tab("b.rs", snap("b.rs", 1, 1, 0.0, false)));
 
         let materialized = store.tabs.iter().filter(|t| t.editor.is_some()).count();
         let lazy = store.tabs.iter().filter(|t| t.editor.is_none()).count();
@@ -2604,8 +2576,12 @@ mod tests {
     #[test]
     fn closing_lazy_tabs_keeps_active_index_sane() {
         let mut store = TabStore::new();
-        store.tabs.push(lazy_tab("a.rs", snap("a.rs", 1, 1, 0.0, false)));
-        store.tabs.push(lazy_tab("b.rs", snap("b.rs", 1, 1, 0.0, false)));
+        store
+            .tabs
+            .push(lazy_tab("a.rs", snap("a.rs", 1, 1, 0.0, false)));
+        store
+            .tabs
+            .push(lazy_tab("b.rs", snap("b.rs", 1, 1, 0.0, false)));
         store.active = 1;
         store.close(1);
         assert_eq!(store.tabs.len(), 1);
@@ -2615,25 +2591,13 @@ mod tests {
     #[test]
     fn reconcile_pending_schedules_lazy_active_tab_and_shifts_indices() {
         // 关掉已实体化的 active=0，接替的 Tab 0 是惰性 → 必须触发 materialize(0)。
-        assert_eq!(
-            reconcile_pending_after_close(None, 0, 0, true),
-            Some(0)
-        );
+        assert_eq!(reconcile_pending_after_close(None, 0, 0, true), Some(0));
         // 关掉正在等待 materialize 的下标 → 清除待办；若新 active 非惰性则保持 None。
-        assert_eq!(
-            reconcile_pending_after_close(Some(1), 1, 0, false),
-            None
-        );
+        assert_eq!(reconcile_pending_after_close(Some(1), 1, 0, false), None);
         // 关掉更靠前的 Tab → 原 pending 下标前移一位。
-        assert_eq!(
-            reconcile_pending_after_close(Some(3), 1, 0, false),
-            Some(2)
-        );
+        assert_eq!(reconcile_pending_after_close(Some(3), 1, 0, false), Some(2));
         // 关掉更靠后的 Tab → 原 pending 下标不变。
-        assert_eq!(
-            reconcile_pending_after_close(Some(1), 3, 0, false),
-            Some(1)
-        );
+        assert_eq!(reconcile_pending_after_close(Some(1), 3, 0, false), Some(1));
     }
 
     #[test]

@@ -186,17 +186,16 @@ pub fn build_rows(
                     path: name.clone(),
                     is_dir: false,
                     count: 0,
-                    status: status_of.get(&name).copied().unwrap_or(FileStatusKind::Unmodified),
+                    status: status_of
+                        .get(&name)
+                        .copied()
+                        .unwrap_or(FileStatusKind::Unmodified),
                     side,
                 });
             }
 
             // 目录全部在前、文件在后，各自按路径排序。
-            rows.sort_by(|a, b| {
-                b.is_dir
-                    .cmp(&a.is_dir)
-                    .then_with(|| a.path.cmp(&b.path))
-            });
+            rows.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.path.cmp(&b.path)));
             rows
         }
     }
@@ -223,12 +222,7 @@ fn status_rank(kind: FileStatusKind) -> u8 {
 /// 三个条件缺一不可：有非空消息、有已暂存内容（或开了 `-a`）、没有未解决冲突。
 /// 冲突时禁止提交是硬要求——git 自己也会拒绝，但提前禁用按钮比让用户
 /// 点完再看到报错好。
-pub fn can_commit(
-    message: &str,
-    has_staged: bool,
-    has_conflicts: bool,
-    commit_all: bool,
-) -> bool {
+pub fn can_commit(message: &str, has_staged: bool, has_conflicts: bool, commit_all: bool) -> bool {
     !message.trim().is_empty() && !has_conflicts && (has_staged || commit_all)
 }
 
@@ -310,7 +304,9 @@ pub fn amend_toggle_message(
     saved: Option<&str>,
 ) -> (String, Option<String>) {
     if turning_on {
-        let next = last.map(str::to_string).unwrap_or_else(|| current.to_string());
+        let next = last
+            .map(str::to_string)
+            .unwrap_or_else(|| current.to_string());
         (next, Some(current.to_string()))
     } else if Some(current) == last {
         (saved.unwrap_or_default().to_string(), None)
@@ -519,7 +515,11 @@ impl ChangesPanel {
                 .as_ref()
                 .map(|st| st.conflicted_count() > 0)
                 .unwrap_or(false);
-            (!s.is_empty(), conflicts, store.ensure_commit_allowed(self.amend).err())
+            (
+                !s.is_empty(),
+                conflicts,
+                store.ensure_commit_allowed(self.amend).err(),
+            )
         };
         if let Some(reason) = blocked {
             cx.emit(ChangesEvent::Commit {
@@ -593,28 +593,23 @@ impl Render for ChangesPanel {
 
         header = header
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        div()
-                            .id("changes-mode-toggle")
-                            .px_1()
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .bg(colors.diff_hunk_bg)
-                            .text_xs()
-                            .text_color(colors.text_muted)
-                            .child(SharedString::from(match self.mode {
-                                ChangesViewMode::Tree => "树视图",
-                                ChangesViewMode::Flat => "列表",
-                            }))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_mode(cx);
-                            })),
-                    )
+                div().flex().flex_row().items_center().gap_1().child(
+                    div()
+                        .id("changes-mode-toggle")
+                        .px_1()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                        .cursor_pointer()
+                        .bg(colors.diff_hunk_bg)
+                        .text_xs()
+                        .text_color(colors.text_muted)
+                        .child(SharedString::from(match self.mode {
+                            ChangesViewMode::Tree => "树视图",
+                            ChangesViewMode::Flat => "列表",
+                        }))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_mode(cx);
+                        })),
+                ),
             )
             .child(
                 div()
@@ -630,7 +625,7 @@ impl Render for ChangesPanel {
                             .flex_row()
                             .items_center()
                             .gap_1()
-                            .rounded_sm()
+                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
                             .text_xs()
@@ -647,7 +642,7 @@ impl Render for ChangesPanel {
                             .flex_row()
                             .items_center()
                             .gap_1()
-                            .rounded_sm()
+                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
                             .text_xs()
@@ -664,7 +659,7 @@ impl Render for ChangesPanel {
                             .flex_row()
                             .items_center()
                             .gap_1()
-                            .rounded_sm()
+                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
                             .text_xs()
@@ -714,7 +709,7 @@ impl Render for ChangesPanel {
                                     .id("changes-op-continue")
                                     .px_1()
                                     .py_0p5()
-                                    .rounded_sm()
+                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(if has_conflicts {
                                         colors.diff_hunk_bg
@@ -737,7 +732,7 @@ impl Render for ChangesPanel {
                                     .id("changes-op-abort")
                                     .px_1()
                                     .py_0p5()
-                                    .rounded_sm()
+                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.danger)
                                     .text_xs()
@@ -776,36 +771,34 @@ impl Render for ChangesPanel {
                 ChangeSide::Unstaged => colors.status_modified,
             };
 
-            let mut group_hdr = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .px_2()
-                .py_1()
-                .border_b_1()
-                .border_color(colors.border)
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(colors.text)
-                                .child(SharedString::from(side.label())),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(count_color)
-                                .child(SharedString::from(
+            let mut group_hdr =
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .px_2()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(colors.text)
+                                    .child(SharedString::from(side.label())),
+                            )
+                            .child(div().text_xs().text_color(count_color).child(
+                                SharedString::from(
                                     rows.iter().filter(|r| !r.is_dir).count().to_string(),
-                                )),
-                        ),
-                );
+                                ),
+                            )),
+                    );
 
             if !file_paths.is_empty() {
                 let all_paths = file_paths.clone();
@@ -816,7 +809,7 @@ impl Render for ChangesPanel {
                             side.label()
                         ))))
                         .px_1()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.diff_hunk_bg)
                         .text_xs()
@@ -859,7 +852,11 @@ impl Render for ChangesPanel {
                 } else {
                     row.label.clone()
                 };
-                let text_color = if row.is_dir { colors.text } else { colors.text_muted };
+                let text_color = if row.is_dir {
+                    colors.text
+                } else {
+                    colors.text_muted
+                };
                 let row_path = row.path.clone();
                 let is_dir = row.is_dir;
                 let is_untracked = row.status == FileStatusKind::Untracked;
@@ -881,7 +878,7 @@ impl Render for ChangesPanel {
                     .pr_2()
                     .gap_1()
                     .cursor_pointer()
-                    .hover(|s| s.bg(colors.diff_hunk_bg))
+                    .hover(|s| s.bg(colors.surface_hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if is_dir {
                             return;
@@ -893,9 +890,7 @@ impl Render for ChangesPanel {
                         // 行状态是渲染快照：外部合并后字形可能滞后，点按时
                         // 再以 store 的最新状态复核一次（文件树同款问题，
                         // 见 `RepoStore::is_path_conflicted`）。
-                        if is_conflicted
-                            || this.repo_store.read(cx).is_path_conflicted(&row_path)
-                        {
+                        if is_conflicted || this.repo_store.read(cx).is_path_conflicted(&row_path) {
                             cx.emit(ChangesEvent::OpenMerge {
                                 path: row_path.clone(),
                             });
@@ -925,11 +920,11 @@ impl Render for ChangesPanel {
                             row_idx
                         ))))
                         .px_1()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .text_xs()
                         .text_color(colors.text_muted)
-                        .hover(|s| s.bg(colors.selection_bg).text_color(colors.text))
+                        .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                         // Phase 3：暂存 / 取消暂存用 `FlintIcons` 的 Plus /
                         // Minus，**不用「+ / −」字符替身**。
                         .child(match side {
@@ -959,11 +954,11 @@ impl Render for ChangesPanel {
                                 "chg-ignore-{row_idx}"
                             ))))
                             .px_1()
-                            .rounded_sm()
+                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .text_xs()
                             .text_color(colors.text_muted)
-                            .hover(|s| s.bg(colors.diff_hunk_bg))
+                            .hover(|s| s.bg(colors.surface_hover))
                             // Phase 3：「加入 .gitignore」用 `FlintIcons` 的 Ban
                             //（带斜线的圆），**不用 Unicode「⊘」替身**。
                             .child(icon(FlintIconName::Ban))
@@ -982,7 +977,7 @@ impl Render for ChangesPanel {
                                 "chg-discard-{row_idx}"
                             ))))
                             .px_1()
-                            .rounded_sm()
+                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .text_xs()
                             .text_color(colors.danger)
@@ -1028,12 +1023,12 @@ impl Render for ChangesPanel {
                 div()
                     .id(ElementId::Name(SharedString::from(format!("cc-{short}"))))
                     .px_1()
-                    .rounded_sm()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.chrome_bg)
                     .text_xs()
                     .text_color(colors.text_muted)
-                    .hover(|s| s.bg(colors.selection_bg).text_color(colors.text))
+                    .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                     .child(SharedString::from(*short))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let next = apply_prefix(&this.message, &p);
@@ -1059,7 +1054,11 @@ impl Render for ChangesPanel {
                         div()
                             .text_xs()
                             .text_color(colors.text_muted)
-                            .child(if self.amend { "Amend 上次提交" } else { "提交信息" }),
+                            .child(if self.amend {
+                                "Amend 上次提交"
+                            } else {
+                                "提交信息"
+                            }),
                     )
                     .child(
                         div()
@@ -1071,7 +1070,7 @@ impl Render for ChangesPanel {
                                 div()
                                     .id("commit-history-toggle")
                                     .px_1()
-                                    .rounded_sm()
+                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(if self.history_open {
                                         colors.selection_bg
@@ -1087,20 +1086,22 @@ impl Render for ChangesPanel {
                                     })),
                             )
                             .child(
-                        div()
-                            .id("amend-toggle")
-                            .px_1()
-                            .rounded_sm()
-                            .cursor_pointer()
-                            .bg(if self.amend {
-                                colors.selection_bg
-                            } else {
-                                colors.chrome_bg
-                            })
-                            .text_xs()
-                            .text_color(colors.text_muted)
-                            .child("Amend")
-                            .on_click(cx.listener(|this, _, window, cx| this.toggle_amend(window, cx))),
+                                div()
+                                    .id("amend-toggle")
+                                    .px_1()
+                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                                    .cursor_pointer()
+                                    .bg(if self.amend {
+                                        colors.selection_bg
+                                    } else {
+                                        colors.chrome_bg
+                                    })
+                                    .text_xs()
+                                    .text_color(colors.text_muted)
+                                    .child("Amend")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_amend(window, cx)
+                                    })),
                             ),
                     ),
             )
@@ -1112,7 +1113,7 @@ impl Render for ChangesPanel {
                 .flex_col()
                 .gap_1()
                 .p_1()
-                .rounded_sm()
+                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .bg(colors.chrome_bg)
                 .border_1()
                 .border_color(colors.border);
@@ -1133,12 +1134,12 @@ impl Render for ChangesPanel {
                         ))))
                         .px_1()
                         .py_0p5()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .overflow_hidden()
                         .text_xs()
                         .text_color(colors.text_muted)
-                        .hover(|st| st.bg(colors.selection_bg).text_color(colors.text))
+                        .hover(|st| st.bg(colors.surface_hover).text_color(colors.text))
                         .child(SharedString::from(history_entry_label(entry)))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.history_open = false;
@@ -1185,11 +1186,19 @@ impl Render for ChangesPanel {
                 .id("commit-and-push-button")
                 .px_2()
                 .py_1()
-                .rounded_sm()
+                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .cursor_pointer()
-                .bg(if can { colors.accent } else { colors.diff_hunk_bg })
+                .bg(if can {
+                    colors.accent
+                } else {
+                    colors.diff_hunk_bg
+                })
                 .text_xs()
-                .text_color(if can { colors.accent_fg } else { colors.text_muted })
+                .text_color(if can {
+                    colors.accent_fg
+                } else {
+                    colors.text_muted
+                })
                 .child("Commit & Push")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.try_commit(true, cx);
@@ -1207,11 +1216,19 @@ impl Render for ChangesPanel {
                         .id("commit-button")
                         .px_2()
                         .py_1()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
-                        .bg(if can { colors.accent } else { colors.diff_hunk_bg })
+                        .bg(if can {
+                            colors.accent
+                        } else {
+                            colors.diff_hunk_bg
+                        })
                         .text_xs()
-                        .text_color(if can { colors.accent_fg } else { colors.text_muted })
+                        .text_color(if can {
+                            colors.accent_fg
+                        } else {
+                            colors.text_muted
+                        })
                         .child(if self.amend { "Amend" } else { "Commit" })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.try_commit(false, cx);
@@ -1223,7 +1240,7 @@ impl Render for ChangesPanel {
                         .id("commit-all-toggle")
                         .px_2()
                         .py_1()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(if self.commit_all {
                             colors.selection_bg
@@ -1268,7 +1285,7 @@ impl Render for ChangesPanel {
                                     .id("discard-cancel")
                                     .px_2()
                                     .py_1()
-                                    .rounded_sm()
+                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.chrome_bg)
                                     .text_xs()
@@ -1283,7 +1300,7 @@ impl Render for ChangesPanel {
                                     .id("discard-confirm")
                                     .px_2()
                                     .py_1()
-                                    .rounded_sm()
+                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.danger)
                                     .text_xs()
@@ -1322,8 +1339,10 @@ mod tests {
 
     #[test]
     fn flat_mode_lists_sorted_paths() {
-        let entries = [entry("b.rs", FileStatusKind::Unmodified, FileStatusKind::Modified),
-            entry("a.rs", FileStatusKind::Unmodified, FileStatusKind::Modified)];
+        let entries = [
+            entry("b.rs", FileStatusKind::Unmodified, FileStatusKind::Modified),
+            entry("a.rs", FileStatusKind::Unmodified, FileStatusKind::Modified),
+        ];
         let refs: Vec<&FileStatusEntry> = entries.iter().collect();
         let rows = build_rows(&refs, ChangeSide::Unstaged, ChangesViewMode::Flat);
 
@@ -1336,8 +1355,18 @@ mod tests {
 
     #[test]
     fn tree_mode_groups_by_directory() {
-        let entries = [entry("src/main.rs", FileStatusKind::Unmodified, FileStatusKind::Modified),
-            entry("README.md", FileStatusKind::Unmodified, FileStatusKind::Modified)];
+        let entries = [
+            entry(
+                "src/main.rs",
+                FileStatusKind::Unmodified,
+                FileStatusKind::Modified,
+            ),
+            entry(
+                "README.md",
+                FileStatusKind::Unmodified,
+                FileStatusKind::Modified,
+            ),
+        ];
         let refs: Vec<&FileStatusEntry> = entries.iter().collect();
         let rows = build_rows(&refs, ChangeSide::Unstaged, ChangesViewMode::Tree);
 
@@ -1350,8 +1379,18 @@ mod tests {
 
     #[test]
     fn tree_mode_puts_dirs_first() {
-        let entries = [entry("zzz.txt", FileStatusKind::Unmodified, FileStatusKind::Modified),
-            entry("aaa/x.rs", FileStatusKind::Unmodified, FileStatusKind::Modified)];
+        let entries = [
+            entry(
+                "zzz.txt",
+                FileStatusKind::Unmodified,
+                FileStatusKind::Modified,
+            ),
+            entry(
+                "aaa/x.rs",
+                FileStatusKind::Unmodified,
+                FileStatusKind::Modified,
+            ),
+        ];
         let refs: Vec<&FileStatusEntry> = entries.iter().collect();
         let rows = build_rows(&refs, ChangeSide::Unstaged, ChangesViewMode::Tree);
         assert!(rows[0].is_dir, "目录应排在最前");
@@ -1359,9 +1398,23 @@ mod tests {
 
     #[test]
     fn rows_to_paths_expands_directory() {
-        let entries = [entry("src/a.rs", FileStatusKind::Unmodified, FileStatusKind::Modified),
-            entry("src/b.rs", FileStatusKind::Unmodified, FileStatusKind::Modified),
-            entry("other.rs", FileStatusKind::Unmodified, FileStatusKind::Modified)];
+        let entries = [
+            entry(
+                "src/a.rs",
+                FileStatusKind::Unmodified,
+                FileStatusKind::Modified,
+            ),
+            entry(
+                "src/b.rs",
+                FileStatusKind::Unmodified,
+                FileStatusKind::Modified,
+            ),
+            entry(
+                "other.rs",
+                FileStatusKind::Unmodified,
+                FileStatusKind::Modified,
+            ),
+        ];
         let refs: Vec<&FileStatusEntry> = entries.iter().collect();
         let rows = build_rows(&refs, ChangeSide::Unstaged, ChangesViewMode::Tree);
 
@@ -1382,7 +1435,10 @@ mod tests {
             status: FileStatusKind::Modified,
             side: ChangeSide::Unstaged,
         };
-        assert_eq!(rows_to_paths(std::slice::from_ref(&row), &row), vec!["a.rs"]);
+        assert_eq!(
+            rows_to_paths(std::slice::from_ref(&row), &row),
+            vec!["a.rs"]
+        );
     }
 
     // ---- 提交门禁 ----
@@ -1392,8 +1448,14 @@ mod tests {
         assert!(can_commit("feat: x", true, false, false));
         assert!(!can_commit("", true, false, false), "空消息不能提交");
         assert!(!can_commit("   ", true, false, false), "纯空白也不能提交");
-        assert!(!can_commit("feat: x", false, false, false), "无暂存内容不能提交");
-        assert!(can_commit("feat: x", false, false, true), "开 -a 时无需暂存");
+        assert!(
+            !can_commit("feat: x", false, false, false),
+            "无暂存内容不能提交"
+        );
+        assert!(
+            can_commit("feat: x", false, false, true),
+            "开 -a 时无需暂存"
+        );
     }
 
     #[test]
@@ -1479,8 +1541,14 @@ mod tests {
 
     #[test]
     fn commit_panel_state_allows_commit_but_blocks_amend_during_merge() {
-        let (can, reason) =
-            commit_panel_state("merge", true, false, false, false, Some(InProgressOp::Merge));
+        let (can, reason) = commit_panel_state(
+            "merge",
+            true,
+            false,
+            false,
+            false,
+            Some(InProgressOp::Merge),
+        );
         assert!(can);
         assert_eq!(reason, None);
 
@@ -1497,8 +1565,7 @@ mod tests {
 
     #[test]
     fn amend_on_backfills_last_message_and_saves_draft() {
-        let (next, saved) =
-            amend_toggle_message(true, "feat: draft", Some("fix: last"), None);
+        let (next, saved) = amend_toggle_message(true, "feat: draft", Some("fix: last"), None);
         assert_eq!(next, "fix: last");
         assert_eq!(saved.as_deref(), Some("feat: draft"));
     }
@@ -1540,8 +1607,7 @@ mod tests {
 
     #[test]
     fn amend_off_without_saved_draft_clears_backfill() {
-        let (next, saved) =
-            amend_toggle_message(false, "fix: last", Some("fix: last"), None);
+        let (next, saved) = amend_toggle_message(false, "fix: last", Some("fix: last"), None);
         assert_eq!(next, "");
         assert_eq!(saved, None);
     }

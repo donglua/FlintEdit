@@ -16,27 +16,27 @@ use crate::platform::menus::app_actions::*;
 use crate::state::{RepoEvent, RepoStore, StoreHandle};
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme;
-use crate::views::{DiffEvent, EditableDiff, GitGraphEvent, GitGraphView, MergeView, MergeViewEvent};
+use crate::views::{
+    DiffEvent, EditableDiff, GitGraphEvent, GitGraphView, MergeView, MergeViewEvent,
+};
 use crate::window_manager::ExitFlush;
 use crate::workbench::bottom_bar::BottomBar;
+use crate::workbench::branch_popover::{BranchPopover as BranchPopoverDialog, BranchPopoverEvent};
 use crate::workbench::changes::{ChangesEvent, ChangesPanel};
 use crate::workbench::file_ops_dialog::{FileOpsDialog, FileOpsEvent};
 use crate::workbench::file_tree::{
     is_at_or_under, parent_rel, remap_prefix, FileTreeEvent, FileTreePanel,
 };
 use crate::workbench::find_in_files::{FindInFilesEvent, FindInFilesPanel};
-use crate::workbench::recent_files::{RecentFiles as RecentFilesModal, RecentFilesEvent};
-use crate::workbench::branch_popover::{
-    BranchPopover as BranchPopoverDialog, BranchPopoverEvent,
-};
 use crate::workbench::nav_rail::{NavRailItem, WorkspaceMode, NAV_RAIL_WIDTH_PX};
 use crate::workbench::push_dialog::{PushDialog as PushDialogModal, PushDialogEvent};
 use crate::workbench::quick_open::{QuickOpen as QuickOpenModal, QuickOpenEvent};
+use crate::workbench::recent_files::{RecentFiles as RecentFilesModal, RecentFilesEvent};
 use crate::workbench::settings::{AppSettings, SettingsEvent, SettingsModal};
-use crate::workbench::tag_dialog::{TagDialog as TagDialogModal, TagDialogEvent};
 use crate::workbench::stash::{StashEvent, StashPanel};
 use crate::workbench::status_bar::{StatusBar, StatusBarEvent};
 use crate::workbench::tabs::{TabHost, TabHostEvent};
+use crate::workbench::tag_dialog::{TagDialog as TagDialogModal, TagDialogEvent};
 
 /// 左侧栏宽度（逻辑像素）。Darcula 的默认观感约 240，够放两级目录。
 pub const LEFT_DOCK_WIDTH: Pixels = px(240.);
@@ -497,8 +497,7 @@ impl Workbench {
                     merge.update(cx, |view, cx| {
                         match merge_file {
                             Some(file) => {
-                                let same =
-                                    view.file.as_ref().is_some_and(|f| f.path == file.path);
+                                let same = view.file.as_ref().is_some_and(|f| f.path == file.path);
                                 if !same {
                                     view.load(file);
                                 } else {
@@ -629,152 +628,153 @@ impl Workbench {
 
         // 监听 ChangesPanel 交互事件。
         let changes = self.changes_panel.clone();
-        cx.subscribe_in(&changes, window, |this, _, event: &ChangesEvent, window, cx| {
-            let store_entity = this.repo_store.clone();
-            match event.clone() {
-                ChangesEvent::OpenDiff {
-                    path,
-                    staged,
-                    is_untracked,
-                } => {
-                    let handle = store_entity.update(cx, |s, _| {
-                        s.viewing_staged = staged;
+        cx.subscribe_in(
+            &changes,
+            window,
+            |this, _, event: &ChangesEvent, window, cx| {
+                let store_entity = this.repo_store.clone();
+                match event.clone() {
+                    ChangesEvent::OpenDiff {
+                        path,
+                        staged,
+                        is_untracked,
+                    } => {
+                        let handle = store_entity.update(cx, |s, _| {
+                            s.viewing_staged = staged;
+                            if is_untracked && !staged {
+                                s.pending_writes += 1;
+                            }
+                            StoreHandle::from_store(s)
+                        });
                         if is_untracked && !staged {
-                            s.pending_writes += 1;
-                        }
-                        StoreHandle::from_store(s)
-                    });
-                    if is_untracked && !staged {
-                        store_entity.update(cx, |_, cx| {
-                            handle.prepare_untracked_diff(path, cx);
-                        });
-                    } else {
-                        store_entity.update(cx, |_, cx| {
-                            handle.refresh_diff(path, cx);
-                        });
-                    }
-                    // Phase 4：Diff 是 TabHost 里的一页，切页 + 切中心面板。
-                    this.tab_host.update(cx, |host, cx| {
-                        host.show_diff(cx);
-                    });
-                    this.show_editor(window, cx);
-                }
-                ChangesEvent::OpenMerge { path } => {
-                    this.open_merge_resolver(path, window, cx);
-                }
-                ChangesEvent::StagePaths(paths) => {
-                    let handle = StoreHandle::from_store(store_entity.read(cx));
-                    store_entity.update(cx, |s, cx| {
-                        s.pending_writes += 1;
-                        handle.stage_files(paths, cx);
-                    });
-                }
-                ChangesEvent::UnstagePaths(paths) => {
-                    let handle = StoreHandle::from_store(store_entity.read(cx));
-                    store_entity.update(cx, |s, cx| {
-                        s.pending_writes += 1;
-                        handle.unstage_files(paths, cx);
-                    });
-                }
-                ChangesEvent::DiscardFile { path, is_untracked } => {
-                    let handle = StoreHandle::from_store(store_entity.read(cx));
-                    store_entity.update(cx, |s, cx| {
-                        s.pending_writes += 1;
-                        handle.discard_file(path, is_untracked, cx);
-                    });
-                }
-                ChangesEvent::Commit {
-                    message,
-                    amend,
-                    all,
-                    push_after,
-                } => {
-                    // 提交守卫在**进入写队列之前**完成（决策 #25 / #25b）。
-                    //
-                    // 放在这里的理由：`StoreHandle` 刻意不持有 `RepoStore`
-                    // （会触发 GPUI 重入 abort），因此它读不到 `status`；而本处
-                    // 在 `update` 闭包之外，可以安全 `read` 实体拿到最新状态。
-                    //
-                    // 三个提交入口（快捷键 / 菜单 / 面板按钮）最终都会汇到这条
-                    // `ChangesEvent::Commit`，所以这里是唯一的收口点。
-                    let blocked = store_entity
-                        .read(cx)
-                        .ensure_commit_allowed(amend)
-                        .err();
-                    if let Some(blocked) = blocked {
-                        // 不进写队列：立刻反馈，且不留一个注定失败的 git 子进程。
-                        // 输入框内容保持原样，用户处理完冲突后可以直接再提交。
-                        store_entity.update(cx, |_, cx| {
-                            cx.emit(RepoEvent::Toast(blocked.message().to_string()));
-                        });
-                        return;
-                    }
-
-                    let handle = StoreHandle::from_store(store_entity.read(cx));
-                    store_entity.update(cx, |s, cx| {
-                        s.pending_writes += 1;
-                        if push_after {
-                            handle.commit_and_push(message, all, cx);
+                            store_entity.update(cx, |_, cx| {
+                                handle.prepare_untracked_diff(path, cx);
+                            });
                         } else {
-                            handle.commit(message, amend, all, cx);
+                            store_entity.update(cx, |_, cx| {
+                                handle.refresh_diff(path, cx);
+                            });
                         }
-                    });
-                    // 提交发起后同步清空输入框（若失败用户可从日志回看；成功由 RepoStore 清 draft）。
-                    this.changes_panel.update(cx, |panel, cx| {
-                        panel.set_message("", window, cx);
-                        panel.amend = false;
-                        panel.pre_amend_draft = None;
-                    });
+                        // Phase 4：Diff 是 TabHost 里的一页，切页 + 切中心面板。
+                        this.tab_host.update(cx, |host, cx| {
+                            host.show_diff(cx);
+                        });
+                        this.show_editor(window, cx);
+                    }
+                    ChangesEvent::OpenMerge { path } => {
+                        this.open_merge_resolver(path, window, cx);
+                    }
+                    ChangesEvent::StagePaths(paths) => {
+                        let handle = StoreHandle::from_store(store_entity.read(cx));
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.stage_files(paths, cx);
+                        });
+                    }
+                    ChangesEvent::UnstagePaths(paths) => {
+                        let handle = StoreHandle::from_store(store_entity.read(cx));
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.unstage_files(paths, cx);
+                        });
+                    }
+                    ChangesEvent::DiscardFile { path, is_untracked } => {
+                        let handle = StoreHandle::from_store(store_entity.read(cx));
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.discard_file(path, is_untracked, cx);
+                        });
+                    }
+                    ChangesEvent::Commit {
+                        message,
+                        amend,
+                        all,
+                        push_after,
+                    } => {
+                        // 提交守卫在**进入写队列之前**完成（决策 #25 / #25b）。
+                        //
+                        // 放在这里的理由：`StoreHandle` 刻意不持有 `RepoStore`
+                        // （会触发 GPUI 重入 abort），因此它读不到 `status`；而本处
+                        // 在 `update` 闭包之外，可以安全 `read` 实体拿到最新状态。
+                        //
+                        // 三个提交入口（快捷键 / 菜单 / 面板按钮）最终都会汇到这条
+                        // `ChangesEvent::Commit`，所以这里是唯一的收口点。
+                        let blocked = store_entity.read(cx).ensure_commit_allowed(amend).err();
+                        if let Some(blocked) = blocked {
+                            // 不进写队列：立刻反馈，且不留一个注定失败的 git 子进程。
+                            // 输入框内容保持原样，用户处理完冲突后可以直接再提交。
+                            store_entity.update(cx, |_, cx| {
+                                cx.emit(RepoEvent::Toast(blocked.message().to_string()));
+                            });
+                            return;
+                        }
+
+                        let handle = StoreHandle::from_store(store_entity.read(cx));
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            if push_after {
+                                handle.commit_and_push(message, all, cx);
+                            } else {
+                                handle.commit(message, amend, all, cx);
+                            }
+                        });
+                        // 提交发起后同步清空输入框（若失败用户可从日志回看；成功由 RepoStore 清 draft）。
+                        this.changes_panel.update(cx, |panel, cx| {
+                            panel.set_message("", window, cx);
+                            panel.amend = false;
+                            panel.pre_amend_draft = None;
+                        });
+                    }
+                    ChangesEvent::Push => {
+                        let handle = StoreHandle::from_store(store_entity.read(cx));
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.push(false, cx);
+                        });
+                    }
+                    ChangesEvent::Pull => {
+                        let handle = StoreHandle::from_store(store_entity.read(cx));
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.pull(AppSettings::load().pull_strategy, cx);
+                        });
+                    }
+                    ChangesEvent::Fetch => {
+                        let handle = StoreHandle::from_store(store_entity.read(cx));
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.fetch(cx);
+                        });
+                    }
+                    ChangesEvent::AddToGitignore(path) => {
+                        let handle = StoreHandle::from_store(store_entity.read(cx));
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.add_to_gitignore(path.clone(), cx);
+                        });
+                    }
+                    ChangesEvent::ContinueOperation => {
+                        let handle = StoreHandle::from_store(store_entity.read(cx));
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.continue_operation(cx);
+                        });
+                    }
+                    ChangesEvent::AbortOperation => {
+                        let handle = StoreHandle::from_store(store_entity.read(cx));
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.abort_operation(cx);
+                        });
+                    }
+                    ChangesEvent::MessageDraftChanged(draft) => {
+                        store_entity.update(cx, |s, _| {
+                            s.commit_draft = draft;
+                        });
+                    }
                 }
-                ChangesEvent::Push => {
-                    let handle = StoreHandle::from_store(store_entity.read(cx));
-                    store_entity.update(cx, |s, cx| {
-                        s.pending_writes += 1;
-                        handle.push(false, cx);
-                    });
-                }
-                ChangesEvent::Pull => {
-                    let handle = StoreHandle::from_store(store_entity.read(cx));
-                    store_entity.update(cx, |s, cx| {
-                        s.pending_writes += 1;
-                        handle.pull(AppSettings::load().pull_strategy, cx);
-                    });
-                }
-                ChangesEvent::Fetch => {
-                    let handle = StoreHandle::from_store(store_entity.read(cx));
-                    store_entity.update(cx, |s, cx| {
-                        s.pending_writes += 1;
-                        handle.fetch(cx);
-                    });
-                }
-                ChangesEvent::AddToGitignore(path) => {
-                let handle = StoreHandle::from_store(store_entity.read(cx));
-                store_entity.update(cx, |s, cx| {
-                    s.pending_writes += 1;
-                    handle.add_to_gitignore(path.clone(), cx);
-                });
-            }
-            ChangesEvent::ContinueOperation => {
-                    let handle = StoreHandle::from_store(store_entity.read(cx));
-                    store_entity.update(cx, |s, cx| {
-                        s.pending_writes += 1;
-                        handle.continue_operation(cx);
-                    });
-                }
-                ChangesEvent::AbortOperation => {
-                    let handle = StoreHandle::from_store(store_entity.read(cx));
-                    store_entity.update(cx, |s, cx| {
-                        s.pending_writes += 1;
-                        handle.abort_operation(cx);
-                    });
-                }
-                ChangesEvent::MessageDraftChanged(draft) => {
-                    store_entity.update(cx, |s, _| {
-                        s.commit_draft = draft;
-                    });
-                }
-            }
-        })
+            },
+        )
         .detach();
 
         // 监听 EditableDiff 交互事件。
@@ -857,7 +857,8 @@ impl Workbench {
                             .background_executor()
                             .spawn(async move {
                                 std::fs::read(root.join(&path_bg)).ok().map(|bytes| {
-                                    let d = flint_core::text::encoding::detect_encoding(&bytes, None);
+                                    let d =
+                                        flint_core::text::encoding::detect_encoding(&bytes, None);
                                     (d.text, d.encoding, d.line_ending, d.has_bom)
                                 })
                             })
@@ -898,7 +899,14 @@ impl Workbench {
                     });
                     store_entity.update(cx, |s, cx| {
                         s.pending_writes += 1;
-                        handle.save_worktree_text(path, content, encoding, line_ending, has_bom, cx);
+                        handle.save_worktree_text(
+                            path,
+                            content,
+                            encoding,
+                            line_ending,
+                            has_bom,
+                            cx,
+                        );
                     });
                 }
             }
@@ -907,101 +915,111 @@ impl Workbench {
 
         // 监听 FileTreePanel 打开文件事件。
         let tree = self.left_panel.clone();
-        cx.subscribe_in(&tree, window, |this, _, event: &FileTreeEvent, window, cx| match event {
-            FileTreeEvent::OpenFile(path) => {
-                this.open_editor_path(path.clone(), window, cx);
-            }
-            FileTreeEvent::OpenMerge(path) => {
-                this.open_merge_resolver(path.clone(), window, cx);
-            }
-            FileTreeEvent::RequestCreate { parent, is_dir } => {
-                this.open_file_ops_create(parent.clone(), *is_dir, window, cx);
-            }
-            FileTreeEvent::RequestRename { path, is_dir } => {
-                this.open_file_ops_rename(path.clone(), *is_dir, window, cx);
-            }
-            FileTreeEvent::RequestDelete { path, is_dir } => {
-                this.open_file_ops_delete(path.clone(), *is_dir, window, cx);
-            }
-            FileTreeEvent::RevealInFileManager { path, is_dir: _ } => {
-                this.reveal_in_file_manager(path, cx);
-            }
-        })
+        cx.subscribe_in(
+            &tree,
+            window,
+            |this, _, event: &FileTreeEvent, window, cx| match event {
+                FileTreeEvent::OpenFile(path) => {
+                    this.open_editor_path(path.clone(), window, cx);
+                }
+                FileTreeEvent::OpenMerge(path) => {
+                    this.open_merge_resolver(path.clone(), window, cx);
+                }
+                FileTreeEvent::RequestCreate { parent, is_dir } => {
+                    this.open_file_ops_create(parent.clone(), *is_dir, window, cx);
+                }
+                FileTreeEvent::RequestRename { path, is_dir } => {
+                    this.open_file_ops_rename(path.clone(), *is_dir, window, cx);
+                }
+                FileTreeEvent::RequestDelete { path, is_dir } => {
+                    this.open_file_ops_delete(path.clone(), *is_dir, window, cx);
+                }
+                FileTreeEvent::RevealInFileManager { path, is_dir: _ } => {
+                    this.reveal_in_file_manager(path, cx);
+                }
+            },
+        )
         .detach();
 
         // 监听 TabHost 激活标签页变化 -> 同步状态栏编码/EOL。
         let tabs = self.tab_host.clone();
-        cx.subscribe_in(&tabs, window, |this, _, event: &TabHostEvent, window, cx| match event {
-            // Cmd+Click 与 F12 走同一条路径：符号提取、候选面板、Toast
-            // 全部共用，只是触发方式不同。
-            TabHostEvent::GotoDefinitionAtCursor => {
-                this.goto_definition_requested = true;
-                cx.notify();
-            }
-            TabHostEvent::ActiveTabChanged {
-                encoding,
-                line_ending,
-                large_file,
-                ..
-            } => {
-                let enc = encoding.clone();
-                let eol = *line_ending;
-                let lf = *large_file;
-                this.repo_store.update(cx, |s, cx| {
-                    s.active_encoding = enc;
-                    s.active_line_ending = eol;
-                    s.large_file_mode = lf;
+        cx.subscribe_in(
+            &tabs,
+            window,
+            |this, _, event: &TabHostEvent, window, cx| match event {
+                // Cmd+Click 与 F12 走同一条路径：符号提取、候选面板、Toast
+                // 全部共用，只是触发方式不同。
+                TabHostEvent::GotoDefinitionAtCursor => {
+                    this.goto_definition_requested = true;
                     cx.notify();
-                });
-            }
-            TabHostEvent::BlameNeeded(path) => {
-                let path = path.clone();
-                let store_entity = this.repo_store.clone();
-                let handle = StoreHandle::from_store(store_entity.read(cx));
-                store_entity.update(cx, |_, cx| {
-                    handle.load_blame(path, cx);
-                });
-            }
-            TabHostEvent::CursorChanged(cursor) => {
-                let cursor = *cursor;
-                this.status_bar.update(cx, |sb, cx| {
-                    if sb.cursor != cursor {
-                        sb.cursor = cursor;
-                        cx.notify();
-                    }
-                });
-            }
-            TabHostEvent::BlameCommit(oid) => {
-                // 点击 Blame 行跳转：打开 Git Log 抽屉并定位该提交。
-                let oid = oid.clone();
-                this.nav_rail_active = NavRailItem::GitLog;
-                this.open_git_graph(window, cx);
-                if let Some(graph) = this.graph_view.clone() {
-                    graph.update(cx, |view, cx| {
-                        view.select_commit(oid.clone(), cx);
+                }
+                TabHostEvent::ActiveTabChanged {
+                    encoding,
+                    line_ending,
+                    large_file,
+                    ..
+                } => {
+                    let enc = encoding.clone();
+                    let eol = *line_ending;
+                    let lf = *large_file;
+                    this.repo_store.update(cx, |s, cx| {
+                        s.active_encoding = enc;
+                        s.active_line_ending = eol;
+                        s.large_file_mode = lf;
                         cx.notify();
                     });
                 }
-                let store_entity = this.repo_store.clone();
-                let handle = StoreHandle::from_store(store_entity.read(cx));
-                store_entity.update(cx, |_, cx| {
-                    handle.load_commit_diffs(oid, cx);
-                });
-            }
-            TabHostEvent::Toast(msg) => {
-                let msg = msg.clone();
-                this.status_bar.update(cx, |sb, cx| {
-                    sb.set_toast(msg, cx);
-                    cx.notify();
-                });
-            }
-        })
+                TabHostEvent::BlameNeeded(path) => {
+                    let path = path.clone();
+                    let store_entity = this.repo_store.clone();
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |_, cx| {
+                        handle.load_blame(path, cx);
+                    });
+                }
+                TabHostEvent::CursorChanged(cursor) => {
+                    let cursor = *cursor;
+                    this.status_bar.update(cx, |sb, cx| {
+                        if sb.cursor != cursor {
+                            sb.cursor = cursor;
+                            cx.notify();
+                        }
+                    });
+                }
+                TabHostEvent::BlameCommit(oid) => {
+                    // 点击 Blame 行跳转：打开 Git Log 抽屉并定位该提交。
+                    let oid = oid.clone();
+                    this.nav_rail_active = NavRailItem::GitLog;
+                    this.open_git_graph(window, cx);
+                    if let Some(graph) = this.graph_view.clone() {
+                        graph.update(cx, |view, cx| {
+                            view.select_commit(oid.clone(), cx);
+                            cx.notify();
+                        });
+                    }
+                    let store_entity = this.repo_store.clone();
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |_, cx| {
+                        handle.load_commit_diffs(oid, cx);
+                    });
+                }
+                TabHostEvent::Toast(msg) => {
+                    let msg = msg.clone();
+                    this.status_bar.update(cx, |sb, cx| {
+                        sb.set_toast(msg, cx);
+                        cx.notify();
+                    });
+                }
+            },
+        )
         .detach();
 
         // 监听 StatusBar 点击事件。
         let sb = self.status_bar.clone();
-        cx.subscribe_in(&sb, window, |this, _, event: &StatusBarEvent, window, cx| {
-            match event {
+        cx.subscribe_in(
+            &sb,
+            window,
+            |this, _, event: &StatusBarEvent, window, cx| match event {
                 StatusBarEvent::OpenBottomBar => {
                     if !(this.bottom_open && this.bottom_kind == BottomKind::CommandLog) {
                         this.toggle_bottom(window, cx);
@@ -1032,8 +1050,8 @@ impl Workbench {
                         host.convert_active_encoding(choice, cx);
                     });
                 }
-            }
-        })
+            },
+        )
         .detach();
     }
 
@@ -1083,7 +1101,8 @@ impl Workbench {
         let Some(ctx_snapshot) = self.tab_host.read(cx).active_cursor_context(cx) else {
             return;
         };
-        let Some(symbol) = crate::symbols_host::word_at(&ctx_snapshot.line_text, ctx_snapshot.character)
+        let Some(symbol) =
+            crate::symbols_host::word_at(&ctx_snapshot.line_text, ctx_snapshot.character)
         else {
             // 光标不在标识符上：静默忽略。弹「没找到定义」在这里是噪音 ——
             // 用户在空白处按 F12 是常态。
@@ -1276,18 +1295,9 @@ impl Workbench {
         }
 
         let event = match (stage, viewing_staged) {
-            (true, false) => DiffEvent::StageHunk {
-                path,
-                hunk_index,
-            },
-            (true, true) => DiffEvent::UnstageHunk {
-                path,
-                hunk_index,
-            },
-            (false, false) => DiffEvent::DiscardHunk {
-                path,
-                hunk_index,
-            },
+            (true, false) => DiffEvent::StageHunk { path, hunk_index },
+            (true, true) => DiffEvent::UnstageHunk { path, hunk_index },
+            (false, false) => DiffEvent::DiscardHunk { path, hunk_index },
             // 暂存侧不做「回滚」：那等于直接改 index，风险远超一次快捷键。
             (false, true) => return,
         };
@@ -1544,82 +1554,86 @@ impl Workbench {
         // 用 `subscribe_in` 而非 `subscribe`：`TagAt` 需要打开标签弹窗，
         // 而弹窗构造与 `show_and_focus` 都要 `&mut Window`。`subscribe` 的
         // 闭包签名不含 window，硬用会导致「borrowed data escapes」。
-        cx.subscribe_in(&view, window, |this, _, event: &GitGraphEvent, window, cx| match event {
-            GitGraphEvent::SelectCommit(oid) => {
-                let oid = oid.clone();
-                let store_entity = this.repo_store.clone();
-                let handle = StoreHandle::from_store(store_entity.read(cx));
-                store_entity.update(cx, |_, cx| {
-                    handle.load_commit_diffs(oid, cx);
-                });
-            }
-            GitGraphEvent::LoadMore => {
-                let store_entity = this.repo_store.clone();
-                let handle = StoreHandle::from_store(store_entity.read(cx));
-                this.history_limit = this.history_limit.saturating_add(HISTORY_PAGE_SIZE);
-                let (skip, filter, rev) = match &this.graph_view {
-                    Some(g) => {
-                        let g = g.read(cx);
-                        (
-                            g.page.rows.len(),
-                            g.file_filter().map(str::to_string),
-                            g.branch_filter.clone(),
-                        )
-                    }
-                    None => (0, None, None),
-                };
-                let limit = HISTORY_PAGE_SIZE;
-                store_entity.update(cx, |_, cx| match filter {
-                    Some(path) => handle.load_file_history(path, skip, limit, true, cx),
-                    None => handle.load_history_page(rev, skip, limit, true, cx),
-                });
-            }
-            // 右键菜单的提交级操作。视图只发「请求」，落地在这里 ——
-            // GitGraphView 不持有 RepoStore，也不该知道写队列的存在。
-            GitGraphEvent::CherryPick(oid) => {
-                let oid = oid.clone();
-                let store_entity = this.repo_store.clone();
-                let handle = StoreHandle::from_store(store_entity.read(cx));
-                store_entity.update(cx, |s, cx| {
-                    s.pending_writes += 1;
-                    handle.cherry_pick(oid, cx);
-                });
-            }
-            GitGraphEvent::Revert { oid, is_merge } => {
-                let (oid, is_merge) = (oid.clone(), *is_merge);
-                let store_entity = this.repo_store.clone();
-                let handle = StoreHandle::from_store(store_entity.read(cx));
-                store_entity.update(cx, |s, cx| {
-                    s.pending_writes += 1;
-                    handle.revert_commit(oid, is_merge, cx);
-                });
-            }
-            GitGraphEvent::Reset { oid, mode } => {
-                let (oid, mode) = (oid.clone(), *mode);
-                let store_entity = this.repo_store.clone();
-                let handle = StoreHandle::from_store(store_entity.read(cx));
-                store_entity.update(cx, |s, cx| {
-                    s.pending_writes += 1;
-                    handle.reset_to_commit(oid, mode, cx);
-                });
-            }
-            GitGraphEvent::BranchFilter(rev) => {
-                let rev = rev.clone();
-                this.history_limit = HISTORY_PAGE_SIZE;
-                let store_entity = this.repo_store.clone();
-                let handle = StoreHandle::from_store(store_entity.read(cx));
-                store_entity.update(cx, |_, cx| {
-                    handle.load_history_page(rev, 0, HISTORY_PAGE_SIZE, false, cx);
-                });
-            }
-            GitGraphEvent::TagAt(oid) => {
-                // 在该提交上建标签：复用 TagDialog，但把目标提交记下来，
-                // 避免用户建出来的是 HEAD 而不是他右键的那个提交。
-                let oid = oid.clone();
-                this.tag_target_oid = Some(oid);
-                this.open_tag_dialog(window, cx);
-            }
-        })
+        cx.subscribe_in(
+            &view,
+            window,
+            |this, _, event: &GitGraphEvent, window, cx| match event {
+                GitGraphEvent::SelectCommit(oid) => {
+                    let oid = oid.clone();
+                    let store_entity = this.repo_store.clone();
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |_, cx| {
+                        handle.load_commit_diffs(oid, cx);
+                    });
+                }
+                GitGraphEvent::LoadMore => {
+                    let store_entity = this.repo_store.clone();
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    this.history_limit = this.history_limit.saturating_add(HISTORY_PAGE_SIZE);
+                    let (skip, filter, rev) = match &this.graph_view {
+                        Some(g) => {
+                            let g = g.read(cx);
+                            (
+                                g.page.rows.len(),
+                                g.file_filter().map(str::to_string),
+                                g.branch_filter.clone(),
+                            )
+                        }
+                        None => (0, None, None),
+                    };
+                    let limit = HISTORY_PAGE_SIZE;
+                    store_entity.update(cx, |_, cx| match filter {
+                        Some(path) => handle.load_file_history(path, skip, limit, true, cx),
+                        None => handle.load_history_page(rev, skip, limit, true, cx),
+                    });
+                }
+                // 右键菜单的提交级操作。视图只发「请求」，落地在这里 ——
+                // GitGraphView 不持有 RepoStore，也不该知道写队列的存在。
+                GitGraphEvent::CherryPick(oid) => {
+                    let oid = oid.clone();
+                    let store_entity = this.repo_store.clone();
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.cherry_pick(oid, cx);
+                    });
+                }
+                GitGraphEvent::Revert { oid, is_merge } => {
+                    let (oid, is_merge) = (oid.clone(), *is_merge);
+                    let store_entity = this.repo_store.clone();
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.revert_commit(oid, is_merge, cx);
+                    });
+                }
+                GitGraphEvent::Reset { oid, mode } => {
+                    let (oid, mode) = (oid.clone(), *mode);
+                    let store_entity = this.repo_store.clone();
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |s, cx| {
+                        s.pending_writes += 1;
+                        handle.reset_to_commit(oid, mode, cx);
+                    });
+                }
+                GitGraphEvent::BranchFilter(rev) => {
+                    let rev = rev.clone();
+                    this.history_limit = HISTORY_PAGE_SIZE;
+                    let store_entity = this.repo_store.clone();
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |_, cx| {
+                        handle.load_history_page(rev, 0, HISTORY_PAGE_SIZE, false, cx);
+                    });
+                }
+                GitGraphEvent::TagAt(oid) => {
+                    // 在该提交上建标签：复用 TagDialog，但把目标提交记下来，
+                    // 避免用户建出来的是 HEAD 而不是他右键的那个提交。
+                    let oid = oid.clone();
+                    this.tag_target_oid = Some(oid);
+                    this.open_tag_dialog(window, cx);
+                }
+            },
+        )
         .detach();
 
         self.graph_view = Some(view.clone());
@@ -1737,26 +1751,30 @@ impl Workbench {
         }
         let view = cx.new(|cx| SettingsModal::with_window(window, cx));
 
-        cx.subscribe_in(&view, window, |this, _, event: &SettingsEvent, window, cx| {
-            match event.clone() {
-                SettingsEvent::ThemeChanged(preference) => {
-                    // 偏好变更：记下新偏好、重应用主题、重订阅系统外观
-                    //（订阅闭包捕获的是旧偏好，不重订阅会一直跟旧值走——
-                    // 见 `subscribe_system_appearance` 的注释）。
-                    this.theme_preference = preference;
-                    theme::install_with_preference(cx, preference, theme::system_dark(window));
-                    this.subscribe_system_appearance(window, cx);
+        cx.subscribe_in(
+            &view,
+            window,
+            |this, _, event: &SettingsEvent, window, cx| {
+                match event.clone() {
+                    SettingsEvent::ThemeChanged(preference) => {
+                        // 偏好变更：记下新偏好、重应用主题、重订阅系统外观
+                        //（订阅闭包捕获的是旧偏好，不重订阅会一直跟旧值走——
+                        // 见 `subscribe_system_appearance` 的注释）。
+                        this.theme_preference = preference;
+                        theme::install_with_preference(cx, preference, theme::system_dark(window));
+                        this.subscribe_system_appearance(window, cx);
+                    }
+                    SettingsEvent::FontSizeChanged { ui, mono } => {
+                        theme::set_font_sizes(ui, mono);
+                        theme::apply_preference(
+                            cx,
+                            this.theme_preference,
+                            theme::system_dark(window),
+                        );
+                    }
                 }
-                SettingsEvent::FontSizeChanged { ui, mono } => {
-                    theme::set_font_sizes(ui, mono);
-                    theme::apply_preference(
-                        cx,
-                        this.theme_preference,
-                        theme::system_dark(window),
-                    );
-                }
-            }
-        })
+            },
+        )
         .detach();
 
         self.settings_modal = Some(view.clone());
@@ -1902,16 +1920,18 @@ impl Workbench {
         }
         let modal = cx.new(|cx| QuickOpenModal::with_window(window, cx));
 
-        cx.subscribe_in(&modal, window, |this, _, event: &QuickOpenEvent, window, cx| {
-            match event {
+        cx.subscribe_in(
+            &modal,
+            window,
+            |this, _, event: &QuickOpenEvent, window, cx| match event {
                 QuickOpenEvent::OpenFile(path) => {
                     this.open_editor_path(path.clone(), window, cx);
                 }
                 QuickOpenEvent::Dismiss => {
                     cx.notify();
                 }
-            }
-        })
+            },
+        )
         .detach();
 
         self.quick_open = Some(modal.clone());
@@ -2034,62 +2054,70 @@ impl Workbench {
         }
         let modal = cx.new(|cx| FileOpsDialog::with_window(window, cx));
 
-        cx.subscribe_in(&modal, window, |this, _, event: &FileOpsEvent, window, cx| {
-            match event {
-                FileOpsEvent::Created { path, is_dir } => {
-                    let parent = parent_rel(path).to_string();
-                    this.left_panel.update(cx, |panel, cx| {
-                        panel.expand_to(&parent);
-                        cx.notify();
-                    });
-                    this.refresh_after_file_op(cx);
-                    if !is_dir {
-                        // 新建文件立刻打开编辑：建完还要自己去树上找
-                        // 是多余的一步（所有编辑器的共同行为）。
-                        this.open_editor_path(path.clone(), window, cx);
+        cx.subscribe_in(
+            &modal,
+            window,
+            |this, _, event: &FileOpsEvent, window, cx| {
+                match event {
+                    FileOpsEvent::Created { path, is_dir } => {
+                        let parent = parent_rel(path).to_string();
+                        this.left_panel.update(cx, |panel, cx| {
+                            panel.expand_to(&parent);
+                            cx.notify();
+                        });
+                        this.refresh_after_file_op(cx);
+                        if !is_dir {
+                            // 新建文件立刻打开编辑：建完还要自己去树上找
+                            // 是多余的一步（所有编辑器的共同行为）。
+                            this.open_editor_path(path.clone(), window, cx);
+                        }
                     }
-                }
-                FileOpsEvent::Renamed { from, to, is_dir: _ } => {
-                    // 已打开 Tab 与 Diff 视图的路径跟随新位置，
-                    // 否则保存会把文件写回旧路径。
-                    this.tab_host.update(cx, |host, cx| {
-                        host.rename_tabs(from, to, cx);
-                    });
-                    this.diff_view.update(cx, |diff, cx| {
-                        if let Some(new_path) = remap_prefix(&diff.path, from, to) {
-                            diff.path = new_path;
+                    FileOpsEvent::Renamed {
+                        from,
+                        to,
+                        is_dir: _,
+                    } => {
+                        // 已打开 Tab 与 Diff 视图的路径跟随新位置，
+                        // 否则保存会把文件写回旧路径。
+                        this.tab_host.update(cx, |host, cx| {
+                            host.rename_tabs(from, to, cx);
+                        });
+                        this.diff_view.update(cx, |diff, cx| {
+                            if let Some(new_path) = remap_prefix(&diff.path, from, to) {
+                                diff.path = new_path;
+                                cx.notify();
+                            }
+                        });
+                        this.left_panel.update(cx, |panel, cx| {
+                            panel.remap_expanded(from, to);
                             cx.notify();
-                        }
-                    });
-                    this.left_panel.update(cx, |panel, cx| {
-                        panel.remap_expanded(from, to);
-                        cx.notify();
-                    });
-                    this.refresh_after_file_op(cx);
-                }
-                FileOpsEvent::Deleted { path, is_dir: _ } => {
-                    // 关闭已删路径下的 Tab：留着可保存的 Tab
-                    // 一按 Ctrl+S 就把文件写回来，删除等于白删。
-                    this.tab_host.update(cx, |host, cx| {
-                        host.close_tabs_under(path, cx);
-                    });
-                    this.diff_view.update(cx, |diff, cx| {
-                        if is_at_or_under(&diff.path, path) {
-                            diff.path = String::new();
+                        });
+                        this.refresh_after_file_op(cx);
+                    }
+                    FileOpsEvent::Deleted { path, is_dir: _ } => {
+                        // 关闭已删路径下的 Tab：留着可保存的 Tab
+                        // 一按 Ctrl+S 就把文件写回来，删除等于白删。
+                        this.tab_host.update(cx, |host, cx| {
+                            host.close_tabs_under(path, cx);
+                        });
+                        this.diff_view.update(cx, |diff, cx| {
+                            if is_at_or_under(&diff.path, path) {
+                                diff.path = String::new();
+                                cx.notify();
+                            }
+                        });
+                        this.left_panel.update(cx, |panel, cx| {
+                            panel.prune_expanded(path);
                             cx.notify();
-                        }
-                    });
-                    this.left_panel.update(cx, |panel, cx| {
-                        panel.prune_expanded(path);
-                        cx.notify();
-                    });
-                    this.refresh_after_file_op(cx);
-                    this.toast(format!("已删除 {path}"), cx);
+                        });
+                        this.refresh_after_file_op(cx);
+                        this.toast(format!("已删除 {path}"), cx);
+                    }
+                    FileOpsEvent::Dismiss => {}
                 }
-                FileOpsEvent::Dismiss => {}
-            }
-            cx.notify();
-        })
+                cx.notify();
+            },
+        )
         .detach();
 
         self.file_ops_dialog = Some(modal.clone());
@@ -2241,40 +2269,44 @@ impl Workbench {
         }
         let modal = cx.new(|cx| TagDialogModal::with_window(window, cx));
 
-        cx.subscribe_in(&modal, window, |this, _, event: &TagDialogEvent, _window, cx| {
-            let store_entity = this.repo_store.clone();
-            let handle = StoreHandle::from_store(store_entity.read(cx));
-            match event {
-                TagDialogEvent::Create { name, message } => {
-                    let (name, message) = (name.clone(), message.clone());
-                    // 消费掉右键带入的目标：标签落在用户右键的那个提交上，
-                    // 而不是 HEAD。取走后清空，避免下一次无关的创建沿用旧目标。
-                    let target = this.tag_target_oid.take();
-                    store_entity.update(cx, |s, cx| {
-                        s.pending_writes += 1;
-                        handle.create_tag_at(name, message, target, cx);
-                    });
+        cx.subscribe_in(
+            &modal,
+            window,
+            |this, _, event: &TagDialogEvent, _window, cx| {
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                match event {
+                    TagDialogEvent::Create { name, message } => {
+                        let (name, message) = (name.clone(), message.clone());
+                        // 消费掉右键带入的目标：标签落在用户右键的那个提交上，
+                        // 而不是 HEAD。取走后清空，避免下一次无关的创建沿用旧目标。
+                        let target = this.tag_target_oid.take();
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.create_tag_at(name, message, target, cx);
+                        });
+                    }
+                    TagDialogEvent::Delete(name) => {
+                        let name = name.clone();
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.delete_tag(name, cx);
+                        });
+                    }
+                    TagDialogEvent::Push(name) => {
+                        let name = name.clone();
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            // 远端交给 core 的默认远端规则决定：弹窗不替用户
+                            // 猜「推哪个远端」，pin 一个会让多远端仓库出错。
+                            handle.push_tag(name, None, cx);
+                        });
+                    }
+                    TagDialogEvent::Dismiss => {}
                 }
-                TagDialogEvent::Delete(name) => {
-                    let name = name.clone();
-                    store_entity.update(cx, |s, cx| {
-                        s.pending_writes += 1;
-                        handle.delete_tag(name, cx);
-                    });
-                }
-                TagDialogEvent::Push(name) => {
-                    let name = name.clone();
-                    store_entity.update(cx, |s, cx| {
-                        s.pending_writes += 1;
-                        // 远端交给 core 的默认远端规则决定：弹窗不替用户
-                        // 猜「推哪个远端」，pin 一个会让多远端仓库出错。
-                        handle.push_tag(name, None, cx);
-                    });
-                }
-                TagDialogEvent::Dismiss => {}
-            }
-            cx.notify();
-        })
+                cx.notify();
+            },
+        )
         .detach();
 
         self.tag_dialog = Some(modal.clone());
@@ -2292,42 +2324,46 @@ impl Workbench {
         }
         let modal = cx.new(|cx| PushDialogModal::with_window(window, cx));
 
-        cx.subscribe_in(&modal, window, |this, _, event: &PushDialogEvent, _window, cx| {
-            let store_entity = this.repo_store.clone();
-            let handle = StoreHandle::from_store(store_entity.read(cx));
-            match event {
-                PushDialogEvent::Push(opts) => {
-                    let opts = opts.clone();
-                    store_entity.update(cx, |s, cx| {
-                        s.pending_writes += 1;
-                        handle.push_with_options(opts, cx);
-                    });
+        cx.subscribe_in(
+            &modal,
+            window,
+            |this, _, event: &PushDialogEvent, _window, cx| {
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                match event {
+                    PushDialogEvent::Push(opts) => {
+                        let opts = opts.clone();
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.push_with_options(opts, cx);
+                        });
+                    }
+                    PushDialogEvent::SelectRemote(remote) => {
+                        let remote = remote.clone();
+                        store_entity.update(cx, |_, cx| {
+                            handle.load_push_preview(Some(remote), cx);
+                        });
+                    }
+                    PushDialogEvent::Refresh(remote) => {
+                        let remote = remote.clone();
+                        // 联网刷新：显式触发，走 fetch_and_preview。
+                        // 必须经 `update` 进入 `RepoStore` 上下文 —— 该方法要在
+                        // 实体上回填 `push_preview`。
+                        //
+                        // **这里不能自己 `pending_writes += 1`。**
+                        // `fetch_and_preview` 内部走 `spawn_write_with_result`，
+                        // 那条路径在开始时已经加一、完成时减一。外面再加一次就
+                        // 只加不减 —— 计数器只涨不落，`pending_writes` 永远 > 0，
+                        // 后续所有「写操作进行中」的 UI 判定都会错。
+                        store_entity.update(cx, |_, cx| {
+                            handle.fetch_and_preview(remote, cx);
+                        });
+                    }
+                    PushDialogEvent::Dismiss => {}
                 }
-                PushDialogEvent::SelectRemote(remote) => {
-                    let remote = remote.clone();
-                    store_entity.update(cx, |_, cx| {
-                        handle.load_push_preview(Some(remote), cx);
-                    });
-                }
-                PushDialogEvent::Refresh(remote) => {
-                    let remote = remote.clone();
-                    // 联网刷新：显式触发，走 fetch_and_preview。
-                    // 必须经 `update` 进入 `RepoStore` 上下文 —— 该方法要在
-                    // 实体上回填 `push_preview`。
-                    //
-                    // **这里不能自己 `pending_writes += 1`。**
-                    // `fetch_and_preview` 内部走 `spawn_write_with_result`，
-                    // 那条路径在开始时已经加一、完成时减一。外面再加一次就
-                    // 只加不减 —— 计数器只涨不落，`pending_writes` 永远 > 0，
-                    // 后续所有「写操作进行中」的 UI 判定都会错。
-                    store_entity.update(cx, |_, cx| {
-                        handle.fetch_and_preview(remote, cx);
-                    });
-                }
-                PushDialogEvent::Dismiss => {}
-            }
-            cx.notify();
-        })
+                cx.notify();
+            },
+        )
         .detach();
 
         self.push_dialog = Some(modal.clone());
@@ -2598,7 +2634,9 @@ impl Workbench {
                                 }
                             });
                             if b.is_bulk || !b.paths.is_empty() {
-                                if let Some(root) = store_entity.read(cx).root().map(|p| p.to_path_buf()) {
+                                if let Some(root) =
+                                    store_entity.read(cx).root().map(|p| p.to_path_buf())
+                                {
                                     wb.left_panel.update(cx, |tree, cx| {
                                         tree.load_files_async(root, cx);
                                     });
@@ -2643,8 +2681,7 @@ impl Workbench {
             tree.expanded = expanded;
             cx.notify();
         });
-        let left_item =
-            parse_left_panel(&snapshot.left_panel, self.effective_mode(cx).is_git());
+        let left_item = parse_left_panel(&snapshot.left_panel, self.effective_mode(cx).is_git());
         if left_item != NavRailItem::Files {
             self.select_nav_item(left_item, window, cx);
         }
@@ -2675,10 +2712,7 @@ impl Workbench {
         }
 
         let active_idx = snapshot.active_index.unwrap_or(0);
-        let session_store = self
-            .tab_host
-            .read(cx)
-            .session_store_handle();
+        let session_store = self.tab_host.read(cx).session_store_handle();
 
         for (i, tab) in snapshot.tabs.into_iter().enumerate() {
             // 草稿缓冲区（`scratch:*`）没有磁盘文件，只能从 SessionStore
@@ -2687,7 +2721,9 @@ impl Workbench {
             if crate::workbench::tabs::is_scratch_path(&tab.path) {
                 let content = session_store
                     .as_ref()
-                    .and_then(|store| store.load_draft(&root_for_eager.to_string_lossy(), &tab.path))
+                    .and_then(|store| {
+                        store.load_draft(&root_for_eager.to_string_lossy(), &tab.path)
+                    })
                     .unwrap_or_default();
                 let path = tab.path.clone();
                 self.tab_host.update(cx, |host, cx| {
@@ -2922,7 +2958,11 @@ impl Workbench {
         let (change_count, stash_count) = {
             let store = self.repo_store.read(cx);
             (
-                store.status.as_ref().map(|status| status.entries.len()).unwrap_or(0),
+                store
+                    .status
+                    .as_ref()
+                    .map(|status| status.entries.len())
+                    .unwrap_or(0),
                 store.stashes.len(),
             )
         };
@@ -2942,14 +2982,12 @@ impl Workbench {
             .border_r_1()
             .border_color(colors.border);
         for item in top {
-            let button =
-                self.nav_rail_button(item, active, focused, badge_for(item), &colors, cx);
+            let button = self.nav_rail_button(item, active, focused, badge_for(item), &colors, cx);
             rail = rail.child(button);
         }
         rail = rail.child(div().flex_1());
         for item in bottom {
-            let button =
-                self.nav_rail_button(item, active, focused, badge_for(item), &colors, cx);
+            let button = self.nav_rail_button(item, active, focused, badge_for(item), &colors, cx);
             rail = rail.child(button);
         }
         rail
@@ -2998,7 +3036,7 @@ impl Workbench {
             .w(px(42.))
             .my_1()
             .py_1()
-            .rounded_md()
+            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
             .cursor_pointer()
             .bg(bg)
             .hover(move |style| style.bg(hover_bg))
@@ -3012,12 +3050,7 @@ impl Workbench {
                     .justify_center()
                     .child(icon(item.icon())),
             )
-            .child(
-                div()
-                    .text_size(px(9.))
-                    .text_color(fg)
-                    .child(item.label()),
-            )
+            .child(div().text_size(px(9.)).text_color(fg).child(item.label()))
             .when_some(badge, |d, badge| {
                 d.child(
                     div()
@@ -3180,11 +3213,7 @@ macro_rules! dockable_panel_impls {
                 Some(SharedString::from($title))
             }
 
-            fn title(
-                &mut self,
-                _window: &mut Window,
-                _cx: &mut Context<Self>,
-            ) -> impl IntoElement {
+            fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
                 $title
             }
 
@@ -3226,11 +3255,7 @@ macro_rules! optional_focus_panel_impls {
                 Some(SharedString::from($title))
             }
 
-            fn title(
-                &mut self,
-                _window: &mut Window,
-                _cx: &mut Context<Self>,
-            ) -> impl IntoElement {
+            fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
                 $title
             }
 
@@ -3336,7 +3361,7 @@ impl Render for Workbench {
                         .id("init-repo-button")
                         .px_3()
                         .py_1()
-                        .rounded_md()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                         .cursor_pointer()
                         .bg(colors.accent)
                         .text_sm()
@@ -3405,8 +3430,9 @@ impl Render for Workbench {
                         .rounded_full()
                         .cursor_pointer()
                         .bg(colors.selection_bg)
+                        .hover(|s| s.bg(colors.surface_active))
                         .text_sm()
-                        .text_color(colors.accent)
+                        .text_color(colors.text)
                         .child(icon(FlintIconName::GitBranch))
                         .child(SharedString::from(label))
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -3424,7 +3450,8 @@ impl Render for Workbench {
                         .py_0p5()
                         .rounded_full()
                         .cursor_pointer()
-                        .bg(colors.diff_hunk_bg)
+                        .bg(colors.surface_hover)
+                        .hover(|s| s.bg(colors.surface_active).text_color(colors.text))
                         .text_sm()
                         .text_color(colors.text_muted)
                         .child("标签")
@@ -3641,7 +3668,10 @@ impl Render for Workbench {
                         d.viewing_staged,
                     )
                 };
-                if !viewing_staged && !path.is_empty() && (!old_lines.is_empty() || !new_lines.is_empty()) {
+                if !viewing_staged
+                    && !path.is_empty()
+                    && (!old_lines.is_empty() || !new_lines.is_empty())
+                {
                     let store_entity = this.repo_store.clone();
                     let handle = StoreHandle::from_store(store_entity.read(cx));
                     store_entity.update(cx, |s, cx| {
@@ -3660,7 +3690,10 @@ impl Render for Workbench {
                         d.viewing_staged,
                     )
                 };
-                if viewing_staged && !path.is_empty() && (!old_lines.is_empty() || !new_lines.is_empty()) {
+                if viewing_staged
+                    && !path.is_empty()
+                    && (!old_lines.is_empty() || !new_lines.is_empty())
+                {
                     let store_entity = this.repo_store.clone();
                     let handle = StoreHandle::from_store(store_entity.read(cx));
                     store_entity.update(cx, |s, cx| {
@@ -3679,7 +3712,10 @@ impl Render for Workbench {
                         d.viewing_staged,
                     )
                 };
-                if !viewing_staged && !path.is_empty() && (!old_lines.is_empty() || !new_lines.is_empty()) {
+                if !viewing_staged
+                    && !path.is_empty()
+                    && (!old_lines.is_empty() || !new_lines.is_empty())
+                {
                     let count = old_lines.len() + new_lines.len();
                     let label = format!("回滚 {path} 的 {count} 行");
                     let store_entity = this.repo_store.clone();
@@ -3755,8 +3791,7 @@ impl Render for Workbench {
                         s.entries
                             .iter()
                             .find(|e| {
-                                e.unstaged
-                                    == flint_core::git::status::FileStatusKind::Conflicted
+                                e.unstaged == flint_core::git::status::FileStatusKind::Conflicted
                                     || e.staged
                                         == flint_core::git::status::FileStatusKind::Conflicted
                             })
@@ -3783,9 +3818,11 @@ impl Render for Workbench {
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenFileHistory, window, cx| {
-                let path = this.tab_host.read(cx).active_path().or_else(|| {
-                    this.repo_store.read(cx).active_path.clone()
-                });
+                let path = this
+                    .tab_host
+                    .read(cx)
+                    .active_path()
+                    .or_else(|| this.repo_store.read(cx).active_path.clone());
                 match path {
                     Some(p) => {
                         let graph = this.ensure_graph_view(window, cx);
@@ -4050,7 +4087,11 @@ fn build_stash_preview(
         });
         combined.extend(align_file_diff(fd));
     }
-    (format!("Stash 预览（{} 个文件）", diffs.len()), combined, None)
+    (
+        format!("Stash 预览（{} 个文件）", diffs.len()),
+        combined,
+        None,
+    )
 }
 
 #[cfg(test)]
@@ -4086,10 +4127,22 @@ mod tests {
     /// 单面板组切换判定：同面板不重建，异面板重建，强制必重建。
     #[test]
     fn single_panel_rebuild_decision() {
-        assert!(!needs_rebuild(NavRailItem::Files, NavRailItem::Files, false));
-        assert!(needs_rebuild(NavRailItem::Files, NavRailItem::Changes, false));
+        assert!(!needs_rebuild(
+            NavRailItem::Files,
+            NavRailItem::Files,
+            false
+        ));
+        assert!(needs_rebuild(
+            NavRailItem::Files,
+            NavRailItem::Changes,
+            false
+        ));
         assert!(needs_rebuild(NavRailItem::Files, NavRailItem::Files, true));
-        assert!(!needs_rebuild(CenterKind::Editor, CenterKind::Editor, false));
+        assert!(!needs_rebuild(
+            CenterKind::Editor,
+            CenterKind::Editor,
+            false
+        ));
         assert!(needs_rebuild(CenterKind::Editor, CenterKind::Merge, false));
     }
 
@@ -4142,7 +4195,10 @@ mod tests {
         // 原始原因要原样带出，否则用户没法搜索。
         assert!(msg.contains("no portal"), "必须保留底层错误原文：{msg}");
         // 修复动作要能直接照做。
-        assert!(msg.contains("xdg-desktop-portal"), "必须点名缺的组件：{msg}");
+        assert!(
+            msg.contains("xdg-desktop-portal"),
+            "必须点名缺的组件：{msg}"
+        );
         assert!(
             msg.contains("xdg-desktop-portal-gtk"),
             "必须给出一个具体可安装的后端包名：{msg}"
@@ -4204,8 +4260,14 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                DroppedPath::File { root: root.clone(), rel: "src/main.rs".to_string() },
-                DroppedPath::File { root: base.clone(), rel: "note.md".to_string() },
+                DroppedPath::File {
+                    root: root.clone(),
+                    rel: "src/main.rs".to_string()
+                },
+                DroppedPath::File {
+                    root: base.clone(),
+                    rel: "note.md".to_string()
+                },
                 DroppedPath::Directory(dir),
             ]
         );

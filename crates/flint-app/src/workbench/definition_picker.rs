@@ -50,7 +50,10 @@ fn is_identifier_char(c: char) -> bool {
 /// 偏移与返回区间都是**字节**单位，与 `RopeExt::offset_to_point().column`
 /// 的单位一致（不是 UTF-16 不是字符下标）。跨字符边界的中点会被 `is_char_boundary`
 /// 挡掉。
-pub fn symbol_at_byte_offset(line: &str, byte_offset: usize) -> Option<(String, std::ops::Range<usize>)> {
+pub fn symbol_at_byte_offset(
+    line: &str,
+    byte_offset: usize,
+) -> Option<(String, std::ops::Range<usize>)> {
     if line.is_empty() || byte_offset > line.len() || !line.is_char_boundary(byte_offset) {
         return None;
     }
@@ -226,7 +229,11 @@ impl DefinitionPicker {
         if len == 0 {
             return;
         }
-        self.active = if self.active == 0 { len - 1 } else { self.active - 1 };
+        self.active = if self.active == 0 {
+            len - 1
+        } else {
+            self.active - 1
+        };
     }
 
     /// 回车确认：返回选中的位置。
@@ -239,11 +246,7 @@ impl DefinitionPicker {
             .iter()
             .take(MAX_VISIBLE)
             .map(|loc| CandidateRow {
-                label: SharedString::from(format!(
-                    "{}  {}",
-                    loc.name,
-                    kind_label(&loc.kind)
-                )),
+                label: SharedString::from(format!("{}  {}", loc.name, kind_label(&loc.kind))),
                 // `file:line` 用 1-based 显示：编辑器与编译器都按 1-based
                 // 报行号，0-based 会让人对不上。
                 detail: SharedString::from(format!(
@@ -281,14 +284,18 @@ impl Render for DefinitionPicker {
                     .py_1()
                     .cursor_pointer()
                     .bg(bg)
-                    .hover(|s| s.bg(colors.diff_hunk_bg))
+                    .hover(|s| s.bg(colors.surface_hover))
                     .flex()
                     .flex_col()
                     .gap_0p5()
                     .child(
                         div()
                             .text_sm()
-                            .text_color(if is_active { colors.text } else { colors.text_muted })
+                            .text_color(if is_active {
+                                colors.text
+                            } else {
+                                colors.text_muted
+                            })
                             .child(row.label.clone()),
                     )
                     .child(
@@ -315,7 +322,10 @@ impl Render for DefinitionPicker {
                     .py_1()
                     .text_xs()
                     .text_color(colors.text_muted)
-                    .child(SharedString::from(format!("还有 {} 处未显示", total - MAX_VISIBLE))),
+                    .child(SharedString::from(format!(
+                        "还有 {} 处未显示",
+                        total - MAX_VISIBLE
+                    ))),
             );
         }
 
@@ -339,7 +349,7 @@ impl Render for DefinitionPicker {
                     .bg(colors.sidebar_bg)
                     .border_1()
                     .border_color(colors.border)
-                    .rounded_md()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_XL))
                     // `track_focus` 是让 `.on_key_down` 生效的前提：
                     // 没有焦点句柄的元素永远收不到键盘事件。
                     .when_some(self.focus.clone(), |el, focus| el.track_focus(&focus))
@@ -369,12 +379,15 @@ impl Render for DefinitionPicker {
                         }
                     }))
                     .child(
-                        div().px_2().py_1().text_xs().text_color(colors.text_muted).child(
-                            SharedString::from(format!(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .text_xs()
+                            .text_color(colors.text_muted)
+                            .child(SharedString::from(format!(
                                 "「{}」有 {} 处定义，选择要跳转的位置",
                                 self.symbol, total
-                            )),
-                        ),
+                            ))),
                     )
                     .child(list),
             )
@@ -459,7 +472,10 @@ mod tests {
     fn out_of_range_offsets_are_none() {
         assert_eq!(symbol_at_byte_offset("", 0), None);
         assert_eq!(symbol_at_byte_offset("abc", 99), None);
-        assert_eq!(symbol_at_byte_offset("abc", 3).map(|(w, _)| w), Some("abc".to_string()));
+        assert_eq!(
+            symbol_at_byte_offset("abc", 3).map(|(w, _)| w),
+            Some("abc".to_string())
+        );
     }
 
     #[test]
@@ -493,7 +509,11 @@ mod tests {
         picker.move_down();
         assert_eq!(picker.accept().unwrap().file_path, "a.rs", "应回环到第一条");
         picker.move_up();
-        assert_eq!(picker.accept().unwrap().file_path, "b.rs", "从首条向上回环到末条");
+        assert_eq!(
+            picker.accept().unwrap().file_path,
+            "b.rs",
+            "从首条向上回环到末条"
+        );
     }
 
     #[test]

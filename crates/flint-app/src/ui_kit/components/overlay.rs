@@ -109,7 +109,7 @@ pub fn overlay_card(children: Vec<AnyElement>, palette: &FlintEditColors) -> Div
     let mut card = div()
         .flex()
         .flex_col()
-        .rounded_sm()
+        .rounded(px(crate::ui_kit::theme::RADIUS_XL))
         .border_1()
         .border_color(palette.border_strong)
         .bg(palette.surface_overlay)

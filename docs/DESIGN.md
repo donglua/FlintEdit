@@ -78,7 +78,7 @@
 
 | Token | 值 | 用途 |
 |---|---|---|
-| `TEXT_XS` | 11px | 状态栏、徽标、辅助说明、NavRail 标签下限 |
+| `TEXT_XS` | 11px | 状态栏、徽标、辅助说明 |
 | `TEXT_SM` | 13px | 界面默认：Tab、列表行、按钮、面板头标题 |
 | `TEXT_MD` | 14px | 弹窗标题、空状态标题 |
 
@@ -108,7 +108,7 @@ Diff 页徽标为紫底 `±`。徽标色为固定色板（`theme::file_badge`）
   同位互斥显示。Tab 间不画竖分隔线，靠底色与间距区分。
 - **NavRail**：48px 宽，`surface_rail` 底。项为内缩
   `RADIUS_MD` 圆角块，激活 `surface_active` 底 + `text`，
-  悬停 `surface_hover`；图标 + 英文标签，不显示快捷键小字。
+  悬停 `surface_hover`；图标 + 英文标签（9px，48px 轨宽约束下的例外），不显示快捷键小字。
   计数角标为 `accent` 全圆胶囊。
 - **面板头**：40px，`chrome_bg` 底 + 下 `border` 线，标题
   `TEXT_SM` 正文色，右侧操作为 Ghost 按钮。

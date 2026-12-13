@@ -11,8 +11,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use flint_core::git::status::FileStatusKind;
 use crate::ui_kit::prelude::*;
+use flint_core::git::status::FileStatusKind;
 
 use crate::state::{build_change_tree, list_repo_dirs, list_tracked_files, RepoStore};
 use crate::ui_kit::theme;
@@ -47,14 +47,26 @@ pub enum FileTreeEvent {
     /// 右键菜单「新建文件 / 新建文件夹」：`parent` 为目标目录的仓库相对
     /// 路径（空串 = 仓库根）。面板只发意图，输入弹窗与落盘由
     /// `FileOpsDialog` 承担（它需要顶层 overlay，面板内画不下）。
-    RequestCreate { parent: String, is_dir: bool },
+    RequestCreate {
+        parent: String,
+        is_dir: bool,
+    },
     /// 右键菜单「重命名」。
-    RequestRename { path: String, is_dir: bool },
+    RequestRename {
+        path: String,
+        is_dir: bool,
+    },
     /// 右键菜单「删除」。确认弹窗与落盘同 `RequestCreate` 路径，
     /// 面板不直接删——误删不可恢复，必须先过确认。
-    RequestDelete { path: String, is_dir: bool },
+    RequestDelete {
+        path: String,
+        is_dir: bool,
+    },
     /// 右键菜单「在文件管理器中显示」；空串表示仓库根目录本身。
-    RevealInFileManager { path: String, is_dir: bool },
+    RevealInFileManager {
+        path: String,
+        is_dir: bool,
+    },
 }
 
 /// 右键菜单的上下文：点在行上还是空白处。
@@ -74,7 +86,10 @@ impl TreeMenuTarget {
     pub fn create_parent(&self) -> String {
         match self {
             TreeMenuTarget::Row { path, is_dir: true } => path.clone(),
-            TreeMenuTarget::Row { path, is_dir: false } => parent_rel(path).to_string(),
+            TreeMenuTarget::Row {
+                path,
+                is_dir: false,
+            } => parent_rel(path).to_string(),
             TreeMenuTarget::Root => String::new(),
         }
     }
@@ -293,7 +308,7 @@ fn render_tree_row(
         .pr_2()
         .gap_1()
         .cursor_pointer()
-        .hover(|s| s.bg(colors.diff_hunk_bg))
+        .hover(|s| s.bg(colors.surface_hover))
         .on_click(cx.listener(move |this, _ev, _window, cx| {
             if is_dir {
                 this.toggle(&row_path);
@@ -334,23 +349,26 @@ fn render_tree_row(
             }),
     );
 
-    line
-        .child(
-            div()
-                .flex_1()
-                .overflow_hidden()
-                .text_sm()
-                .text_color(if is_dir { colors.text } else { colors.text_muted })
-                .child(SharedString::from(row.label.clone())),
-        )
-        .child(
-            div()
-                .w(px(10.))
-                .text_xs()
-                .text_color(status_color)
-                .child(SharedString::from(glyph)),
-        )
-        .into_any_element()
+    line.child(
+        div()
+            .flex_1()
+            .overflow_hidden()
+            .text_sm()
+            .text_color(if is_dir {
+                colors.text
+            } else {
+                colors.text_muted
+            })
+            .child(SharedString::from(row.label.clone())),
+    )
+    .child(
+        div()
+            .w(px(10.))
+            .text_xs()
+            .text_color(status_color)
+            .child(SharedString::from(glyph)),
+    )
+    .into_any_element()
 }
 
 /// 文件树面板。
@@ -510,7 +528,16 @@ pub fn merge_status(entry: &flint_core::git::status::FileStatusEntry) -> FileSta
         return K::Conflicted;
     }
     let sides = [entry.staged, entry.unstaged];
-    for candidate in [K::Conflicted, K::Deleted, K::Renamed, K::TypeChanged, K::Added, K::Modified, K::Copied, K::Untracked] {
+    for candidate in [
+        K::Conflicted,
+        K::Deleted,
+        K::Renamed,
+        K::TypeChanged,
+        K::Added,
+        K::Modified,
+        K::Copied,
+        K::Untracked,
+    ] {
         if sides.contains(&candidate) {
             return candidate;
         }
@@ -552,8 +579,11 @@ pub fn flatten_tree_with_dirs(
             let parent = acc.join("/");
             acc.push(seg);
             let key = acc.join("/");
-            dirs.entry(key.clone()).or_insert_with(|| (Vec::new(), Vec::new()));
-            let parent_entry = dirs.entry(parent).or_insert_with(|| (Vec::new(), Vec::new()));
+            dirs.entry(key.clone())
+                .or_insert_with(|| (Vec::new(), Vec::new()));
+            let parent_entry = dirs
+                .entry(parent)
+                .or_insert_with(|| (Vec::new(), Vec::new()));
             if !parent_entry.1.contains(&key) {
                 parent_entry.1.push(key);
             }
@@ -571,14 +601,20 @@ pub fn flatten_tree_with_dirs(
             let parent = acc.join("/");
             acc.push(seg);
             let key = acc.join("/");
-            dirs.entry(key.clone()).or_insert_with(|| (Vec::new(), Vec::new()));
-            let parent_entry = dirs.entry(parent).or_insert_with(|| (Vec::new(), Vec::new()));
+            dirs.entry(key.clone())
+                .or_insert_with(|| (Vec::new(), Vec::new()));
+            let parent_entry = dirs
+                .entry(parent)
+                .or_insert_with(|| (Vec::new(), Vec::new()));
             if !parent_entry.1.contains(&key) {
                 parent_entry.1.push(key);
             }
         }
         let key = acc.join("/");
-        dirs.entry(key).or_insert_with(|| (Vec::new(), Vec::new())).0.push(name);
+        dirs.entry(key)
+            .or_insert_with(|| (Vec::new(), Vec::new()))
+            .0
+            .push(name);
     }
 
     let mut rows = Vec::new();
@@ -635,7 +671,10 @@ fn walk_dir(
             path: path.clone(),
             is_dir: false,
             expanded: false,
-            status: statuses.get(&path).copied().unwrap_or(FileStatusKind::Unmodified),
+            status: statuses
+                .get(&path)
+                .copied()
+                .unwrap_or(FileStatusKind::Unmodified),
             file_count: 0,
         });
     }
@@ -665,7 +704,12 @@ fn highest_status_under(
     let mut found: Vec<FileStatusKind> = Vec::new();
     for name in files {
         let path = format!("{dir}/{name}");
-        found.push(statuses.get(&path).copied().unwrap_or(FileStatusKind::Unmodified));
+        found.push(
+            statuses
+                .get(&path)
+                .copied()
+                .unwrap_or(FileStatusKind::Unmodified),
+        );
     }
     for child in children {
         found.push(highest_status_under(child, dirs, statuses));
@@ -690,9 +734,7 @@ fn highest_status_under(
 }
 
 /// 文件树也可用变更树来回答「这个仓库改了哪些文件」，供 Local Changes 复用。
-pub fn changed_paths(
-    entries: &[flint_core::git::status::FileStatusEntry],
-) -> Vec<String> {
+pub fn changed_paths(entries: &[flint_core::git::status::FileStatusEntry]) -> Vec<String> {
     entries.iter().map(|e| e.path.clone()).collect()
 }
 
@@ -722,7 +764,10 @@ impl Render for FileTreePanel {
         // 即使 entries 为空（工作区全部提交干净）也要重建，避免残留旧着色。
         let (status_gen, root_opt) = {
             let store = self.repo_store.read(cx);
-            (store.status_generation, store.root().map(|p| p.to_path_buf()))
+            (
+                store.status_generation,
+                store.root().map(|p| p.to_path_buf()),
+            )
         };
         if self.last_status_gen != Some(status_gen) {
             let entries: Vec<flint_core::git::status::FileStatusEntry> =
@@ -768,19 +813,17 @@ impl Render for FileTreePanel {
             uniform_list(
                 "file-tree-rows",
                 row_count,
-                cx.processor(
-                    |this, range: std::ops::Range<usize>, _window, cx| {
-                        let colors = theme::colors(cx);
-                        let mut out = Vec::with_capacity(range.len());
-                        for idx in range {
-                            let Some(row) = this.visible_rows.get(idx) else {
-                                continue;
-                            };
-                            out.push(render_tree_row(row, &colors, cx));
-                        }
-                        out
-                    },
-                ),
+                cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
+                    let colors = theme::colors(cx);
+                    let mut out = Vec::with_capacity(range.len());
+                    for idx in range {
+                        let Some(row) = this.visible_rows.get(idx) else {
+                            continue;
+                        };
+                        out.push(render_tree_row(row, &colors, cx));
+                    }
+                    out
+                }),
             )
             .track_scroll(&self.scroll_handle)
             .size_full()
@@ -819,10 +862,7 @@ mod tests {
     use super::*;
 
     fn statuses(pairs: &[(&str, FileStatusKind)]) -> HashMap<String, FileStatusKind> {
-        pairs
-            .iter()
-            .map(|(p, s)| (p.to_string(), *s))
-            .collect()
+        pairs.iter().map(|(p, s)| (p.to_string(), *s)).collect()
     }
 
     #[test]
@@ -944,7 +984,11 @@ mod tests {
 
     // ---- 状态合并 ----
 
-    fn entry(staged: FileStatusKind, unstaged: FileStatusKind, conflicted: bool) -> flint_core::git::status::FileStatusEntry {
+    fn entry(
+        staged: FileStatusKind,
+        unstaged: FileStatusKind,
+        conflicted: bool,
+    ) -> flint_core::git::status::FileStatusEntry {
         flint_core::git::status::FileStatusEntry {
             path: "x".into(),
             orig_path: None,
@@ -957,7 +1001,11 @@ mod tests {
     #[test]
     fn merge_status_prioritizes_conflict() {
         assert_eq!(
-            merge_status(&entry(FileStatusKind::Modified, FileStatusKind::Modified, true)),
+            merge_status(&entry(
+                FileStatusKind::Modified,
+                FileStatusKind::Modified,
+                true
+            )),
             FileStatusKind::Conflicted
         );
     }
@@ -966,7 +1014,11 @@ mod tests {
     fn merge_status_prioritizes_deletion_over_modification() {
         // 一半暂存了删除、工作区还有修改：删除更需要提醒。
         assert_eq!(
-            merge_status(&entry(FileStatusKind::Deleted, FileStatusKind::Modified, false)),
+            merge_status(&entry(
+                FileStatusKind::Deleted,
+                FileStatusKind::Modified,
+                false
+            )),
             FileStatusKind::Deleted
         );
     }
@@ -974,7 +1026,11 @@ mod tests {
     #[test]
     fn merge_status_handles_untracked() {
         assert_eq!(
-            merge_status(&entry(FileStatusKind::Unmodified, FileStatusKind::Untracked, false)),
+            merge_status(&entry(
+                FileStatusKind::Unmodified,
+                FileStatusKind::Untracked,
+                false
+            )),
             FileStatusKind::Untracked
         );
     }
@@ -995,10 +1051,7 @@ mod tests {
             FileStatusKind::Deleted,
             FileStatusKind::Untracked,
         ] {
-            assert!(
-                !should_open_merge(status),
-                "{status:?} 不应进合并视图"
-            );
+            assert!(!should_open_merge(status), "{status:?} 不应进合并视图");
         }
     }
 
@@ -1007,18 +1060,18 @@ mod tests {
         // `is_conflicted` 折叠后的行状态必须仍指向合并视图：
         // 变更面板与文件树共用这一折叠结果，任一侧丢了冲突标记，
         // 另一侧的入口也会跟着失效。
-        let entry = entry(
-            FileStatusKind::Conflicted,
-            FileStatusKind::Conflicted,
-            true,
-        );
+        let entry = entry(FileStatusKind::Conflicted, FileStatusKind::Conflicted, true);
         assert!(should_open_merge(merge_status(&entry)));
     }
 
     #[test]
     fn merge_status_clean_file_is_unmodified() {
         assert_eq!(
-            merge_status(&entry(FileStatusKind::Unmodified, FileStatusKind::Unmodified, false)),
+            merge_status(&entry(
+                FileStatusKind::Unmodified,
+                FileStatusKind::Unmodified,
+                false
+            )),
             FileStatusKind::Unmodified
         );
     }
@@ -1045,15 +1098,27 @@ mod tests {
     fn menu_create_parent_by_target() {
         // 目录行：在目录内建；文件行：同级建；空白处：根目录建。
         assert_eq!(
-            TreeMenuTarget::Row { path: "src/git".into(), is_dir: true }.create_parent(),
+            TreeMenuTarget::Row {
+                path: "src/git".into(),
+                is_dir: true
+            }
+            .create_parent(),
             "src/git"
         );
         assert_eq!(
-            TreeMenuTarget::Row { path: "src/main.rs".into(), is_dir: false }.create_parent(),
+            TreeMenuTarget::Row {
+                path: "src/main.rs".into(),
+                is_dir: false
+            }
+            .create_parent(),
             "src"
         );
         assert_eq!(
-            TreeMenuTarget::Row { path: "README.md".into(), is_dir: false }.create_parent(),
+            TreeMenuTarget::Row {
+                path: "README.md".into(),
+                is_dir: false
+            }
+            .create_parent(),
             ""
         );
         assert_eq!(TreeMenuTarget::Root.create_parent(), "");
@@ -1062,7 +1127,11 @@ mod tests {
     #[test]
     fn menu_rename_delete_disabled_on_blank() {
         assert!(!TreeMenuTarget::Root.can_modify());
-        assert!(TreeMenuTarget::Row { path: "a.txt".into(), is_dir: false }.can_modify());
+        assert!(TreeMenuTarget::Row {
+            path: "a.txt".into(),
+            is_dir: false
+        }
+        .can_modify());
     }
 
     #[test]
@@ -1107,7 +1176,11 @@ mod tests {
     fn flatten_shows_empty_dirs() {
         // 空目录只出现在 all_dirs 里，文件列表无痕迹。
         let files = vec!["README.md".to_string()];
-        let dirs = vec!["empty".to_string(), "nested/inner".to_string(), "nested".to_string()];
+        let dirs = vec![
+            "empty".to_string(),
+            "nested/inner".to_string(),
+            "nested".to_string(),
+        ];
         let rows = flatten_tree_with_dirs(&files, &dirs, &HashSet::new(), &HashMap::new());
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(labels, vec!["empty", "nested", "README.md"]);

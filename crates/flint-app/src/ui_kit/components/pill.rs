@@ -52,7 +52,7 @@ pub fn pill(text: impl Into<SharedString>, tone: PillTone, palette: &FlintEditCo
         .justify_center()
         .px_2()
         .py_0()
-        .rounded_sm()
+        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
         .bg(bg)
         .text_xs()
         .text_color(fg)

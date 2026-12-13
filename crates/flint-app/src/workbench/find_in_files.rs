@@ -102,9 +102,7 @@ impl FindInFilesPanel {
     }
 
     pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("在文件中查找…")
-        });
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("在文件中查找…"));
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| {
             if let InputEvent::Change = event {
                 let q = state.read(cx).value().to_string();
@@ -377,7 +375,7 @@ impl Render for FindInFilesPanel {
                 .id("fif-case")
                 .px_2()
                 .py_1()
-                .rounded_sm()
+                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .cursor_pointer()
                 .bg(case_bg)
                 .text_xs()
@@ -401,7 +399,11 @@ impl Render for FindInFilesPanel {
         } else if self.state.matches.is_empty() {
             format!("无匹配（已扫描 {} 个文件）", self.state.files_searched)
         } else {
-            let extra = if self.state.truncated { "（已截断）" } else { "" };
+            let extra = if self.state.truncated {
+                "（已截断）"
+            } else {
+                ""
+            };
             format!(
                 "{} 个匹配 / 扫描 {} 个文件{}",
                 self.state.matches.len(),
@@ -440,9 +442,13 @@ impl Render for FindInFilesPanel {
                     .py_1()
                     .cursor_pointer()
                     .bg(bg)
-                    .hover(|s| s.bg(colors.diff_hunk_bg))
+                    .hover(|s| s.bg(colors.surface_hover))
                     .text_xs()
-                    .text_color(if is_active { colors.text } else { colors.text_muted })
+                    .text_color(if is_active {
+                        colors.text
+                    } else {
+                        colors.text_muted
+                    })
                     .child(SharedString::from(Self::row_label(m)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.emit_open(&m_for_click, cx);

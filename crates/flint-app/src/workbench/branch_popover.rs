@@ -91,22 +91,20 @@ impl BranchPopover {
 
     pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("筛选或输入新分支名…"));
-        cx.subscribe(&input, |this, state, event: &InputEvent, cx| {
-            match event {
-                InputEvent::Change => {
-                    let q = state.read(cx).value().to_string();
-                    this.set_query(q);
+        cx.subscribe(&input, |this, state, event: &InputEvent, cx| match event {
+            InputEvent::Change => {
+                let q = state.read(cx).value().to_string();
+                this.set_query(q);
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => {
+                if let Some(ev) = this.accept() {
+                    this.hide();
+                    cx.emit(ev);
                     cx.notify();
                 }
-                InputEvent::PressEnter { .. } => {
-                    if let Some(ev) = this.accept() {
-                        this.hide();
-                        cx.emit(ev);
-                        cx.notify();
-                    }
-                }
-                _ => {}
             }
+            _ => {}
         })
         .detach();
 
@@ -216,7 +214,11 @@ impl BranchPopover {
         if n == 0 {
             return;
         }
-        self.active = if self.active == 0 { n - 1 } else { self.active - 1 };
+        self.active = if self.active == 0 {
+            n - 1
+        } else {
+            self.active - 1
+        };
         self.intent = BranchIntent::None;
     }
 
@@ -301,12 +303,12 @@ impl BranchPopover {
     /// 当前处于确认态时的提示文案。
     pub fn confirm_prompt(&self) -> Option<String> {
         match &self.intent {
-            BranchIntent::ConfirmDelete(name) => {
-                Some(format!("确认删除分支 {name}？此操作不可撤销（y 确认 / n 取消）"))
-            }
-            BranchIntent::ConfirmRebase(name) => {
-                Some(format!("确认把当前分支变基到 {name}？这会重写当前分支历史（y 确认 / n 取消）"))
-            }
+            BranchIntent::ConfirmDelete(name) => Some(format!(
+                "确认删除分支 {name}？此操作不可撤销（y 确认 / n 取消）"
+            )),
+            BranchIntent::ConfirmRebase(name) => Some(format!(
+                "确认把当前分支变基到 {name}？这会重写当前分支历史（y 确认 / n 取消）"
+            )),
             BranchIntent::None => None,
         }
     }
@@ -337,17 +339,13 @@ impl Render for BranchPopover {
             .overflow_hidden();
 
         if rows.is_empty() {
-            list = list.child(
-                div()
-                    .p_2()
-                    .text_sm()
-                    .text_color(colors.text_muted)
-                    .child(if self.query.trim().is_empty() {
-                        "没有分支"
-                    } else {
-                        "没有匹配的分支；回车可新建同名分支"
-                    }),
-            );
+            list = list.child(div().p_2().text_sm().text_color(colors.text_muted).child(
+                if self.query.trim().is_empty() {
+                    "没有分支"
+                } else {
+                    "没有匹配的分支；回车可新建同名分支"
+                },
+            ));
         }
 
         let mut prev_remote: Option<bool> = None;
@@ -361,7 +359,11 @@ impl Render for BranchPopover {
                         .pt_1()
                         .text_xs()
                         .text_color(colors.text_muted)
-                        .child(if b.is_remote { "远程分支" } else { "本地分支" }),
+                        .child(if b.is_remote {
+                            "远程分支"
+                        } else {
+                            "本地分支"
+                        }),
                 );
             }
             let is_active = i == active;
@@ -370,32 +372,24 @@ impl Render for BranchPopover {
             let is_remote = b.is_remote;
             let upstream = b.upstream.clone();
 
-            let mut row = shell::list_row(
-                SharedString::from(format!("branch-row-{i}")),
-                is_active,
-                cx,
-            )
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .text_color(if is_active { colors.text } else { colors.text_muted })
-            .child(
-                div()
-                    .flex_1()
-                    .child(SharedString::from(match &upstream {
+            let mut row =
+                shell::list_row(SharedString::from(format!("branch-row-{i}")), is_active, cx)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .text_color(if is_active {
+                        colors.text
+                    } else {
+                        colors.text_muted
+                    })
+                    .child(div().flex_1().child(SharedString::from(match &upstream {
                         Some(up) => format!("{}  →  {up}", b.name),
                         None => b.name.clone(),
-                    })),
-            );
+                    })));
 
             if is_head {
-                row = row.child(
-                    div()
-                        .text_xs()
-                        .text_color(colors.text_muted)
-                        .child("当前"),
-                );
+                row = row.child(div().text_xs().text_color(colors.text_muted).child("当前"));
             }
 
             if is_remote {
@@ -440,8 +434,22 @@ impl Render for BranchPopover {
                         // 变基与删除是**破坏性**的：变基重写当前分支历史，
                         // 删除会丢掉分支引用。两者都必须先进入确认态 ——
                         // 因此这里不直接 emit，而是先选中该行再请求确认。
-                        .child(confirm_chip("变基", "branch-rebase", i, colors, cx, ConfirmKind::Rebase))
-                        .child(confirm_chip("删除", "branch-del", i, colors, cx, ConfirmKind::Delete)),
+                        .child(confirm_chip(
+                            "变基",
+                            "branch-rebase",
+                            i,
+                            colors,
+                            cx,
+                            ConfirmKind::Rebase,
+                        ))
+                        .child(confirm_chip(
+                            "删除",
+                            "branch-del",
+                            i,
+                            colors,
+                            cx,
+                            ConfirmKind::Delete,
+                        )),
                 );
             }
 
@@ -454,12 +462,11 @@ impl Render for BranchPopover {
         // 真正锚定到分支按钮的触发点定位是后续工作，不在这里假装。
         // `overlay_card` 在构造时收一部分 children，剩余内容用 `Div::child`
         // 继续追加；随后挂 `track_focus` 与 `on_key_down`。
-        let mut children: Vec<AnyElement> = vec![shell::header(
-            "分支",
-            "↑↓ 选择 · 回车切换 · Del 删除 · Esc 关闭",
-            cx,
-        )
-        .into_any_element()];
+        let mut children: Vec<AnyElement> =
+            vec![
+                shell::header("分支", "↑↓ 选择 · 回车切换 · Del 删除 · Esc 关闭", cx)
+                    .into_any_element(),
+            ];
 
         if let Some(input) = &self.input {
             children.push(Input::new(input).into_any_element());
@@ -473,59 +480,58 @@ impl Render for BranchPopover {
         if let Some(focus) = &self.focus {
             card = card.track_focus(focus);
         }
-        card = card
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                let key = ev.keystroke.key.as_str();
-                // 确认态优先：y/n 只对确认生效，不触发导航。
-                if this.confirm_prompt().is_some() {
-                    match key {
-                        "y" => {
-                            if let Some(ev) = this.confirm_intent() {
-                                this.hide_and_restore(window, cx);
-                                cx.emit(ev);
-                            }
-                            cx.notify();
-                        }
-                        "n" | "escape" => {
-                            this.cancel_intent();
-                            this.focus_input(window, cx);
-                            cx.notify();
-                        }
-                        _ => {}
-                    }
-                    return;
-                }
+        card = card.on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+            let key = ev.keystroke.key.as_str();
+            // 确认态优先：y/n 只对确认生效，不触发导航。
+            if this.confirm_prompt().is_some() {
                 match key {
-                    "up" => {
-                        this.move_up();
-                        cx.notify();
-                    }
-                    "down" => {
-                        this.move_down();
-                        cx.notify();
-                    }
-                    "escape" => {
-                        this.hide_and_restore(window, cx);
-                        cx.emit(BranchPopoverEvent::Dismiss);
-                        cx.notify();
-                    }
-                    "enter" => {
-                        if let Some(ev) = this.accept() {
+                    "y" => {
+                        if let Some(ev) = this.confirm_intent() {
                             this.hide_and_restore(window, cx);
                             cx.emit(ev);
-                            cx.notify();
                         }
+                        cx.notify();
                     }
-                    "delete" => {
-                        // Delete 键发起删除，但只进入确认态，不立即执行。
-                        if this.request_delete() {
-                            this.focus_confirm(window, cx);
-                        }
+                    "n" | "escape" => {
+                        this.cancel_intent();
+                        this.focus_input(window, cx);
                         cx.notify();
                     }
                     _ => {}
                 }
-            }));
+                return;
+            }
+            match key {
+                "up" => {
+                    this.move_up();
+                    cx.notify();
+                }
+                "down" => {
+                    this.move_down();
+                    cx.notify();
+                }
+                "escape" => {
+                    this.hide_and_restore(window, cx);
+                    cx.emit(BranchPopoverEvent::Dismiss);
+                    cx.notify();
+                }
+                "enter" => {
+                    if let Some(ev) = this.accept() {
+                        this.hide_and_restore(window, cx);
+                        cx.emit(ev);
+                        cx.notify();
+                    }
+                }
+                "delete" => {
+                    // Delete 键发起删除，但只进入确认态，不立即执行。
+                    if this.request_delete() {
+                        this.focus_confirm(window, cx);
+                    }
+                    cx.notify();
+                }
+                _ => {}
+            }
+        }));
 
         if let Some(prompt) = confirm {
             card = card.child(
@@ -550,7 +556,7 @@ impl Render for BranchPopover {
                                     .id("branch-confirm-yes")
                                     .px_2()
                                     .py_0p5()
-                                    .rounded_sm()
+                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.log_error)
                                     .text_color(colors.text)
@@ -568,7 +574,7 @@ impl Render for BranchPopover {
                                     .id("branch-confirm-no")
                                     .px_2()
                                     .py_0p5()
-                                    .rounded_sm()
+                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.border)
                                     .text_color(colors.text)
@@ -612,11 +618,11 @@ fn confirm_chip(
         ))))
         .px_1()
         .py_0p5()
-        .rounded_sm()
+        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
         .cursor_pointer()
         .text_xs()
         .text_color(colors.text_muted)
-        .hover(|s| s.bg(colors.border))
+        .hover(|s| s.bg(colors.surface_hover))
         .child(label)
         .on_click(cx.listener(move |this, _, window, cx| {
             // 点击行内按钮时先把高亮移到该行，保证「确认的就是点的那一行」。
@@ -657,11 +663,11 @@ fn action_chip(
         ))))
         .px_1()
         .py_0p5()
-        .rounded_sm()
+        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
         .cursor_pointer()
         .text_xs()
         .text_color(colors.text_muted)
-        .hover(|s| s.bg(colors.border))
+        .hover(|s| s.bg(colors.surface_hover))
         .child(label)
         .on_click(cx.listener(move |this, _, window, cx| {
             // 切换/合并都是「点一下就发生」的：先关弹窗再发事件，
@@ -742,10 +748,7 @@ mod tests {
         let mut p = BranchPopover::new();
         p.branches = branches();
         p.set_query("main");
-        assert_eq!(
-            p.accept(),
-            Some(BranchPopoverEvent::Switch("main".into()))
-        );
+        assert_eq!(p.accept(), Some(BranchPopoverEvent::Switch("main".into())));
     }
 
     #[test]
@@ -775,7 +778,10 @@ mod tests {
         p.branches = branches();
         p.move_down(); // 移到 feature/login
         assert!(p.request_delete(), "非当前分支应进入删除确认");
-        assert_eq!(p.intent, BranchIntent::ConfirmDelete("feature/login".into()));
+        assert_eq!(
+            p.intent,
+            BranchIntent::ConfirmDelete("feature/login".into())
+        );
         assert!(p.confirm_prompt().is_some(), "确认态必须给出提示文案");
 
         // 确认前不会有任何事件发出

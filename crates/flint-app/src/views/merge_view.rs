@@ -247,9 +247,7 @@ impl MergeView {
             .regions
             .iter()
             .enumerate()
-            .filter(|(_, r)| {
-                r.kind == MergeRegionKind::Conflict && !r.resolution.is_resolved()
-            })
+            .filter(|(_, r)| r.kind == MergeRegionKind::Conflict && !r.resolution.is_resolved())
             .map(|(i, _)| i)
             .collect();
         if conflicts.is_empty() {
@@ -339,7 +337,11 @@ pub fn flatten_merge_regions(regions: &[MergeRegion]) -> Vec<MergeRow> {
             resolved: region.resolution.is_resolved() || !is_conflict,
         });
 
-        let span = region.ours.len().max(region.theirs.len()).max(region.base.len());
+        let span = region
+            .ours
+            .len()
+            .max(region.theirs.len())
+            .max(region.base.len());
         // Result 栏：已解决时逐行给出最终内容；未解决时整段留白。
         let result_lines: Option<Vec<String>> = region.resolved_lines();
 
@@ -360,7 +362,11 @@ pub fn flatten_merge_regions(regions: &[MergeRegion]) -> Vec<MergeRow> {
 }
 
 /// 区域头文案。
-pub fn region_header_label(kind: MergeRegionKind, conflict_no: Option<usize>, resolved: bool) -> String {
+pub fn region_header_label(
+    kind: MergeRegionKind,
+    conflict_no: Option<usize>,
+    resolved: bool,
+) -> String {
     match kind {
         MergeRegionKind::Common => "相同".to_string(),
         MergeRegionKind::AutoOurs => "自动：仅我方改动".to_string(),
@@ -460,7 +466,7 @@ impl Render for MergeView {
                         .id("merge-accept-ours-all")
                         .px_2()
                         .py_0p5()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.diff_hunk_bg)
                         .text_xs()
@@ -476,7 +482,7 @@ impl Render for MergeView {
                         .id("merge-accept-theirs-all")
                         .px_2()
                         .py_0p5()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.diff_hunk_bg)
                         .text_xs()
@@ -492,7 +498,7 @@ impl Render for MergeView {
                         .id("merge-next-conflict")
                         .px_2()
                         .py_0p5()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.diff_hunk_bg)
                         .text_xs()
@@ -525,7 +531,7 @@ impl Render for MergeView {
                 .id("merge-finish")
                 .px_2()
                 .py_0p5()
-                .rounded_sm()
+                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .when(can_finish, |d| d.cursor_pointer().bg(colors.accent))
                 .when(!can_finish, |d| d.bg(colors.diff_hunk_bg))
                 .text_xs()
@@ -577,7 +583,7 @@ impl Render for MergeView {
                                 .id("merge-binary-ours")
                                 .px_3()
                                 .py_1()
-                                .rounded_sm()
+                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.merge_ours_bg)
                                 .text_sm()
@@ -595,7 +601,7 @@ impl Render for MergeView {
                                 .id("merge-binary-theirs")
                                 .px_3()
                                 .py_1()
-                                .rounded_sm()
+                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.merge_theirs_bg)
                                 .text_sm()
@@ -645,74 +651,68 @@ impl Render for MergeView {
         .track_scroll(&self.scroll_handle)
         .size_full();
 
-        let custom_editor_bar = self
-            .editing_region
-            .zip(self.edit_input.as_ref())
-            .map(|(region_idx, input)| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_2()
-                    .bg(colors.sidebar_bg)
-                    .border_b_1()
-                    .border_color(colors.border)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(colors.text)
-                                    .child(SharedString::from(format!(
-                                        "手工编辑区域 #{}",
-                                        region_idx + 1
-                                    ))),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .id("merge-custom-apply")
-                                            .px_2()
-                                            .py_0p5()
-                                            .rounded_sm()
-                                            .cursor_pointer()
-                                            .bg(colors.accent)
-                                            .text_xs()
-                                            .text_color(colors.accent_fg)
-                                            .child("应用")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.apply_custom_edit(cx);
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("merge-custom-cancel")
-                                            .px_2()
-                                            .py_0p5()
-                                            .rounded_sm()
-                                            .cursor_pointer()
-                                            .bg(colors.diff_hunk_bg)
-                                            .text_xs()
-                                            .text_color(colors.text_muted)
-                                            .child("取消")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.cancel_edit_region();
-                                                cx.notify();
-                                            })),
-                                    ),
-                            ),
-                    )
-                    .child(Textarea::new(input).h(px(88.)))
-            });
+        let custom_editor_bar =
+            self.editing_region
+                .zip(self.edit_input.as_ref())
+                .map(|(region_idx, input)| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .p_2()
+                        .bg(colors.sidebar_bg)
+                        .border_b_1()
+                        .border_color(colors.border)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(div().text_xs().text_color(colors.text).child(
+                                    SharedString::from(format!("手工编辑区域 #{}", region_idx + 1)),
+                                ))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .id("merge-custom-apply")
+                                                .px_2()
+                                                .py_0p5()
+                                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                                                .cursor_pointer()
+                                                .bg(colors.accent)
+                                                .text_xs()
+                                                .text_color(colors.accent_fg)
+                                                .child("应用")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.apply_custom_edit(cx);
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("merge-custom-cancel")
+                                                .px_2()
+                                                .py_0p5()
+                                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                                                .cursor_pointer()
+                                                .bg(colors.diff_hunk_bg)
+                                                .text_xs()
+                                                .text_color(colors.text_muted)
+                                                .child("取消")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.cancel_edit_region();
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                ),
+                        )
+                        .child(Textarea::new(input).h(px(88.)))
+                });
 
         div()
             .flex()
@@ -783,7 +783,7 @@ fn render_merge_row(
                             "merge-ours-{region_index}"
                         ))))
                         .px_1()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.merge_ours_bg)
                         .text_xs()
@@ -803,7 +803,7 @@ fn render_merge_row(
                             "merge-theirs-{region_index}"
                         ))))
                         .px_1()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.merge_theirs_bg)
                         .text_xs()
@@ -825,7 +825,7 @@ fn render_merge_row(
                                 "merge-both-{region_index}"
                             ))))
                             .px_1()
-                            .rounded_sm()
+                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
                             .text_xs()
@@ -846,7 +846,7 @@ fn render_merge_row(
                                 "merge-edit-{region_index}"
                             ))))
                             .px_1()
-                            .rounded_sm()
+                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
                             .text_xs()
@@ -1111,10 +1111,7 @@ mod tests {
         view.load(MergeFile {
             path: "f.rs".into(),
             is_binary: false,
-            regions: vec![
-                conflict(&["a"], &["b"]),
-                conflict(&["c"], &["d"]),
-            ],
+            regions: vec![conflict(&["a"], &["b"]), conflict(&["c"], &["d"])],
         });
         assert_eq!(view.next_unresolved(), Some(0));
         assert_eq!(view.next_unresolved(), Some(1));
@@ -1154,10 +1151,9 @@ mod tests {
             regions: vec![conflict(&["ours"], &["theirs"])],
         });
         // 该文件只有一个区域，下标为 0。
-        assert!(view.apply_region_resolution(
-            0,
-            ConflictResolution::AcceptBoth { ours_first: false }
-        ));
+        assert!(
+            view.apply_region_resolution(0, ConflictResolution::AcceptBoth { ours_first: false })
+        );
         assert_eq!(view.rendered_result().as_deref(), Some("theirs\nours\n"));
     }
 

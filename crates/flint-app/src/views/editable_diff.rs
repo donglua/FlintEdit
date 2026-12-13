@@ -61,9 +61,14 @@ pub enum DiffEvent {
     ///
     /// 视图自己不读盘：读文件是 I/O，必须走后台线程；而 `EditableDiff`
     /// 是纯渲染组件，让它持有仓库根路径会破坏「视图不含 I/O」的分层。
-    BeginRightEdit { path: String },
+    BeginRightEdit {
+        path: String,
+    },
     /// 编辑区内容变化：请求以 Index 为基准重算 Diff（200ms 防抖）。
-    RecomputeLiveDiff { path: String, content: String },
+    RecomputeLiveDiff {
+        path: String,
+        content: String,
+    },
     /// 把编辑区内容写回工作区（保留进入编辑时的编码与换行约定）。
     SaveRightEdit {
         path: String,
@@ -155,8 +160,8 @@ impl DiffSelection {
         if row.kind == AlignedRowKind::Modified {
             if let (Some(old_no), Some(new_no)) = (left_no, right_no) {
                 // 两侧都已选中才取消；只中一侧（旧状态残留）时先补齐配对。
-                let select = !(self.old_lines.contains(&old_no)
-                    && self.new_lines.contains(&new_no));
+                let select =
+                    !(self.old_lines.contains(&old_no) && self.new_lines.contains(&new_no));
                 if select {
                     self.old_lines.insert(old_no);
                     self.new_lines.insert(new_no);
@@ -425,7 +430,10 @@ pub fn next_hunk_row(rows: &[AlignedDiffRow], current: usize, forward: bool) -> 
         // 继续往后；若不是 Header，则 current 之后的第一个 Header 即为目标。
         // 这样初值 0（Header）会正确落到下一个 Header，而初值 0（非 Header，
         // 例如顶部有上下文行）会落到第一个 Header。
-        let start = if rows.get(current).is_some_and(|r| r.kind == AlignedRowKind::HunkHeader) {
+        let start = if rows
+            .get(current)
+            .is_some_and(|r| r.kind == AlignedRowKind::HunkHeader)
+        {
             current + 1
         } else {
             current
@@ -437,7 +445,10 @@ pub fn next_hunk_row(rows: &[AlignedDiffRow], current: usize, forward: bool) -> 
             .map(|(i, _)| i)
     } else {
         // 向上同理：若当前就在 Header 上，要找它之前那一个。
-        let end = if rows.get(current).is_some_and(|r| r.kind == AlignedRowKind::HunkHeader) {
+        let end = if rows
+            .get(current)
+            .is_some_and(|r| r.kind == AlignedRowKind::HunkHeader)
+        {
             current
         } else {
             current + 1
@@ -1117,12 +1128,7 @@ fn render_binary_compare(
         .min_h_0()
         .w_full()
         .child(render_binary_side("旧版本", compare.old.as_ref(), colors))
-        .child(
-            div()
-                .w(px(1.))
-                .h_full()
-                .bg(colors.border),
-        )
+        .child(div().w(px(1.)).h_full().bg(colors.border))
         .child(render_binary_side("新版本", compare.new.as_ref(), colors))
         .into_any_element()
 }
@@ -1179,12 +1185,7 @@ fn render_binary_side(
             info.push_str(&format!(" · {w} × {h}"));
         }
     }
-    col = col.child(
-        div()
-            .text_xs()
-            .text_color(colors.text_muted)
-            .child(info),
-    );
+    col = col.child(div().text_xs().text_color(colors.text_muted).child(info));
     if let (Some(image), Some(bytes)) = (side.image, side.image_bytes.clone()) {
         let format = match image.format {
             flint_core::image::ImageFormat::Png => ImageFormat::Png,
@@ -1411,36 +1412,31 @@ impl Render for EditableDiff {
                         }
                     }),
                 )
-                .child(
-                    canvas(
-                        move |bounds, _window, _cx| bounds,
-                        move |bounds, _prepaint, window, _cx| {
-                            // 记下窗口坐标系下的 top 与高度，供点击换算。
-                            ruler_geom.store(
-                                f32::from(bounds.origin.y),
-                                f32::from(bounds.size.height),
+                .child(canvas(
+                    move |bounds, _window, _cx| bounds,
+                    move |bounds, _prepaint, window, _cx| {
+                        // 记下窗口坐标系下的 top 与高度，供点击换算。
+                        ruler_geom.store(f32::from(bounds.origin.y), f32::from(bounds.size.height));
+                        for m in &marks {
+                            let color = match m.kind {
+                                AlignedRowKind::Added => added,
+                                AlignedRowKind::Deleted => deleted,
+                                _ => modified,
+                            };
+                            let total_h = f32::from(bounds.size.height);
+                            let y = f32::from(bounds.origin.y) + total_h * m.top_frac;
+                            let h = (total_h * m.height_frac).max(1.0);
+                            let quad = fill(
+                                Bounds {
+                                    origin: point(bounds.origin.x, px(y)),
+                                    size: size(bounds.size.width, px(h)),
+                                },
+                                color,
                             );
-                            for m in &marks {
-                                let color = match m.kind {
-                                    AlignedRowKind::Added => added,
-                                    AlignedRowKind::Deleted => deleted,
-                                    _ => modified,
-                                };
-                                let total_h = f32::from(bounds.size.height);
-                                let y = f32::from(bounds.origin.y) + total_h * m.top_frac;
-                                let h = (total_h * m.height_frac).max(1.0);
-                                let quad = fill(
-                                    Bounds {
-                                        origin: point(bounds.origin.x, px(y)),
-                                        size: size(bounds.size.width, px(h)),
-                                    },
-                                    color,
-                                );
-                                window.paint_quad(quad);
-                            }
-                        },
-                    ),
-                )
+                            window.paint_quad(quad);
+                        }
+                    },
+                ))
         };
 
         // 编辑态：左侧保留对齐 Diff 预览（实时反映右侧编辑），右侧是可编辑正文。
@@ -1543,7 +1539,7 @@ fn render_diff_toolbar(
                 .id("diff-side-toggle")
                 .px_2()
                 .py_0p5()
-                .rounded_sm()
+                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .cursor_pointer()
                 .bg(if this.viewing_staged {
                     colors.status_added
@@ -1576,7 +1572,7 @@ fn render_diff_toolbar(
                     .id("diff-unstage-selected")
                     .px_2()
                     .py_0p5()
-                    .rounded_sm()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.accent)
                     .text_xs()
@@ -1597,7 +1593,7 @@ fn render_diff_toolbar(
                         .id("diff-stage-selected")
                         .px_2()
                         .py_0p5()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.accent)
                         .text_xs()
@@ -1616,15 +1612,15 @@ fn render_diff_toolbar(
                         .id("diff-discard-selected")
                         .px_2()
                         .py_0p5()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.danger)
                         .text_xs()
                         .text_color(colors.accent_fg)
                         .child(SharedString::from(format!("回滚 {selected_count} 行")))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            let count = this.selection.old_lines.len()
-                                + this.selection.new_lines.len();
+                            let count =
+                                this.selection.old_lines.len() + this.selection.new_lines.len();
                             cx.emit(DiffEvent::DiscardLines {
                                 path: this.path.clone(),
                                 old_lines: this.selection.old_lines.clone(),
@@ -1639,7 +1635,7 @@ fn render_diff_toolbar(
                 .id("diff-clear-sel")
                 .px_1()
                 .py_0p5()
-                .rounded_sm()
+                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .cursor_pointer()
                 .bg(colors.diff_hunk_bg)
                 .text_xs()
@@ -1658,7 +1654,7 @@ fn render_diff_toolbar(
                 .id("diff-save-right")
                 .px_2()
                 .py_0p5()
-                .rounded_sm()
+                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .cursor_pointer()
                 .bg(if this.edit_dirty {
                     colors.accent
@@ -1672,10 +1668,7 @@ fn render_diff_toolbar(
                     colors.text_muted
                 })
                 .child(if this.edit_dirty {
-                    format!(
-                        "保存右侧 ({}+S)",
-                        crate::platform::shortcut_hint_name()
-                    )
+                    format!("保存右侧 ({}+S)", crate::platform::shortcut_hint_name())
                 } else {
                     "已保存".to_string()
                 })
@@ -1700,7 +1693,7 @@ fn render_diff_toolbar(
                 .id("diff-prev-hunk")
                 .px_1()
                 .py_0p5()
-                .rounded_sm()
+                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .cursor_pointer()
                 .bg(colors.diff_hunk_bg)
                 .text_color(colors.text_muted)
@@ -1715,7 +1708,7 @@ fn render_diff_toolbar(
                 .id("diff-next-hunk")
                 .px_1()
                 .py_0p5()
-                .rounded_sm()
+                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .cursor_pointer()
                 .bg(colors.diff_hunk_bg)
                 .text_color(colors.text_muted)
@@ -1730,7 +1723,7 @@ fn render_diff_toolbar(
                 .id("diff-edit-toggle")
                 .px_2()
                 .py_0p5()
-                .rounded_sm()
+                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .cursor_pointer()
                 .bg(if this.editing_right {
                     colors.status_added
@@ -1768,7 +1761,7 @@ fn render_diff_toolbar(
                 .id("diff-mode-toggle")
                 .px_2()
                 .py_0p5()
-                .rounded_sm()
+                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .cursor_pointer()
                 .bg(colors.diff_hunk_bg)
                 .text_xs()
@@ -1843,7 +1836,7 @@ fn render_hunk_header(
                     .flex_row()
                     .items_center()
                     .gap_1()
-                    .rounded_sm()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.selection_bg)
                     .text_xs()
@@ -1869,7 +1862,7 @@ fn render_hunk_header(
                         .flex_row()
                         .items_center()
                         .gap_1()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.selection_bg)
                         .text_xs()
@@ -1893,7 +1886,7 @@ fn render_hunk_header(
                         .flex_row()
                         .items_center()
                         .gap_1()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .bg(colors.log_error)
                         .text_xs()
@@ -1948,7 +1941,10 @@ fn render_inline_text(
 ) -> Div {
     let mut row = div().flex().flex_row().flex_1().overflow_hidden();
     for (slice, highlighted) in highlight_slices(content, spans) {
-        let mut seg = div().text_xs().text_color(text_color).child(SharedString::from(slice));
+        let mut seg = div()
+            .text_xs()
+            .text_color(text_color)
+            .child(SharedString::from(slice));
         if highlighted {
             seg = seg.bg(inline_bg);
         }
@@ -1962,7 +1958,8 @@ fn render_checkbox(
     selectable: bool,
     checked: bool,
     colors: &theme::FlintEditColors,
-    on_toggle: impl Fn(&mut EditableDiff, &ClickEvent, &mut Window, &mut Context<EditableDiff>) + 'static,
+    on_toggle: impl Fn(&mut EditableDiff, &ClickEvent, &mut Window, &mut Context<EditableDiff>)
+        + 'static,
     cx: &mut Context<EditableDiff>,
 ) -> AnyElement {
     if !selectable {
@@ -2108,12 +2105,8 @@ fn render_side_by_side_row(
                     colors,
                     move |view, ev, _, cx| {
                         let rows = view.rows.clone();
-                        view.selection.toggle_at_row(
-                            &rows,
-                            idx,
-                            Side::Left,
-                            ev.modifiers().shift,
-                        );
+                        view.selection
+                            .toggle_at_row(&rows, idx, Side::Left, ev.modifiers().shift);
                         cx.notify();
                     },
                     cx,
@@ -2145,12 +2138,8 @@ fn render_side_by_side_row(
                     colors,
                     move |view, ev, _, cx| {
                         let rows = view.rows.clone();
-                        view.selection.toggle_at_row(
-                            &rows,
-                            idx,
-                            Side::Right,
-                            ev.modifiers().shift,
-                        );
+                        view.selection
+                            .toggle_at_row(&rows, idx, Side::Right, ev.modifiers().shift);
                         cx.notify();
                     },
                     cx,
@@ -2391,10 +2380,7 @@ diff --git a/demo.rs b/demo.rs
     #[test]
     fn hunk_header_without_context_has_no_trailing_space() {
         let (_rows, diff) = rows_from(SAMPLE);
-        assert_eq!(
-            format_hunk_header(&diff.hunks[0], ""),
-            "@@ -1,3 +1,3 @@"
-        );
+        assert_eq!(format_hunk_header(&diff.hunks[0], ""), "@@ -1,3 +1,3 @@");
     }
 
     #[test]
@@ -2504,13 +2490,18 @@ diff --git a/demo.rs b/demo.rs
     fn ruler_handles_empty_and_zero_buckets() {
         assert!(build_ruler_marks(&[], RULER_BUCKETS).is_empty());
         let rows = vec![mk_row(AlignedRowKind::Added)];
-        assert!(build_ruler_marks(&rows, 0).is_empty(), "buckets=0 不该 panic");
+        assert!(
+            build_ruler_marks(&rows, 0).is_empty(),
+            "buckets=0 不该 panic"
+        );
     }
 
     /// 单个变更行也要有可见高度，否则 5,000 行里改了一行等于看不见。
     #[test]
     fn ruler_enforces_minimum_visible_height() {
-        let mut rows: Vec<_> = (0..4_999).map(|_| mk_row(AlignedRowKind::Context)).collect();
+        let mut rows: Vec<_> = (0..4_999)
+            .map(|_| mk_row(AlignedRowKind::Context))
+            .collect();
         rows.push(mk_row(AlignedRowKind::Added));
         let marks = build_ruler_marks(&rows, RULER_BUCKETS);
         assert_eq!(marks.len(), 1);
@@ -2613,12 +2604,19 @@ diff --git a/demo.rs b/demo.rs
     #[test]
     fn single_click_on_modified_selects_both_sides() {
         let (rows, _) = rows_from(SAMPLE);
-        let modified = rows.iter().find(|r| r.kind == AlignedRowKind::Modified).unwrap();
+        let modified = rows
+            .iter()
+            .find(|r| r.kind == AlignedRowKind::Modified)
+            .unwrap();
 
         let mut sel = DiffSelection::default();
         sel.toggle_line(modified, Side::Right, false);
 
-        assert_eq!(sel.new_lines, HashSet::from([2usize]), "应选中新文件第 2 行");
+        assert_eq!(
+            sel.new_lines,
+            HashSet::from([2usize]),
+            "应选中新文件第 2 行"
+        );
         assert_eq!(
             sel.old_lines,
             HashSet::from([2usize]),
@@ -2629,7 +2627,10 @@ diff --git a/demo.rs b/demo.rs
     #[test]
     fn second_click_deselects() {
         let (rows, _) = rows_from(SAMPLE);
-        let modified = rows.iter().find(|r| r.kind == AlignedRowKind::Modified).unwrap();
+        let modified = rows
+            .iter()
+            .find(|r| r.kind == AlignedRowKind::Modified)
+            .unwrap();
 
         let mut sel = DiffSelection::default();
         sel.toggle_line(modified, Side::Right, false);
@@ -2641,7 +2642,10 @@ diff --git a/demo.rs b/demo.rs
     #[test]
     fn left_side_click_pairs_with_new_line() {
         let (rows, _) = rows_from(SAMPLE);
-        let modified = rows.iter().find(|r| r.kind == AlignedRowKind::Modified).unwrap();
+        let modified = rows
+            .iter()
+            .find(|r| r.kind == AlignedRowKind::Modified)
+            .unwrap();
 
         let mut sel = DiffSelection::default();
         sel.toggle_line(modified, Side::Left, false);
@@ -2659,7 +2663,10 @@ diff --git a/demo.rs b/demo.rs
     #[test]
     fn hunk_header_is_not_selectable() {
         let (rows, _) = rows_from(SAMPLE);
-        let header = rows.iter().find(|r| r.kind == AlignedRowKind::HunkHeader).unwrap();
+        let header = rows
+            .iter()
+            .find(|r| r.kind == AlignedRowKind::HunkHeader)
+            .unwrap();
 
         let mut sel = DiffSelection::default();
         sel.toggle_line(header, Side::Right, false);
@@ -2672,7 +2679,10 @@ diff --git a/demo.rs b/demo.rs
         let (rows, _) = rows_from(
             "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,2 @@\n-gone1\n-gone2\n+added\n ctx\n",
         );
-        let deleted = rows.iter().find(|r| r.kind == AlignedRowKind::Deleted).unwrap();
+        let deleted = rows
+            .iter()
+            .find(|r| r.kind == AlignedRowKind::Deleted)
+            .unwrap();
         assert!(deleted.right.is_none());
 
         let mut sel = DiffSelection::default();
@@ -2720,7 +2730,10 @@ diff --git a/a.rs b/a.rs
     #[test]
     fn shift_click_without_anchor_degrades_to_single() {
         let (rows, _) = rows_from(SAMPLE);
-        let modified = rows.iter().find(|r| r.kind == AlignedRowKind::Modified).unwrap();
+        let modified = rows
+            .iter()
+            .find(|r| r.kind == AlignedRowKind::Modified)
+            .unwrap();
 
         let mut sel = DiffSelection::default();
         sel.toggle_line(modified, Side::Right, true);
@@ -2740,7 +2753,10 @@ diff --git a/a.rs b/a.rs
     #[test]
     fn selection_maps_to_core_line_selection() {
         let (rows, diff) = rows_from(SAMPLE);
-        let modified = rows.iter().find(|r| r.kind == AlignedRowKind::Modified).unwrap();
+        let modified = rows
+            .iter()
+            .find(|r| r.kind == AlignedRowKind::Modified)
+            .unwrap();
 
         let mut sel = DiffSelection::default();
         sel.toggle_line(modified, Side::Right, false);
@@ -2754,7 +2770,10 @@ diff --git a/a.rs b/a.rs
     #[test]
     fn clear_resets_everything_including_anchor() {
         let (rows, _) = rows_from(SAMPLE);
-        let modified = rows.iter().find(|r| r.kind == AlignedRowKind::Modified).unwrap();
+        let modified = rows
+            .iter()
+            .find(|r| r.kind == AlignedRowKind::Modified)
+            .unwrap();
 
         let mut sel = DiffSelection::default();
         sel.toggle_line(modified, Side::Right, false);
@@ -2906,7 +2925,11 @@ diff --git a/a.rs b/a.rs
         view.load("a.rs".into(), rows.clone(), Some(diff.clone()));
 
         // 先选中一些东西。
-        if let Some(m) = view.rows.iter().find(|r| r.kind == AlignedRowKind::Modified) {
+        if let Some(m) = view
+            .rows
+            .iter()
+            .find(|r| r.kind == AlignedRowKind::Modified)
+        {
             view.selection.toggle_line(m, Side::Right, false);
         }
         assert!(!view.selection.is_empty());
@@ -2965,10 +2988,7 @@ diff --git a/a.rs b/a.rs
         let out = highlight_slices("abcxyz", &spans);
         assert_eq!(
             out,
-            vec![
-                ("abc".to_string(), false),
-                ("xyz".to_string(), true),
-            ]
+            vec![("abc".to_string(), false), ("xyz".to_string(), true),]
         );
     }
 
@@ -2993,9 +3013,18 @@ diff --git a/a.rs b/a.rs
     #[test]
     fn added_and_deleted_rows_have_distinct_backgrounds() {
         let c = theme::FlintEditColors::darcula();
-        assert_ne!(row_background(AlignedRowKind::Added, &c), row_background(AlignedRowKind::Deleted, &c));
-        assert_ne!(row_background(AlignedRowKind::Context, &c), row_background(AlignedRowKind::Added, &c));
-        assert_ne!(filler_background(&c), row_background(AlignedRowKind::Context, &c));
+        assert_ne!(
+            row_background(AlignedRowKind::Added, &c),
+            row_background(AlignedRowKind::Deleted, &c)
+        );
+        assert_ne!(
+            row_background(AlignedRowKind::Context, &c),
+            row_background(AlignedRowKind::Added, &c)
+        );
+        assert_ne!(
+            filler_background(&c),
+            row_background(AlignedRowKind::Context, &c)
+        );
     }
 
     #[test]
@@ -3011,7 +3040,10 @@ diff --git a/a.rs b/a.rs
         let u = flatten_unified(&rows);
         assert!(matches!(u[0].kind, UnifiedRowKind::HunkHeader { .. }));
         assert!(matches!(u[1].kind, UnifiedRowKind::Context { .. }));
-        assert!(matches!(u[2].kind, UnifiedRowKind::Delete { old_no: 2, .. }));
+        assert!(matches!(
+            u[2].kind,
+            UnifiedRowKind::Delete { old_no: 2, .. }
+        ));
         assert!(matches!(u[3].kind, UnifiedRowKind::Add { new_no: 2, .. }));
         assert!(matches!(u[4].kind, UnifiedRowKind::Context { .. }));
     }
@@ -3034,8 +3066,14 @@ diff --git a/a.rs b/a.rs
  ctx2
 ";
         let (rows, _) = rows_from(raw);
-        let first_mod = rows.iter().position(|r| r.kind == AlignedRowKind::Modified).unwrap();
-        let second_mod = rows.iter().rposition(|r| r.kind == AlignedRowKind::Modified).unwrap();
+        let first_mod = rows
+            .iter()
+            .position(|r| r.kind == AlignedRowKind::Modified)
+            .unwrap();
+        let second_mod = rows
+            .iter()
+            .rposition(|r| r.kind == AlignedRowKind::Modified)
+            .unwrap();
 
         let mut sel = DiffSelection::default();
         sel.toggle_at_row(&rows, first_mod, Side::Left, false);
@@ -3061,8 +3099,14 @@ diff --git a/a.rs b/a.rs
  ctx
 ";
         let (rows, _) = rows_from(raw);
-        let modified = rows.iter().position(|r| r.kind == AlignedRowKind::Modified).unwrap();
-        let deleted = rows.iter().position(|r| r.kind == AlignedRowKind::Deleted).unwrap();
+        let modified = rows
+            .iter()
+            .position(|r| r.kind == AlignedRowKind::Modified)
+            .unwrap();
+        let deleted = rows
+            .iter()
+            .position(|r| r.kind == AlignedRowKind::Deleted)
+            .unwrap();
 
         let mut sel = DiffSelection::default();
         sel.toggle_at_row(&rows, modified, Side::Left, false);

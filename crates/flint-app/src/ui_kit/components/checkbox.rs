@@ -47,7 +47,7 @@ pub fn checkbox_box(checked: bool, palette: &FlintEditColors) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .rounded_sm()
+        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
         .border_1()
         .border_color(box_border)
         .bg(box_bg)

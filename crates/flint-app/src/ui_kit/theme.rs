@@ -10,8 +10,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use gpui_kit::component::theme::{Theme, ThemeMode};
 use crate::ui_kit::prelude::*;
+use gpui_kit::component::theme::{Theme, ThemeMode};
 
 /// FlintEdit 的语义色板。
 ///
@@ -142,16 +142,45 @@ const fn c(hex: u32) -> Hsla {
     let g = ((hex >> 8) & 0xFF) as f32 / 255.0;
     let b = (hex & 0xFF) as f32 / 255.0;
 
-    let max = if r > g { if r > b { r } else { b } } else if g > b { g } else { b };
-    let min = if r < g { if r < b { r } else { b } } else if g < b { g } else { b };
+    let max = if r > g {
+        if r > b {
+            r
+        } else {
+            b
+        }
+    } else if g > b {
+        g
+    } else {
+        b
+    };
+    let min = if r < g {
+        if r < b {
+            r
+        } else {
+            b
+        }
+    } else if g < b {
+        g
+    } else {
+        b
+    };
     let l = (max + min) / 2.0;
     let d = max - min;
 
     if d == 0.0 {
-        return Hsla { h: 0.0, s: 0.0, l, a: 1.0 };
+        return Hsla {
+            h: 0.0,
+            s: 0.0,
+            l,
+            a: 1.0,
+        };
     }
 
-    let s_ = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let s_ = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
     let h = if max == r {
         ((g - b) / d + if g < b { 6.0 } else { 0.0 }) / 6.0
     } else if max == g {
@@ -160,7 +189,12 @@ const fn c(hex: u32) -> Hsla {
         ((r - g) / d + 4.0) / 6.0
     };
 
-    Hsla { h, s: s_, l, a: 1.0 }
+    Hsla {
+        h,
+        s: s_,
+        l,
+        a: 1.0,
+    }
 }
 
 /// 带透明度的十六进制色（RFC §4.2 的半透明边框 / 遮罩 / 阴影）。
@@ -593,6 +627,22 @@ pub fn apply_theme(cx: &mut App, variant: ThemeVariant) {
         theme.colors.success = palette.success;
         theme.colors.warning = palette.warning;
         theme.colors.caret = palette.text;
+        // 组件库控件（输入框、菜单、列表、按钮）与自绘组件共用同一套
+        // 状态语义（docs/DESIGN.md §4）：悬停 surface_hover、选中
+        // selection_bg、浮层 surface_overlay、焦点环 accent。
+        theme.colors.popover = palette.surface_overlay;
+        theme.colors.popover_foreground = palette.text;
+        theme.colors.input = palette.border;
+        theme.colors.ring = palette.accent;
+        theme.colors.list_hover = palette.surface_hover;
+        theme.colors.list_active = palette.selection_bg;
+        theme.colors.secondary = palette.surface_hover;
+        theme.colors.secondary_hover = palette.surface_active;
+        theme.colors.secondary_foreground = palette.text;
+        theme.colors.primary = palette.accent;
+        theme.colors.primary_foreground = palette.accent_fg;
+        theme.radius = px(RADIUS_MD);
+        theme.radius_lg = px(RADIUS_XL);
 
         // 等宽字体：Darcula 观感的关键是「代码用等宽、界面用系统字」。
         // 不内置中文字体：避免把几 MB 字体打进包体，
@@ -722,11 +772,9 @@ pub fn install(cx: &mut App) {
 /// 模糊取 CSS `shadow-lg`（24px）的一半：GPUI 的 `blur_radius` 是高斯
 /// σ，CSS 的 blur 是 2σ，直接照抄会晕开一倍。Mac 实机视觉验收时再微调。
 pub fn overlay_shadow(colors: &FlintEditColors) -> Vec<BoxShadow> {
-    vec![
-        BoxShadow::new(px(0.), px(8.), colors.shadow)
-            .blur_radius(px(12.))
-            .spread_radius(px(0.)),
-    ]
+    vec![BoxShadow::new(px(0.), px(8.), colors.shadow)
+        .blur_radius(px(12.))
+        .spread_radius(px(0.))]
 }
 
 /// 按用户偏好安装主题（设置持久化后的入口）。
@@ -971,7 +1019,11 @@ mod tests {
     fn hex_conversion_preserves_channels() {
         // 纯白与纯黑是两个边界，任何通道顺序错误都会在这里暴露。
         let white = c(0xffffff);
-        assert!((white.l - 1.0).abs() < 1e-5, "白色亮度应为 1.0，实际 {}", white.l);
+        assert!(
+            (white.l - 1.0).abs() < 1e-5,
+            "白色亮度应为 1.0，实际 {}",
+            white.l
+        );
         assert!(white.s.abs() < 1e-5);
 
         let black = c(0x000000);
@@ -1049,10 +1101,7 @@ mod tests {
         let hex = hex.strip_prefix('#').unwrap_or(hex);
         let expanded;
         let hex = if hex.len() == 3 {
-            expanded = hex
-                .chars()
-                .flat_map(|c| [c, c])
-                .collect::<String>();
+            expanded = hex.chars().flat_map(|c| [c, c]).collect::<String>();
             expanded.as_str()
         } else {
             hex
@@ -1223,8 +1272,16 @@ mod tests {
             assert_ne!(field, c(0x1e1f22), "{name} 不应是旧倒置值 #1e1f22");
             assert_ne!(field, c(0x26282e), "{name} 不应是旧倒置值 #26282e");
         }
-        assert_ne!(palette.selection_bg, c(0x2e436e), "选中色不应是旧值 #2e436e");
-        assert_ne!(palette.text_muted, c(0x8a8f98), "次要文字不应是旧值 #8a8f98");
+        assert_ne!(
+            palette.selection_bg,
+            c(0x2e436e),
+            "选中色不应是旧值 #2e436e"
+        );
+        assert_ne!(
+            palette.text_muted,
+            c(0x8a8f98),
+            "次要文字不应是旧值 #8a8f98"
+        );
         assert_ne!(palette.gutter_text, c(0x6b6f78), "行号色不应是旧值 #6b6f78");
     }
 
@@ -1311,14 +1368,29 @@ mod tests {
     /// 偏好解析是纯函数：`System` 跟随系统外观，`Dark` / `Light` 强制。
     #[test]
     fn theme_preference_resolves_without_window() {
-        assert_eq!(resolve_variant(ThemePreference::System, true), ThemeVariant::Dark);
-        assert_eq!(resolve_variant(ThemePreference::System, false), ThemeVariant::Light);
-        assert_eq!(resolve_variant(ThemePreference::Dark, false), ThemeVariant::Dark);
-        assert_eq!(resolve_variant(ThemePreference::Light, true), ThemeVariant::Light);
+        assert_eq!(
+            resolve_variant(ThemePreference::System, true),
+            ThemeVariant::Dark
+        );
+        assert_eq!(
+            resolve_variant(ThemePreference::System, false),
+            ThemeVariant::Light
+        );
+        assert_eq!(
+            resolve_variant(ThemePreference::Dark, false),
+            ThemeVariant::Dark
+        );
+        assert_eq!(
+            resolve_variant(ThemePreference::Light, true),
+            ThemeVariant::Light
+        );
         assert_eq!(ThemePreference::from_str("dark"), ThemePreference::Dark);
         assert_eq!(ThemePreference::from_str("LIGHT"), ThemePreference::Light);
         assert_eq!(ThemePreference::from_str("system"), ThemePreference::System);
-        assert_eq!(ThemePreference::from_str("garbage"), ThemePreference::System);
+        assert_eq!(
+            ThemePreference::from_str("garbage"),
+            ThemePreference::System
+        );
         assert_eq!(ThemePreference::Dark.as_str(), "dark");
         assert_eq!(ThemeVariant::Dark.mode(), ThemeMode::Dark);
         assert_eq!(ThemeVariant::Light.mode(), ThemeMode::Light);
@@ -1357,8 +1429,14 @@ mod tests {
         let editor_light = relative_luminance(SURFACE_EDITOR_LIGHT);
         let panel_light = relative_luminance(SURFACE_PANEL_LIGHT);
         let chrome_light = relative_luminance(SURFACE_CHROME_LIGHT);
-        assert!(editor_light > panel_light, "Light 下 editor 应比 panel 更亮");
-        assert!(panel_light > chrome_light, "Light 下 panel 应比 chrome 更亮");
+        assert!(
+            editor_light > panel_light,
+            "Light 下 editor 应比 panel 更亮"
+        );
+        assert!(
+            panel_light > chrome_light,
+            "Light 下 panel 应比 chrome 更亮"
+        );
     }
 
     /// RFC §4.2 全部表面与 VCS 令牌常量都是合法的 `#rrggbb`。

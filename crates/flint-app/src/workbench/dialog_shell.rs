@@ -62,15 +62,11 @@ pub fn card(id: &'static str, width: f32, cx: &App) -> Stateful<Div> {
         .bg(colors.sidebar_bg)
         .border_1()
         .border_color(colors.border)
-        .rounded_md()
+        .rounded(px(crate::ui_kit::theme::RADIUS_XL))
 }
 
 /// 弹窗顶部标题栏：左侧标题，右侧提示（通常是「Esc 关闭」）。
-pub fn header(
-    title: impl Into<SharedString>,
-    hint: impl Into<SharedString>,
-    cx: &App,
-) -> Div {
+pub fn header(title: impl Into<SharedString>, hint: impl Into<SharedString>, cx: &App) -> Div {
     let colors = theme::colors(cx);
     div()
         .flex()
@@ -79,12 +75,7 @@ pub fn header(
         .justify_between()
         .px_2()
         .py_1()
-        .child(
-            div()
-                .text_sm()
-                .text_color(colors.text)
-                .child(title.into()),
-        )
+        .child(div().text_sm().text_color(colors.text).child(title.into()))
         .child(
             div()
                 .text_xs()
@@ -96,11 +87,7 @@ pub fn header(
 /// 一行可点击的列表项。
 ///
 /// `active` 控制背景与文字色；命中区域覆盖整行。
-pub fn list_row(
-    id: impl Into<SharedString>,
-    active: bool,
-    cx: &App,
-) -> Stateful<Div> {
+pub fn list_row(id: impl Into<SharedString>, active: bool, cx: &App) -> Stateful<Div> {
     let colors = theme::colors(cx);
     div()
         .id(ElementId::Name(id.into()))
@@ -112,6 +99,6 @@ pub fn list_row(
         } else {
             colors.editor_bg
         })
-        .hover(|s| s.bg(colors.diff_hunk_bg))
+        .hover(|s| s.bg(colors.surface_hover))
         .text_sm()
 }

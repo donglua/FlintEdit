@@ -133,9 +133,7 @@ impl StatusBar {
         let generation = self.toast_generation;
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            executor
-                .timer(std::time::Duration::from_secs(6))
-                .await;
+            executor.timer(std::time::Duration::from_secs(6)).await;
             let _ = this.update(cx, |sb, cx| {
                 if sb.toast_generation == generation && sb.toast.is_some() {
                     sb.toast = None;
@@ -206,14 +204,18 @@ impl Render for StatusBar {
             div()
                 .text_xs()
                 .text_color(colors.text_muted)
-                .child(if self.loading { "读取中…" } else { "就绪" }),
+                .child(if self.loading {
+                    "读取中…"
+                } else {
+                    "就绪"
+                }),
         );
 
         if let Some(reason) = self.degrade_reason.clone() {
             left = left.child(
                 div()
                     .px_2()
-                    .rounded_sm()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .bg(colors.diff_hunk_bg)
                     .text_xs()
                     .text_color(colors.warning)
@@ -227,7 +229,7 @@ impl Render for StatusBar {
                 div()
                     .id("statusbar-failure")
                     .px_2()
-                    .rounded_sm()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.log_error)
                     .text_xs()
@@ -243,7 +245,7 @@ impl Render for StatusBar {
             left = left.child(
                 div()
                     .px_2()
-                    .rounded_sm()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .bg(colors.selection_bg)
                     .text_xs()
                     .text_color(colors.text)
@@ -256,7 +258,7 @@ impl Render for StatusBar {
                 div()
                     .id("statusbar-undo-discard")
                     .px_2()
-                    .rounded_sm()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.diff_hunk_bg)
                     .text_xs()
@@ -277,7 +279,7 @@ impl Render for StatusBar {
             right = right.child(
                 div()
                     .px_2()
-                    .rounded_sm()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .bg(colors.chrome_bg)
                     .text_xs()
                     .text_color(colors.text_muted)
@@ -297,7 +299,7 @@ impl Render for StatusBar {
                 div()
                     .id("statusbar-encoding")
                     .px_2()
-                    .rounded_sm()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(if self.encoding_menu_open {
                         colors.selection_bg
@@ -329,7 +331,7 @@ impl Render for StatusBar {
                 .bg(colors.sidebar_bg)
                 .border_1()
                 .border_color(colors.border)
-                .rounded_md();
+                .rounded(px(crate::ui_kit::theme::RADIUS_XL));
 
             panel = panel.child(
                 div()
@@ -348,7 +350,7 @@ impl Render for StatusBar {
                         div()
                             .id("encoding-menu-close")
                             .px_1()
-                            .rounded_sm()
+                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
                             .text_xs()
@@ -388,7 +390,7 @@ impl Render for StatusBar {
                             ))))
                             .px_2()
                             .py_0p5()
-                            .rounded_sm()
+                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
                             .text_xs()
@@ -413,7 +415,7 @@ impl Render for StatusBar {
                                 ))))
                                 .px_2()
                                 .py_0p5()
-                                .rounded_sm()
+                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.danger)
                                 .text_xs()
@@ -436,7 +438,7 @@ impl Render for StatusBar {
                                 ))))
                                 .px_2()
                                 .py_0p5()
-                                .rounded_sm()
+                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.diff_hunk_bg)
                                 .text_xs()
@@ -455,7 +457,7 @@ impl Render for StatusBar {
                             ))))
                             .px_2()
                             .py_0p5()
-                            .rounded_sm()
+                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
                             .text_xs()
@@ -485,7 +487,7 @@ impl Render for StatusBar {
                 div()
                     .id("statusbar-eol")
                     .px_2()
-                    .rounded_sm()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.chrome_bg)
                     .text_xs()

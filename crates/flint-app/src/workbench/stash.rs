@@ -198,7 +198,7 @@ impl Render for StashPanel {
                 div()
                     .id("stash-refresh")
                     .px_1()
-                    .rounded_sm()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.diff_hunk_bg)
                     .text_xs()
@@ -212,7 +212,7 @@ impl Render for StashPanel {
                     .id("stash-new")
                     .px_2()
                     .py_0p5()
-                    .rounded_sm()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.accent)
                     .text_xs()
@@ -275,7 +275,7 @@ impl Render for StashPanel {
                                 .id("stash-create-confirm")
                                 .px_2()
                                 .py_0p5()
-                                .rounded_sm()
+                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.accent)
                                 .text_xs()
@@ -290,7 +290,7 @@ impl Render for StashPanel {
                                 .id("stash-create-cancel")
                                 .px_2()
                                 .py_0p5()
-                                .rounded_sm()
+                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.diff_hunk_bg)
                                 .text_xs()
@@ -385,10 +385,7 @@ impl Render for StashPanel {
                             .text_xs()
                             .text_color(colors.danger)
                             .child(SharedString::from(
-                                confirm
-                                    .as_ref()
-                                    .map(|(t, _)| t.clone())
-                                    .unwrap_or_default(),
+                                confirm.as_ref().map(|(t, _)| t.clone()).unwrap_or_default(),
                             )),
                     )
                     .child(
@@ -403,7 +400,7 @@ impl Render for StashPanel {
                                     ))))
                                     .px_2()
                                     .py_0p5()
-                                    .rounded_sm()
+                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.danger)
                                     .text_xs()
@@ -422,7 +419,7 @@ impl Render for StashPanel {
                                     ))))
                                     .px_2()
                                     .py_0p5()
-                                    .rounded_sm()
+                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.diff_hunk_bg)
                                     .text_xs()
@@ -446,7 +443,7 @@ impl Render for StashPanel {
                                     "stash-apply-{index}"
                                 ))))
                                 .px_1()
-                                .rounded_sm()
+                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.diff_hunk_bg)
                                 .text_xs()
@@ -462,7 +459,7 @@ impl Render for StashPanel {
                                     "stash-pop-{index}"
                                 ))))
                                 .px_1()
-                                .rounded_sm()
+                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.diff_hunk_bg)
                                 .text_xs()
@@ -478,7 +475,7 @@ impl Render for StashPanel {
                                     "stash-drop-{index}"
                                 ))))
                                 .px_1()
-                                .rounded_sm()
+                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.diff_hunk_bg)
                                 .text_xs()
@@ -572,10 +569,7 @@ mod tests {
     fn blank_message_falls_back_to_placeholder() {
         let panel = StashPanel::new();
         assert_eq!(panel.message_of(&entry(0, "stash@{0}", "   ")), "(无消息)");
-        assert_eq!(
-            panel.message_of(&entry(0, "stash@{0}", "real")),
-            "real"
-        );
+        assert_eq!(panel.message_of(&entry(0, "stash@{0}", "real")), "real");
     }
 
     /// 「包含未跟踪文件」默认开启 —— 用户直觉是「stash 应该把工作区清空」。

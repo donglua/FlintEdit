@@ -91,7 +91,13 @@ pub fn render_preview(
     }
     let mut block_id = 0usize;
     for block in &blocks {
-        column = column.child(render_block(block, colors, mono_family, base_dir, &mut block_id));
+        column = column.child(render_block(
+            block,
+            colors,
+            mono_family,
+            base_dir,
+            &mut block_id,
+        ));
     }
     if truncated {
         column = column.child(
@@ -236,7 +242,7 @@ fn render_block(
                 ))))
                 .w_full()
                 .overflow_x_scroll()
-                .rounded_md()
+                .rounded(px(crate::ui_kit::theme::RADIUS_LG))
                 .border_1()
                 .border_color(colors.border)
                 .bg(colors.sidebar_bg)
@@ -290,7 +296,7 @@ fn render_block(
                 .flex()
                 .flex_col()
                 .w_full()
-                .rounded_md()
+                .rounded(px(crate::ui_kit::theme::RADIUS_LG))
                 .border_1()
                 .border_color(colors.border)
                 .overflow_hidden();
@@ -340,10 +346,7 @@ pub fn resolve_local_image(url: &str, base_dir: Option<&Path>) -> Option<PathBuf
     } else {
         url
     };
-    let path_part = path_part
-        .split(['?', '#'])
-        .next()
-        .unwrap_or(path_part);
+    let path_part = path_part.split(['?', '#']).next().unwrap_or(path_part);
     let decoded = percent_decode(path_part);
     if decoded.is_empty() {
         return None;
@@ -365,7 +368,10 @@ fn has_scheme(url: &str) -> bool {
                 && scheme
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-                && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphabetic())
         }
         None => false,
     }
@@ -438,7 +444,7 @@ fn render_md_image(
     let placeholder = |colors: &FlintEditColors, note: String| {
         div()
             .w_full()
-            .rounded_md()
+            .rounded(px(crate::ui_kit::theme::RADIUS_LG))
             .border_1()
             .border_color(colors.border)
             .bg(colors.sidebar_bg)
@@ -471,7 +477,7 @@ fn render_md_image(
         .with_fallback(move || {
             div()
                 .w_full()
-                .rounded_md()
+                .rounded(px(crate::ui_kit::theme::RADIUS_LG))
                 .border_1()
                 .border_color(border)
                 .bg(sidebar)
@@ -510,7 +516,11 @@ struct LeafStyle {
 fn flatten_spans(
     spans: &[MdSpan],
     colors: &FlintEditColors,
-) -> (String, Vec<(Range<usize>, HighlightStyle)>, Vec<Range<usize>>) {
+) -> (
+    String,
+    Vec<(Range<usize>, HighlightStyle)>,
+    Vec<Range<usize>>,
+) {
     fn walk(
         spans: &[MdSpan],
         style: LeafStyle,
@@ -690,9 +700,18 @@ mod tests {
             Some(PathBuf::from("/abs/a.png"))
         );
         // 远程地址不加载：预览渲染不发起网络请求。
-        assert_eq!(resolve_local_image("https://example.com/a.png", Some(base)), None);
-        assert_eq!(resolve_local_image("http://example.com/a.png", Some(base)), None);
-        assert_eq!(resolve_local_image("data:image/png;base64,AAAA", Some(base)), None);
+        assert_eq!(
+            resolve_local_image("https://example.com/a.png", Some(base)),
+            None
+        );
+        assert_eq!(
+            resolve_local_image("http://example.com/a.png", Some(base)),
+            None
+        );
+        assert_eq!(
+            resolve_local_image("data:image/png;base64,AAAA", Some(base)),
+            None
+        );
         assert_eq!(resolve_local_image("", Some(base)), None);
         assert_eq!(resolve_local_image("img/a.png", None), None);
     }

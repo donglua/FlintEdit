@@ -136,7 +136,7 @@ impl FlintButton {
             .items_center()
             .justify_center()
             .gap_1()
-            .rounded_sm();
+            .rounded(px(crate::ui_kit::theme::RADIUS_MD));
         if let Some(bg) = style.bg {
             button = button.bg(bg);
         }

@@ -21,7 +21,10 @@ use crate::workbench::file_tree::{base_name, join_rel, parent_rel, validate_entr
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileOpsEvent {
     /// 已创建（文件或文件夹），`path` 为仓库相对路径。
-    Created { path: String, is_dir: bool },
+    Created {
+        path: String,
+        is_dir: bool,
+    },
     /// 已重命名。已打开的 Tab 需按 `from` → `to` 前缀跟随。
     Renamed {
         from: String,
@@ -29,7 +32,10 @@ pub enum FileOpsEvent {
         is_dir: bool,
     },
     /// 已删除。已打开的 Tab 必须关闭，否则保存会把文件写回来。
-    Deleted { path: String, is_dir: bool },
+    Deleted {
+        path: String,
+        is_dir: bool,
+    },
     Dismiss,
 }
 
@@ -38,8 +44,14 @@ impl EventEmitter<FileOpsEvent> for FileOpsDialog {}
 /// 弹窗当前的操作模式。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Mode {
-    Create { parent: String, is_dir: bool },
-    Rename { path: String, is_dir: bool },
+    Create {
+        parent: String,
+        is_dir: bool,
+    },
+    Rename {
+        path: String,
+        is_dir: bool,
+    },
     Delete {
         path: String,
         is_dir: bool,
@@ -438,7 +450,7 @@ impl Render for FileOpsDialog {
                 .id(id)
                 .px_3()
                 .py_1()
-                .rounded_md()
+                .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                 .cursor_pointer()
                 .text_sm()
                 .bg(if primary {
@@ -669,7 +681,10 @@ mod tests {
         );
         // 确认文案必须写清递归范围与未保存改动警告。
         let ctx = d.mode.as_ref().unwrap().context();
-        assert!(ctx.contains("递归删除") && ctx.contains("2 个文件"), "{ctx}");
+        assert!(
+            ctx.contains("递归删除") && ctx.contains("2 个文件"),
+            "{ctx}"
+        );
         assert!(ctx.contains("未保存改动"), "{ctx}");
         assert_eq!(
             d.confirm(),

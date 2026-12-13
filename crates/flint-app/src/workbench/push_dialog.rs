@@ -168,8 +168,7 @@ impl PushDialog {
         self.preview = None;
         self.refreshed = false;
         self.confirming_force = false;
-        self.selected_remote()
-            .map(PushDialogEvent::SelectRemote)
+        self.selected_remote().map(PushDialogEvent::SelectRemote)
     }
 
     /// 切换到上一个远端并请求重算预览。语义同 [`Self::move_remote_down`]。
@@ -185,8 +184,7 @@ impl PushDialog {
         self.preview = None;
         self.refreshed = false;
         self.confirming_force = false;
-        self.selected_remote()
-            .map(PushDialogEvent::SelectRemote)
+        self.selected_remote().map(PushDialogEvent::SelectRemote)
     }
 
     pub fn toggle_force(&mut self) {
@@ -289,9 +287,8 @@ impl PushDialog {
     }
 
     pub fn force_prompt(&self) -> Option<&'static str> {
-        self.confirming_force.then_some(
-            "确认使用 --force-with-lease 强制推送？这会覆盖远端历史（y 确认 / n 取消）",
-        )
+        self.confirming_force
+            .then_some("确认使用 --force-with-lease 强制推送？这会覆盖远端历史（y 确认 / n 取消）")
     }
 
     /// 刷新联网预览的请求事件。
@@ -386,12 +383,7 @@ impl Render for PushDialog {
 
         // 远端列表
         let mut remote_row = div().flex().flex_row().items_center().gap_2().px_2().py_1();
-        remote_row = remote_row.child(
-            div()
-                .text_xs()
-                .text_color(colors.text_muted)
-                .child("远端"),
-        );
+        remote_row = remote_row.child(div().text_xs().text_color(colors.text_muted).child("远端"));
         for (i, r) in self.remotes.iter().enumerate() {
             let selected = i == self.remote_index;
             remote_row = remote_row.child(
@@ -401,7 +393,7 @@ impl Render for PushDialog {
                     ))))
                     .px_2()
                     .py_0p5()
-                    .rounded_sm()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .text_xs()
                     .bg(if selected {
@@ -409,7 +401,11 @@ impl Render for PushDialog {
                     } else {
                         colors.editor_bg
                     })
-                    .text_color(if selected { colors.text } else { colors.text_muted })
+                    .text_color(if selected {
+                        colors.text
+                    } else {
+                        colors.text_muted
+                    })
                     .child(SharedString::from(r.name.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.remote_index != i {
@@ -438,32 +434,21 @@ impl Render for PushDialog {
         // 预览内容
         if let Some(p) = &self.preview {
             let mut summary = div().flex().flex_col().gap_1().px_2().py_1();
-            summary = summary.child(
-                div()
-                    .text_sm()
-                    .text_color(colors.text)
-                    .child(SharedString::from(format!(
-                        "{} → {}/{}",
-                        p.branch,
-                        p.remote,
-                        p.branch
-                    ))),
-            );
-            summary = summary.child(
-                div()
-                    .text_xs()
-                    .text_color(colors.text_muted)
-                    .child(SharedString::from(format!(
-                        "领先 {} 个提交 · 落后 {} 个提交{}",
-                        p.ahead,
-                        p.behind,
-                        if self.refreshed {
-                            "（已联网刷新）"
-                        } else {
-                            "（本地缓存）"
-                        }
-                    ))),
-            );
+            summary = summary.child(div().text_sm().text_color(colors.text).child(
+                SharedString::from(format!("{} → {}/{}", p.branch, p.remote, p.branch)),
+            ));
+            summary = summary.child(div().text_xs().text_color(colors.text_muted).child(
+                SharedString::from(format!(
+                    "领先 {} 个提交 · 落后 {} 个提交{}",
+                    p.ahead,
+                    p.behind,
+                    if self.refreshed {
+                        "（已联网刷新）"
+                    } else {
+                        "（本地缓存）"
+                    }
+                )),
+            ));
             card = card.child(summary);
 
             // 待推提交列表
@@ -572,11 +557,11 @@ impl Render for PushDialog {
                         .id("push-refresh-btn")
                         .px_2()
                         .py_1()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .text_xs()
                         .text_color(colors.text_muted)
-                        .hover(|s| s.bg(colors.border))
+                        .hover(|s| s.bg(colors.surface_hover))
                         .child("联网刷新 (F)")
                         .on_click(cx.listener(|this, _, _, cx| {
                             let e = this.press_refresh();
@@ -589,7 +574,7 @@ impl Render for PushDialog {
                         .id("push-confirm-btn")
                         .px_3()
                         .py_1()
-                        .rounded_sm()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
                         .text_xs()
                         .bg(if can {
@@ -792,9 +777,7 @@ mod tests {
         assert!(d.remotes_loaded);
         assert!(!d.remotes.is_empty());
         // 有远端且无预览时不该报「没有远端」。
-        assert!(!d
-            .warning()
-            .is_some_and(|w| w.contains("没有配置远端")));
+        assert!(!d.warning().is_some_and(|w| w.contains("没有配置远端")));
     }
 
     /// 切远端必须请求重算预览，否则界面停在「正在计算预览…」。

@@ -78,9 +78,7 @@ impl AppSettings {
 
     /// 把字号夹取到合法范围（解析后调用；主题偏好本身只有三档，无需夹取）。
     pub fn clamp_font_sizes(&mut self) {
-        self.font_size_px = self
-            .font_size_px
-            .clamp(UI_FONT_SIZE_MIN, UI_FONT_SIZE_MAX);
+        self.font_size_px = self.font_size_px.clamp(UI_FONT_SIZE_MIN, UI_FONT_SIZE_MAX);
         self.mono_font_size_px = self
             .mono_font_size_px
             .clamp(MONO_FONT_SIZE_MIN, MONO_FONT_SIZE_MAX);
@@ -326,7 +324,7 @@ impl SettingsModal {
                                 if is_mono { "mono" } else { "ui" }
                             ))))
                             .px_2()
-                            .rounded_sm()
+                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.surface_hover)
                             .text_color(colors.text_muted)
@@ -351,7 +349,7 @@ impl SettingsModal {
                                 if is_mono { "mono" } else { "ui" }
                             ))))
                             .px_2()
-                            .rounded_sm()
+                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.surface_hover)
                             .text_color(colors.text_muted)
@@ -366,8 +364,8 @@ impl SettingsModal {
     /// 字号步进（`delta` 为 ±1）：夹取、保存、发事件。
     fn step_font_size(&mut self, is_mono: bool, delta: f32, cx: &mut Context<Self>) {
         if is_mono {
-            self.settings.mono_font_size_px =
-                (self.settings.mono_font_size_px + delta).clamp(MONO_FONT_SIZE_MIN, MONO_FONT_SIZE_MAX);
+            self.settings.mono_font_size_px = (self.settings.mono_font_size_px + delta)
+                .clamp(MONO_FONT_SIZE_MIN, MONO_FONT_SIZE_MAX);
         } else {
             self.settings.font_size_px =
                 (self.settings.font_size_px + delta).clamp(UI_FONT_SIZE_MIN, UI_FONT_SIZE_MAX);
@@ -415,12 +413,7 @@ impl Render for SettingsModal {
             .justify_between()
             .px_2()
             .py_1()
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(colors.text)
-                    .child("设置"),
-            )
+            .child(div().text_sm().text_color(colors.text).child("设置"))
             .child(
                 div()
                     .flex()
@@ -438,10 +431,10 @@ impl Render for SettingsModal {
                             .id("settings-modal-close")
                             .px_1()
                             .py_0p5()
-                            .rounded_sm()
+                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .text_color(colors.text_muted)
-                            .hover(|s| s.bg(colors.border))
+                            .hover(|s| s.bg(colors.surface_hover))
                             .child(icon(FlintIconName::X))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.hide_and_restore(window, cx);
@@ -461,27 +454,10 @@ impl Render for SettingsModal {
             .child(self.theme_row(ThemePreference::Light, "浅色", &colors, cx))
             .child(Self::section_title("Pull 策略", &colors))
             .child(self.pull_strategy_row(PullStrategy::Merge, "合并（Merge）", &colors, cx))
-            .child(self.pull_strategy_row(
-                PullStrategy::Rebase,
-                "变基（Rebase）",
-                &colors,
-                cx,
-            ))
+            .child(self.pull_strategy_row(PullStrategy::Rebase, "变基（Rebase）", &colors, cx))
             .child(Self::section_title("字号", &colors))
-            .child(self.font_stepper(
-                "界面字号",
-                settings.font_size_px,
-                false,
-                &colors,
-                cx,
-            ))
-            .child(self.font_stepper(
-                "编辑器字号",
-                settings.mono_font_size_px,
-                true,
-                &colors,
-                cx,
-            ))
+            .child(self.font_stepper("界面字号", settings.font_size_px, false, &colors, cx))
+            .child(self.font_stepper("编辑器字号", settings.mono_font_size_px, true, &colors, cx))
             .child(
                 div()
                     .px_2()
@@ -626,7 +602,10 @@ mod tests {
     #[test]
     fn settings_path_is_settings_json_under_app_data_dir() {
         let path = AppSettings::path();
-        assert_eq!(path.file_name().and_then(|n| n.to_str()), Some("settings.json"));
+        assert_eq!(
+            path.file_name().and_then(|n| n.to_str()),
+            Some("settings.json")
+        );
         assert!(path.starts_with(app_data_dir()), "设置应在应用数据目录下");
     }
 
