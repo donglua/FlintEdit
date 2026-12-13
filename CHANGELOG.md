@@ -110,6 +110,17 @@
 
 ### Changed
 
+- **启动性能优化**：仓库打开、窗口几何与会话快照读取移到后台
+  预取线程，与 GPUI 平台初始化并行；git 定位与 `rev-parse`
+  合并为一次子进程（不再先跑 `git --version` 探测）；git 子进程
+  退出轮询改自适应退避（250µs 起步、上限 5ms，快速命令不再
+  白等固定 10ms）；`windows.json` 进程内缓存、启动只读一次；
+  同变体同字号的重复主题应用跳过。startup trace 新增
+  `prefetch_done` / `prefetch_joined` / `window_closure_enter` /
+  `workbench_new_done` /
+  `attach_repo_done` / `restore_tabs_done` 阶段点。macOS 真机
+  warm `first_render_done` 优化前 267 ms（门禁 ≤220 ms 未通过），
+  优化后待复测；Linux 对照实测见 `docs/BENCHMARKS.md` 第十二节。
 - **Pull 策略显式化（批次 1）**：Pull 不再依赖仓库的
   `pull.rebase` 配置，分叉时按显式策略执行；默认 Merge，Settings
   可切换 Rebase 并持久化到 `settings.json`，两种策略均已实机验证。
@@ -164,14 +175,15 @@
 
 ### Known gaps — 待实机验证（未验证，不谎称通过）
 
-- **macOS 整体未验证**：构建 / 运行、`Cmd+N` 与菜单、Overlay
-  Titlebar 探针、毛玻璃、中英文 IME、`.dmg` 打包（仓内无
-  Info.plist 与 macOS 打包脚本，9.92 MiB 为仓外脚本数字）、
-  5 张视觉基线（`docs/screenshots/` 尚未入仓）。
-- **内存门禁未通过**：10 Tab 内存门禁 ≤50 MB，Linux 无 GPU VM
-  实测 132 MB PSS（含约 40 MB 软件渲染栈）；热启动 115 ms 为
-  同机参考值，Linux `.tar.xz` 10.27 MiB 已达标。真 GPU 机器
-  待复测，门禁口径暂不动。
+- **macOS 部分验证**：全量测试（flint-app 416、flint-core 275）
+  与 release 构建已在真机通过；bench 实测 warm 首帧 267 ms
+  （门禁 ≤220 ms 未通过，优化后待复测）、10 Tab 内存 49 MB
+  通过、双后端 `.dmg` ≤11 MiB 通过（见 `docs/BENCHMARKS.md`
+  第十二节）。`Cmd+N` 与菜单、Overlay Titlebar、毛玻璃、
+  中英文 IME、`.app` 双击启动与视觉基线仍待真机逐项确认。
+- **Linux 内存门禁未判定**：10 Tab 内存门禁 ≤50 MB，macOS
+  真机 49 MB 已通过；Linux 无 GPU VM 实测 132 MB PSS（含约
+  40 MB 软件渲染栈），真 GPU Linux 待复测，门禁口径暂不动。
 - **Linux 桌面验收未跑**：Wayland / X11 各一遍的字体、IME、
   xdg-desktop-portal、Vulkan、inotify、WM 快捷键与任务栏图标
   清单（见 `docs/linux.md` §6）。

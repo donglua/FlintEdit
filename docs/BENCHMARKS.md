@@ -644,3 +644,89 @@ Linux 会话播种路径与 `app_data_dir()` 的 XDG 口径对齐；
 窗口检出改 xdotool 轮询、内存改 PSS 口径；
 `--linux` 只测默认后端并与打包共用 release 产物；
 读 `first_render_done` 前轮询等 trace 行，消除竞态读成 `n/a`。
+
+---
+
+## 十二、FlintEdit macOS 实测（真机，2026-12-13）
+
+FlintEdit 自己的第一组 macOS 实测数字，`scripts/bench_gpui.sh`
+在 Apple Silicon 真机运行（`gpui-fast` 后端口径，release 构建
+5m27s，裸二进制 30,121,328 bytes）。此前各节 macOS 数字为
+JetGit 基线，本节起以本节为准。
+
+### 三个门禁数字
+
+| 指标 | 门禁 | 实测 | 判定 |
+| :--- | :--- | ---: | :--- |
+| 热启动 `first_render_done`（warm 均值，n=2）| ≤ 220 ms | **267 ms**（267 / 268）| ❌ 未通过 |
+| 10 Tab 稳态内存（eager 恢复，`phys_footprint`）| ≤ 50 MB | **49 MB** | ✅ 通过 |
+| `.dmg`（UDZO，`gpui-fast`）| ≤ 11 MiB | **10,861,357 bytes**（约 10.36 MiB）| ✅ 通过 |
+| `.dmg`（UDZO，`gpui-pre`）| ≤ 11 MiB | **10,058,969 bytes**（约 9.59 MiB）| ✅ 通过 |
+
+口径说明：
+
+- 冷轮（构建后首次启动，未做 `sudo purge`，不是纯冷启动）
+  `first_render_done` 991 ms、外部窗口检出 1,971 ms；warm 外部
+  窗口检出均值 407 ms（含 AppleScript 解释器与 50ms 轮询量化，
+  是保守上界，主门禁看应用内 `first_render_done`）。
+- 内存为 eager 恢复口径（`FLINT_EAGER_RESTORE=1`，10 Tab 全部
+  立即构造，12s 后采样）；滚动采样窗口峰值同为 49 MB，未做
+  手动连续滚动大 Diff 时该值为空闲口径。
+- 同日 Mac 全量测试通过（flint-app 416、flint-core 275，
+  head `380e52c`），release 二进制约 27 MB（`gpui-pre` 口径）。
+
+### 启动阶段明细（冷轮，应用内埋点）
+
+| 阶段 | 时刻 | 段耗时 |
+| :--- | ---: | ---: |
+| `main_enter` | 0 ms | — |
+| `app_run_enter` | 233 ms | 233 ms（平台初始化：NSApplication / Metal / 字体系统）|
+| `ui_kit_init_done` | 242 ms | 9 ms |
+| `keys_and_menus_done` | 254 ms | 12 ms |
+| `window_opened` / `first_render_done` | 991 ms | 737 ms（冷轮含首次建窗与缓存冷启动）|
+| `initial_status_ready` | 1,135 ms | 后台首轮 git status，不阻塞首帧 |
+
+warm 总量 267 ms 的阶段分布本轮未单独记录。后续启动优化
+（预取并行、git 子进程削减、细化阶段埋点）与 Linux 对照
+实测见本节下文，macOS 复测后回填。
+
+### 启动优化与 Linux 对照实测（2026-12-13）
+
+针对上表 warm 首帧未通过，落地四项优化（行为不变）：
+
+1. **启动预取并行**：仓库打开（git 子进程）、`windows.json`
+   与会话快照读取移到后台线程，与 GPUI 平台初始化并行，
+   主线程开窗前 join。
+2. **git 子进程削减**：打开仓库不再先跑 `git --version` 探测，
+   定位与 `rev-parse` 合并为一次 spawn，spawn 失败才落候选表。
+3. **子进程轮询退避**：退出轮询由固定 10ms 改为 250µs 起步、
+   翻倍、上限 5ms，快速 git 命令不再白等接近一个轮询间隔。
+4. **重复工作消除**：`windows.json` 进程内缓存（启动只读
+   一次）；同变体同字号的重复主题应用跳过。
+
+startup trace 新增 `prefetch_done`、`prefetch_joined`、
+`window_closure_enter`、`workbench_new_done`、
+`attach_repo_done`、`restore_tabs_done` 阶段点，平台初始化、
+预取、建窗、构造四条线可分别读数。
+
+Linux 对照（instabox 无 GPU VM、Xvfb + lavapipe，release，
+打开 FlintEdit 仓库本身、无恢复 Tab、默认惰性恢复，warm
+各 4 轮；优化前 head `446abc7`）：
+
+| 指标 | 优化前 | 优化后 |
+| :--- | ---: | ---: |
+| `first_render_done` | 73–75 ms | **63–64 ms** |
+| `initial_status_ready` | 114–117 ms | **89–94 ms** |
+| `prefetch_done` / `prefetch_joined` | —（同步打开）| 1 ms / 6 ms |
+
+eager 恢复口径同条件：首帧 75–76 ms → 61–72 ms。
+Linux 平台初始化仅约 4 ms，预取并行的遮蔽收益在此环境
+接近于零，上述增益主要来自子进程削减与轮询退避；
+macOS 平台初始化冷轮 233 ms，预取遮蔽空间显著更大，
+实际收益以 Mac 复测为准，不以 Linux 数字推算。
+优化后阶段分布（Linux warm）：`prefetch_joined` 约 5 ms，
+`window_closure_enter` 约 60–63 ms，`workbench_new_done` 与
+`first_render_done` 同毫秒。即剩余首帧时间几乎全部是平台
+建窗（X11 窗口 + Vulkan surface，软件渲染环境），应用层
+构造在 1 ms 量级；继续压首帧只能靠平台层或窗口创建方式，
+不在应用代码可削减范围内。
