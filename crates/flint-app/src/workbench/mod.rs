@@ -10,6 +10,7 @@ pub mod dock;
 pub mod file_ops_dialog;
 pub mod file_tree;
 pub mod find_in_files;
+pub mod image_view;
 pub mod markdown_preview;
 pub mod nav_rail;
 pub mod push_dialog;

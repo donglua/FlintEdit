@@ -139,6 +139,10 @@ pub struct TabHost {
     md_modes: HashMap<String, super::markdown_preview::MdMode>,
     /// Markdown 预览列的滚动句柄（切换模式不丢位置）。
     md_scroll: ScrollHandle,
+    /// 图片 Tab 的视图状态（按路径记）。图片 Tab 不建编辑器实体，
+    /// `Tab::editor` 与 `Tab::lazy` 均为 `None`；保存路径对无编辑器
+    /// Tab 本就是空操作，脏标记恒为假。
+    image_views: HashMap<String, super::image_view::ImageTabState>,
 }
 
 /// 把一行文本里的 **UTF-8 字节偏移** 换算成 **UTF-16 码元偏移**。
@@ -217,6 +221,7 @@ impl TabHost {
             showing_diff: false,
             md_modes: HashMap::new(),
             md_scroll: ScrollHandle::new(),
+            image_views: HashMap::new(),
         }
     }
 
@@ -286,6 +291,81 @@ impl TabHost {
         if self.active_is_markdown() {
             let next = self.markdown_mode().cycle();
             self.set_markdown_mode(next, cx);
+        }
+    }
+
+    /// 活动 Tab 是否为图片文件。
+    pub fn active_is_image(&self) -> bool {
+        !self.showing_diff
+            && self
+                .tabs
+                .active_tab()
+                .is_some_and(|tab| flint_core::image::is_image_path(&tab.path))
+    }
+
+    /// 打开（或激活）图片 Tab：不读全文、不建编辑器，
+    /// 只探测文件头拿格式与尺寸，像素由图片元素异步解码。
+    /// 文件不存在或不可读时静默返回，与文本打开路径一致。
+    pub fn open_image_tab(
+        &mut self,
+        path: &str,
+        root: &Path,
+        activate_tab: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(existing) = self.tabs.find(path) {
+            self.record_recent_file(path, cx);
+            if activate_tab {
+                self.activate(existing, None, cx);
+            }
+            return;
+        }
+        let abs_path = root.join(path);
+        let Some(state) = super::image_view::ImageTabState::load(abs_path) else {
+            return;
+        };
+        self.image_views.insert(path.to_string(), state);
+        self.record_recent_file(path, cx);
+        let display = path.rsplit('/').next().unwrap_or(path).to_string();
+        self.tabs.tabs.push(crate::state::Tab {
+            path: path.to_string(),
+            display,
+            editor: None,
+            saved_text: SharedString::from(String::new()),
+            large_file: false,
+            encoding: String::new(),
+            line_ending: "LF",
+            encoding_choice: EncodingChoice::Utf8,
+            line_ending_kind: LineEnding::Lf,
+            has_bom: false,
+            guard: flint_core::text::encoding::LargeFileGuard {
+                large_file_mode: false,
+                has_overlong_line: false,
+                byte_len: 0,
+                longest_line_bytes: 0,
+            },
+            lazy: None,
+        });
+        if activate_tab || self.tabs.tabs.len() == 1 {
+            self.tabs.active = self.tabs.tabs.len() - 1;
+        }
+        self.showing_diff = false;
+        self.emit_active_tab(cx);
+        self.sync_blame_for_active(cx);
+        cx.notify();
+    }
+
+    /// 设置活动图片 Tab 的缩放模式（图片工具栏入口）。
+    pub fn set_image_zoom(
+        &mut self,
+        zoom: super::image_view::ZoomMode,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tab) = self.tabs.active_tab() {
+            if let Some(state) = self.image_views.get_mut(&tab.path) {
+                state.zoom = zoom;
+                cx.notify();
+            }
         }
     }
 
@@ -430,6 +510,10 @@ impl TabHost {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        if flint_core::image::is_image_path(&path) {
+            self.open_image_tab(&path, &root, activate_tab, cx);
+            return;
+        }
         if let Some(existing) = self.tabs.find(&path) {
             // 惰性恢复留下的占位 Tab 也要能被「打开同一文件」命中：
             // 需要激活时走 `activate`；仅预热但不切换焦点时，只记
@@ -531,6 +615,10 @@ impl TabHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if flint_core::image::is_image_path(path) {
+            self.open_image_tab(path, root, true, cx);
+            return;
+        }
         if let Some(existing) = self.tabs.find(path) {
             // 切回已打开的文件也算「最近使用」：用户重新聚焦它，说明此刻
             // 最重要。不记录的话 Cmd+E 的顺序会与实际使用习惯脱节。
@@ -653,7 +741,10 @@ impl TabHost {
         // 不是与编辑器并列的面板。
         self.showing_diff = false;
         self.tabs.active = index;
-        if self.tabs.tabs[index].editor.is_none() {
+        // 图片 Tab 没有编辑器也不需要 materialize。
+        if self.tabs.tabs[index].editor.is_none()
+            && !flint_core::image::is_image_path(&self.tabs.tabs[index].path)
+        {
             match window {
                 Some(window) => self.materialize_lazy(index, window, cx),
                 None => {
@@ -740,6 +831,10 @@ impl TabHost {
             return;
         }
         let path = tab.path.clone();
+        // 会话恢复的图片 Tab 保持图片形态，不按文本解码。
+        if flint_core::image::is_image_path(&path) {
+            return;
+        }
         let Some(meta) = tab.lazy.clone() else {
             return;
         };
@@ -856,8 +951,13 @@ impl TabHost {
         if index >= self.tabs.tabs.len() {
             return;
         }
+        let closed_path = self.tabs.tabs[index].path.clone();
         self.tabs.close(index);
-        let active_is_lazy = self.tabs.active_tab().is_some_and(|t| t.editor.is_none());
+        // 图片视图状态随 Tab 关闭释放，重开时重新探测文件头。
+        self.image_views.remove(&closed_path);
+        let active_is_lazy = self.tabs.active_tab().is_some_and(|t| {
+            t.editor.is_none() && !flint_core::image::is_image_path(&t.path)
+        });
         self.pending_materialize = reconcile_pending_after_close(
             self.pending_materialize,
             index,
@@ -904,6 +1004,18 @@ impl TabHost {
                 crate::workbench::file_tree::remap_prefix(blame_path, from, to)
             {
                 self.blame_path = Some(new_path);
+            }
+        }
+        // 图片视图状态的键与绝对路径跟随重命名。
+        let image_keys: Vec<String> = self.image_views.keys().cloned().collect();
+        for key in image_keys {
+            if let Some(new_path) = crate::workbench::file_tree::remap_prefix(&key, from, to) {
+                if let Some(mut state) = self.image_views.remove(&key) {
+                    if let Some(root) = &self.repo_root {
+                        state.abs_path = root.join(&new_path);
+                    }
+                    self.image_views.insert(new_path, state);
+                }
             }
         }
         if changed {
@@ -1383,7 +1495,7 @@ impl TabHost {
         self.blame_path = None;
         if self.blame_visible {
             if let Some(path) = current {
-                if !is_scratch_path(&path) {
+                if !is_scratch_path(&path) && !flint_core::image::is_image_path(&path) {
                     cx.emit(TabHostEvent::BlameNeeded(path));
                 }
             }
@@ -1723,6 +1835,152 @@ impl Render for TabHost {
                     .bg(colors.editor_bg)
                     .child(bar)
                     .child(body);
+            }
+        }
+
+        // 图片 Tab：工具栏（信息 + 缩放）+ 棋盘格透明底 + 图片元素。
+        // 会话恢复的图片 Tab 没有视图状态，在这里按仓库根补建。
+        if self.active_is_image() {
+            let path = self.tabs.active_tab().map(|t| t.path.clone());
+            if let Some(path) = path {
+                if !self.image_views.contains_key(&path) {
+                    if let Some(root) = self.repo_root.clone() {
+                        if let Some(state) =
+                            super::image_view::ImageTabState::load(root.join(&path))
+                        {
+                            self.image_views.insert(path.clone(), state);
+                        }
+                    }
+                }
+                if let Some(state) = self.image_views.get(&path) {
+                    use super::image_view::ZoomMode;
+                    let zoom = state.zoom;
+                    let zoom_button = |id: &'static str,
+                                       label: String,
+                                       selected: bool,
+                                       action: ZoomMode,
+                                       cx: &mut Context<Self>| {
+                        div()
+                            .id(id)
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .bg(if selected {
+                                colors.surface_active
+                            } else {
+                                colors.sidebar_bg
+                            })
+                            .text_color(if selected {
+                                colors.text
+                            } else {
+                                colors.text_muted
+                            })
+                            .hover(|style| {
+                                style.bg(colors.surface_hover).text_color(colors.text)
+                            })
+                            .child(label)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_image_zoom(action, cx);
+                            }))
+                    };
+                    let toolbar = div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .w_full()
+                        .px_3()
+                        .py_1()
+                        .bg(colors.chrome_bg)
+                        .border_b_1()
+                        .border_color(colors.border)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.text_muted)
+                                .child(state.info_label()),
+                        )
+                        .child(div().flex_1())
+                        .child(zoom_button(
+                            "img-zoom-fit",
+                            "适配".to_string(),
+                            zoom == ZoomMode::Fit,
+                            ZoomMode::Fit,
+                            cx,
+                        ))
+                        .child(zoom_button(
+                            "img-zoom-actual",
+                            "100%".to_string(),
+                            zoom == ZoomMode::Actual,
+                            ZoomMode::Actual,
+                            cx,
+                        ))
+                        .child(zoom_button(
+                            "img-zoom-out",
+                            "−".to_string(),
+                            false,
+                            zoom.zoom_out(),
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.text_muted)
+                                .child(zoom.label()),
+                        )
+                        .child(zoom_button(
+                            "img-zoom-in",
+                            "+".to_string(),
+                            false,
+                            zoom.zoom_in(),
+                            cx,
+                        ));
+                    let viewport = match zoom {
+                        ZoomMode::Fit => div()
+                            .id("image-viewport")
+                            .relative()
+                            .flex()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .items_center()
+                            .justify_center()
+                            .overflow_hidden()
+                            .child(super::image_view::checkerboard(&colors))
+                            .child(super::image_view::image_element(state, &colors))
+                            .into_any_element(),
+                        _ => div()
+                            .id("image-viewport")
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .overflow_scroll()
+                            .track_scroll(&state.scroll)
+                            .child(super::image_view::checkerboard(&colors))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .min_w_full()
+                                    .min_h_full()
+                                    .p_4()
+                                    .child(super::image_view::image_element(state, &colors)),
+                            )
+                            .into_any_element(),
+                    };
+                    return div()
+                        .flex()
+                        .flex_col()
+                        .size_full()
+                        .bg(colors.editor_bg)
+                        .child(bar)
+                        .child(toolbar)
+                        .child(viewport);
+                }
             }
         }
 

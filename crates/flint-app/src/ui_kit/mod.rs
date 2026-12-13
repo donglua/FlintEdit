@@ -80,6 +80,10 @@ pub mod prelude {
         UnderlineStyle,
     };
 
+    // 图片元素样式（解码失败占位等）。`img` 本身已在上方导出，
+    // 其样式方法在 `StyledImage` trait 上，须一并放行。
+    pub use gpui_kit::StyledImage as _;
+
     pub use crate::ui_kit::theme::FlintEditColors;
 
     // 图标与原语（Phase 1）：业务代码经这里消费，不直接 `use gpui_kit`。
