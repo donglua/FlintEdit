@@ -110,6 +110,9 @@ Diff 页徽标为紫底 `±`。徽标色为固定色板（`theme::file_badge`）
   底、`text_muted` 文字，悬停 `surface_hover`。关闭按钮仅在
   激活或悬停时显形；脏标记为 8px `accent` 圆点，与关闭按钮
   同位互斥显示。Tab 间不画竖分隔线，靠底色与间距区分。
+  Tab 溢出时横向滚动（滚轮/触控板），激活 Tab 自动滚入
+  可见区；边缘出现 Chevron 箭头提示并可点击步进，Markdown
+  模式分段控件固定在右侧不随滚动。
 - **NavRail**：48px 宽，`surface_rail` 底。项为内缩
   `RADIUS_MD` 圆角块，激活 `surface_active` 底 + `text`，
   悬停 `surface_hover`；图标 + 英文标签（9px，48px 轨宽约束下的例外），不显示快捷键小字。
