@@ -168,6 +168,31 @@ pub fn reveal_in_file_manager(full_path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
+/// 用系统默认程序打开外部链接（http/https/mailto）。
+///
+/// 调用方负责 scheme 白名单校验；这里只 spawn 不等待退出，
+/// 浏览器进程可能长期存活，等待会卡住 UI 线程。失败返回
+/// `false` 由调用方提示，不 panic。
+pub fn open_external_url(url: &str) -> bool {
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("open");
+        c.arg(url);
+        c
+    } else if cfg!(target_os = "windows") {
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler").arg(url);
+        c
+    } else {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    cmd.stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,15 +228,27 @@ mod tests {
 
     #[test]
     fn normalizes_separators_and_dot_segments() {
-        assert_eq!(normalize_repo_path("src/main.rs").as_deref(), Some("src/main.rs"));
-        assert_eq!(normalize_repo_path("./src/main.rs").as_deref(), Some("src/main.rs"));
-        assert_eq!(normalize_repo_path("src//main.rs").as_deref(), Some("src/main.rs"));
+        assert_eq!(
+            normalize_repo_path("src/main.rs").as_deref(),
+            Some("src/main.rs")
+        );
+        assert_eq!(
+            normalize_repo_path("./src/main.rs").as_deref(),
+            Some("src/main.rs")
+        );
+        assert_eq!(
+            normalize_repo_path("src//main.rs").as_deref(),
+            Some("src/main.rs")
+        );
         assert_eq!(
             normalize_repo_path("src\\git\\diff.rs").as_deref(),
             Some("src/git/diff.rs"),
             "Windows 反斜杠必须归一化"
         );
-        assert_eq!(normalize_repo_path("a/./b/../c.rs").as_deref(), Some("a/c.rs"));
+        assert_eq!(
+            normalize_repo_path("a/./b/../c.rs").as_deref(),
+            Some("a/c.rs")
+        );
     }
 
     #[test]
@@ -252,7 +289,11 @@ mod tests {
     fn shortcut_hint_name_matches_platform() {
         // macOS 文案历来是 "Cmd+Z"，其它平台应为 "Ctrl+Z"。
         // 这条断言守住「平台化不能顺带改掉 macOS 的字面文案」。
-        let expected = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+        let expected = if cfg!(target_os = "macos") {
+            "Cmd"
+        } else {
+            "Ctrl"
+        };
         assert_eq!(shortcut_hint_name(), expected);
 
         // 与 `PrimaryModifier::label()` 刻意不同：后者是快捷键芯片里的符号。
@@ -268,7 +309,10 @@ mod tests {
         assert!(!families.is_empty(), "候选表为空会让探测无条件回退系统字体");
 
         if cfg!(target_os = "macos") {
-            assert_eq!(families[0], "Menlo", "macOS 首选必须是 Menlo 以保持既有渲染");
+            assert_eq!(
+                families[0], "Menlo",
+                "macOS 首选必须是 Menlo 以保持既有渲染"
+            );
         } else if cfg!(target_os = "windows") {
             assert_eq!(families[0], "Consolas");
         } else {

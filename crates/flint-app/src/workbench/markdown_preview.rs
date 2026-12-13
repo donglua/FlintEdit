@@ -7,10 +7,13 @@
 //!
 //! 范围说明：本地图片按 Markdown 文件所在目录解析相对路径并真加载；
 //! 远程图片（http/https/data）不发起网络请求，只画占位，避免预览
-//! 渲染触发外联。链接只着色加下划线，不可点击。
+//! 渲染触发外联。链接可点击：本地文档在新 Tab 打开（相对路径按
+//! 当前文档目录解析，锚点定位到对应标题行），http/https/mailto
+//! 交系统默认程序打开，其余 scheme 不执行、只提示。
 
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
 use crate::ui_kit::prelude::*;
 use flint_core::markdown::{MdAlign, MdBlock, MdSpan};
@@ -53,6 +56,159 @@ impl MdMode {
 /// 足够宽裕，超限本身就是异常输入。
 pub const MAX_PREVIEW_BYTES: usize = 1024 * 1024;
 
+/// 预览链接点击回调：参数为链接原始地址，解析与打开由宿主负责。
+pub type LinkHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+/// Markdown 链接地址的解析结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MdLinkTarget {
+    /// 本地文件（已按当前文档目录解析为绝对或基准拼接路径），
+    /// `anchor` 为 `#` 后的片段（已百分号解码）。
+    Local {
+        path: PathBuf,
+        anchor: Option<String>,
+    },
+    /// http/https/mailto：交系统默认程序打开。
+    External(String),
+    /// 其它 scheme：不执行，避免预览点击触发任意协议处理程序。
+    Unsupported(String),
+}
+
+/// 解析 Markdown 链接地址。
+///
+/// - 相对路径以当前文档所在目录 `base_dir` 为基准，`./`、`../`
+///   按词法归一化（不访问文件系统，目标不存在时由宿主提示）；
+/// - 纯锚点（`#heading`）指向当前文档 `current_file` 本身；
+/// - 绝对路径与 `file://` 直接使用，百分号编码解码，查询串去掉；
+/// - http/https/mailto 为外部链接，其余 scheme 一律不支持。
+pub fn resolve_md_link(
+    url: &str,
+    base_dir: Option<&Path>,
+    current_file: Option<&Path>,
+) -> Option<MdLinkTarget> {
+    let url = url.trim();
+    if url.is_empty() {
+        return None;
+    }
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
+    {
+        return Some(MdLinkTarget::External(url.to_string()));
+    }
+    let path_part = if let Some(rest) = url.strip_prefix("file://") {
+        rest
+    } else if has_scheme(url) {
+        return Some(MdLinkTarget::Unsupported(url.to_string()));
+    } else {
+        url
+    };
+    let (path_part, anchor) = match path_part.split_once('#') {
+        Some((path, anchor)) => (path, Some(percent_decode(anchor))),
+        None => (path_part, None),
+    };
+    let path_part = path_part.split('?').next().unwrap_or(path_part);
+    let decoded = percent_decode(path_part);
+    if decoded.is_empty() {
+        // 纯锚点：当前文档内跳转；无当前文档时无从定位。
+        return current_file.map(|file| MdLinkTarget::Local {
+            path: file.to_path_buf(),
+            anchor,
+        });
+    }
+    let path = PathBuf::from(&decoded);
+    let joined = if path.is_absolute() {
+        path
+    } else {
+        match base_dir {
+            Some(base) => base.join(path),
+            None => return None,
+        }
+    };
+    Some(MdLinkTarget::Local {
+        path: normalize_lexical(&joined),
+        anchor,
+    })
+}
+
+/// 词法归一化路径：消解 `.` 与可消解的 `..`，不访问文件系统。
+/// 根目录之上的 `..` 直接丢弃（与操作系统解析一致）。
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// GitHub 风格标题锚点：小写、去标点、空格转连字符。
+/// 保留字母数字（含 CJK）、连字符与下划线。
+pub fn heading_slug(heading: &str) -> String {
+    let mut slug = String::new();
+    for ch in heading.trim().chars() {
+        if ch.is_whitespace() {
+            slug.push('-');
+        } else if ch.is_alphanumeric() || ch == '-' || ch == '_' {
+            slug.extend(ch.to_lowercase());
+        }
+    }
+    slug
+}
+
+/// 在 Markdown 源码中按锚点找标题行（1-based）。
+///
+/// 只认 ATX 标题（`#` 到 `######`），代码围栏内的 `#` 不算；
+/// 重名标题按 GitHub 规则带 `-1`、`-2` 后缀逐个匹配。
+pub fn find_heading_line(source: &str, anchor: &str) -> Option<usize> {
+    let anchor = anchor.trim().trim_start_matches('#');
+    if anchor.is_empty() {
+        return None;
+    }
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut in_fence = false;
+    for (idx, line) in source.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let hashes = trimmed.chars().take_while(|c| *c == '#').count();
+        if hashes == 0 || hashes > 6 {
+            continue;
+        }
+        let rest = &trimmed[hashes..];
+        if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
+            continue;
+        }
+        // 去掉行尾可选的闭合 # 与内联标记，取纯文本标题。
+        let title = rest.trim().trim_end_matches('#').trim();
+        let title: String = title
+            .chars()
+            .filter(|c| !matches!(c, '*' | '`' | '~'))
+            .collect();
+        let slug = heading_slug(&title);
+        let count = seen.entry(slug.clone()).or_insert(0);
+        let candidate = if *count == 0 {
+            slug
+        } else {
+            format!("{slug}-{count}")
+        };
+        *count += 1;
+        if candidate == anchor {
+            return Some(idx + 1);
+        }
+    }
+    None
+}
+
 /// 渲染整篇预览（可滚动列）。`scroll` 由 TabHost 持有，切换模式
 /// 不丢滚动位置。`base_dir` 是 Markdown 文件所在目录，
 /// 本地图片的相对路径以它为基准解析。
@@ -62,6 +218,7 @@ pub fn render_preview(
     mono_family: &str,
     scroll: &ScrollHandle,
     base_dir: Option<&Path>,
+    on_link: Option<&LinkHandler>,
 ) -> AnyElement {
     let (text, truncated) = if source.len() > MAX_PREVIEW_BYTES {
         let mut end = MAX_PREVIEW_BYTES;
@@ -96,6 +253,7 @@ pub fn render_preview(
             colors,
             mono_family,
             base_dir,
+            on_link,
             &mut block_id,
         ));
     }
@@ -124,6 +282,7 @@ fn render_block(
     colors: &FlintEditColors,
     mono: &str,
     base_dir: Option<&Path>,
+    on_link: Option<&LinkHandler>,
     block_id: &mut usize,
 ) -> AnyElement {
     *block_id += 1;
@@ -143,7 +302,7 @@ fn render_block(
                 .font_weight(FontWeight::BOLD)
                 .text_color(colors.text)
                 .line_height(px(size * 1.35))
-                .child(inline_element(spans, colors, mono));
+                .child(inline_element(spans, colors, mono, on_link, block_id));
             if *level <= 2 {
                 el = el.pb_2().border_b_1().border_color(colors.border);
             }
@@ -153,14 +312,16 @@ fn render_block(
             // 段落含图片时按图片切分：文本段照常排版，
             // 本地图片真加载为块级元素，远程图片画占位。
             if spans.iter().any(|s| matches!(s, MdSpan::Image { .. })) {
-                return render_paragraph_with_images(spans, colors, mono, base_dir);
+                return render_paragraph_with_images(
+                    spans, colors, mono, base_dir, on_link, block_id,
+                );
             }
             div()
                 .w_full()
                 .text_size(px(14.))
                 .line_height(px(22.))
                 .text_color(colors.text)
-                .child(inline_element(spans, colors, mono))
+                .child(inline_element(spans, colors, mono, on_link, block_id))
                 .into_any_element()
         }
         MdBlock::List {
@@ -185,10 +346,12 @@ fn render_block(
                         } else {
                             colors.text
                         })
-                        .child(inline_element(&item.spans, colors, mono)),
+                        .child(inline_element(&item.spans, colors, mono, on_link, block_id)),
                 );
                 for child in &item.children {
-                    body = body.child(render_block(child, colors, mono, base_dir, block_id));
+                    body = body.child(render_block(
+                        child, colors, mono, base_dir, on_link, block_id,
+                    ));
                 }
                 list = list.child(
                     div()
@@ -254,7 +417,9 @@ fn render_block(
         MdBlock::Quote { blocks } => {
             let mut inner = div().flex().flex_col().gap_2().flex_1().min_w_0();
             for child in blocks {
-                inner = inner.child(render_block(child, colors, mono, base_dir, block_id));
+                inner = inner.child(render_block(
+                    child, colors, mono, base_dir, on_link, block_id,
+                ));
             }
             div()
                 .flex()
@@ -272,7 +437,7 @@ fn render_block(
                 .into_any_element()
         }
         MdBlock::Table { head, aligns, rows } => {
-            let cell = |spans: &[MdSpan], align: MdAlign, bold: bool| {
+            let mut cell = |spans: &[MdSpan], align: MdAlign, bold: bool| {
                 let mut el = div()
                     .flex_1()
                     .min_w_0()
@@ -281,7 +446,7 @@ fn render_block(
                     .text_size(px(13.))
                     .line_height(px(19.))
                     .text_color(colors.text)
-                    .child(inline_element(spans, colors, mono));
+                    .child(inline_element(spans, colors, mono, on_link, block_id));
                 if bold {
                     el = el.font_weight(FontWeight::BOLD).bg(colors.sidebar_bg);
                 }
@@ -404,10 +569,12 @@ fn render_paragraph_with_images(
     colors: &FlintEditColors,
     mono: &str,
     base_dir: Option<&Path>,
+    on_link: Option<&LinkHandler>,
+    block_id: &mut usize,
 ) -> AnyElement {
     let mut column = div().flex().flex_col().gap_2().w_full();
     let mut text_run: Vec<MdSpan> = Vec::new();
-    let flush_text = |column: Div, run: &mut Vec<MdSpan>| -> Div {
+    let flush_text = |column: Div, run: &mut Vec<MdSpan>, block_id: &mut usize| -> Div {
         if run.is_empty() {
             return column;
         }
@@ -416,20 +583,20 @@ fn render_paragraph_with_images(
             .text_size(px(14.))
             .line_height(px(22.))
             .text_color(colors.text)
-            .child(inline_element(run, colors, mono));
+            .child(inline_element(run, colors, mono, on_link, block_id));
         run.clear();
         column.child(el)
     };
     for span in spans {
         match span {
             MdSpan::Image { alt, url } => {
-                column = flush_text(column, &mut text_run);
+                column = flush_text(column, &mut text_run, block_id);
                 column = column.child(render_md_image(alt, url, colors, base_dir));
             }
             other => text_run.push(other.clone()),
         }
     }
-    column = flush_text(column, &mut text_run);
+    column = flush_text(column, &mut text_run, block_id);
     column.into_any_element()
 }
 
@@ -511,8 +678,9 @@ struct LeafStyle {
     image: bool,
 }
 
-/// 把 span 树展平成 (文本, 高亮区间, 等宽字体区间)。
-/// 区间按字节偏移、升序、不重叠，满足 `StyledText` 的契约。
+/// 把 span 树展平成 (文本, 高亮区间, 等宽字体区间, 链接区间)。
+/// 区间按字节偏移、升序、不重叠，满足 `StyledText` 的契约；
+/// 链接区间供点击命中测试（字节偏移 → 链接地址）。
 fn flatten_spans(
     spans: &[MdSpan],
     colors: &FlintEditColors,
@@ -520,12 +688,14 @@ fn flatten_spans(
     String,
     Vec<(Range<usize>, HighlightStyle)>,
     Vec<Range<usize>>,
+    Vec<(Range<usize>, String)>,
 ) {
     fn walk(
         spans: &[MdSpan],
         style: LeafStyle,
         text: &mut String,
         leaves: &mut Vec<(Range<usize>, LeafStyle)>,
+        links: &mut Vec<(Range<usize>, String)>,
     ) {
         for span in spans {
             match span {
@@ -547,6 +717,7 @@ fn flatten_spans(
                     },
                     text,
                     leaves,
+                    links,
                 ),
                 MdSpan::Italic(inner) => walk(
                     inner,
@@ -556,6 +727,7 @@ fn flatten_spans(
                     },
                     text,
                     leaves,
+                    links,
                 ),
                 MdSpan::Strikethrough(inner) => walk(
                     inner,
@@ -565,16 +737,24 @@ fn flatten_spans(
                     },
                     text,
                     leaves,
+                    links,
                 ),
-                MdSpan::Link { text: inner, .. } => walk(
-                    inner,
-                    LeafStyle {
-                        link: true,
-                        ..style
-                    },
-                    text,
-                    leaves,
-                ),
+                MdSpan::Link { text: inner, url } => {
+                    let start = text.len();
+                    walk(
+                        inner,
+                        LeafStyle {
+                            link: true,
+                            ..style
+                        },
+                        text,
+                        leaves,
+                        links,
+                    );
+                    if text.len() > start {
+                        links.push((start..text.len(), url.clone()));
+                    }
+                }
                 MdSpan::Image { alt, url } => {
                     // 图片占位：只显示 alt（无 alt 时显示 URL），不加载字节。
                     let label = if alt.is_empty() {
@@ -612,7 +792,14 @@ fn flatten_spans(
 
     let mut text = String::new();
     let mut leaves = Vec::new();
-    walk(spans, LeafStyle::default(), &mut text, &mut leaves);
+    let mut links = Vec::new();
+    walk(
+        spans,
+        LeafStyle::default(),
+        &mut text,
+        &mut leaves,
+        &mut links,
+    );
 
     let mut highlights = Vec::new();
     let mut mono_ranges = Vec::new();
@@ -649,18 +836,50 @@ fn flatten_spans(
             },
         ));
     }
-    (text, highlights, mono_ranges)
+    (text, highlights, mono_ranges, links)
 }
 
-fn inline_element(spans: &[MdSpan], colors: &FlintEditColors, mono: &str) -> StyledText {
-    let (text, highlights, mono_ranges) = flatten_spans(spans, colors);
-    StyledText::new(text)
+fn inline_element(
+    spans: &[MdSpan],
+    colors: &FlintEditColors,
+    mono: &str,
+    on_link: Option<&LinkHandler>,
+    block_id: &mut usize,
+) -> AnyElement {
+    let (text, highlights, mono_ranges, links) = flatten_spans(spans, colors);
+    let styled = StyledText::new(text)
         .with_highlights(highlights)
         .with_font_family_overrides(
             mono_ranges
                 .into_iter()
                 .map(|range| (range, SharedString::from(mono.to_string()))),
-        )
+        );
+    let Some(handler) = on_link.filter(|_| !links.is_empty()) else {
+        return styled.into_any_element();
+    };
+    // 含链接时外包一层点击区：用文本布局把点击位置换算成字节
+    // 偏移，落在链接区间内才触发回调，点普通文本无副作用。
+    *block_id += 1;
+    let layout = styled.layout().clone();
+    let handler = handler.clone();
+    div()
+        .id(ElementId::Name(SharedString::from(format!(
+            "md-inline-{block_id}"
+        ))))
+        .cursor_pointer()
+        .child(styled)
+        .on_click(move |ev: &ClickEvent, window, cx| {
+            let index = match layout.index_for_position(ev.position()) {
+                Ok(index) | Err(index) => index,
+            };
+            if let Some((_, url)) = links
+                .iter()
+                .find(|(range, _)| range.start <= index && index < range.end)
+            {
+                handler(url.clone(), window, cx);
+            }
+        })
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -721,7 +940,10 @@ mod tests {
         // 颜色取任意固定值：这里只验证区间与样式组合，不验证色值。
         let colors = crate::ui_kit::theme::ThemeVariant::Dark.palette();
         let spans = parse_inline("普通 **粗 *粗斜*** `code` [链](https://example.com)");
-        let (text, highlights, mono) = flatten_spans(&spans, &colors);
+        let (text, highlights, mono, links) = flatten_spans(&spans, &colors);
+        assert_eq!(links.len(), 1);
+        assert_eq!(&text[links[0].0.clone()], "链");
+        assert_eq!(links[0].1, "https://example.com");
         assert_eq!(text, "普通 粗 粗斜 code 链");
         // 高亮区间升序不重叠且落在字符边界。
         let mut prev_end = 0;
@@ -737,5 +959,83 @@ mod tests {
             .any(|(_, s)| s.font_weight == Some(FontWeight::BOLD)
                 && s.font_style == Some(FontStyle::Italic)));
         assert!(highlights.iter().any(|(_, s)| s.underline.is_some()));
+    }
+
+    #[test]
+    fn md_link_resolution() {
+        let base = Path::new("/repo/docs");
+        let current = Path::new("/repo/docs/guide.md");
+        assert_eq!(
+            resolve_md_link("./other.md", Some(base), Some(current)),
+            Some(MdLinkTarget::Local {
+                path: PathBuf::from("/repo/docs/other.md"),
+                anchor: None,
+            })
+        );
+        assert_eq!(
+            resolve_md_link("../README.md#快速-开始", Some(base), Some(current)),
+            Some(MdLinkTarget::Local {
+                path: PathBuf::from("/repo/README.md"),
+                anchor: Some("快速-开始".to_string()),
+            })
+        );
+        // 纯锚点指向当前文档；百分号编码解码；查询串去掉。
+        assert_eq!(
+            resolve_md_link("#section-1", Some(base), Some(current)),
+            Some(MdLinkTarget::Local {
+                path: PathBuf::from("/repo/docs/guide.md"),
+                anchor: Some("section-1".to_string()),
+            })
+        );
+        assert_eq!(
+            resolve_md_link("a%20b.md?x=1#frag", Some(base), Some(current)),
+            Some(MdLinkTarget::Local {
+                path: PathBuf::from("/repo/docs/a b.md"),
+                anchor: Some("frag".to_string()),
+            })
+        );
+        assert_eq!(
+            resolve_md_link("/abs/x.md", Some(base), Some(current)),
+            Some(MdLinkTarget::Local {
+                path: PathBuf::from("/abs/x.md"),
+                anchor: None,
+            })
+        );
+        assert_eq!(
+            resolve_md_link("file:///abs/x.md", Some(base), Some(current)),
+            Some(MdLinkTarget::Local {
+                path: PathBuf::from("/abs/x.md"),
+                anchor: None,
+            })
+        );
+        assert_eq!(
+            resolve_md_link("https://example.com/a", Some(base), Some(current)),
+            Some(MdLinkTarget::External("https://example.com/a".to_string()))
+        );
+        assert_eq!(
+            resolve_md_link("mailto:a@example.com", Some(base), Some(current)),
+            Some(MdLinkTarget::External("mailto:a@example.com".to_string()))
+        );
+        // 未知 scheme 不执行。
+        assert_eq!(
+            resolve_md_link("vscode://file/x", Some(base), Some(current)),
+            Some(MdLinkTarget::Unsupported("vscode://file/x".to_string()))
+        );
+        assert_eq!(resolve_md_link("", Some(base), Some(current)), None);
+        assert_eq!(resolve_md_link("other.md", None, None), None);
+    }
+
+    #[test]
+    fn heading_anchor_lookup() {
+        let source = "# 标题 One\n\n```\n# 代码里的假标题\n```\n\n## 快速 开始!\n\n## 快速 开始\n\n### C++ 笔记\n";
+        assert_eq!(heading_slug("快速 开始!"), "快速-开始");
+        assert_eq!(find_heading_line(source, "标题-one"), Some(1));
+        assert_eq!(find_heading_line(source, "快速-开始"), Some(7));
+        // 重名标题带 -1 后缀。
+        assert_eq!(find_heading_line(source, "快速-开始-1"), Some(9));
+        assert_eq!(find_heading_line(source, "c-笔记"), Some(11));
+        assert_eq!(find_heading_line(source, "代码里的假标题"), None);
+        assert_eq!(find_heading_line(source, "不存在"), None);
+        assert_eq!(find_heading_line(source, ""), None);
     }
 }

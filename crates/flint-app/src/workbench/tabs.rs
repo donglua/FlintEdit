@@ -898,6 +898,86 @@ impl TabHost {
         cx.notify();
     }
 
+    /// Markdown 预览链接点击：本地文档新开 Tab（已打开则激活），
+    /// 锚点定位到目标标题行；外部链接交系统默认程序；
+    /// 目标不存在或 scheme 不支持时 Toast 提示，不崩溃。
+    pub fn open_markdown_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        use super::markdown_preview::{find_heading_line, resolve_md_link, MdLinkTarget};
+        let Some(root) = self.repo_root.clone() else {
+            return;
+        };
+        let current_file = self.tabs.active_tab().map(|tab| root.join(&tab.path));
+        let base_dir = current_file
+            .as_deref()
+            .and_then(|file| file.parent().map(|p| p.to_path_buf()));
+        match resolve_md_link(url, base_dir.as_deref(), current_file.as_deref()) {
+            Some(MdLinkTarget::External(external)) => {
+                if !crate::platform::open_external_url(&external) {
+                    cx.emit(TabHostEvent::Toast(format!("无法打开外部链接：{external}")));
+                }
+            }
+            Some(MdLinkTarget::Unsupported(raw)) => {
+                cx.emit(TabHostEvent::Toast(format!(
+                    "不支持的链接类型，未打开：{raw}"
+                )));
+            }
+            Some(MdLinkTarget::Local { path, anchor }) => {
+                if !path.is_file() {
+                    cx.emit(TabHostEvent::Toast(format!(
+                        "链接目标不存在：{}",
+                        path.display()
+                    )));
+                    return;
+                }
+                // 仓库内用相对路径作 Tab 标识（与文件树打开一致，
+                // 同一文件不重复开 Tab）；仓库外用绝对路径，
+                // `root.join(绝对路径)` 仍解析到目标本身。
+                let tab_path = match path.strip_prefix(&root) {
+                    Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
+                    Err(_) => path.to_string_lossy().into_owned(),
+                };
+                let is_current = current_file.as_deref() == Some(path.as_path());
+                let heading_line = anchor.as_deref().and_then(|anchor| {
+                    if !flint_core::markdown::is_markdown_path(&tab_path) {
+                        return None;
+                    }
+                    // 已打开的目标以编辑器当前内容为准（含未保存修改），
+                    // 否则读盘。读失败只丢锚点定位，不阻止打开。
+                    let source = self
+                        .tabs
+                        .find(&tab_path)
+                        .and_then(|idx| self.tabs.tabs[idx].editor.clone())
+                        .map(|editor| editor.read(cx).value().to_string())
+                        .or_else(|| std::fs::read_to_string(&path).ok())?;
+                    find_heading_line(&source, anchor)
+                });
+                match heading_line {
+                    Some(line) => {
+                        self.open_path_at(&tab_path, line, 0, window, cx);
+                        if is_current
+                            && self.markdown_mode() == super::markdown_preview::MdMode::Preview
+                        {
+                            // 同文档锚点在纯预览下看不到光标位置，
+                            // 切到分栏让定位可见。
+                            self.set_markdown_mode(super::markdown_preview::MdMode::Split, cx);
+                        }
+                    }
+                    None => {
+                        self.open_path(&tab_path, &root, window, cx);
+                        if anchor.is_some() && flint_core::markdown::is_markdown_path(&tab_path) {
+                            cx.emit(TabHostEvent::Toast(
+                                "未找到链接锚点对应的标题，已打开文档".to_string(),
+                            ));
+                        }
+                    }
+                }
+            }
+            None => {
+                cx.emit(TabHostEvent::Toast(format!("无法解析链接：{url}")));
+            }
+        }
+    }
+
     /// 把惰性 Tab 变成真正的编辑器。
     ///
     /// 三条不变量：
@@ -2350,12 +2430,23 @@ impl Render for TabHost {
                             }
                             _ => None,
                         };
+                        // 点击回调本身已在窗口更新中并拿到 `&mut Window`，
+                        // 直接弱引用更新宿主即可；再走 WindowHandle /
+                        // update_in 会因重入窗口更新被拒。
+                        let weak = cx.weak_entity();
+                        let on_link: super::markdown_preview::LinkHandler =
+                            std::rc::Rc::new(move |url, window, cx| {
+                                let _ = weak.update(cx, |host, cx| {
+                                    host.open_markdown_link(&url, window, cx);
+                                });
+                            });
                         let preview = super::markdown_preview::render_preview(
                             &text,
                             &colors,
                             theme::mono_font_family(cx),
                             &self.md_scroll,
                             base_dir.as_deref(),
+                            Some(&on_link),
                         );
                         if mode == super::markdown_preview::MdMode::Preview {
                             div()
