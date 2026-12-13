@@ -350,7 +350,7 @@ impl TabHost {
                 .is_some_and(|tab| flint_core::markdown::is_markdown_path(&tab.path))
     }
 
-    /// 活动 Markdown Tab 的当前模式（非 Markdown 时为 Source）。
+    /// 活动 Markdown Tab 的当前模式（未切换过时为默认 Preview）。
     pub fn markdown_mode(&self) -> super::markdown_preview::MdMode {
         self.tabs
             .active_tab()

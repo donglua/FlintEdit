@@ -21,12 +21,12 @@ use flint_core::markdown::{MdAlign, MdBlock, MdSpan};
 /// Markdown Tab 的显示模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MdMode {
-    /// 只显示源码编辑器（默认）。
-    #[default]
+    /// 只显示源码编辑器。
     Source,
     /// 左源码、右预览分栏，编辑实时刷新预览。
     Split,
-    /// 只显示预览。
+    /// 只显示预览（打开 Markdown 文件的默认模式）。
+    #[default]
     Preview,
 }
 
@@ -891,7 +891,7 @@ mod tests {
 
     #[test]
     fn mode_cycle_and_labels() {
-        assert_eq!(MdMode::default(), MdMode::Source);
+        assert_eq!(MdMode::default(), MdMode::Preview);
         assert_eq!(MdMode::Source.cycle(), MdMode::Split);
         assert_eq!(MdMode::Split.cycle(), MdMode::Preview);
         assert_eq!(MdMode::Preview.cycle(), MdMode::Source);
