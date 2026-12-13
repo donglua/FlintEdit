@@ -566,12 +566,12 @@ fn set_variant(variant: ThemeVariant) {
 
 /// 界面 / 编辑器字号的进程级存储（Phase 4 设置）。
 ///
-/// `apply_theme` 在每次主题应用时读它们；默认值界面 13px、编辑器 14px（逻辑像素，全平台统一）。用 `AtomicU32` 存 `f32` 的位表示：无锁、读路径零成本。
+/// `apply_theme` 在每次主题应用时读它们；默认值界面 13px、编辑器 13px（逻辑像素，全平台统一）。用 `AtomicU32` 存 `f32` 的位表示：无锁、读路径零成本。
 /// 设置改字号后调 [`set_font_sizes`] 再重应用主题即可生效。
 static UI_FONT_SIZE_BITS: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(13f32.to_bits());
 static MONO_FONT_SIZE_BITS: std::sync::atomic::AtomicU32 =
-    std::sync::atomic::AtomicU32::new(14f32.to_bits());
+    std::sync::atomic::AtomicU32::new(13f32.to_bits());
 
 /// 读当前字号（界面 / 编辑器等宽），单位 px。
 pub fn font_sizes() -> (f32, f32) {
@@ -592,13 +592,13 @@ pub fn ui_font_size_xs() -> f32 {
     (font_sizes().0 - 2.).max(9.)
 }
 
-/// 编辑器代码字号（设置值，默认 14px）：编辑器正文、Diff/合并代码行、
+/// 编辑器代码字号（设置值，默认 13px）：编辑器正文、Diff/合并代码行、
 /// Markdown 源码与预览正文、代码片段。代码区域一律走此值，不用界面字号。
 pub fn editor_font_size() -> f32 {
     font_sizes().1
 }
 
-/// 编辑器次要字号（编辑器字号 -1，默认 13px）：行号、Hunk 头、代码块语言标。
+/// 编辑器次要字号（编辑器字号 -1，默认 12px）：行号、Hunk 头、代码块语言标。
 pub fn editor_font_size_sm() -> f32 {
     (font_sizes().1 - 1.).max(9.)
 }
@@ -707,7 +707,7 @@ pub fn apply_theme(cx: &mut App, variant: ThemeVariant) {
         // 行号、拓扑泳道与 Blame 列全部错位）。候选表见
         // `platform::mono_font_families()`。
         theme.mono_font_family = mono_family.into();
-        // 字号读进程级存储（设置可改，默认界面 13px、编辑器 14px）。
+        // 字号读进程级存储（设置可改，默认界面 13px、编辑器 13px）。
         let (ui_font_size, mono_font_size) = font_sizes();
         theme.mono_font_size = px(mono_font_size);
         theme.font_size = px(ui_font_size);
@@ -1460,11 +1460,11 @@ mod tests {
         assert_ne!(base, u64::MAX, "指纹不得与未应用哨兵冲突");
     }
 
-    /// 字号存储默认界面 13px、编辑器 14px，写后读回一致。
+    /// 字号存储默认界面 13px、编辑器 13px，写后读回一致。
     #[test]
-    fn font_sizes_default_to_ui_13_editor_14_and_roundtrip() {
+    fn font_sizes_default_to_ui_13_editor_13_and_roundtrip() {
         // 其它测试不读这两个静态量，因此这里读写是安全的；用完恢复默认。
-        assert_eq!(font_sizes(), (13.0, 14.0));
+        assert_eq!(font_sizes(), (13.0, 13.0));
         set_font_sizes(15.0, 16.0);
         assert_eq!(font_sizes(), (15.0, 16.0));
         set_font_sizes(15.0, 16.0);
@@ -1473,11 +1473,11 @@ mod tests {
         assert_eq!(editor_font_size(), 16.0);
         assert_eq!(editor_font_size_sm(), 15.0);
         assert_eq!(editor_line_height(), 24.0);
-        set_font_sizes(13.0, 14.0);
-        assert_eq!(font_sizes(), (13.0, 14.0));
+        set_font_sizes(13.0, 13.0);
+        assert_eq!(font_sizes(), (13.0, 13.0));
         assert_eq!(ui_font_size_xs(), 11.0);
-        assert_eq!(editor_font_size_sm(), 13.0);
-        assert_eq!(editor_line_height(), 21.0);
+        assert_eq!(editor_font_size_sm(), 12.0);
+        assert_eq!(editor_line_height(), 20.0);
     }
 
     /// 移植自 TS `orders surfaces by depth so panels separate without borders`。

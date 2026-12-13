@@ -5,7 +5,7 @@
 //!
 //! - 主题偏好（`ThemePreference`，默认跟随系统，2026-12-11 定稿）；
 //! - 界面字号（`font_size_px`，默认 13px）；
-//! - 编辑器等宽字号（`mono_font_size_px`，默认 14px）；
+//! - 编辑器等宽字号（`mono_font_size_px`，默认 13px）；
 //! - Pull 策略（`PullStrategy`，默认 Merge，2026-12-12 定稿）。
 //!
 //! 持久化：`app_data_dir()/settings.json`（与会话存储同一目录，
@@ -43,7 +43,7 @@ fn default_font_size() -> f32 {
 }
 
 fn default_mono_font_size() -> f32 {
-    14.0
+    13.0
 }
 
 /// 应用级设置（可序列化，见 [`AppSettings::load`] / [`AppSettings::save`]）。
@@ -55,7 +55,7 @@ pub struct AppSettings {
     /// 界面字号 px；缺失时默认 13。
     #[serde(default = "default_font_size")]
     pub font_size_px: f32,
-    /// 编辑器等宽字号 px；缺失时默认 14。已保存的值原样保留。
+    /// 编辑器等宽字号 px；缺失时默认 13。已保存的值原样保留。
     #[serde(default = "default_mono_font_size")]
     pub mono_font_size_px: f32,
     /// Pull 分叉时的整合策略；缺失时默认 Merge。
@@ -68,7 +68,7 @@ impl Default for AppSettings {
         Self {
             theme: ThemePreference::System,
             font_size_px: 13.0,
-            mono_font_size_px: 14.0,
+            mono_font_size_px: 13.0,
             pull_strategy: PullStrategy::Merge,
         }
     }
@@ -545,20 +545,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_default_is_system_theme_ui_13px_editor_14px() {
+    fn settings_default_is_system_theme_ui_13px_editor_13px() {
         let settings = AppSettings::default();
         assert_eq!(settings.theme, ThemePreference::System);
         assert_eq!(settings.font_size_px, 13.0);
-        assert_eq!(settings.mono_font_size_px, 14.0);
+        assert_eq!(settings.mono_font_size_px, 13.0);
     }
 
     #[test]
-    fn settings_missing_editor_font_defaults_14_saved_13_is_kept() {
+    fn settings_missing_editor_font_defaults_13_saved_value_is_kept() {
         let back = AppSettings::from_json(r#"{"theme": "dark"}"#);
         assert_eq!(back.font_size_px, 13.0);
-        assert_eq!(back.mono_font_size_px, 14.0);
-        let back = AppSettings::from_json(r#"{"mono_font_size_px": 13.0}"#);
         assert_eq!(back.mono_font_size_px, 13.0);
+        let back = AppSettings::from_json(r#"{"mono_font_size_px": 15.0}"#);
+        assert_eq!(back.mono_font_size_px, 15.0);
     }
 
     #[test]

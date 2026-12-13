@@ -43,9 +43,9 @@
   注册。启动埋点新增 `app_constructed`、`keys_done`、
   `menus_done`、`window_open_requested`、`content_ready`，
   壳首帧（`first_render_done`）与内容就绪分开计量。
-- **默认字号**：编辑器等宽字号默认值由 13px 改为 14px，界面
-  字号默认保持 13px。字号为逻辑像素，全平台统一默认值；
-  已保存的 `settings.json` 值原样保留，不受默认值变更影响。
+- **默认字号**：编辑器等宽字号与界面字号默认均为 13px。
+  字号为逻辑像素，全平台统一默认值；已保存的 `settings.json`
+  值原样保留，不受默认值变更影响。
 
 ### Added
 
