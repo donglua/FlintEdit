@@ -101,8 +101,15 @@ pub struct FlintEditColors {
     pub accent: Hsla,
     /// 强调色上的前景色。
     pub accent_fg: Hsla,
-    /// 危险操作（Discard、强制删分支）。
+    /// 强调按钮悬停底色（比 `accent` 深一阶，白字仍过 AA）。
+    pub accent_hover: Hsla,
+    /// 危险操作文字色（Discard、强制删分支）。
     pub danger: Hsla,
+    /// 危险按钮实底（配白字过 AA；`danger` 本身只作文字色，
+    /// 深色值配白字对比度不足，不能直接作实底）。
+    pub danger_bg: Hsla,
+    /// 危险按钮悬停底色（比 `danger_bg` 深一阶）。
+    pub danger_bg_hover: Hsla,
     /// 成功 / 通过。
     pub success: Hsla,
     /// 警告 / hook 报错。
@@ -263,7 +270,10 @@ impl FlintEditColors {
 
             accent: c(0x2f66d0),
             accent_fg: c(0xffffff),
+            accent_hover: c(0x2456b8),
             danger: c(0xd1685f),
+            danger_bg: c(0xb3261e),
+            danger_bg_hover: c(0x9c1f18),
             success: c(0x6fb37a),
             warning: c(0xd5a44a),
 
@@ -346,7 +356,10 @@ impl FlintEditColors {
 
             accent: c(0x2f66d0),
             accent_fg: c(0xffffff),
+            accent_hover: c(0x2456b8),
             danger: c(0xa93140),
+            danger_bg: c(0xa93140),
+            danger_bg_hover: c(0x932a37),
             success: c(0x2c6739),
             warning: c(0x874a23),
 
@@ -1443,6 +1456,13 @@ mod tests {
             contrast_ratio("#ffffff", "#2f66d0") >= 4.5,
             "强调色 #2f66d0 配白字应 ≥ AA 4.5:1"
         );
+        // 悬停底与危险实底同样配白字，逐一过 AA。
+        for bg in ["#2456b8", "#b3261e", "#9c1f18", "#a93140", "#932a37"] {
+            assert!(
+                contrast_ratio("#ffffff", bg) >= 4.5,
+                "按钮底色 {bg} 配白字应 ≥ AA 4.5:1"
+            );
+        }
     }
 
     /// 偏好解析是纯函数：`System` 跟随系统外观，`Dark` / `Light` 强制。

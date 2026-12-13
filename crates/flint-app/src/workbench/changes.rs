@@ -15,6 +15,7 @@ use flint_core::git::status::{FileStatusEntry, FileStatusKind, InProgressOp};
 
 use crate::state::{CommitBlocked, RepoStore};
 use crate::ui_kit::theme;
+use crate::workbench::dialog_shell as shell;
 
 /// Conventional Commits 快捷前缀。
 ///
@@ -1257,61 +1258,58 @@ impl Render for ChangesPanel {
 
         root = root.child(commit_panel);
 
-        // 二次确认浮层。
+        // 二次确认浮层：与确认对话框同一套卡片/按钮样式，
+        // 不整块染危险色；取消在左、危险动作在右。
         if let Some((target, is_untracked)) = self.pending_discard.clone() {
             root = root.child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
-                    .p_2()
-                    .bg(colors.log_error)
-                    .child(
-                        div()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text)
-                            .child(SharedString::from(discard_confirm_text(&target))),
-                    )
+                    .gap_3()
+                    .m_2()
+                    .p_4()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_XL))
+                    .border_1()
+                    .border_color(colors.border_strong)
+                    .bg(colors.surface_overlay)
+                    .shadow(crate::ui_kit::theme::overlay_shadow(&colors))
+                    .child(shell::body_text(discard_confirm_text(&target), cx))
                     .child(
                         div()
                             .flex()
                             .flex_row()
-                            .gap_1()
-                            // 取消在前：默认焦点不落在危险按钮上。
+                            .justify_end()
+                            .gap_2()
                             .child(
-                                div()
-                                    .id("discard-cancel")
-                                    .px_2()
-                                    .py_1()
-                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                    .cursor_pointer()
-                                    .bg(colors.chrome_bg)
-                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                    .text_color(colors.text)
-                                    .child("取消")
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                shell::dialog_button(
+                                    "discard-cancel",
+                                    "取消",
+                                    ButtonVariant::Secondary,
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
                                         this.cancel_discard(cx);
-                                    })),
+                                    },
+                                )),
                             )
                             .child(
-                                div()
-                                    .id("discard-confirm")
-                                    .px_2()
-                                    .py_1()
-                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                    .cursor_pointer()
-                                    .bg(colors.danger)
-                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                    .text_color(colors.text)
-                                    .child("确认丢弃")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                shell::dialog_button(
+                                    "discard-confirm",
+                                    "确认丢弃",
+                                    ButtonVariant::Danger,
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
                                         this.pending_discard = None;
                                         cx.emit(ChangesEvent::DiscardFile {
                                             path: target.clone(),
                                             is_untracked,
                                         });
                                         cx.notify();
-                                    })),
+                                    },
+                                )),
                             ),
                     ),
             );

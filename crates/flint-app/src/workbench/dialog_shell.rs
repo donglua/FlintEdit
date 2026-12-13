@@ -49,20 +49,16 @@ pub fn overlay(id: &'static str, content: impl IntoElement) -> AnyElement {
         .into_any_element()
 }
 
-/// 弹窗卡片的统一外观：背景、边框、圆角、内边距、列布局。
+/// 弹窗卡片的统一外观：与 `overlay_card` 同一浮层样式
+/// （`surface_overlay` 底 + `border_strong` 描边 + `RADIUS_XL` +
+/// 单层投影），内边距 12px、纵向间距 8px。
 pub fn card(id: &'static str, width: f32, cx: &App) -> Stateful<Div> {
     let colors = theme::colors(cx);
-    div()
+    overlay_card(vec![], &colors)
         .id(ElementId::Name(SharedString::from(id)))
-        .flex()
-        .flex_col()
-        .gap_1()
+        .gap_2()
         .w(px(width))
-        .p_2()
-        .bg(colors.sidebar_bg)
-        .border_1()
-        .border_color(colors.border)
-        .rounded(px(crate::ui_kit::theme::RADIUS_XL))
+        .p_3()
         // 卡片阻断命中穿透：点击卡片内任意位置不得落到遮罩上，
         // 遮罩点击关闭只应由卡片之外的点击触发。
         .occlude()
@@ -80,7 +76,8 @@ pub fn header(title: impl Into<SharedString>, hint: impl Into<SharedString>, cx:
         .py_1()
         .child(
             div()
-                .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                .text_size(px(crate::ui_kit::theme::TEXT_MD))
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(colors.text)
                 .child(title.into()),
         )
@@ -109,4 +106,71 @@ pub fn list_row(id: impl Into<SharedString>, active: bool, cx: &App) -> Stateful
         })
         .hover(|s| s.bg(colors.surface_hover))
         .text_size(px(crate::ui_kit::theme::ui_font_size()))
+}
+
+/// 对话框按钮：统一走 `FlintButton` 的 Md 尺寸（28px 高、最小宽
+/// 76px、半粗），变体区分主 / 危险 / 次要 / Ghost。调用方链式挂
+/// `.on_click(...)`；按钮顺序按 macOS 习惯：取消在左、默认动作在右。
+pub fn dialog_button(
+    id: &'static str,
+    label: &'static str,
+    variant: ButtonVariant,
+    cx: &App,
+) -> Stateful<Div> {
+    let colors = theme::colors(cx);
+    FlintButton::new(label)
+        .variant(variant)
+        .size(ButtonSize::Md)
+        .render(&colors)
+        .id(id)
+}
+
+/// 对话框正文：界面字号、次要文字色、1.45 倍行高。
+pub fn body_text(text: impl Into<SharedString>, cx: &App) -> Div {
+    let colors = theme::colors(cx);
+    let size = crate::ui_kit::theme::ui_font_size();
+    div()
+        .text_size(px(size))
+        .line_height(px(size * 1.45))
+        .text_color(colors.text_secondary)
+        .child(text.into())
+}
+
+/// 对话框内错误行：危险文字色（深浅两套均可读），与正文同字号。
+pub fn error_text(text: impl Into<SharedString>, cx: &App) -> Div {
+    let colors = theme::colors(cx);
+    let size = crate::ui_kit::theme::ui_font_size();
+    div()
+        .text_size(px(size))
+        .line_height(px(size * 1.45))
+        .text_color(colors.danger)
+        .child(text.into())
+}
+
+/// 确认对话框标题行：无横向内边距（与卡片内边距对齐），标题
+/// `TEXT_MD` 半粗，右侧键盘提示弱化显示。
+pub fn dialog_header(
+    title: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    let colors = theme::colors(cx);
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .text_size(px(crate::ui_kit::theme::TEXT_MD))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(colors.text)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                .text_color(colors.text_muted)
+                .child(hint.into()),
+        )
 }

@@ -470,53 +470,57 @@ impl Render for TagDialog {
             card = card.child(
                 div()
                     .px_2()
-                    .py_1()
+                    .py_2()
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .gap_2()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.log_error)
-                    .child(div().flex_1().child(SharedString::from(prompt)))
+                    .gap_3()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_LG))
+                    .bg(colors.diff_del_bg)
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                            .text_color(colors.text)
+                            .child(SharedString::from(prompt)),
+                    )
                     .child(
                         div()
                             .flex()
                             .flex_row()
-                            .gap_1()
+                            .gap_2()
                             .child(
-                                div()
-                                    .id("tag-confirm-yes")
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                    .cursor_pointer()
-                                    .bg(colors.log_error)
-                                    .text_color(colors.text)
-                                    .child("确认")
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                shell::dialog_button(
+                                    "tag-confirm-no",
+                                    "取消",
+                                    ButtonVariant::Secondary,
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.cancel_intent();
+                                        this.focus_input(window, cx);
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                shell::dialog_button(
+                                    "tag-confirm-yes",
+                                    "确认",
+                                    ButtonVariant::Danger,
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
                                         if let Some(ev) = this.confirm_intent() {
                                             this.hide();
                                             cx.emit(ev);
                                         }
                                         cx.notify();
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id("tag-confirm-no")
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                    .cursor_pointer()
-                                    .bg(colors.border)
-                                    .text_color(colors.text)
-                                    .child("取消")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.cancel_intent();
-                                        this.focus_input(window, cx);
-                                        cx.notify();
-                                    })),
+                                    },
+                                )),
                             ),
                     ),
             );

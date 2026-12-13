@@ -389,13 +389,8 @@ impl Render for FileOpsDialog {
         };
 
         let mut children: Vec<AnyElement> = vec![
-            shell::header(mode.title(), "回车确认 · Esc 取消", cx).into_any_element(),
-            div()
-                .px_2()
-                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                .text_color(colors.text_muted)
-                .child(SharedString::from(mode.context()))
-                .into_any_element(),
+            shell::dialog_header(mode.title(), "回车确认 · Esc 取消", cx).into_any_element(),
+            shell::body_text(mode.context(), cx).into_any_element(),
         ];
         if !mode.is_delete() {
             if let Some(input) = &self.input {
@@ -403,21 +398,16 @@ impl Render for FileOpsDialog {
             }
         }
         if let Some(error) = &self.error {
-            children.push(
-                div()
-                    .px_2()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.log_error)
-                    .child(SharedString::from(error.clone()))
-                    .into_any_element(),
-            );
+            children.push(shell::error_text(error.clone(), cx).into_any_element());
         }
 
+        // 确认对话框：440px 宽、20px 内边距、12px 纵向间距，
+        // 标题/正文/按钮三层分明（macOS 告警框密度）。
         let mut card = overlay_card(children, &colors)
             .id("file-ops-card")
-            .w(px(420.))
-            .p_2()
-            .gap_1();
+            .w(px(440.))
+            .p_5()
+            .gap_3();
         if let Some(focus) = &self.focus {
             card = card.track_focus(focus);
         }
@@ -451,40 +441,22 @@ impl Render for FileOpsDialog {
             }
         }));
 
-        let button = |id: &'static str, label: &'static str, primary: bool| {
-            div()
-                .id(id)
-                .px_3()
-                .py_1()
-                .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                .cursor_pointer()
-                .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                .bg(if primary {
-                    colors.accent
-                } else {
-                    colors.selection_bg
-                })
-                .text_color(if primary {
-                    colors.accent_fg
-                } else {
-                    colors.text
-                })
-                .child(label)
-        };
-
-        let cancel = button("file-ops-cancel", "取消", false).on_click(cx.listener(
-            |this, _, window, cx| {
+        let cancel = shell::dialog_button("file-ops-cancel", "取消", ButtonVariant::Secondary, cx)
+            .on_click(cx.listener(|this, _, window, cx| {
                 this.hide_and_restore(window, cx);
                 cx.emit(FileOpsEvent::Dismiss);
                 cx.notify();
-            },
-        ));
-        let confirm = button(
+            }));
+        let confirm = shell::dialog_button(
             "file-ops-confirm",
             if mode.is_delete() { "删除" } else { "确定" },
-            true,
+            if mode.is_delete() {
+                ButtonVariant::Danger
+            } else {
+                ButtonVariant::Primary
+            },
+            cx,
         )
-        .when(mode.is_delete(), |b| b.bg(colors.log_error))
         .on_click(cx.listener(|this, _, window, cx| {
             let event = this.confirm();
             if !this.open {
@@ -502,8 +474,7 @@ impl Render for FileOpsDialog {
                 .flex_row()
                 .justify_end()
                 .gap_2()
-                .px_2()
-                .py_1()
+                .pt_1()
                 .child(cancel)
                 .child(confirm),
         )

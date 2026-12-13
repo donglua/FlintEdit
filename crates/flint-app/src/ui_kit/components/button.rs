@@ -6,11 +6,13 @@
 //!
 //! 四种变体：
 //!
-//! - `Primary`：主操作，实底 `accent` + 白字；
-//! - `Secondary`：次要操作，`surface_input` 底 + 细边框；
+//! - `Primary`：主操作（对话框默认按钮），实底 `accent` + 白字，
+//!   悬停加深一阶；
+//! - `Secondary`：次要操作（取消等），`surface_hover` 灰底 +
+//!   `border_strong` 描边，悬停 `surface_active`；
 //! - `Ghost`：工具栏/标题栏里的无边框按钮，悬停才现底色；
-//! - `Danger`：危险操作，`danger` 色文字 + `diff_del_bg` 悬停底，
-//!   不做实底红按钮（白字在 `#d1685f` 上对比度不足 AA）。
+//! - `Danger`：危险操作（删除 / 丢弃），实底 `danger_bg` + 白字
+//!   （专用实底色配白字过 AA；`danger` 文字色本身不作实底）。
 
 use crate::ui_kit::icons::{icon, FlintIconName};
 use crate::ui_kit::prelude::*;
@@ -26,7 +28,7 @@ pub enum ButtonVariant {
     Secondary,
     /// 无边框（工具栏/标题栏）。
     Ghost,
-    /// 危险操作（文字着色，不做实底）。
+    /// 危险操作（实底 `danger_bg` + 白字）。
     Danger,
 }
 
@@ -49,7 +51,7 @@ pub struct ButtonStyle {
     pub text: Hsla,
     /// 边框色；`None` = 无边框。
     pub border: Option<Hsla>,
-    /// 悬停底色；`None` = 悬停不变（Primary 实底，Phase 2 再补亮度阶梯）。
+    /// 悬停底色；`None` = 悬停不变。
     pub hover_bg: Option<Hsla>,
 }
 
@@ -60,13 +62,13 @@ pub fn style_for(variant: ButtonVariant, palette: &FlintEditColors) -> ButtonSty
             bg: Some(palette.accent),
             text: palette.accent_fg,
             border: None,
-            hover_bg: None,
+            hover_bg: Some(palette.accent_hover),
         },
         ButtonVariant::Secondary => ButtonStyle {
-            bg: Some(palette.surface_input),
+            bg: Some(palette.surface_hover),
             text: palette.text,
-            border: Some(palette.border),
-            hover_bg: Some(palette.surface_hover),
+            border: Some(palette.border_strong),
+            hover_bg: Some(palette.surface_active),
         },
         ButtonVariant::Ghost => ButtonStyle {
             bg: None,
@@ -75,10 +77,10 @@ pub fn style_for(variant: ButtonVariant, palette: &FlintEditColors) -> ButtonSty
             hover_bg: Some(palette.surface_hover),
         },
         ButtonVariant::Danger => ButtonStyle {
-            bg: Some(palette.surface_input),
-            text: palette.danger,
-            border: Some(palette.border),
-            hover_bg: Some(palette.diff_del_bg),
+            bg: Some(palette.danger_bg),
+            text: palette.accent_fg,
+            border: None,
+            hover_bg: Some(palette.danger_bg_hover),
         },
     }
 }
@@ -137,7 +139,10 @@ impl FlintButton {
             .justify_center()
             .gap_1()
             .rounded(px(crate::ui_kit::theme::RADIUS_MD));
-        if let Some(bg) = style.bg {
+        // 禁用态统一灰底，不保留主/危险实底，避免「看起来能点」。
+        if self.disabled {
+            button = button.bg(palette.surface_hover);
+        } else if let Some(bg) = style.bg {
             button = button.bg(bg);
         }
         if let Some(border) = style.border {
@@ -152,14 +157,18 @@ impl FlintButton {
         match self.size {
             ButtonSize::Sm => {
                 button = button
-                    .px_2()
-                    .py_1()
+                    .h(px(24.))
+                    .px_3()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()));
             }
+            // 对话框按钮：28px 高、最小宽 76px（短标签也不显局促），
+            // 半粗字重标出默认/危险动作，与 macOS 告警框一致。
             ButtonSize::Md => {
                 button = button
-                    .px_3()
-                    .py_1()
+                    .h(px(28.))
+                    .min_w(px(76.))
+                    .px_4()
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(crate::ui_kit::theme::ui_font_size()));
             }
         }
@@ -191,19 +200,21 @@ mod tests {
         assert_eq!(primary.bg, Some(palette.accent));
         assert_eq!(primary.text, palette.accent_fg);
         assert_eq!(primary.border, None);
+        assert_eq!(primary.hover_bg, Some(palette.accent_hover));
 
         let secondary = style_for(ButtonVariant::Secondary, &palette);
-        assert_eq!(secondary.bg, Some(palette.surface_input));
-        assert_eq!(secondary.border, Some(palette.border));
-        assert_eq!(secondary.hover_bg, Some(palette.surface_hover));
+        assert_eq!(secondary.bg, Some(palette.surface_hover));
+        assert_eq!(secondary.border, Some(palette.border_strong));
+        assert_eq!(secondary.hover_bg, Some(palette.surface_active));
 
         let ghost = style_for(ButtonVariant::Ghost, &palette);
         assert_eq!(ghost.bg, None);
         assert_eq!(ghost.border, None);
 
         let danger = style_for(ButtonVariant::Danger, &palette);
-        assert_eq!(danger.text, palette.danger);
-        assert_eq!(danger.hover_bg, Some(palette.diff_del_bg));
+        assert_eq!(danger.bg, Some(palette.danger_bg));
+        assert_eq!(danger.text, palette.accent_fg);
+        assert_eq!(danger.hover_bg, Some(palette.danger_bg_hover));
     }
 
     #[test]

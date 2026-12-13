@@ -569,8 +569,20 @@ impl Render for PushDialog {
             );
         }
 
-        // 底部按钮
+        // 底部按钮：刷新为 Ghost、推送为默认主按钮（不可推时禁用态）。
         let can = self.can_push();
+        let push_button = FlintButton::new("推送")
+            .variant(ButtonVariant::Primary)
+            .size(ButtonSize::Md)
+            .disabled(!can)
+            .render(&colors)
+            .id("push-confirm-btn")
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(e) = this.press_push() {
+                    cx.emit(e);
+                }
+                cx.notify();
+            }));
         card = card.child(
             div()
                 .flex()
@@ -579,46 +591,21 @@ impl Render for PushDialog {
                 .justify_end()
                 .gap_2()
                 .px_2()
-                .py_1()
+                .pt_1()
                 .child(
-                    div()
-                        .id("push-refresh-btn")
-                        .px_2()
-                        .py_1()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.text_muted)
-                        .hover(|s| s.bg(colors.surface_hover))
-                        .child("联网刷新 (F)")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let e = this.press_refresh();
-                            cx.emit(e);
-                            cx.notify();
-                        })),
+                    shell::dialog_button(
+                        "push-refresh-btn",
+                        "联网刷新 (F)",
+                        ButtonVariant::Ghost,
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let e = this.press_refresh();
+                        cx.emit(e);
+                        cx.notify();
+                    })),
                 )
-                .child(
-                    div()
-                        .id("push-confirm-btn")
-                        .px_3()
-                        .py_1()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .bg(if can {
-                            colors.selection_bg
-                        } else {
-                            colors.editor_bg
-                        })
-                        .text_color(if can { colors.text } else { colors.text_muted })
-                        .child("推送")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(e) = this.press_push() {
-                                cx.emit(e);
-                            }
-                            cx.notify();
-                        })),
-                ),
+                .child(push_button),
         );
 
         card.into_any_element()
