@@ -729,7 +729,7 @@ pub fn apply_theme(cx: &mut App, variant: ThemeVariant) {
         // 不内置中文字体：避免把几 MB 字体打进包体，
         // 因此中文走系统字体回退。
         //
-        // 族名不写死：macOS 用 Menlo，Linux 没有事实标准（原硬编码 "Menlo"
+        // 族名不写死：macOS 首选 SF Mono、回落 Menlo，Linux 没有事实标准（原硬编码 "Menlo"
         // 在 Linux 上会让候选族名全部落空，最终回落成比例字体，代码、Diff
         // 行号、拓扑泳道与 Blame 列全部错位）。候选表见
         // `platform::mono_font_families()`。

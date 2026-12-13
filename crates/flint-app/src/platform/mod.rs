@@ -54,7 +54,7 @@ pub const fn shortcut_hint_name() -> &'static str {
 
 /// 当前平台的等宽字体候选表，按优先级排列。
 ///
-/// 每一档都是该平台**默认安装**的等宽族：macOS 的 Menlo、Windows 的
+/// 每一档都是该平台**默认安装**的等宽族：macOS 的 SF Mono / Menlo、Windows 的
 /// Consolas 都是系统自带；Linux 没有事实标准，因此给四个候选覆盖
 /// Debian/Ubuntu、Fedora/Arch 与 CJK 混排场景。
 ///
@@ -63,7 +63,7 @@ pub const fn shortcut_hint_name() -> &'static str {
 pub const fn mono_font_families() -> &'static [&'static str] {
     #[cfg(target_os = "macos")]
     {
-        &["Menlo", "Monaco", "Courier New"]
+        &["SF Mono", "Menlo", "Monaco", "Courier New"]
     }
     #[cfg(target_os = "windows")]
     {
@@ -310,8 +310,8 @@ mod tests {
 
         if cfg!(target_os = "macos") {
             assert_eq!(
-                families[0], "Menlo",
-                "macOS 首选必须是 Menlo 以保持既有渲染"
+                families[0], "SF Mono",
+                "macOS 首选 SF Mono，缺失时回落 Menlo"
             );
         } else if cfg!(target_os = "windows") {
             assert_eq!(families[0], "Consolas");

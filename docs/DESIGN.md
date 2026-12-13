@@ -40,7 +40,7 @@
 |---|---|
 | `border_hairline` | 同层级内最淡分隔（列表行间、Diff 行间） |
 | `border_subtle` | 控件描边、卡片内分隔 |
-| `border` | 区域边界：面板与编辑器、TabBar 与内容、状态栏上沿 |
+| `border` | 区域边界：面板与编辑器、TabBar 与内容、状态栏上沿（半透明发丝线，与 `border_subtle` 同值，靠色调分层不靠实线成格） |
 | `border_strong` | 浮层卡片描边、焦点环外圈 |
 
 边框宽度统一 1px；强调指示线（激活 Tab 顶部）2px。分隔线只用
@@ -73,8 +73,8 @@
 
 4px 基准栅格：`SPACE_1`=4、`SPACE_2`=8、`SPACE_3`=12、
 `SPACE_4`=16。组件内边距取 8/12px，图标与文字间距 6px，
-列表行左右内边距 8px、行高 24px（文件树 20px 为既有紧凑行高，
-保持不变）。面板头与 TabBar 高 40px 对齐；状态栏高 24px。
+列表行左右内边距 8px；文件树与变更列表行高 26px，Git Log
+行高 32px，行选中底左右各内缩 4px。面板头与 TabBar 高 40px 对齐；状态栏高 24px。
 
 ## 6. 字号层级
 
@@ -111,11 +111,12 @@ Markdown 标题按编辑器字号等比偏移；Diff/合并行高为编辑器
 | `ICON_SM` | 14px | Tab 内文件徽标、行内操作图标 |
 | `ICON_MD` | 16px | 按钮、面板头操作、NavRail 图标 |
 
-文件类型徽标为扩展名缩写色块（16×16px，`RADIUS_SM`，白字
-8px 加粗），颜色按语言家族固定：Rust 橙、TypeScript/JavaScript
-蓝、JSON/TOML/YAML 黄、Markdown 灰蓝、图片紫、其它中性灰。
-Diff 页徽标为紫底 `±`。徽标色为固定色板（`theme::file_badge`），
-深浅主题共用，白字对比度按图形元素要求 ≥3:1。
+文件类型徽标为扩展名缩写色调块（16×16px，`RADIUS_SM`，
+前景色 16% 透明度作底、原色 8px 半粗字），颜色按语言家族
+固定并分深浅两档（`theme::file_badge` 按当前变体取色）：
+代码蓝、配置黄、标记橙、样式紫、Markdown 青、图片/脚本绿、
+其它中性灰。Diff 页徽标为紫色调 `±`。不用实底色块，避免
+徽标在列表中抢视觉。
 
 ## 8. 组件要点
 
@@ -154,7 +155,8 @@ Diff 页徽标为紫底 `±`。徽标色为固定色板（`theme::file_badge`）
 - **输入框**：`surface_input` 底 + `border` 描边 +
   `RADIUS_MD`，焦点边框 `accent`。
 - **浮层**：`surface_overlay` 底 + `border_strong` 描边 +
-  `RADIUS_XL` + 单层投影（`theme::overlay_shadow`）；遮罩
+  `RADIUS_XL` + 双层投影（环境层 + 接触层，
+  `theme::overlay_shadow`）；遮罩
   `backdrop`。BranchPopover、Settings 模态与各类弹窗共用
   `overlay_card` 原语，不自建卡片样式。
 - **顶部栏**：40px，`chrome_bg` 底，常驻。左侧项目名（点击
@@ -166,7 +168,8 @@ Diff 页徽标为紫底 `±`。徽标色为固定色板（`theme::file_badge`）
   移窗、双击走系统标题栏双击语义；Linux 保持原生标题栏。
   毛玻璃/半透明背景默认不开，无实机性能数据前不引入。
 - **列表行**（文件树、变更、搜索、快速打开、分支列表）：
-  选中 `selection_bg` + `RADIUS_MD` 内缩底，悬停
+  选中 `selection_bg` + `RADIUS_MD` 内缩底（文件树点击文件
+  即选中高亮），悬停
   `surface_hover`；VCS 状态色只染状态字形与文件名，不染整行底。
   文件树目录用文件夹图标，文件用与 Tab 同色板的扩展名徽标
   （未知扩展名回落通用文件图标）。
