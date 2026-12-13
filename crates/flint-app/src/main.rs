@@ -40,9 +40,9 @@ use flint_core::RepoWriteQueue;
 /// 2. `packaging/linux/io.github.donglua.flintedit.desktop` 的**文件名**；
 /// 3. 同一 `.desktop` 文件里的 `StartupWMClass`。
 ///
-/// 取值同时是 macOS 的 Bundle ID（`CFBundleIdentifier`）：仓库里目前
-/// 还没有 `packaging/macos/Info.plist`，将来加 macOS 打包时必须用同一值，
-/// 不要另起一个。app_id 于 2026-12-11 定为 `io.github.donglua.flintedit`，
+/// 取值同时是 macOS 的 Bundle ID（`CFBundleIdentifier`）：
+/// `packaging/macos/Info.plist` 已用同一值，不要另起一个。
+/// app_id 于 2026-12-11 定为 `io.github.donglua.flintedit`，
 /// 替代 RFC-001 示例的 `com.donglua.flintedit`。
 const APP_ID: &str = "io.github.donglua.flintedit";
 

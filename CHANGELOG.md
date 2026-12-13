@@ -8,6 +8,15 @@
 
 ### Added
 
+- **macOS 打包**：新增 `packaging/macos/Info.plist`
+  （Bundle ID `io.github.donglua.flintedit`、版本 0.1.0、
+  最低系统版本 11.0、文本/源码与图片文档类型为 Alternate
+  处理程序）与 `scripts/package_macos.sh`（release 构建、
+  组装 `FlintEdit.app`、`hdiutil` 打 UDZO `.dmg` 并按
+  ≤ 11 MiB 门禁判定；产物未签名、未公证）。仓库快照推送
+  不保留脚本可执行位，脚本统一用 `bash` 运行。打包尚未在
+  Mac 实机运行验证。
+
 - **Markdown 预览**：`.md` / `.markdown` Tab 新增 Source / Split /
   Preview 三模式（TabBar 分段控件、`Ctrl+Shift+V`（macOS
   `Cmd+Shift+V` 代码分支）循环切换、视图菜单入口），Split 编辑实时

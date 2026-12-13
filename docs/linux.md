@@ -104,8 +104,10 @@ bash scripts/package_linux.sh [--version <v>] [--skip-appimage]
 2. `packaging/linux/io.github.donglua.flintedit.desktop` 的**文件名**；
 3. 同一 `.desktop` 文件里的 `StartupWMClass`。
 
-macOS Bundle ID 同样用此值（仓库里目前没有 `packaging/macos/Info.plist`，
-将来加 macOS 打包时必须用同一值，不要另起一个）。
+macOS Bundle ID 同样用此值（`packaging/macos/Info.plist` 的
+`CFBundleIdentifier` 已用同一值；macOS 打包脚本为
+`scripts/package_macos.sh`，用 `bash` 运行，打包尚未在 Mac
+实机验证）。
 
 ### 应用图标
 
@@ -178,29 +180,13 @@ bash scripts/bench_gpui.sh --linux   # Linux：构建 + 启动/内存 + .tar.xz 
 - [ ] Wayland 与 X11 真实桌面会话各跑一遍（目前 GUI 验证在
       Xvfb 虚拟显示下完成，不等于桌面会话验收）。
 
-## 7. CI：已接入构建与测试，发布 glibc 方案待决策
+## 7. CI：尚未接入，glibc 方案待决策
 
-`.github/workflows/ci.yml` 在 push 与 pull_request 到 main 时
-运行两个 job：Linux（ubuntu-24.04，依赖清单与 §3 一致）与
-macOS（macos-latest），均执行
-`cargo build --workspace --locked` 与
-`cargo test --workspace --locked`，工具链由
-`rust-toolchain.toml` 决定。CI 只做构建与测试，不产出发布包；
-macOS GUI、IME 与打包不在 CI 范围内，仍待实机验证。
+仓库目前没有 CI。Linux 构建固定 glibc 2.35 口径时常用
+ubuntu-22.04 镜像，但该镜像将于 **2027-04-17 完全停止支持**。
+接 CI 时须先定迁移方案，三选一（尚未决策）：
 
-仓库使用 SHA-256 对象格式（提交 SHA 为 64 位十六进制）。
-workflow 使用 `actions/checkout@v6` 检出：该 action 自
-v6.0.3 起支持 SHA-256 仓库初始化，旧版以 SHA-1 初始化会报
-`mismatched algorithms: client sha1; server sha256`。后续步骤
-不推送，检出时关闭凭据持久化（`persist-credentials: false`）。
-本地克隆需 git 2.40 或更新版本。
-
-Linux CI 镜像的 glibc 高于发布兼容口径（2.35），CI 产物不得
-用作发布包。发布构建固定 glibc 2.35 口径时常用 ubuntu-22.04
-镜像，但该镜像将于 **2027-04-17 完全停止支持**。发布构建的
-迁移方案三选一（尚未决策）：
-
-1. glibc 2.35 容器内构建（保旧版兼容，复杂度最高）；
+1. glibc 2.35 容器内构建（保旧版兼容，CI 复杂度最高）；
 2. 改 ubuntu-24.04（放弃 Ubuntu 22.04 / Debian 12 旧版兼容）；
 3. musl 静态构建（兼容面最广，GPUI/wgpu 动态库依赖需验证）。
 

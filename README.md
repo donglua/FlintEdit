@@ -41,11 +41,12 @@ FlintEdit/
 │   └── linux.md                   # Linux 兼容规划（Phase 1）
 ├── scripts/
 │   ├── bench_gpui.sh              # 启动耗时、10 Tab 内存与 .dmg 包体门禁（--linux 改测 .tar.xz）
-│   └── package_linux.sh           # Linux .tar.xz 打包（Phase 1 从 JetGit 适配，2026-12-12 改 xz）
+│   ├── package_linux.sh           # Linux .tar.xz 打包（Phase 1 从 JetGit 适配，2026-12-12 改 xz）
+│   └── package_macos.sh           # macOS .app 组装 + .dmg 打包（bash 运行，见下）
 ├── assets/
 │   └── icons/                     # 应用图标 SVG 与 PNG（128 / 1024）
 ├── packaging/
-│   ├── macos/                     # FlintEdit.icns + iconset（无 Info.plist / 打包脚本，待 Mac 实机）
+│   ├── macos/                     # Info.plist + FlintEdit.icns + iconset
 │   └── linux/
 │       ├── io.github.donglua.flintedit.desktop
 │       └── hicolor/               # Linux 各尺寸图标
@@ -76,7 +77,8 @@ FlintEdit/
 
 - [ ] `cargo test` 全绿、`flint` 可编译运行（`flint <file>` / `flint <dir>` / 无参数恢复窗口）
 - [ ] `Cmd+N` 新建窗口与文件菜单「新建窗口」（代码分支已实现，未在 Mac 上验证）
-- [ ] 热启动 ≤ 220 ms、10 Tab 内存 ≤ 50 MB、Release `.dmg` ≤ 11 MiB（执行 `scripts/bench_gpui.sh` 实测回填；仓内尚无 Info.plist 与 macOS 打包脚本）
+- [ ] 热启动 ≤ 220 ms、10 Tab 内存 ≤ 50 MB、Release `.dmg` ≤ 11 MiB（执行 `bash scripts/bench_gpui.sh` 实测回填；`packaging/macos/Info.plist` 与 `scripts/package_macos.sh` 已入仓，打包尚未在 Mac 实机运行验证）
+- macOS 打包：`bash scripts/package_macos.sh`（仓库快照推送不保留脚本可执行位，统一用 `bash` 运行）组装 `FlintEdit.app` 并产出 `release-assets/FlintEdit-<ver>-macos-<arch>.dmg`，脚本按 ≤ 11 MiB 门禁判定；产物未签名、未公证
 - [ ] 实机探针：Overlay Titlebar（`appears_transparent` + 红绿灯定位）与毛玻璃（`Blurred`）稳定性；毛玻璃默认不开
 - [ ] 中英文 IME 人工验收
 - [ ] 5 张视觉对照基线（`docs/screenshots/` 尚未入仓，待在 Mac 上处理）
