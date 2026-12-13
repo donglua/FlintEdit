@@ -1,0 +1,84 @@
+# CI 只做构建与测试，不产出发布包。
+# Linux 使用 ubuntu-24.04，其 glibc 高于发布兼容口径（2.35）；
+# 发布构建的 glibc 方案（2.35 容器 / 放弃旧版兼容 / musl）尚未决策，
+# 见 docs/linux.md §7。在该决策落地前，CI 产物不得用作发布包。
+# macOS job 只验证编译与单测，GUI、IME 与打包不在 CI 范围内。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux build & test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # 依赖清单与 docs/linux.md §3 一致。
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfontconfig1-dev libfreetype6-dev libwayland-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev \
+            libdbus-1-dev libssl-dev libvulkan-dev \
+            mesa-vulkan-drivers libgl1-mesa-dri
+
+      # 工具链由仓库根目录 rust-toolchain.toml 决定，rustup 按文件自动安装。
+      - name: Show toolchain
+        run: rustup show
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: linux-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-cargo-
+
+      - name: Build workspace
+        run: cargo build --workspace --locked
+
+      - name: Test workspace
+        run: cargo test --workspace --locked
+
+  macos:
+    name: macOS build & test
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # 工具链由仓库根目录 rust-toolchain.toml 决定，rustup 按文件自动安装。
+      - name: Show toolchain
+        run: rustup show
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: macos-cargo-
+
+      - name: Build workspace
+        run: cargo build --workspace --locked
+
+      - name: Test workspace
+        run: cargo test --workspace --locked
