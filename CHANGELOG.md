@@ -59,6 +59,11 @@
 
 ### Added
 
+- **Diff 三视图**：单文件 Diff 同一 Tab 内下拉切换
+  Uncommitted（工作区 vs HEAD，暂存与未暂存合并，只读核对）/
+  Unstaged（工作区 vs Index）/ Staged（Index vs HEAD），
+  头部显示 `+N -N` 增删统计；从变更列表打开时默认视图与
+  来源一致，无对应变更时显示空状态说明。
 - **语法高亮覆盖补齐**：新增 Go、C/C++、HTML、CSS 专用
   Tree-sitter grammar（gpui-kit 既有 feature），并开启
   `tree-sitter-tsx` 修复 `.tsx` 此前只映射扩展名、未编译
