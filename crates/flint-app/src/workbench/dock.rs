@@ -3442,7 +3442,14 @@ impl Render for Workbench {
             .size_full()
             .relative()
             .bg(colors.editor_bg)
-            .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(colors.selection_bg))
+            // 拖拽悬停高亮：根容器底色会被子面板完全遮住，只改底色
+            // 不可见；改用强调色粗边框环，悬停时窗口四周明确可见。
+            .drag_over::<ExternalPaths>(move |style, _, _, _| {
+                style
+                    .bg(colors.selection_bg)
+                    .border_4()
+                    .border_color(colors.accent)
+            })
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 let paths = paths.paths().to_vec();
                 this.handle_dropped_paths(&paths, window, cx);
