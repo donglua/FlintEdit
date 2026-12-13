@@ -94,6 +94,10 @@ pub struct StatusBar {
     pub cursor: Option<(usize, usize)>,
     /// 是否正在加载状态。
     pub loading: bool,
+    /// 当前文件面包屑（项目名 › 目录 › 文件名）；无活动文件时为空。
+    pub breadcrumb: String,
+    /// 活动编辑器文件（相对路径）；面包屑优先用它，其次 Diff 路径。
+    pub active_file: Option<String>,
     /// 编码选择器是否展开。
     pub encoding_menu_open: bool,
     /// Convert 已选编码、等待二次确认。
@@ -116,6 +120,8 @@ impl StatusBar {
             can_undo_discard: false,
             cursor: None,
             loading: false,
+            breadcrumb: String::new(),
+            active_file: None,
             encoding_menu_open: false,
             pending_convert: None,
         }
@@ -156,6 +162,13 @@ impl StatusBar {
         self.line_ending = store.active_line_ending.unwrap_or("").to_string();
         self.loading = store.loading_status;
         self.can_undo_discard = !store.undo_ring.is_empty();
+        self.breadcrumb = breadcrumb_label(
+            store
+                .root()
+                .and_then(|r| r.file_name().map(|n| n.to_string_lossy().into_owned()))
+                .as_deref(),
+            self.active_file.as_deref().or(store.active_path.as_deref()),
+        );
         self.degrade_reason = if store.large_file_mode {
             Some("大文件模式".to_string())
         } else {
@@ -176,6 +189,19 @@ pub fn encoding_label(encoding: &str, large_file: bool) -> String {
         return String::new();
     }
     encoding.to_string()
+}
+
+/// 面包屑标签：`项目 › 目录 › 文件`；无活动文件时只显示项目名，
+/// 两者皆无时为空串（状态栏不画）。
+pub fn breadcrumb_label(project: Option<&str>, active_path: Option<&str>) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    if let Some(project) = project.filter(|p| !p.is_empty()) {
+        parts.push(project);
+    }
+    if let Some(path) = active_path.filter(|p| !p.is_empty()) {
+        parts.extend(path.split('/').filter(|seg| !seg.is_empty()));
+    }
+    parts.join(" › ")
 }
 
 /// 光标位置标签（1-based）。
@@ -200,9 +226,18 @@ impl Render for StatusBar {
 
         let mut left = div().flex().flex_row().items_center().gap_3();
 
+        if !self.breadcrumb.is_empty() {
+            left = left.child(
+                div()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_color(colors.text_muted)
+                    .child(SharedString::from(self.breadcrumb.clone())),
+            );
+        }
+
         left = left.child(
             div()
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
                 .child(if self.loading {
                     "读取中…"
@@ -217,7 +252,7 @@ impl Render for StatusBar {
                     .px_2()
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .bg(colors.diff_hunk_bg)
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.warning)
                     .child(SharedString::from(reason)),
             );
@@ -232,7 +267,7 @@ impl Render for StatusBar {
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.log_error)
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.danger)
                     .child(SharedString::from(failure))
                     .on_click(cx.listener(|_, _, _, cx| {
@@ -247,7 +282,7 @@ impl Render for StatusBar {
                     .px_2()
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .bg(colors.selection_bg)
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text)
                     .child(SharedString::from(toast)),
             );
@@ -261,7 +296,7 @@ impl Render for StatusBar {
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.diff_hunk_bg)
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.accent)
                     .child(format!(
                         "撤销回滚 ({}+Z)",
@@ -281,7 +316,7 @@ impl Render for StatusBar {
                     .px_2()
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .bg(colors.chrome_bg)
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
                     .child(SharedString::from(label)),
             );
@@ -306,7 +341,7 @@ impl Render for StatusBar {
                     } else {
                         colors.chrome_bg
                     })
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
                     .child(SharedString::from(enc))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -342,7 +377,7 @@ impl Render for StatusBar {
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
                             .child("Reopen = 只改解码不改盘；Convert = 转码覆盖写盘"),
                     )
@@ -353,7 +388,7 @@ impl Render for StatusBar {
                             .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
                             .child("关闭")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -379,7 +414,7 @@ impl Render for StatusBar {
                     .child(
                         div()
                             .w(px(84.))
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text)
                             .child(SharedString::from(label)),
                     )
@@ -393,7 +428,7 @@ impl Render for StatusBar {
                             .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.accent)
                             .child("Reopen")
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -418,7 +453,7 @@ impl Render for StatusBar {
                                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.danger)
-                                .text_xs()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.accent_fg)
                                 .child("确认转码")
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -441,7 +476,7 @@ impl Render for StatusBar {
                                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
                                 .bg(colors.diff_hunk_bg)
-                                .text_xs()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.text_muted)
                                 .child("取消")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -460,7 +495,7 @@ impl Render for StatusBar {
                             .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.warning)
                             .child("Convert")
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -490,7 +525,7 @@ impl Render for StatusBar {
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.chrome_bg)
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(eol_color)
                     .child(SharedString::from(eol))
                     .on_click(cx.listener(|_, _, _, cx| {
@@ -530,6 +565,17 @@ mod tests {
     fn encoding_label_reports_plain_text_in_large_file_mode() {
         // 关键：大文件模式下必须显示"纯文本"，否则用户会以为高亮坏了。
         assert_eq!(encoding_label("UTF-8", true), "纯文本（大文件）");
+    }
+
+    #[test]
+    fn breadcrumb_joins_project_dirs_and_file() {
+        assert_eq!(
+            breadcrumb_label(Some("proj"), Some("src/main.rs")),
+            "proj › src › main.rs"
+        );
+        assert_eq!(breadcrumb_label(Some("proj"), None), "proj");
+        assert_eq!(breadcrumb_label(None, Some("a.txt")), "a.txt");
+        assert_eq!(breadcrumb_label(None, None), "");
     }
 
     #[test]

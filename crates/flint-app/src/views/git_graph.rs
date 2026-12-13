@@ -359,22 +359,34 @@ impl Render for GitGraphView {
                 .border_b_1()
                 .border_color(colors.border);
 
-            bar = bar.child(
-                div()
-                    .text_xs()
-                    .text_color(colors.text)
-                    .child(SharedString::from(match &self.file_filter {
-                        Some(path) => format!("历史：{path}"),
-                        None => "提交拓扑".to_string(),
-                    })),
-            );
+            bar = bar
+                .child(
+                    div()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(colors.text)
+                        .child(SharedString::from(match &self.file_filter {
+                            Some(path) => format!("历史：{path}"),
+                            None => "Git Log".to_string(),
+                        })),
+                )
+                .child(
+                    div()
+                        .px_1()
+                        .rounded_full()
+                        .bg(colors.surface_hover)
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .child(SharedString::from(format!("{}", self.rows.len()))),
+                )
+                .child(div().flex_1());
 
             // 分支选择器：全部 + 各分支 chip。文件历史模式下不显示
             // （文件历史按路径拉取，分支过滤不适用）。
             if self.file_filter.is_none() {
                 let mut chips = div().flex().flex_row().items_center().gap_1();
                 let all_active = self.branch_filter.is_none();
-                chips = chips.child(branch_chip("全部", all_active, None, &colors, cx));
+                chips = chips.child(branch_chip("All Branches", all_active, None, &colors, cx));
                 for name in self.branches.iter().take(8) {
                     let active = self.branch_filter.as_deref() == Some(name.as_str());
                     chips = chips.child(branch_chip(
@@ -395,7 +407,7 @@ impl Render for GitGraphView {
             if self.loading {
                 bar = bar.child(
                     div()
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
                         .child("读取中…"),
                 );
@@ -415,7 +427,7 @@ impl Render for GitGraphView {
                     div()
                         .flex_1()
                         .p_3()
-                        .text_sm()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(colors.danger)
                         .child(SharedString::from(err)),
                 );
@@ -434,7 +446,7 @@ impl Render for GitGraphView {
                         .flex_1()
                         .items_center()
                         .justify_center()
-                        .text_sm()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(colors.text_muted)
                         .child(if self.query.is_empty() {
                             "该仓库还没有提交"
@@ -482,11 +494,11 @@ impl Render for GitGraphView {
                 .px_2()
                 .py_1()
                 .bg(colors.chrome_bg)
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
                 .child(SharedString::from(match &self.selected_oid {
                     Some(oid) => format!("提交 {} 的变更", &oid[..oid.len().min(8)]),
-                    None => "点击左侧提交查看变更".to_string(),
+                    None => "Commit Details".to_string(),
                 })),
         );
         // 完整提交信息（标题 + 正文、作者、日期）：详情与选中一致才画，
@@ -504,15 +516,48 @@ impl Render for GitGraphView {
                         .gap_1()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.text)
                                 .child(SharedString::from(detail.message.clone())),
                         )
-                        .child(div().text_xs().text_color(colors.text_muted).child(
-                            SharedString::from(format!("{} · {}", detail.author, detail.date)),
-                        )),
+                        .child(
+                            div()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                                .text_color(colors.text_muted)
+                                .child(SharedString::from(format!(
+                                    "{} · {}",
+                                    detail.author, detail.date
+                                ))),
+                        ),
                 );
             }
+        }
+        if self.selected_oid.is_none() {
+            files = files.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .px_4()
+                    .text_color(colors.text_muted)
+                    .child(icon(FlintIconName::Clock))
+                    .child(
+                        div()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(colors.text)
+                            .child("Select a commit"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_center()
+                            .child("Inspect its message, author, and changed files here."),
+                    ),
+            );
         }
         let mut prev_dir: Option<String> = None;
         for (i, diff) in self.commit_diffs.iter().enumerate() {
@@ -533,7 +578,7 @@ impl Render for GitGraphView {
                         div()
                             .px_2()
                             .pt_1()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
                             .child(SharedString::from(format!("{dir}/"))),
                     );
@@ -554,7 +599,7 @@ impl Render for GitGraphView {
                     } else {
                         colors.sidebar_bg
                     })
-                    .text_xs()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(if is_active {
                         colors.text
                     } else {
@@ -608,7 +653,7 @@ impl Render for GitGraphView {
                     .child(
                         div()
                             .flex_1()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text)
                             .child(SharedString::from(format!(
                                 "确认 Reset --hard 到 {short_oid}？未提交的工作区与暂存区改动将被永久丢弃。"
@@ -629,7 +674,7 @@ impl Render for GitGraphView {
                                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.chrome_bg)
-                                    .text_xs()
+                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                     .text_color(colors.text)
                                     .child("取消")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -645,7 +690,7 @@ impl Render for GitGraphView {
                                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
                                     .bg(colors.danger)
-                                    .text_xs()
+                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                     .text_color(colors.accent_fg)
                                     .child("确认丢弃并 Reset")
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -679,7 +724,7 @@ impl Render for GitGraphView {
                                 .py_1()
                                 .cursor_pointer()
                                 .bg(colors.diff_hunk_bg)
-                                .text_xs()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.accent)
                                 .child("加载更多")
                                 .on_click(cx.listener(|_, _, _, cx| {
@@ -746,7 +791,7 @@ fn branch_chip(
         .py_0p5()
         .rounded_full()
         .cursor_pointer()
-        .text_xs()
+        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
         .bg(if active {
             colors.selection_bg
         } else {
@@ -898,7 +943,7 @@ fn render_graph_row(
                 } else {
                     colors.diff_hunk_bg
                 })
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(if is_head {
                     colors.accent_fg
                 } else {
@@ -914,19 +959,19 @@ fn render_graph_row(
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text)
                 .child(SharedString::from(row.summary.clone())),
         )
         .child(
             div()
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
                 .child(SharedString::from(row.author.clone())),
         )
         .child(
             div()
-                .text_xs()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
                 .child(SharedString::from(row.short_oid.clone())),
         );

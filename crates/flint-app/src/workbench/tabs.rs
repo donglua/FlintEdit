@@ -1911,10 +1911,27 @@ impl Render for TabHost {
                         .text_color(colors.text_muted)
                         .child("FlintEdit"),
                 )
-                .child(div().text_sm().text_color(colors.text_muted).child(format!(
-                    "从左侧选择一个文件，或用 {}+P 快速打开",
-                    crate::platform::shortcut_hint_name()
-                )));
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                        .text_color(colors.text_muted)
+                        .child(format!(
+                            "Quick Open  {}+P",
+                            crate::platform::shortcut_hint_name()
+                        ))
+                        .child(format!(
+                            "Find in Files  {}+Shift+F",
+                            crate::platform::shortcut_hint_name()
+                        ))
+                        .child(format!(
+                            "Recent Files  {}+E",
+                            crate::platform::shortcut_hint_name()
+                        ))
+                        .child("Drop files here to open them"),
+                );
         }
 
         // 激活项变化时把激活 Tab 滚进可见区（打开新 Tab、键盘切换、
@@ -2242,7 +2259,7 @@ impl Render for TabHost {
                         .py_1()
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .bg(if selected {
                             colors.surface_active
                         } else {
@@ -2313,7 +2330,7 @@ impl Render for TabHost {
                                 .py_1()
                                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                 .cursor_pointer()
-                                .text_xs()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .bg(if selected {
                                     colors.surface_active
                                 } else {
@@ -2345,7 +2362,7 @@ impl Render for TabHost {
                         .border_color(colors.border)
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.text_muted)
                                 .child(state.info_label()),
                         )
@@ -2373,7 +2390,7 @@ impl Render for TabHost {
                         ))
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.text_muted)
                                 .child(zoom.label()),
                         )
@@ -2443,15 +2460,20 @@ impl Render for TabHost {
                         .w_full()
                         .p_4()
                         .gap_2()
-                        .child(div().text_sm().text_color(colors.text).child(format!(
-                            "{} · {}",
-                            card.format.label(),
-                            super::image_view::format_byte_size(card.byte_len)
-                        )));
+                        .child(
+                            div()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                                .text_color(colors.text)
+                                .child(format!(
+                                    "{} · {}",
+                                    card.format.label(),
+                                    super::image_view::format_byte_size(card.byte_len)
+                                )),
+                        );
                     let mut hex = div()
                         .flex()
                         .flex_col()
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted);
                     for line in &card.hex_lines {
                         hex = hex.child(div().child(line.clone()));
@@ -2520,7 +2542,7 @@ impl Render for TabHost {
                             .border_r_1()
                             .border_color(colors.border)
                             .p_1()
-                            .text_xs()
+                            .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                             .text_color(colors.text_muted)
                             .child("该文件没有 blame 数据")
                     } else {
@@ -2573,10 +2595,10 @@ impl Render for TabHost {
                                                         .id(ElementId::Name(SharedString::from(
                                                             format!("blame-row-{idx}"),
                                                         )))
-                                                        .h(px(19.))
+                                                        .h(px(crate::ui_kit::theme::editor_line_height()))
                                                         .overflow_hidden()
                                                         .bg(bg)
-                                                        .text_xs()
+                                                        .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                                                         .text_color(if meta.is_local {
                                                             colors.accent
                                                         } else {
@@ -2706,7 +2728,7 @@ impl Render for TabHost {
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .text_sm()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .text_color(colors.text_muted)
                     .child(hint)
                     .into_any_element()

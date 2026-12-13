@@ -67,6 +67,14 @@ pub enum WorkbenchEvent {
 
 impl EventEmitter<WorkbenchEvent> for Workbench {}
 
+/// 顶部栏右侧同步动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SyncAction {
+    Fetch,
+    Pull,
+    Push,
+}
+
 /// 工作台根视图。
 ///
 /// 它是整个窗口的内容根：上方 `DockArea`，下方 `StatusBar`，顶层按需叠加 `QuickOpen`。
@@ -961,11 +969,18 @@ impl Workbench {
                     cx.notify();
                 }
                 TabHostEvent::ActiveTabChanged {
+                    path,
                     encoding,
                     line_ending,
                     large_file,
-                    ..
                 } => {
+                    let active_file = path.clone();
+                    this.status_bar.update(cx, |sb, cx| {
+                        if sb.active_file != active_file {
+                            sb.active_file = active_file;
+                            cx.notify();
+                        }
+                    });
                     let enc = encoding.clone();
                     let eol = *line_ending;
                     let lf = *large_file;
@@ -1786,6 +1801,51 @@ impl Workbench {
 
         self.settings_modal = Some(view.clone());
         view
+    }
+
+    /// 顶部栏同步动作（Fetch/Pull/Push）：与变更面板按钮同一收口，
+    /// 写队列计数与 Pull 策略读取保持一致，不另开路径。
+    fn run_sync(&mut self, action: SyncAction, cx: &mut Context<Self>) {
+        let store_entity = self.repo_store.clone();
+        let handle = StoreHandle::from_store(store_entity.read(cx));
+        store_entity.update(cx, |s, cx| {
+            s.pending_writes += 1;
+            match action {
+                SyncAction::Fetch => handle.fetch(cx),
+                SyncAction::Pull => handle.pull(AppSettings::load().pull_strategy, cx),
+                SyncAction::Push => handle.push(false, cx),
+            }
+        });
+    }
+
+    /// 打开仓库目录选择器（顶部栏项目名点击 / OpenRepo 动作共用）。
+    fn open_repo_picker(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(SharedString::from("选择 Git 仓库目录")),
+        });
+        let store = self.repo_store.downgrade();
+        cx.spawn(async move |this, cx| match rx.await {
+            Ok(Ok(Some(paths))) => {
+                if let Some(dir) = paths.into_iter().next() {
+                    let _ = this.update(cx, |_, cx| {
+                        cx.emit(WorkbenchEvent::OpenRepo(dir));
+                    });
+                }
+            }
+            Ok(Ok(None)) => {}
+            Ok(Err(err)) => {
+                let msg = path_picker_failure_message(&err.to_string());
+                let _ = store.update(cx, |s, cx| s.toast(msg, cx));
+            }
+            Err(err) => {
+                let msg = path_picker_failure_message(&err.to_string());
+                let _ = store.update(cx, |s, cx| s.toast(msg, cx));
+            }
+        })
+        .detach();
     }
 
     /// 打开设置模态窗（NavRail 底部 Settings 图标 / `⌘,` / 菜单“设置…”）。
@@ -3072,7 +3132,7 @@ impl Workbench {
                         .justify_center()
                         .rounded_full()
                         .bg(colors.accent)
-                        .text_xs()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.accent_fg)
                         .child(SharedString::from(badge)),
                 )
@@ -3357,7 +3417,7 @@ impl Render for Workbench {
                 .child(
                     div()
                         .flex_1()
-                        .text_sm()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(colors.text_muted)
                         .child(SharedString::from(format!(
                             "这个目录还不是 Git 仓库：{dir_label}"
@@ -3371,7 +3431,7 @@ impl Render for Workbench {
                         .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                         .cursor_pointer()
                         .bg(colors.accent)
-                        .text_sm()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(colors.accent_fg)
                         .child("初始化 Git 仓库")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -3387,7 +3447,7 @@ impl Render for Workbench {
                         .px_2()
                         .py_1()
                         .cursor_pointer()
-                        .text_sm()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(colors.text_muted)
                         .child("×")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -3413,7 +3473,39 @@ impl Render for Workbench {
                 )
             })
         };
+        // 项目名：仓库根目录名，点击打开目录选择器切换仓库。
+        let project_name = self
+            .repo_store
+            .read(cx)
+            .root()
+            .and_then(|r| r.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_default();
         let top_bar = branch_pill.map(|label| {
+            // 顶部栏右侧动作按钮（图标 + 英文标签，Ghost 样式）。
+            let sync_button = |id: &'static str,
+                               icon_name: FlintIconName,
+                               text: &'static str,
+                               action: SyncAction,
+                               cx: &mut Context<Self>| {
+                div()
+                    .id(id)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                    .text_color(colors.text_muted)
+                    .child(icon(icon_name))
+                    .child(text)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.run_sync(action, cx);
+                    }))
+            };
             div()
                 .flex()
                 .flex_row()
@@ -3427,21 +3519,43 @@ impl Render for Workbench {
                 .border_color(colors.border)
                 .child(
                     div()
+                        .id("project-switcher")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .px_2()
+                        .py_1()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                        .cursor_pointer()
+                        .bg(colors.surface_hover)
+                        .hover(|s| s.bg(colors.surface_active))
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                        .text_color(colors.text)
+                        .child(icon(FlintIconName::FolderGit2))
+                        .child(SharedString::from(project_name.clone()))
+                        .child(icon(FlintIconName::ChevronDown))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_repo_picker(cx);
+                        })),
+                )
+                .child(
+                    div()
                         .id("branch-pill")
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap_1()
                         .px_2()
-                        .py_0p5()
-                        .rounded_full()
+                        .py_1()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                         .cursor_pointer()
-                        .bg(colors.selection_bg)
-                        .hover(|s| s.bg(colors.surface_active))
-                        .text_sm()
+                        .hover(|s| s.bg(colors.surface_hover))
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(colors.text)
                         .child(icon(FlintIconName::GitBranch))
                         .child(SharedString::from(label))
+                        .child(icon(FlintIconName::ChevronDown))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_branch_popover(window, cx);
                         })),
@@ -3454,12 +3568,11 @@ impl Render for Workbench {
                         .items_center()
                         .gap_1()
                         .px_2()
-                        .py_0p5()
-                        .rounded_full()
+                        .py_1()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                         .cursor_pointer()
-                        .bg(colors.surface_hover)
-                        .hover(|s| s.bg(colors.surface_active).text_color(colors.text))
-                        .text_sm()
+                        .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(colors.text_muted)
                         .child("标签")
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -3467,6 +3580,62 @@ impl Render for Workbench {
                             this.open_tag_dialog(window, cx);
                         })),
                 )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .id("top-search")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(28.))
+                        .h(px(28.))
+                        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
+                        .text_color(colors.text_muted)
+                        .child(icon(FlintIconName::Search))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_find_in_files(window, cx);
+                        })),
+                )
+                .child(
+                    div()
+                        .id("top-settings")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(28.))
+                        .h(px(28.))
+                        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
+                        .text_color(colors.text_muted)
+                        .child(icon(FlintIconName::Settings))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_settings(window, cx);
+                        })),
+                )
+                .child(sync_button(
+                    "top-fetch",
+                    FlintIconName::Download,
+                    "Fetch",
+                    SyncAction::Fetch,
+                    cx,
+                ))
+                .child(sync_button(
+                    "top-pull",
+                    FlintIconName::ArrowDownToLine,
+                    "Pull",
+                    SyncAction::Pull,
+                    cx,
+                ))
+                .child(sync_button(
+                    "top-push",
+                    FlintIconName::ArrowUpFromLine,
+                    "Push",
+                    SyncAction::Push,
+                    cx,
+                ))
         });
 
         let mut root = div()

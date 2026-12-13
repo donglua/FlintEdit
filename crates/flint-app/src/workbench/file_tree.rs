@@ -349,11 +349,60 @@ fn render_tree_row(
             }),
     );
 
+    // 类型图标：目录用文件夹图标，文件用与 Tab 同色板的扩展名徽标
+    // （未知扩展名回落通用文件图标），与编辑器 Tab 视觉一致。
+    line = line.child(if is_dir {
+        div()
+            .w(px(16.))
+            .h(px(16.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(colors.text_muted)
+            .child(icon(if row.expanded {
+                FlintIconName::FolderOpen
+            } else {
+                FlintIconName::Folder
+            }))
+            .into_any_element()
+    } else {
+        let ext = row.label.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+        let (badge, bg) = theme::file_badge(ext);
+        if badge.is_empty() {
+            div()
+                .w(px(16.))
+                .h(px(16.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(colors.text_muted)
+                .child(icon(FlintIconName::File))
+                .into_any_element()
+        } else {
+            div()
+                .w(px(16.))
+                .h(px(16.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(theme::RADIUS_SM))
+                .bg(bg)
+                .text_size(px(8.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(white())
+                .child(SharedString::from(badge))
+                .into_any_element()
+        }
+    });
+
     line.child(
         div()
             .flex_1()
             .overflow_hidden()
-            .text_sm()
+            .text_size(px(crate::ui_kit::theme::ui_font_size()))
             .text_color(if is_dir {
                 colors.text
             } else {
@@ -364,7 +413,7 @@ fn render_tree_row(
     .child(
         div()
             .w(px(10.))
-            .text_xs()
+            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
             .text_color(status_color)
             .child(SharedString::from(glyph)),
     )
@@ -799,7 +848,7 @@ impl Render for FileTreePanel {
         let list: AnyElement = if row_count == 0 {
             div()
                 .p_2()
-                .text_sm()
+                .text_size(px(crate::ui_kit::theme::ui_font_size()))
                 .text_color(colors.text_muted)
                 .child(if self.loading_files {
                     "正在扫描仓库文件…"
