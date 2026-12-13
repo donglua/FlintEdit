@@ -25,13 +25,13 @@ pub mod theme;
 /// 这正是防腐层该有的样子：上游新增类型不会自动流进来。
 pub mod prelude {
     pub use gpui_kit::{
-        div, img, px, rgb, rgba, relative, size, transparent_black, white, AnyElement, AnyView,
+        div, img, px, relative, rgb, rgba, size, transparent_black, white, AnyElement, AnyView,
         App, AppContext as _, Bounds, BoxShadow, ClickEvent, Context, Div, ElementId, Entity,
-        EntityId, EventEmitter, ExternalPaths, FocusHandle, Image, ImageFormat, Focusable, Hsla, InteractiveElement as _, IntoElement,
-        KeyBinding, KeyDownEvent, Menu, MenuItem, MouseButton, MouseDownEvent, ParentElement as _,
-        PathPromptOptions, Pixels, Point, Render, RenderOnce, SharedString, Stateful,
-        StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,
-        WindowAppearance, WindowOptions,
+        EntityId, EventEmitter, ExternalPaths, FocusHandle, Focusable, Hsla, Image, ImageFormat,
+        InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, Menu, MenuItem,
+        MouseButton, MouseDownEvent, ParentElement as _, PathPromptOptions, Pixels, Point, Render,
+        RenderOnce, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+        Subscription, Task, WeakEntity, Window, WindowAppearance, WindowOptions,
     };
 
     // Canvas 与路径绘制。目前只有 Commit 拓扑图（`views/git_graph.rs`）用到，
@@ -44,7 +44,9 @@ pub mod prelude {
 
     // 窗口句柄与标题栏选项在 `window.rs` / `platform.rs`，经 app::* 与
     // platform::* 导出到 gpui 根命名空间。
-    pub use gpui_kit::{point, uniform_list, AnyWindowHandle, TaskExt as _, TitlebarOptions, WindowBounds};
+    pub use gpui_kit::{
+        point, uniform_list, AnyWindowHandle, TaskExt as _, TitlebarOptions, WindowBounds,
+    };
 
     // 字体构造与字体描述。只有 `ui_kit/theme.rs` 的等宽字体探测用到：
     // 需要 `font(name)` 造一个 `Font` 交给 `TextSystem::resolve_font`
@@ -63,7 +65,8 @@ pub mod prelude {
         PanelHandle, PanelId, PanelStyle,
     };
     pub use gpui_kit::component::input::{
-        Editor, EditorState, Input, InputEvent, InputState, Position, Textarea, TextareaState,
+        Copy, Cut, Editor, EditorState, Input, InputEvent, InputState, Paste, Position, Redo,
+        Search, SelectAll, Textarea, TextareaState, Undo,
     };
     pub use gpui_kit::component::label::Label;
     // 右键菜单：GitGraph 提交行需要它（checkout / cherry-pick / revert /
@@ -87,12 +90,12 @@ pub mod prelude {
     pub use crate::ui_kit::theme::FlintEditColors;
 
     // 图标与原语（Phase 1）：业务代码经这里消费，不直接 `use gpui_kit`。
-    pub use crate::ui_kit::icons::{icon, AppAssets, FlintIconName, FlintIcons};
     pub use crate::ui_kit::components::{
         button_style_for, checkbox, checkbox_box, overlay_backdrop, overlay_card, panel_header,
         pill, ButtonSize, ButtonStyle, ButtonVariant, FlintButton, OverlayFocus, PillTone,
         SplitDirection, SplitPane,
     };
+    pub use crate::ui_kit::icons::{icon, AppAssets, FlintIconName, FlintIcons};
     // 条件链式构造扩展（本文件自己实现的，见下方 `FluentView`）。
     pub use crate::ui_kit::FluentView as _;
 }

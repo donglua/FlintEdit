@@ -250,8 +250,19 @@ pub fn install(cx: &mut App) {
         MenuItem::action("关闭 Tab", CloseTab),
     ]);
 
+    // 编辑菜单使用输入组件的标准编辑动作：菜单快捷键等价键由键位表
+    // 生成，Cmd+Z 等必须指向文本撤销/剪贴板动作，派发给当前焦点元素；
+    // Git 回滚撤销不在此菜单占用 Cmd+Z，见 Git 菜单。
     let edit_menu = Menu::new("编辑").items([
-        MenuItem::action("撤销回滚", UndoDiscard),
+        MenuItem::action("撤销", Undo),
+        MenuItem::action("重做", Redo),
+        MenuItem::separator(),
+        MenuItem::action("剪切", Cut),
+        MenuItem::action("复制", Copy),
+        MenuItem::action("粘贴", Paste),
+        MenuItem::action("全选", SelectAll),
+        MenuItem::separator(),
+        MenuItem::action("查找…", Search),
         MenuItem::separator(),
         MenuItem::action("快速打开…", QuickOpen),
         MenuItem::action("在文件中查找…", FindInFiles),
@@ -266,6 +277,7 @@ pub fn install(cx: &mut App) {
         MenuItem::action("暂存选中行", StageSelectedLines),
         MenuItem::action("取消暂存选中行", UnstageSelectedLines),
         MenuItem::action("回滚选中行", DiscardSelectedLines),
+        MenuItem::action("撤销回滚", UndoDiscard),
         MenuItem::separator(),
         MenuItem::action("提交", Commit),
         MenuItem::action("切换 Amend", ToggleAmend),

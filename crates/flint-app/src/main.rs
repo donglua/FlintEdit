@@ -30,9 +30,7 @@ use flint_app::ui_kit::prelude::*;
 use flint_app::ui_kit::{self, app_data_dir};
 use flint_app::window_manager::{WindowEntry, WindowManager};
 use flint_app::workbench::{Workbench, WorkbenchEvent, WorkspaceMode};
-use flint_core::session::{
-    SessionSnapshot, SessionStore, WindowBoundsSnapshot, WindowsSnapshot,
-};
+use flint_core::session::{SessionSnapshot, SessionStore, WindowBoundsSnapshot, WindowsSnapshot};
 use flint_core::RepoWriteQueue;
 
 /// 应用标识。
@@ -95,55 +93,57 @@ fn main() {
     let prefetch = spawn_startup_prefetch(args, session_store.clone(), write_queue.clone());
     let mut prefetch = Some(prefetch);
 
-    gpui_kit::application().with_assets(AppAssets).run(move |cx| {
-        startup_trace::mark(stage::APP_RUN_ENTER);
+    gpui_kit::application()
+        .with_assets(AppAssets)
+        .run(move |cx| {
+            startup_trace::mark(stage::APP_RUN_ENTER);
 
-        ui_kit::init(cx);
-        startup_trace::mark(stage::UI_KIT_INIT_DONE);
+            ui_kit::init(cx);
+            startup_trace::mark(stage::UI_KIT_INIT_DONE);
 
-        bind_keys(cx);
-        menus::install(cx);
-        startup_trace::mark(stage::KEYS_AND_MENUS_DONE);
+            bind_keys(cx);
+            menus::install(cx);
+            startup_trace::mark(stage::KEYS_AND_MENUS_DONE);
 
-        let wm = WindowManager::new().with_store((*session_store).clone());
-        let runtime = Rc::new(AppRuntime {
-            session_store: session_store.clone(),
-            write_queue: write_queue.clone(),
-            wm: RefCell::new(wm),
-            workbenches: RefCell::new(HashMap::new()),
+            let wm = WindowManager::new().with_store((*session_store).clone());
+            let runtime = Rc::new(AppRuntime {
+                session_store: session_store.clone(),
+                write_queue: write_queue.clone(),
+                wm: RefCell::new(wm),
+                workbenches: RefCell::new(HashMap::new()),
+            });
+
+            // macOS Dock / 系统 Quit 路径兜底：退出前同步刷盘全部窗口。
+            let rt_quit = runtime.clone();
+            cx.on_app_quit(move |cx| {
+                rt_quit.flush_all(cx);
+                async {}
+            })
+            .detach();
+
+            // join 预取线程。平台初始化通常比 git 子进程 + 文件读取慢，
+            // 这里一般直接拿到结果；`prefetch_done → prefetch_joined`
+            // 的差值即预取未被遮住的等待，bench 日志可直接读出。
+            let prefetched = prefetch
+                .take()
+                .and_then(|handle| handle.join().ok())
+                .unwrap_or_default();
+            startup_trace::mark_once(stage::PREFETCH_JOINED);
+            runtime
+                .wm
+                .borrow_mut()
+                .seed_geometry_cache(prefetched.saved);
+
+            if let Some(path) = prefetched.single_file {
+                open_single_file_window(path, runtime, cx);
+                return;
+            }
+            for window in prefetched.windows {
+                let path = window.path.clone();
+                let open_untitled = window.open_untitled;
+                open_repo_window(path, runtime.clone(), cx, open_untitled, Some(window));
+            }
         });
-
-        // macOS Dock / 系统 Quit 路径兜底：退出前同步刷盘全部窗口。
-        let rt_quit = runtime.clone();
-        cx.on_app_quit(move |cx| {
-            rt_quit.flush_all(cx);
-            async {}
-        })
-        .detach();
-
-        // join 预取线程。平台初始化通常比 git 子进程 + 文件读取慢，
-        // 这里一般直接拿到结果；`prefetch_done → prefetch_joined`
-        // 的差值即预取未被遮住的等待，bench 日志可直接读出。
-        let prefetched = prefetch
-            .take()
-            .and_then(|handle| handle.join().ok())
-            .unwrap_or_default();
-        startup_trace::mark_once(stage::PREFETCH_JOINED);
-        runtime
-            .wm
-            .borrow_mut()
-            .seed_geometry_cache(prefetched.saved);
-
-        if let Some(path) = prefetched.single_file {
-            open_single_file_window(path, runtime, cx);
-            return;
-        }
-        for window in prefetched.windows {
-            let path = window.path.clone();
-            let open_untitled = window.open_untitled;
-            open_repo_window(path, runtime.clone(), cx, open_untitled, Some(window));
-        }
-    });
 }
 
 /// 启动预取结果：首批窗口的打开状态与恢复快照。
@@ -199,10 +199,10 @@ fn spawn_startup_prefetch(
                 }
             }
             None => {
-                let restore = flint_app::window_manager::restorable_repo_paths(
-                    &result.saved,
-                    |path| path.is_dir(),
-                );
+                let restore =
+                    flint_app::window_manager::restorable_repo_paths(&result.saved, |path| {
+                        path.is_dir()
+                    });
                 if restore.is_empty() {
                     let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
                     vec![(cwd, true)]
@@ -213,8 +213,7 @@ fn spawn_startup_prefetch(
         };
 
         for (path, open_untitled) in targets {
-            let store = RepoStore::open(&path, write_queue.clone())
-                .map_err(|err| err.to_string());
+            let store = RepoStore::open(&path, write_queue.clone()).map_err(|err| err.to_string());
             let restore = store.as_ref().ok().and_then(|store| {
                 let root = store.root()?;
                 flint_app::window_manager::restore_session(
@@ -258,8 +257,9 @@ fn open_repo_window(
     };
     let store_result = match prefetched_store {
         Some(result) => result,
-        None => RepoStore::open(&repo_path, runtime.write_queue.clone())
-            .map_err(|err| err.to_string()),
+        None => {
+            RepoStore::open(&repo_path, runtime.write_queue.clone()).map_err(|err| err.to_string())
+        }
     };
     let store = match store_result {
         Ok(store) => store,
@@ -680,8 +680,14 @@ fn init_repo_then_open(dir: PathBuf, runtime: Rc<AppRuntime>, cx: &mut App) {
 /// 因此这里按平台展开成具体修饰键：macOS 用 `cmd-`，其它平台用 `ctrl-`。
 /// 两份表内容一致，只有前缀不同。
 fn bind_keys(cx: &mut App) {
-    use gpui_kit::KeyBinding;
+    cx.bind_keys(build_key_bindings());
+}
 
+/// 全局键位表。文本编辑动作（撤销/重做/剪切/复制/粘贴/全选/查找）
+/// 由输入组件在 `Input` 上下文内绑定，此处不得占用相同键位：
+/// macOS 菜单快捷键等价键按本表生成，全局占用 Cmd+Z 会使菜单在
+/// 按键到达编辑器之前拦截，文本撤销失效。
+fn build_key_bindings() -> Vec<KeyBinding> {
     // 主修饰键写法。macOS 的 GPUI 把 Cmd 映射为 `platform` 修饰位。
     const M: &str = if cfg!(target_os = "macos") {
         "cmd"
@@ -710,7 +716,7 @@ fn bind_keys(cx: &mut App) {
         Box::leak(format!("{prefix}-{key}").into_boxed_str())
     }
 
-    cx.bind_keys([
+    vec![
         // 打开 / 文件
         KeyBinding::new(k(M, "n"), NewWindow, None),
         KeyBinding::new(k(M, "p"), QuickOpen, None),
@@ -720,6 +726,7 @@ fn bind_keys(cx: &mut App) {
         // Git
         KeyBinding::new(k(M, "r"), RefreshStatus, None),
         KeyBinding::new(k(M, "enter"), Commit, None),
+        KeyBinding::new(k(M, "k"), Commit, None),
         // ---- P1（RFC-004）键位调整，见 decisions 文档 §9 ----
         //
         // `Cmd+Shift+P` 由「直接推送」改为「打开推送弹窗」：用户需要先看到
@@ -732,7 +739,17 @@ fn bind_keys(cx: &mut App) {
         // 平台前缀不能直接写死 `cmd-shift-alt`：非 macOS 上主修饰键是 ctrl，
         // 因此按平台拼一份。
         KeyBinding::new(k(FETCH_MOD, "f"), Fetch, None),
-        KeyBinding::new(k(M, "z"), UndoDiscard, None),
+        // 撤销回滚避开文本撤销的 Cmd/Ctrl+Z 与重做的 Cmd+Shift+Z /
+        // Ctrl+Y，使用 Cmd/Ctrl+Alt+Z。
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-alt-z"
+            } else {
+                "ctrl-alt-z"
+            },
+            UndoDiscard,
+            None,
+        ),
         // 视图
         KeyBinding::new(k(MS, "d"), ToggleDiffMode, None),
         KeyBinding::new(k(MS, "v"), ToggleMarkdownPreview, None),
@@ -773,7 +790,121 @@ fn bind_keys(cx: &mut App) {
         // 两个平台写法相同。
         KeyBinding::new("alt-enter", ToggleStageHunk, None),
         KeyBinding::new("shift-alt-backspace", RollbackHunk, None),
-    ]);
+    ]
+}
+
+#[cfg(test)]
+mod key_binding_tests {
+    use super::build_key_bindings;
+    use std::collections::HashSet;
+
+    fn key_text(binding: &flint_app::ui_kit::prelude::KeyBinding) -> String {
+        binding
+            .keystrokes()
+            .iter()
+            .map(|stroke| {
+                let modifiers = stroke.modifiers();
+                let mut parts: Vec<&str> = Vec::new();
+                if modifiers.platform {
+                    parts.push("cmd");
+                }
+                if modifiers.control {
+                    parts.push("ctrl");
+                }
+                if modifiers.alt {
+                    parts.push("alt");
+                }
+                if modifiers.shift {
+                    parts.push("shift");
+                }
+                parts.push(stroke.key());
+                parts.join("-")
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn global_bindings_do_not_shadow_text_editing_keys() {
+        let bindings = build_key_bindings();
+        let keys: HashSet<String> = bindings.iter().map(key_text).collect();
+        // 文本编辑键位由输入组件在 Input 上下文绑定，全局表不得占用。
+        for reserved in [
+            "cmd-z",
+            "ctrl-z",
+            "cmd-shift-z",
+            "ctrl-y",
+            "cmd-x",
+            "ctrl-x",
+            "cmd-c",
+            "ctrl-c",
+            "cmd-v",
+            "ctrl-v",
+            "cmd-a",
+            "ctrl-a",
+            "cmd-f",
+            "ctrl-f",
+        ] {
+            assert!(
+                !keys.contains(reserved),
+                "global binding shadows {reserved}"
+            );
+        }
+    }
+
+    #[test]
+    fn global_bindings_have_no_duplicate_keys() {
+        let bindings = build_key_bindings();
+        let mut seen = HashSet::new();
+        for binding in &bindings {
+            let key = key_text(binding);
+            assert!(seen.insert(key.clone()), "duplicate global binding {key}");
+        }
+    }
+
+    #[test]
+    fn common_shortcuts_are_bound() {
+        let bindings = build_key_bindings();
+        let by_action: Vec<(String, &str)> = bindings
+            .iter()
+            .map(|binding| (key_text(binding), binding.action().name()))
+            .collect();
+        let primary = if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        };
+        for (key, action) in [
+            ("n", "flint::NewWindow"),
+            ("p", "flint::QuickOpen"),
+            ("s", "flint::SaveFile"),
+            ("w", "flint::CloseTab"),
+            ("k", "flint::Commit"),
+            (",", "flint::OpenSettings"),
+        ] {
+            let expected = format!("{primary}-{key}");
+            assert!(
+                by_action
+                    .iter()
+                    .any(|(k, a)| *k == expected && *a == action),
+                "missing {expected} -> {action}"
+            );
+        }
+        let expected = format!("{primary}-shift-f");
+        assert!(
+            by_action
+                .iter()
+                .any(|(k, a)| *k == expected && *a == "flint::FindInFiles"),
+            "missing {expected} -> flint::FindInFiles"
+        );
+        let expected = format!("{primary}-shift-v");
+        assert!(
+            by_action
+                .iter()
+                .any(|(k, a)| *k == expected && *a == "flint::ToggleMarkdownPreview"),
+            "missing {expected} -> flint::ToggleMarkdownPreview"
+        );
+    }
 }
 
 // 退出刷盘逻辑已接入 `AppRuntime::flush_all`、`window.on_window_should_close`
