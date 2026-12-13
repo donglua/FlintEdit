@@ -147,10 +147,14 @@ Diff 页徽标为紫底 `±`。徽标色为固定色板（`theme::file_badge`）
   `RADIUS_XL` + 单层投影（`theme::overlay_shadow`）；遮罩
   `backdrop`。BranchPopover、Settings 模态与各类弹窗共用
   `overlay_card` 原语，不自建卡片样式。
-- **顶部栏**：40px，`chrome_bg` 底。左侧项目名（点击切换
-  仓库）+ 分支入口（点击开 BranchPopover）+ 标签入口；右侧
-  搜索、设置图标按钮与 Fetch/Pull/Push 文字动作，Ghost 样式，
-  与变更面板同步按钮同一收口。
+- **顶部栏**：40px，`chrome_bg` 底，常驻。左侧项目名（点击
+  切换仓库）+ 分支入口（点击开 BranchPopover）+ 标签入口；
+  右侧搜索、设置图标按钮与 Fetch/Pull/Push 文字动作，Ghost
+  样式，与变更面板同步按钮同一收口。macOS 为 Overlay
+  Titlebar：系统标题栏透明，红绿灯融入顶部栏（左侧预留
+  78px、全屏收回，按钮纵向居中于 40px 栏），空白区拖拽
+  移窗、双击走系统标题栏双击语义；Linux 保持原生标题栏。
+  毛玻璃/半透明背景默认不开，无实机性能数据前不引入。
 - **列表行**（文件树、变更、搜索、快速打开、分支列表）：
   选中 `selection_bg` + `RADIUS_MD` 内缩底，悬停
   `surface_hover`；VCS 状态色只染状态字形与文件名，不染整行底。

@@ -45,6 +45,11 @@
   `.tar.xz` 10,710,120 B（10.21 MiB）；macOS `.dmg` 估算
   由 11.02 MiB 降至约 10.6 MiB 以下，待真机打包确认。
   门禁数值不变，语法高亮覆盖不变。
+- **macOS 沉浸式头部**：Overlay Titlebar，系统标题栏透明、
+  红绿灯融入 40px 顶部栏（左侧预留、全屏收回），标题栏与
+  工具栏合一；空白区拖拽移窗、双击走系统语义。顶部栏常驻，
+  无仓库时保留应用名与搜索/设置入口。Linux 保持原生标题栏。
+  macOS 真机红绿灯对齐与拖拽手感待验证。
 
 - **macOS 打包**：`scripts/package_macos.sh` 打 `.dmg` 优先
   `diskutil image create from --format UDZO --volumeName`
