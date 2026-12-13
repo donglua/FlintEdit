@@ -162,6 +162,9 @@ pub struct TabHost {
     /// 上一帧激活 Tab 的标识（是否 Diff 页 + 文件路径），用于只在
     /// 激活项变化时把激活 Tab 滚进可见区，不与手动滚动打架。
     last_active_key: Option<(bool, String)>,
+    /// 上一帧 TabBar 是否溢出。箭头出现会收窄滚动视口，
+    /// 溢出状态变化时需重新把激活 Tab 滚入可见区。
+    last_tab_overflow: bool,
     /// 图片 Tab 的视图状态（按路径记）。图片 Tab 不建编辑器实体，
     /// `Tab::editor` 与 `Tab::lazy` 均为 `None`；保存路径对无编辑器
     /// Tab 本就是空操作，脏标记恒为假。
@@ -252,6 +255,7 @@ impl TabHost {
             md_scroll: ScrollHandle::new(),
             tab_scroll: ScrollHandle::new(),
             last_active_key: None,
+            last_tab_overflow: false,
             image_views: HashMap::new(),
             binary_views: HashMap::new(),
         }
@@ -1871,8 +1875,12 @@ impl Render for TabHost {
                 .map(|t| t.path.clone())
                 .unwrap_or_default(),
         );
-        if self.last_active_key.as_ref() != Some(&active_key) {
+        let tab_overflow = f32::from(self.tab_scroll.max_offset().x) > 1.0;
+        if self.last_active_key.as_ref() != Some(&active_key)
+            || tab_overflow != self.last_tab_overflow
+        {
             self.last_active_key = Some(active_key);
+            self.last_tab_overflow = tab_overflow;
             let child_ix = if self.showing_diff {
                 0
             } else {
@@ -2070,6 +2078,7 @@ impl Render for TabHost {
         let overflow_arrow = |id: &'static str,
                               icon_name: FlintIconName,
                               direction: f32,
+                              enabled: bool,
                               cx: &mut Context<Self>| {
             div()
                 .id(id)
@@ -2079,9 +2088,12 @@ impl Render for TabHost {
                 .w(px(24.))
                 .h_full()
                 .flex_shrink_0()
-                .cursor_pointer()
+                .when(enabled, |d| d.cursor_pointer())
                 .text_color(colors.text_muted)
-                .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
+                .when(!enabled, |d| d.opacity(0.35))
+                .when(enabled, |d| {
+                    d.hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
+                })
                 .child(icon(icon_name))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let offset = this.tab_scroll.offset();
@@ -2091,25 +2103,28 @@ impl Render for TabHost {
                         f32::from(this.tab_scroll.bounds().size.width),
                         direction,
                     );
-                    this.tab_scroll
-                        .set_offset(Point::new(px(target), offset.y));
+                    this.tab_scroll.set_offset(Point::new(px(target), offset.y));
                     cx.notify();
                 }))
         };
-        if can_scroll_left {
+        // 溢出时双侧箭头常驻（不可用方向弱化），避免箭头
+        // 出现/消失反复改变滚动视口宽度。
+        if tab_overflow {
             bar = bar.child(overflow_arrow(
                 "tab-scroll-left",
                 FlintIconName::ChevronLeft,
                 -1.0,
+                can_scroll_left,
                 cx,
             ));
         }
         bar = bar.child(scroll_area);
-        if can_scroll_right {
+        if tab_overflow {
             bar = bar.child(overflow_arrow(
                 "tab-scroll-right",
                 FlintIconName::ChevronRight,
                 1.0,
+                can_scroll_right,
                 cx,
             ));
         }
