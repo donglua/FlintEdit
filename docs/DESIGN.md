@@ -1,0 +1,141 @@
+# FlintEdit 设计规范
+
+本文档定义 FlintEdit 界面的统一视觉规范：设计 token、状态语义与组件
+用法。颜色取值以 `crates/flint-app/src/ui_kit/theme.rs` 的
+`FlintEditColors` 为唯一来源（深浅双轨，默认跟随系统）；几何与
+排版 token 同样定义在该文件（`RADIUS_*`、`SPACE_*`、`ICON_*`、
+`TEXT_*` 常量）。组件代码只引用 token，不写十六进制色值与魔法
+尺寸。
+
+## 1. 表面层级
+
+深色为「编辑器最暗、逐级变亮」，浅色为「编辑器最亮、逐级变暗」。
+层级顺序固定，不得倒置：
+
+| 层级 | Token | 用途 |
+|---|---|---|
+| 编辑器 | `editor_bg` | 主内容区、激活 Tab 底色 |
+| 侧栏 | `sidebar_bg` | 文件树、变更列表等面板 |
+| NavRail | `surface_rail` | 左侧导航轨 |
+| Chrome | `chrome_bg` | 顶栏、TabBar、面板头、状态栏 |
+| 浮层 | `surface_overlay` | 弹窗、Popover、菜单、Tooltip |
+| 输入 | `surface_input` | 搜索框、提交信息输入框 |
+
+## 2. 圆角阶梯
+
+| Token | 值 | 用途 |
+|---|---|---|
+| `RADIUS_SM` | 4px | 行内小元素：徽标、关闭按钮、复选框、Diff 行内标记 |
+| `RADIUS_MD` | 6px | 控件：按钮、输入框、列表行选中底、NavRail 项、分段控件 |
+| `RADIUS_LG` | 8px | 卡片：激活 Tab 顶部圆角、弹窗内分组 |
+| `RADIUS_XL` | 12px | 浮层卡片：模态窗、Popover、命令面板 |
+| 全圆 | — | 胶囊（分支胶囊、计数角标）、脏标记圆点、状态圆点 |
+
+同一组件内外层圆角遵循「外层 ≥ 内层」：浮层卡片 `RADIUS_XL` 内的
+按钮与输入框用 `RADIUS_MD`，行选中底用 `RADIUS_MD`。
+
+## 3. 边框与分隔线
+
+| Token | 用途 |
+|---|---|
+| `border_hairline` | 同层级内最淡分隔（列表行间、Diff 行间） |
+| `border_subtle` | 控件描边、卡片内分隔 |
+| `border` | 区域边界：面板与编辑器、TabBar 与内容、状态栏上沿 |
+| `border_strong` | 浮层卡片描边、焦点环外圈 |
+
+边框宽度统一 1px；强调指示线（激活 Tab 顶部）2px。分隔线只用
+边框 token 着色，不用表面色冒充。
+
+## 4. 状态语义
+
+所有可交互元素共用同一套状态色，不按组件自创：
+
+| 状态 | 底色 | 文字 | 说明 |
+|---|---|---|---|
+| 静止 | 所在表面色 | `text_muted`（次要）/ `text`（主要） | 非激活 Tab、未选中行 |
+| 悬停 | `surface_hover` | `text` | 指针悬停即时反馈 |
+| 按下 | `surface_active` | `text` | 点击瞬间 |
+| 选中 | `selection_bg` | `text` | 列表行、菜单项、当前分支 |
+| 激活 | `editor_bg` + 顶部 2px `accent` 线 | `text`，加粗 | 激活 Tab；NavRail 激活项用 `surface_active` 内缩圆角底 |
+| 禁用 | 所在表面色 | `text_muted` | 无悬停、无指针手型 |
+| 焦点 | — | — | 输入框焦点边框用 `accent` |
+
+`accent` 只用于：主按钮实底、激活指示线、计数角标、脏标记圆点、
+拖拽悬停边框环、链接与焦点边框。不用 `accent` 作大面积底色，
+不用 `accent` 色文字压在 `selection_bg` 上（对比度不足）。
+
+危险操作用 `danger` 色文字 + `diff_del_bg` 悬停底，不做实底红
+按钮。成功/警告分别用 `success` / `warning`，只作状态提示。
+
+## 5. 间距
+
+4px 基准栅格：`SPACE_1`=4、`SPACE_2`=8、`SPACE_3`=12、
+`SPACE_4`=16。组件内边距取 8/12px，图标与文字间距 6px，
+列表行左右内边距 8px、行高 24px（文件树 20px 为既有紧凑行高，
+保持不变）。面板头与 TabBar 高 40px 对齐；状态栏高 24px。
+
+## 6. 字号层级
+
+| Token | 值 | 用途 |
+|---|---|---|
+| `TEXT_XS` | 11px | 状态栏、徽标、辅助说明、NavRail 标签下限 |
+| `TEXT_SM` | 13px | 界面默认：Tab、列表行、按钮、面板头标题 |
+| `TEXT_MD` | 14px | 弹窗标题、空状态标题 |
+
+界面字号可在设置中调整（11–18px），层级比例保持不变。激活态
+（Tab、当前项）用加粗区分，不放大字号，避免布局跳动。
+
+## 7. 图标
+
+| Token | 值 | 用途 |
+|---|---|---|
+| `ICON_SM` | 14px | Tab 内文件徽标、行内操作图标 |
+| `ICON_MD` | 16px | 按钮、面板头操作、NavRail 图标 |
+
+文件类型徽标为扩展名缩写色块（16×16px，`RADIUS_SM`，白字
+8px 加粗），颜色按语言家族固定：Rust 橙、TypeScript/JavaScript
+蓝、JSON/TOML/YAML 黄、Markdown 灰蓝、图片紫、其它中性灰。
+Diff 页徽标为紫底 `±`。徽标色为固定色板（`theme::file_badge`），
+深浅主题共用，白字对比度按图形元素要求 ≥3:1。
+
+## 8. 组件要点
+
+- **TabBar**：40px，`chrome_bg` 底。激活 Tab 为圆角卡片式：
+  `editor_bg` 底、顶部 2px `accent` 线、顶部 `RADIUS_LG` 圆角、
+  底部与编辑区连通（无下边框分隔）、标题加粗。非激活 Tab 透明
+  底、`text_muted` 文字，悬停 `surface_hover`。关闭按钮仅在
+  激活或悬停时显形；脏标记为 8px `accent` 圆点，与关闭按钮
+  同位互斥显示。Tab 间不画竖分隔线，靠底色与间距区分。
+- **NavRail**：48px 宽，`surface_rail` 底。项为内缩
+  `RADIUS_MD` 圆角块，激活 `surface_active` 底 + `text`，
+  悬停 `surface_hover`；图标 + 英文标签，不显示快捷键小字。
+  计数角标为 `accent` 全圆胶囊。
+- **面板头**：40px，`chrome_bg` 底 + 下 `border` 线，标题
+  `TEXT_SM` 正文色，右侧操作为 Ghost 按钮。
+- **分支胶囊**：全圆胶囊，`selection_bg` 底 + `text` 文字，
+  悬停 `surface_active`；旁置次要入口用 `surface_hover` 底 +
+  `text_muted`。
+- **状态栏**：24px，`chrome_bg` 底 + 上 `border` 线，
+  `TEXT_XS` 次要文字；状态片段用 `RADIUS_SM` 小块，语义色
+  只作文字色或浅底。
+- **按钮**：`RADIUS_MD`。Primary 为 `accent` 实底白字；
+  Secondary 为 `surface_input` 底 + `border` 描边；Ghost 无边框
+  悬停现 `surface_hover`；Danger 见 §4。
+- **输入框**：`surface_input` 底 + `border` 描边 +
+  `RADIUS_MD`，焦点边框 `accent`。
+- **浮层**：`surface_overlay` 底 + `border_strong` 描边 +
+  `RADIUS_XL` + 单层投影（`theme::overlay_shadow`）；遮罩
+  `backdrop`。BranchPopover、Settings 模态与各类弹窗共用
+  `overlay_card` 原语，不自建卡片样式。
+- **列表行**（文件树、变更、搜索、快速打开、分支列表）：
+  选中 `selection_bg` + `RADIUS_MD` 内缩底，悬停
+  `surface_hover`；VCS 状态色只染状态字形与文件名，不染整行底。
+- **Diff**：Hunk 头 `diff_hunk_bg` 底 + `text_muted` 等宽文字，
+  行内增删高亮用 `diff_add_inline_bg` / `diff_del_inline_bg`，
+  选中行 `selection_bg`。
+
+## 9. 对比度
+
+正文与次要文字在全部表面上满足 WCAG AA（≥4.5:1），由
+`theme.rs` 的 `wcag_aa_*` 测试锁定；新增表面或文字色必须同步
+扩展测试。图形元素（徽标、指示线、圆点）≥3:1。

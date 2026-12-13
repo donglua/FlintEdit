@@ -357,6 +357,75 @@ pub fn colors(_cx: &App) -> FlintEditColors {
     FlintEditColors::current()
 }
 
+// ---------------------------------------------------------------------------
+// 设计 token（几何 / 排版），规范见 `docs/DESIGN.md`。
+//
+// 颜色在 `FlintEditColors`，这里是与主题变体无关的尺寸阶梯：组件只
+// 引用这些常量，不写魔法尺寸。圆角外层 ≥ 内层：浮层卡片 `RADIUS_XL`，
+// 其内控件 `RADIUS_MD`，行内小元素 `RADIUS_SM`。
+// ---------------------------------------------------------------------------
+
+/// 行内小元素圆角：徽标、关闭按钮、复选框、Diff 行内标记。
+pub const RADIUS_SM: f32 = 4.;
+/// 控件圆角：按钮、输入框、列表行选中底、NavRail 项、分段控件。
+pub const RADIUS_MD: f32 = 6.;
+/// 卡片圆角：激活 Tab 顶部、弹窗内分组。
+pub const RADIUS_LG: f32 = 8.;
+/// 浮层卡片圆角：模态窗、Popover、命令面板。
+pub const RADIUS_XL: f32 = 12.;
+
+/// 4px 基准栅格。
+pub const SPACE_1: f32 = 4.;
+pub const SPACE_2: f32 = 8.;
+pub const SPACE_3: f32 = 12.;
+pub const SPACE_4: f32 = 16.;
+
+/// Tab 内文件徽标、行内操作图标。
+pub const ICON_SM: f32 = 14.;
+/// 按钮、面板头操作、NavRail 图标。
+pub const ICON_MD: f32 = 16.;
+
+/// 状态栏、徽标、辅助说明。
+pub const TEXT_XS: f32 = 11.;
+/// 界面默认：Tab、列表行、按钮、面板头标题。
+pub const TEXT_SM: f32 = 13.;
+/// 弹窗标题、空状态标题。
+pub const TEXT_MD: f32 = 14.;
+
+/// 文件类型徽标：扩展名缩写 + 固定底色（深浅主题共用，白字）。
+///
+/// 颜色按语言家族固定，不随主题变体变化；白字在各底色上的对比度
+/// 按图形元素要求 ≥3:1。未知扩展名回落中性灰 + 首字母缩写，
+/// 无扩展名用 `File` 语义的空缩写由调用方处理（这里返回灰底
+/// 空串，调用方画通用图标）。
+pub fn file_badge(extension: &str) -> (&'static str, Hsla) {
+    match extension.to_ascii_lowercase().as_str() {
+        "rs" => ("rs", c(0xc7512c)),
+        "ts" | "tsx" => ("ts", c(0x2f66d0)),
+        "js" | "jsx" | "mjs" | "cjs" => ("js", c(0xb58900)),
+        "json" | "jsonc" => ("{}", c(0xa67c00)),
+        "toml" | "yaml" | "yml" => ("≡", c(0xa67c00)),
+        "md" | "markdown" => ("md", c(0x5b6b7f)),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" => ("img", c(0x7c4dff)),
+        "py" => ("py", c(0x2c6739)),
+        "go" => ("go", c(0x0f766e)),
+        "java" | "kt" | "kts" => ("jv", c(0xa93140)),
+        "swift" => ("sw", c(0xc7512c)),
+        "c" | "h" => ("c", c(0x5b6b7f)),
+        "cpp" | "cc" | "hpp" => ("c+", c(0x5b6b7f)),
+        "html" | "htm" => ("<>", c(0xc7512c)),
+        "css" | "scss" => ("css", c(0x2f66d0)),
+        "sh" | "bash" | "zsh" => ("sh", c(0x3f4a3a)),
+        "lock" => ("lk", c(0x6b7280)),
+        _ => ("", c(0x6b7280)),
+    }
+}
+
+/// Diff 页徽标底色（紫底 `±`，与文件徽标同尺寸）。
+pub fn diff_badge_bg() -> Hsla {
+    c(0x7c4dff)
+}
+
 /// 用户在设置里持久化的主题偏好（RFC §4.2 双轨同步不变量）。
 ///
 /// `System` 不直接对应一个色板：启动时与系统外观变更时，先经
@@ -777,6 +846,27 @@ pub const VCS_CONFLICT_LIGHT: &str = "#a93140";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn design_tokens_form_ordered_scales() {
+        // 圆角阶梯严格递增（外层 ≥ 内层的前提）。
+        assert!(RADIUS_SM < RADIUS_MD && RADIUS_MD < RADIUS_LG && RADIUS_LG < RADIUS_XL);
+        assert_eq!([SPACE_1, SPACE_2, SPACE_3, SPACE_4], [4., 8., 12., 16.]);
+        assert!(ICON_SM < ICON_MD);
+        assert!(TEXT_XS < TEXT_SM && TEXT_SM < TEXT_MD);
+    }
+
+    #[test]
+    fn file_badge_maps_language_families() {
+        assert_eq!(file_badge("rs").0, "rs");
+        assert_eq!(file_badge("TSX").0, "ts");
+        assert_eq!(file_badge("json").0, "{}");
+        assert_eq!(file_badge("md").0, "md");
+        assert_eq!(file_badge("png").0, "img");
+        // 未知扩展名回落空缩写灰底，不 panic。
+        assert_eq!(file_badge("xyz").0, "");
+        assert_eq!(file_badge("").0, "");
+    }
 
     // ---- 等宽字体选择（纯函数，无显示服务器亦可跑） ----
 
