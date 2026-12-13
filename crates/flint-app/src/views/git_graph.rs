@@ -37,7 +37,7 @@ use crate::views::editable_diff::EditableDiff;
 
 /// 单行高度。必须与 `render_graph_row` 里画的每一条边、每一个节点
 /// 使用的常数保持一致 —— 差 1px 就会让连线在行边界处错位。
-pub const ROW_HEIGHT: f32 = 24.0;
+pub const ROW_HEIGHT: f32 = 32.0;
 /// 泳道起始 x 坐标。
 pub const LANE_ORIGIN_X: f32 = 12.0;
 /// 泳道间距。

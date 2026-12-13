@@ -273,18 +273,19 @@ fn tree_context_menu(
 }
 
 /// 文件树虚拟列表的行高（Phase 3：`uniform_list` 要求固定行高）。
-pub const TREE_ROW_HEIGHT_PX: f32 = 20.0;
+pub const TREE_ROW_HEIGHT_PX: f32 = 26.0;
 
 /// 渲染一行文件树（Phase 3：供 `uniform_list` 的 processor 回调逐行调用，
 /// 只渲染可视区间，万级文件树也不全量建元素）。
 fn render_tree_row(
     row: &TreeRow,
+    selected: bool,
     colors: &theme::FlintEditColors,
     cx: &mut Context<FileTreePanel>,
 ) -> AnyElement {
     let status_color = theme::status_color(colors, super::ui_file_status(row.status));
     let glyph = theme::status_glyph(super::ui_file_status(row.status));
-    let indent = px(8. + row.depth as f32 * 12.);
+    let indent = px(6. + row.depth as f32 * 14.);
     let is_dir = row.is_dir;
     let row_path = row.path.clone();
     let is_conflicted = should_open_merge(row.status);
@@ -302,13 +303,15 @@ fn render_tree_row(
         .flex()
         .flex_row()
         .items_center()
-        .w_full()
+        .mx(px(4.))
         .h(px(TREE_ROW_HEIGHT_PX))
         .pl(indent)
         .pr_2()
         .gap_1()
+        .rounded(px(theme::RADIUS_MD))
         .cursor_pointer()
-        .hover(|s| s.bg(colors.surface_hover))
+        .when(selected, |s| s.bg(colors.selection_bg))
+        .when(!selected, |s| s.hover(|s| s.bg(colors.surface_hover)))
         .on_click(cx.listener(move |this, _ev, _window, cx| {
             if is_dir {
                 this.toggle(&row_path);
@@ -318,8 +321,12 @@ fn render_tree_row(
                 // store 的最新状态复核一次（见 `RepoStore::is_path_conflicted`）。
                 || this.repo_store.read(cx).is_path_conflicted(&row_path)
             {
+                this.selected_path = Some(row_path.clone());
+                cx.notify();
                 cx.emit(FileTreeEvent::OpenMerge(row_path.clone()));
             } else {
+                this.selected_path = Some(row_path.clone());
+                cx.notify();
                 cx.emit(FileTreeEvent::OpenFile(row_path.clone()));
             }
         }))
@@ -448,6 +455,8 @@ pub struct FileTreePanel {
     /// 最近一次摊平的可见行（Phase 3：`uniform_list` 的 processor 从实体
     /// 状态读行，而不是从 `render` 的局部变量借用）。
     visible_rows: Vec<TreeRow>,
+    /// 当前选中文件（仓库相对路径），树行以 `selection_bg` 高亮。
+    selected_path: Option<String>,
     /// 虚拟列表滚动句柄（Phase 3）。
     pub scroll_handle: UniformListScrollHandle,
 }
@@ -466,6 +475,7 @@ impl FileTreePanel {
             last_status_gen: None,
             loaded_root: None,
             visible_rows: Vec::new(),
+            selected_path: None,
             scroll_handle: UniformListScrollHandle::new(),
         }
     }
@@ -846,7 +856,7 @@ impl Render for FileTreePanel {
         let row_count = self.visible_rows.len();
 
         // Phase 3 虚拟滚动：`uniform_list` 只渲染可视区间，万级文件树
-        // 也不全量建元素；每行固定 `TREE_ROW_HEIGHT_PX`（20px），与
+        // 也不全量建元素；每行固定 `TREE_ROW_HEIGHT_PX`（26px），与
         // `render_tree_row` 的行高一致。
         let list: AnyElement = if row_count == 0 {
             div()
@@ -872,7 +882,8 @@ impl Render for FileTreePanel {
                         let Some(row) = this.visible_rows.get(idx) else {
                             continue;
                         };
-                        out.push(render_tree_row(row, &colors, cx));
+                        let selected = this.selected_path.as_deref() == Some(row.path.as_str());
+                        out.push(render_tree_row(row, selected, &colors, cx));
                     }
                     out
                 }),
@@ -918,10 +929,10 @@ mod tests {
     }
 
     #[test]
-    fn tree_row_height_is_20() {
+    fn tree_row_height_is_26() {
         // `uniform_list` 要求固定行高：常量与 `render_tree_row` 的
         // `h(px(TREE_ROW_HEIGHT_PX))` 必须是同一个值。
-        assert_eq!(TREE_ROW_HEIGHT_PX, 20.0);
+        assert_eq!(TREE_ROW_HEIGHT_PX, 26.0);
     }
 
     #[test]

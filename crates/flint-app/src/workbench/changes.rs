@@ -872,7 +872,7 @@ impl Render for ChangesPanel {
                     .flex_row()
                     .items_center()
                     .w_full()
-                    .h(px(20.))
+                    .h(px(26.))
                     .pl(indent)
                     .pr_2()
                     .gap_1()
