@@ -854,11 +854,7 @@ impl Render for ChangesPanel {
                 } else {
                     row.label.clone()
                 };
-                let text_color = if row.is_dir {
-                    colors.text
-                } else {
-                    colors.text_muted
-                };
+                let text_color = colors.text;
                 let row_path = row.path.clone();
                 let is_dir = row.is_dir;
                 let is_untracked = row.status == FileStatusKind::Untracked;

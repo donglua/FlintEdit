@@ -32,6 +32,8 @@ pub struct FlintEditColors {
     pub text: Hsla,
     /// 次要文字（行号、状态栏提示、Hunk 头上下文）。
     pub text_muted: Hsla,
+    /// 列表次级主标签（非激活 Tab、状态栏面包屑）：介于正文与 muted 之间，主要信息不用 muted 灰。
+    pub text_secondary: Hsla,
     /// 选中背景（RFC §4.2 `surface_selected` Dark `#2b3e5d`）。
     pub selection_bg: Hsla,
     /// RFC §4.2 表面层级（Dark / Light 双轨，见下方 `SURFACE_*` 常量）。
@@ -224,6 +226,7 @@ impl FlintEditColors {
             // 上低于 WCAG AA 4.5:1。`#9aa0aa` 在 6 个 Dark 表面上的最小值
             // 为 overlay 上的 5.03，全部达标（见测试）。
             text_muted: c(0x9aa0aa),
+            text_secondary: c(0xc6ccd6),
             selection_bg: c(0x2b3e5d),
             surface_rail: c(0x23252a),
             surface_overlay: c(0x2d3035),
@@ -308,6 +311,7 @@ impl FlintEditColors {
             border: c(0xd0d4da),
             text: c(0x1e2026),
             text_muted: c(0x575e68),
+            text_secondary: c(0x3a4048),
             selection_bg: c(0xd3e1f7),
             surface_rail: c(0xe8eaee),
             surface_overlay: c(0xffffff),
@@ -1307,6 +1311,28 @@ mod tests {
         }
         assert!((contrast_ratio("#9aa0aa", SURFACE_OVERLAY_DARK) - 5.03).abs() < 0.05);
         assert!((contrast_ratio("#9aa0aa", SURFACE_EDITOR_DARK) - 6.19).abs() < 0.05);
+    }
+
+    /// text_secondary（非激活 Tab、状态栏面包屑）在深浅全部表面
+    /// 上 ≥ AA，且与正文 / muted 拉开层级。
+    #[test]
+    fn wcag_aa_secondary_text_on_all_surfaces() {
+        for surface in rfc_surfaces_dark() {
+            assert!(
+                contrast_ratio("#c6ccd6", surface.1) >= 4.5,
+                "dark text_secondary 在 {} 上低于 AA",
+                surface.0
+            );
+        }
+        for surface in rfc_surfaces_light() {
+            assert!(
+                contrast_ratio("#3a4048", surface.1) >= 4.5,
+                "light text_secondary 在 {} 上低于 AA",
+                surface.0
+            );
+        }
+        assert_eq!(FlintEditColors::darcula().text_secondary, c(0xc6ccd6));
+        assert_eq!(FlintEditColors::light().text_secondary, c(0x3a4048));
     }
 
     /// Phase 1 退出标准：全仓零旧倒置色值。

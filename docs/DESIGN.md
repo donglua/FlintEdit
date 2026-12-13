@@ -52,7 +52,7 @@
 
 | 状态 | 底色 | 文字 | 说明 |
 |---|---|---|---|
-| 静止 | 所在表面色 | `text_muted`（次要）/ `text`（主要） | 非激活 Tab、未选中行 |
+| 静止 | 所在表面色 | `text`（主要标签）/ `text_secondary`（次级主标签）/ `text_muted`（辅助信息） | 文件树与变更列表文件名用 `text`（目录 semibold），非激活 Tab 与状态栏面包屑用 `text_secondary`，作者/时间等辅助信息用 `text_muted` |
 | 悬停 | `surface_hover` | `text` | 指针悬停即时反馈 |
 | 按下 | `surface_active` | `text` | 点击瞬间 |
 | 选中 | `selection_bg` | `text` | 列表行、菜单项、当前分支 |

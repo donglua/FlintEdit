@@ -230,7 +230,7 @@ impl Render for StatusBar {
             left = left.child(
                 div()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.text_muted)
+                    .text_color(colors.text_secondary)
                     .child(SharedString::from(self.breadcrumb.clone())),
             );
         }

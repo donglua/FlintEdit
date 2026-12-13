@@ -2000,7 +2000,7 @@ impl Render for TabHost {
             let fg = if is_active && window_focused {
                 colors.text
             } else {
-                colors.text_muted
+                colors.text_secondary
             };
             // 关闭按钮与文件 Tab 同规则：激活常显、悬停显形。
             let close_fg = if is_active {
@@ -2069,7 +2069,7 @@ impl Render for TabHost {
             let fg = if is_active && window_focused {
                 colors.text
             } else {
-                colors.text_muted
+                colors.text_secondary
             };
             let dirty = tab.is_dirty(cx);
             let group_name = format!("tab-group-{i}");

@@ -403,11 +403,12 @@ fn render_tree_row(
             .flex_1()
             .overflow_hidden()
             .text_size(px(crate::ui_kit::theme::ui_font_size()))
-            .text_color(if is_dir {
-                colors.text
+            .font_weight(if is_dir {
+                FontWeight::SEMIBOLD
             } else {
-                colors.text_muted
+                FontWeight::NORMAL
             })
+            .text_color(colors.text)
             .child(SharedString::from(row.label.clone())),
     )
     .child(
