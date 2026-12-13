@@ -27,7 +27,7 @@ pub mod prelude {
     pub use gpui_kit::{
         div, img, px, rgb, rgba, relative, size, transparent_black, white, AnyElement, AnyView,
         App, AppContext as _, Bounds, BoxShadow, ClickEvent, Context, Div, ElementId, Entity,
-        EntityId, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement,
+        EntityId, EventEmitter, ExternalPaths, FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement,
         KeyBinding, KeyDownEvent, Menu, MenuItem, MouseButton, MouseDownEvent, ParentElement as _,
         PathPromptOptions, Pixels, Point, Render, RenderOnce, SharedString, Stateful,
         StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,

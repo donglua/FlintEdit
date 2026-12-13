@@ -2447,6 +2447,37 @@ impl Workbench {
         self.show_editor(window, cx);
     }
 
+    /// 处理外部文件拖放：文件夹按打开仓库处理，文件逐个开 Tab
+    ///（图片走图片预览 Tab，由 TabHost 按扩展名分流）。
+    /// 工作区内的文件用相对路径打开，工作区外的文件以父目录为根
+    /// 打开，与单文件启动路径一致。
+    pub fn handle_dropped_paths(
+        &mut self,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let root = self.repo_store.read(cx).root().map(|p| p.to_path_buf());
+        let mut opened_file = false;
+        for action in classify_dropped_paths(paths, root.as_deref()) {
+            match action {
+                DroppedPath::Directory(dir) => {
+                    cx.emit(WorkbenchEvent::OpenRepo(dir));
+                    return;
+                }
+                DroppedPath::File { root, rel } => {
+                    self.tab_host.update(cx, |host, cx| {
+                        host.open_path_in_window(rel, root, true, window, cx);
+                    });
+                    opened_file = true;
+                }
+            }
+        }
+        if opened_file {
+            self.show_editor(window, cx);
+        }
+    }
+
     /// 打开一个无标题草稿 Tab（`scratch:untitled-1`，空内容）。
     ///
     /// 已有同名草稿时直接切过去，不重复建。内容为空；保存走 `save_active`
@@ -3401,6 +3432,11 @@ impl Render for Workbench {
             .size_full()
             .relative()
             .bg(colors.editor_bg)
+            .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(colors.selection_bg))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                let paths = paths.paths().to_vec();
+                this.handle_dropped_paths(&paths, window, cx);
+            }))
             // ---- 全局 Action 分发 ----
             .on_action(cx.listener(|this, _: &FindInFiles, window, cx| {
                 this.open_find_in_files(window, cx);
@@ -3915,6 +3951,47 @@ impl Modal {
     }
 }
 
+/// 外部拖放路径的分类结果。
+#[derive(Debug, PartialEq, Eq)]
+enum DroppedPath {
+    /// 文件夹：按打开仓库处理。
+    Directory(PathBuf),
+    /// 文件：以 `root` 为根、`rel` 为相对路径打开。
+    File { root: PathBuf, rel: String },
+}
+
+/// 分类拖入的路径。目录判定走文件系统；不存在的路径跳过。
+/// 工作区内文件保留相对路径，工作区外文件以父目录为根、
+/// 文件名为相对路径，与单文件打开路径保持一致。
+fn classify_dropped_paths(
+    paths: &[PathBuf],
+    workspace_root: Option<&std::path::Path>,
+) -> Vec<DroppedPath> {
+    let mut out = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            out.push(DroppedPath::Directory(path.clone()));
+        } else if path.is_file() {
+            if let Some(root) = workspace_root {
+                if let Ok(rel) = path.strip_prefix(root) {
+                    out.push(DroppedPath::File {
+                        root: root.to_path_buf(),
+                        rel: rel.to_string_lossy().replace('\\', "/"),
+                    });
+                    continue;
+                }
+            }
+            if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+                out.push(DroppedPath::File {
+                    root: parent.to_path_buf(),
+                    rel: name.to_string_lossy().into_owned(),
+                });
+            }
+        }
+    }
+    out
+}
+
 /// 将 `stash_show_diff` 返回的多文件 `FileDiff` 列表整理为只读 `EditableDiff` 预览数据。
 fn build_stash_preview(
     diffs: &[flint_core::git::diff::FileDiff],
@@ -4088,5 +4165,33 @@ mod tests {
         assert!(fm.is_none());
         assert_eq!(rm.len(), 2);
         assert!(rm.iter().all(|r| r.kind == AlignedRowKind::HunkHeader));
+    }
+
+    #[test]
+    fn classify_dropped_paths_cases() {
+        let base = std::env::temp_dir().join(format!("flint-drop-test-{}", std::process::id()));
+        let root = base.join("ws");
+        let sub = root.join("src");
+        std::fs::create_dir_all(&sub).unwrap();
+        let inside = sub.join("main.rs");
+        std::fs::write(&inside, "fn main() {}").unwrap();
+        let outside = base.join("note.md");
+        std::fs::write(&outside, "hi").unwrap();
+        let dir = base.join("other");
+        std::fs::create_dir_all(&dir).unwrap();
+        let missing = base.join("nope.txt");
+        let got = classify_dropped_paths(
+            &[inside, outside.clone(), dir.clone(), missing],
+            Some(&root),
+        );
+        assert_eq!(
+            got,
+            vec![
+                DroppedPath::File { root: root.clone(), rel: "src/main.rs".to_string() },
+                DroppedPath::File { root: base.clone(), rel: "note.md".to_string() },
+                DroppedPath::Directory(dir),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
