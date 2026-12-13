@@ -82,6 +82,8 @@ pub struct FlintEditColors {
     pub diff_filler_bg: Hsla,
     /// Hunk 分隔条背景。
     pub diff_hunk_bg: Hsla,
+    /// 编辑器当前行高亮底色（仅比画布亮一档）。
+    pub editor_active_line: Hsla,
     /// 行号栏背景与文字。
     pub gutter_bg: Hsla,
     pub gutter_text: Hsla,
@@ -257,6 +259,7 @@ impl FlintEditColors {
             diff_del_inline_bg: c(0x5c3f3f),
             diff_filler_bg: c(0x232528),
             diff_hunk_bg: c(0x33363c),
+            editor_active_line: c(0x272a32),
             gutter_bg: c(0x1e2026),
             // 行号色与 `text_muted` 同值：旧 `#6b6f78` 在编辑器上仅 3.23，
             // 远低于 AA；行号是小字号文本，同样按 4.5:1 要求。
@@ -345,6 +348,7 @@ impl FlintEditColors {
             diff_del_inline_bg: c(0xf5c6c0),
             diff_filler_bg: c(0xf7f8fa),
             diff_hunk_bg: c(0xe8eaee),
+            editor_active_line: c(0xf2f5f8),
             gutter_bg: c(0xffffff),
             gutter_text: c(0x575e68),
 
@@ -721,6 +725,19 @@ pub fn apply_theme(cx: &mut App, variant: ThemeVariant) {
         theme.colors.secondary_hover = palette.surface_active;
         theme.colors.secondary_foreground = palette.text;
         theme.colors.primary = palette.accent;
+        // 编辑器画布走组件库 highlight_theme 的 editor.* 字段，不走
+        // colors.background：不覆写时深色画布是组件库默认的近纯黑，
+        // 与色板 editor_bg 脱节（面板发灰、画布成坑）。
+        {
+            let mut highlight = (*theme.highlight_theme).clone();
+            highlight.style.editor_background = Some(palette.editor_bg);
+            highlight.style.editor_foreground = Some(palette.text);
+            highlight.style.editor_active_line = Some(palette.editor_active_line);
+            highlight.style.editor_line_number = Some(palette.gutter_text);
+            highlight.style.editor_active_line_number = Some(palette.text);
+            highlight.style.editor_gutter_background = Some(palette.gutter_bg);
+            theme.highlight_theme = std::sync::Arc::new(highlight);
+        }
         theme.colors.primary_foreground = palette.accent_fg;
         theme.radius = px(RADIUS_MD);
         theme.radius_lg = px(RADIUS_XL);
