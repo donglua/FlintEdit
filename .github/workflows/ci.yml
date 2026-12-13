@@ -25,6 +25,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 仓库使用 SHA-256 对象格式，checkout 默认按完整提交 SHA
+          # 拉取会失败；改按分支名检出。
+          ref: ${{ github.head_ref || github.ref_name }}
 
       # 依赖清单与 docs/linux.md §3 一致。
       - name: Install system dependencies
@@ -62,6 +66,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 仓库使用 SHA-256 对象格式，checkout 默认按完整提交 SHA
+          # 拉取会失败；改按分支名检出。
+          ref: ${{ github.head_ref || github.ref_name }}
 
       # 工具链由仓库根目录 rust-toolchain.toml 决定，rustup 按文件自动安装。
       - name: Show toolchain
