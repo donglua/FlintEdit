@@ -6,6 +6,14 @@
 > （`v0.1.0`）与 `.dmg` / `.tar.xz` 打包发布在 Mac / Linux 实机验证
 > 通过后才打，不要提前打标签、不要谎称已发布。
 
+### Fixed
+
+- **编辑器快捷键**：全局键位表不再占用文本编辑键位。撤销回滚由
+  `Cmd/Ctrl+Z` 改为 `Cmd/Ctrl+Alt+Z`，macOS 编辑菜单改用标准
+  撤销/重做/剪切/复制/粘贴/全选/查找动作，菜单等价键与编辑器
+  行为一致；提交新增 `Cmd/Ctrl+K` 别名（原 `Cmd/Ctrl+Enter`
+  保留）。
+
 ### Changed
 
 - **默认字号**：编辑器等宽字号默认值由 13px 改为 14px，界面
@@ -38,9 +46,12 @@
   Preview 三模式（TabBar 分段控件、`Ctrl+Shift+V`（macOS
   `Cmd+Shift+V` 代码分支）循环切换、视图菜单入口），Split 编辑实时
   刷新预览，深浅主题共用主题 token，Linux 截图验证。解析器为
-  flint-core 零依赖手写实现，不引入新依赖。限制：链接只着色
-  不可点击、非完整 CommonMark（链接引用定义 / 脚注 / 公式 /
-  Mermaid 降级文本）、解析上限 1 MiB；macOS 未验证。
+  flint-core 零依赖手写实现，不引入新依赖。预览链接可点击：
+  本地文档按当前文档目录解析相对路径、在新 Tab 打开，锚点定位
+  到对应标题行；http/https/mailto 交系统默认程序打开，其余
+  scheme 不执行只提示；目标不存在时明确提示。限制：非完整
+  CommonMark（链接引用定义 / 脚注 / 公式 / Mermaid 降级文本）、
+  解析上限 1 MiB；macOS 未验证。
 - **图片查看**：PNG / JPEG / GIF / WebP / SVG 打开为图片 Tab
   （适配窗口 / 实际大小 / 步进缩放、棋盘格透明底、格式与尺寸与
   文件大小信息栏），不建编辑器实体、不可编辑保存。Markdown

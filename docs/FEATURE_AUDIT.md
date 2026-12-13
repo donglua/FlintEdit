@@ -32,10 +32,10 @@
 | 5 | 文件管理（新建/重命名/删除/Finder 定位） | ⚠️ | 文件树右键新建文件 / 文件夹、重命名、删除（带确认，同步清理 Tab 与展开记录）已落地（批次 1–2）；Finder / 文件管理器定位仍无 UI 入口，`reveal_in_file_manager` 为无调用方死代码 |
 | 6 | 多标签编辑器 | ⚠️ | 标签、主题三档正常；无预览/固定标签；外部文件变更只有 Git 状态刷新，无缓冲区重载与冲突提示 |
 | 7 | 符号跳转 Go to Definition | ⚠️ | 点击/F12/多候选代码齐全（本轮未实机点选）；无悬停预览；符号大纲有 core 代码无 UI 入口 |
-| 8 | Markdown Source/Split/Preview | ⚠️ | 三模式已落地（TabBar 分段控件、`Ctrl+Shift+V` 循环切换、视图菜单入口，Split 编辑实时刷新，Linux 深浅主题截图验证）；零依赖手写解析器（flint-core），常用语法渲染。本地图片按文件目录解析相对路径真加载（远程图片不发起网络请求、只画占位）。限制：链接只着色不可点击、非完整 CommonMark（链接引用定义/脚注/公式/Mermaid 降级文本）、解析上限 1 MiB；macOS 未验证 |
+| 8 | Markdown Source/Split/Preview | ⚠️ | 三模式已落地（TabBar 分段控件、`Ctrl+Shift+V` 循环切换、视图菜单入口，Split 编辑实时刷新，Linux 深浅主题截图验证）；零依赖手写解析器（flint-core），常用语法渲染。本地图片按文件目录解析相对路径真加载（远程图片不发起网络请求、只画占位）。预览链接可点击（本地文档按当前文档目录解析、新 Tab 打开、锚点定位标题行；外部链接交系统默认程序；未知 scheme 不执行）。限制：非完整 CommonMark（链接引用定义/脚注/公式/Mermaid 降级文本）、解析上限 1 MiB；macOS 未验证 |
 | 9 | 变更树 | ⚠️ | 实机 Staged/Unstaged 分组、目录层级正常；与 JetGit 的 Changes/Unversioned 分组语义不同；无目录折叠、无三态勾选、无右键菜单（行内按钮） |
 | 10 | 文件/Hunk/行级局部提交 | ⚠️ | 行勾选暂存实机可用，删 / 增行勾选自动配对（批次 1–2 修复只勾删除行暂存出缺行代码）；机制仍是真实 index 暂存，无 JetGit 的临时 `GIT_INDEX_FILE` 免手动暂存语义 |
-| 11 | 提交流程 | ✅ | 提交、Amend（勾选自动回填上次完整信息、取消恢复原草稿）、提交信息历史（`git log` 最近 20 条点击回填）、Commit & Push（Push 失败提示提交保留在本地）均已落地（批次 3）；Commit 键位 `Ctrl+Enter`（JetGit `Cmd+K`，键位差异保留） |
+| 11 | 提交流程 | ✅ | 提交、Amend（勾选自动回填上次完整信息、取消恢复原草稿）、提交信息历史（`git log` 最近 20 条点击回填）、Commit & Push（Push 失败提示提交保留在本地）均已落地（批次 3）；Commit 键位 `Ctrl+Enter` 与 `Ctrl+K`（macOS 为 `Cmd+Enter` / `Cmd+K`） |
 | 12 | Diff 双模式与变更跳转 | ✅ | Side-by-Side/Unified、hunk 头真实范围、Stage/Rollback Hunk 实机正常 |
 | 13 | 可编辑 Diff | ⚠️ | 原地编辑模式实机打开、编辑区同步；但重载时勾选状态被清空，不保留未变动 hunk 勾选 |
 | 14 | Diff 非文本处理 | ⚠️ | 二进制文件打开为信息卡（魔数格式、大小、512 字节十六进制预览）；二进制 Diff 显示旧/新两侧，图片前后视觉对比（32 MiB 上限）、其余信息与十六进制对比。Linux 编译与核心单测验证，GUI 截图与 macOS 未验证；大文件信息卡未做 |
