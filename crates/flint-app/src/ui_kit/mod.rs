@@ -31,7 +31,7 @@ pub mod prelude {
         InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, Menu, MenuItem,
         MouseButton, MouseDownEvent, ParentElement as _, PathPromptOptions, Pixels, Point, Render,
         RenderOnce, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-        Subscription, Task, WeakEntity, Window, WindowAppearance, WindowOptions,
+        Subscription, SystemMenuType, Task, WeakEntity, Window, WindowAppearance, WindowOptions,
     };
 
     // Canvas 与路径绘制。目前只有 Commit 拓扑图（`views/git_graph.rs`）用到，

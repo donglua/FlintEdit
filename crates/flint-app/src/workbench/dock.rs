@@ -3808,6 +3808,44 @@ impl Render for Workbench {
             .on_action(cx.listener(|_, _: &QuitApp, _window, cx| {
                 cx.emit(WorkbenchEvent::QuitApp);
             }))
+            .on_action(cx.listener(|_, _: &MinimizeWindow, window, _cx| {
+                window.minimize_window();
+            }))
+            .on_action(cx.listener(|_, _: &ZoomWindow, window, _cx| {
+                window.zoom_window();
+            }))
+            .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _cx| {
+                window.toggle_fullscreen();
+            }))
+            .on_action(cx.listener(|_, _: &CycleWindows, _window, cx| {
+                let windows = cx.windows();
+                if windows.len() > 1 {
+                    let active = cx.active_window();
+                    let idx = active
+                        .and_then(|a| windows.iter().position(|w| *w == a))
+                        .unwrap_or(0);
+                    let next = windows[(idx + 1) % windows.len()];
+                    let _ = next.update(cx, |_, window, _| window.activate_window());
+                }
+            }))
+            .on_action(cx.listener(|_, _: &HideApp, _window, cx| {
+                cx.hide();
+            }))
+            .on_action(cx.listener(|_, _: &HideOtherApps, _window, cx| {
+                cx.hide_other_apps();
+            }))
+            .on_action(cx.listener(|_, _: &ShowAllApps, _window, cx| {
+                cx.unhide_other_apps();
+            }))
+            .on_action(cx.listener(|this, _: &ShowAbout, _window, cx| {
+                this.toast(
+                    format!(
+                        "FlintEdit {} — 轻量原生代码编辑器与 Git 工作台",
+                        env!("CARGO_PKG_VERSION")
+                    ),
+                    cx,
+                );
+            }))
             .on_action(cx.listener(|this, _: &RefreshStatus, _window, cx| {
                 let store_entity = this.repo_store.clone();
                 let handle = StoreHandle::from_store(store_entity.read(cx));

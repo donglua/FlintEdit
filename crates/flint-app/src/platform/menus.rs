@@ -216,6 +216,35 @@ pub mod app_actions {
             ToggleMarkdownPreview,
         ]
     );
+
+    // 窗口与应用级标准动作（macOS HIG）：每批 5 个上限。
+    gpui_kit::actions!(
+        flint,
+        [
+            /// 最小化窗口（Cmd+M）。
+            MinimizeWindow,
+            /// 缩放窗口（Window 菜单 Zoom）。
+            ZoomWindow,
+            /// 切换全屏（Ctrl+Cmd+F）。
+            ToggleFullscreen,
+            /// 循环切换窗口（Cmd+`）。
+            CycleWindows,
+            /// 隐藏应用（Cmd+H）。
+            HideApp,
+        ]
+    );
+
+    gpui_kit::actions!(
+        flint,
+        [
+            /// 隐藏其他应用（Cmd+Alt+H）。
+            HideOtherApps,
+            /// 显示全部应用。
+            ShowAllApps,
+            /// 关于 FlintEdit。
+            ShowAbout,
+        ]
+    );
 }
 
 pub use app_actions::*;
@@ -232,12 +261,18 @@ pub fn install(cx: &mut App) {
 
     // `gpui.rs` 里 `pub use platform::*;`，所以 Menu/MenuItem 在 gpui 根命名空间可用。
 
+    // App 菜单按 macOS HIG 顺序：关于 / 设置 / 服务 / 隐藏组 / 退出。
+    // 打开仓库、关闭 Tab 属文件操作，不放 App 菜单。
     let app_menu = Menu::new("FlintEdit").items([
-        MenuItem::action("打开仓库…", OpenRepo),
+        MenuItem::action("关于 FlintEdit", ShowAbout),
         MenuItem::separator(),
-        // macOS 的标准「关于 / 隐藏 / 退出」由系统提供的 OsAction 承担，
-        // 手写这些项会让系统行为（如 Cmd+Q 的退出协调）失效。
-        MenuItem::action("关闭 Tab", CloseTab),
+        MenuItem::action("设置…", OpenSettings),
+        MenuItem::separator(),
+        MenuItem::os_submenu("服务", SystemMenuType::Services),
+        MenuItem::separator(),
+        MenuItem::action("隐藏 FlintEdit", HideApp),
+        MenuItem::action("隐藏其他应用", HideOtherApps),
+        MenuItem::action("显示全部", ShowAllApps),
         MenuItem::separator(),
         MenuItem::action("退出 FlintEdit", QuitApp),
     ]);
@@ -315,10 +350,29 @@ pub fn install(cx: &mut App) {
         MenuItem::action("文件面板", ShowFilesPanel),
         MenuItem::action("变更面板", ShowChangesPanel),
         MenuItem::action("Git 日志", ShowGitLog),
-        MenuItem::action("设置…", OpenSettings),
     ]);
 
-    cx.set_menus([app_menu, file_menu, edit_menu, git_menu, view_menu]);
+    let window_menu = Menu::new("窗口").items([
+        MenuItem::action("最小化", MinimizeWindow),
+        MenuItem::action("缩放", ZoomWindow),
+        MenuItem::separator(),
+        MenuItem::action("切换全屏", ToggleFullscreen),
+        MenuItem::separator(),
+        MenuItem::action("循环切换窗口", CycleWindows),
+        MenuItem::action("新建窗口", NewWindow),
+    ]);
+
+    let help_menu = Menu::new("帮助").items([MenuItem::action("关于 FlintEdit", ShowAbout)]);
+
+    cx.set_menus([
+        app_menu,
+        file_menu,
+        edit_menu,
+        git_menu,
+        view_menu,
+        window_menu,
+        help_menu,
+    ]);
 }
 
 // 本模块不写单测，原因很具体：`gpui_kit::actions!` 为每个 action 展开的

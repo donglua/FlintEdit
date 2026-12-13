@@ -813,6 +813,28 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(k(M, "b"), OpenBranchPopover, None),
         KeyBinding::new(k(MS, "b"), ToggleBlame, None),
         KeyBinding::new(k(MS, "s"), ToggleStashPanel, None),
+        // 窗口与应用（macOS HIG 惯例；非 macOS 用 Ctrl 对应键）。
+        KeyBinding::new(k(M, "m"), MinimizeWindow, None),
+        KeyBinding::new(k(M, "`"), CycleWindows, None),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "ctrl-cmd-f"
+            } else {
+                "f11"
+            },
+            ToggleFullscreen,
+            None,
+        ),
+        KeyBinding::new(k(M, "h"), HideApp, None),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-alt-h"
+            } else {
+                "ctrl-alt-h"
+            },
+            HideOtherApps,
+            None,
+        ),
         // 退出
         KeyBinding::new(k(M, "q"), QuitApp, None),
         // Diff 导航：F7 / Shift+F7 无修饰键，两平台一致。
