@@ -57,8 +57,20 @@ features = [
     "tree-sitter",
     "tree-sitter-rust",
     "tree-sitter-typescript",
+    # tsx 与 typescript 共用同一 grammar crate，零新增依赖；此前只映射了
+    # `.tsx` 扩展名而未开启此 feature，`.tsx` 实际静默退化为纯文本。
+    "tree-sitter-tsx",
     "tree-sitter-javascript",
     "tree-sitter-toml",
+    # 常用语言补齐：go / c / cpp / html / css 均为 gpui-kit 既有 feature，
+    # 只做高亮、不进符号索引。xml 无专用 grammar，映射到 html 降级
+    # （见 ui_kit/editor_host.rs）；groovy/gradle/kotlin（默认）映射到
+    # java 降级，kotlin 专用 grammar 仍在可选 feature 后（见下）。
+    "tree-sitter-go",
+    "tree-sitter-c",
+    "tree-sitter-cpp",
+    "tree-sitter-html",
+    "tree-sitter-css",
     # 第一批（决策 #7）
     "tree-sitter-python",
     "tree-sitter-yaml",

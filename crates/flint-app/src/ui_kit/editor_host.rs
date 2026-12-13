@@ -77,12 +77,29 @@ pub fn language_for_path(path: &str) -> Option<&'static str> {
         // java / swift 带 `tags.scm`；kotlin 只有高亮。
         "java" => "java",
         "swift" => "swift",
-        // kotlin 高亮在可选 feature 后（实测 +5.54 MB，超门禁 13 倍）。
-        // feature 关闭时**必须**返回 None：映射出一个没编译进来的语法名，
-        // `EditorState::language("kotlin")` 会拿到空语法表，表现为
-        // 「能打开但永远不高亮」——比老实退化成纯文本更难排查。
+        // ---- 常用语言补齐（仅高亮，不进符号索引）----
+        "go" => "go",
+        "c" | "h" => "c",
+        "cpp" | "cc" | "cxx" | "c++" | "hpp" | "hh" | "hxx" | "h++" => "cpp",
+        "html" | "htm" => "html",
+        // scss/less 无专用 grammar，css 语法覆盖选择器/属性/值，作降级。
+        "css" | "scss" | "less" => "css",
+        // xml 无专用 grammar：html 语法覆盖标签/属性/注释，作降级上色；
+        // svg/plist/xsl/xsd 同为 XML 文本，一并走此降级。
+        "xml" | "xsl" | "xsd" | "svg" | "plist" => "html",
+        // groovy/gradle 无专用 grammar：语法与 Java 接近（类/方法/字符串/
+        // 注释/注解），映射到 java 降级；闭包等 Groovy 专有构造不上色
+        // 或按 Java 规则近似，不硬造解析器。
+        "groovy" | "gradle" | "gvy" | "gy" | "gsh" => "java",
+        // kotlin 专用 grammar 在可选 feature 后（实测 +5.54 MB，超门禁
+        // 13 倍）。开启时用 kotlin 语法；默认关闭时映射到 java 降级
+        // （字符串/注释/注解/类型名可上色，fun/val 等关键字不识别），
+        // 而不是映射一个没编译进来的 "kotlin" 语法名——后者会拿到空
+        // 语法表，表现为「能打开但永远不高亮」，更难排查。
         #[cfg(feature = "kotlin-highlight")]
-        "kt" | "kts" => "kotlin",
+        "kt" | "kts" | "ktm" => "kotlin",
+        #[cfg(not(feature = "kotlin-highlight"))]
+        "kt" | "kts" | "ktm" => "java",
         // 无专用语法时的合理回退：纯文本比乱高亮好。
         // dart 暂缓（决策 #9）：gpui-kit 0.13 无对应 feature，不在此映射，
         // 落进 `None` 走纯文本而不是标一个不存在的语法名。
@@ -195,8 +212,8 @@ mod tests {
     fn second_batch_languages_are_highlighted() {
         assert_eq!(language_for_path("Main.java"), Some("java"));
         assert_eq!(language_for_path("App.swift"), Some("swift"));
-        // kotlin 在可选 feature 后（实测 +5.54 MB）：默认关闭时如实退化成
-        // 纯文本，开启后才有语法名。
+        // kotlin 专用 grammar 在可选 feature 后（实测 +5.54 MB）：开启时
+        // 用 kotlin 语法，默认关闭时映射到 java 降级上色。
         #[cfg(feature = "kotlin-highlight")]
         {
             assert_eq!(language_for_path("Main.kt"), Some("kotlin"));
@@ -204,9 +221,36 @@ mod tests {
         }
         #[cfg(not(feature = "kotlin-highlight"))]
         {
-            assert_eq!(language_for_path("Main.kt"), None);
-            assert_eq!(language_for_path("build.gradle.kts"), None);
+            assert_eq!(language_for_path("Main.kt"), Some("java"));
+            assert_eq!(language_for_path("build.gradle.kts"), Some("java"));
         }
+    }
+
+    /// 常用语言补齐：go / c / cpp / html / css 用专用 grammar；
+    /// xml 与 groovy/gradle 无专用 grammar，走降级映射。
+    #[test]
+    fn common_languages_are_highlighted_or_degraded() {
+        assert_eq!(language_for_path("main.go"), Some("go"));
+        assert_eq!(language_for_path("main.c"), Some("c"));
+        assert_eq!(language_for_path("header.h"), Some("c"));
+        assert_eq!(language_for_path("main.cpp"), Some("cpp"));
+        assert_eq!(language_for_path("main.cc"), Some("cpp"));
+        assert_eq!(language_for_path("header.hpp"), Some("cpp"));
+        assert_eq!(language_for_path("index.html"), Some("html"));
+        assert_eq!(language_for_path("style.css"), Some("css"));
+        assert_eq!(language_for_path("style.scss"), Some("css"));
+        // 降级映射：xml 系走 html，groovy/gradle 走 java。
+        assert_eq!(language_for_path("AndroidManifest.xml"), Some("html"));
+        assert_eq!(language_for_path("icon.svg"), Some("html"));
+        assert_eq!(language_for_path("build.gradle"), Some("java"));
+        assert_eq!(language_for_path("settings.gradle"), Some("java"));
+        assert_eq!(language_for_path("Main.groovy"), Some("java"));
+        // tsx 依赖 tree-sitter-tsx feature（与 typescript 同 crate）。
+        assert_eq!(language_for_path("App.tsx"), Some("tsx"));
+        assert_eq!(language_for_path("App.jsx"), Some("javascript"));
+        assert_eq!(language_for_path("main.mjs"), Some("javascript"));
+        assert_eq!(language_for_path("main.mts"), Some("typescript"));
+        assert_eq!(language_for_path("Page.ets"), Some("typescript"));
     }
 
     /// dart 暂缓（决策 #9）：gpui-kit 0.13 没有对应 feature，
@@ -228,10 +272,7 @@ mod tests {
 
         // 只高亮，不做符号。kotlin 另受 feature 控制，单独断言。
         for path in ["cfg.yaml", "run.sh", "NOTES.md"] {
-            assert!(
-                language_for_path(path).is_some(),
-                "{path} 应该能高亮"
-            );
+            assert!(language_for_path(path).is_some(), "{path} 应该能高亮");
             assert_eq!(Lang::from_path(path), None, "{path} 不该进符号索引");
         }
         // kotlin 无论高亮开关如何，都**不进**符号索引（无 tags.scm）。
@@ -240,10 +281,7 @@ mod tests {
         // 高亮 + 符号。
         for path in ["main.py", "Main.java", "App.swift", "main.rs"] {
             assert!(language_for_path(path).is_some(), "{path} 应该能高亮");
-            assert!(
-                Lang::from_path(path).is_some(),
-                "{path} 应该能进符号索引"
-            );
+            assert!(Lang::from_path(path).is_some(), "{path} 应该能进符号索引");
         }
     }
 
