@@ -6,12 +6,13 @@ macOS 优先、Linux 一等兼容的纯 Rust（GPUI）极速轻量文本 / 代�
 - **内置 Git 工作台**：Changes / Commit、Stash、Git Log（底部抽屉）、WorkingDiff / CommitDiff / Merge 与编辑器 Tab 共处同一条 TabBar；Blame 行侧注释可点击跳转到对应提交。
 - **多窗口与会话恢复**：`Ctrl+N`（macOS `Cmd+N`，代码分支已实现、待 Mac 实机验证）或文件菜单新建空窗口；同一仓库重复打开只激活已有窗口。退出时保存全部仓库窗口，单独关窗则把该仓库移出恢复列表；无参数启动恢复上次的仓库窗口（几何、Tab、文件树展开目录与左栏面板），无可恢复窗口时回退到当前目录。
 - **CLI**：`flint` —— `flint <file>` 打开单个文件，`flint <dir>` 按目录打开工作区，`flint`（无参数）恢复上次仓库窗口，无可恢复窗口时在当前目录打开（非仓库则带空草稿）。
+- **语法高亮**（Tree-sitter）：Rust、TypeScript/TSX、JavaScript/JSX、Python、Java、Swift、Go、C/C++、HTML、CSS、JSON、TOML、YAML、Shell（bash/zsh）、Markdown；ArkTS/ETS（`.ets`）按 TypeScript、JSONC 按 JavaScript 上色。无专用 grammar 的语言降级映射：XML/SVG 按 HTML、Groovy/Gradle 与 Kotlin（默认）按 Java 上色，Kotlin 专用 grammar 为可选构建 feature（`kotlin-highlight`，体积代价见 `crates/flint-app/Cargo.toml`）。Dart 等无 grammar 且无近似映射的语言为纯文本。
 
 ## 来源
 
 FlintEdit 源自 [`donglua/JetGit`](https://github.com/donglua/JetGit) 深化而来：从 JetGit 迁移纯 Rust 底座（`crates/jetgit-core`、`crates/jetgit-app`、`scripts/bench_gpui.sh`），改名为 `flint-core` / `flint-app`；旧 Tauri 壳（`src/`、`src-tauri/`）留在 JetGit 归档，不迁入本仓。
 
-规划与架构见 [docs/rfcs/001-bootstrap-and-ui-architecture.md](docs/rfcs/001-bootstrap-and-ui-architecture.md)（RFC-001，Accepted）。版本规划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+规划与架构见 [docs/rfcs/001-bootstrap-and-ui-architecture.md](docs/rfcs/001-bootstrap-and-ui-architecture.md)（RFC-001，Accepted）；版本路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
 ## 性能门禁
 
@@ -37,7 +38,6 @@ FlintEdit/
 │   ├── rfcs/
 │   │   └── 001-bootstrap-and-ui-architecture.md
 │   ├── BENCHMARKS.md
-│   ├── ROADMAP.md                 # 版本规划（v0.2 内置终端等）
 │   ├── FEATURE_AUDIT.md           # 功能对齐审计与修复批次进度
 │   └── linux.md                   # Linux 兼容规划（Phase 1）
 ├── scripts/

@@ -43,12 +43,23 @@
   注册。启动埋点新增 `app_constructed`、`keys_done`、
   `menus_done`、`window_open_requested`、`content_ready`，
   壳首帧（`first_render_done`）与内容就绪分开计量。
-- **默认字号**：编辑器等宽字号与界面字号默认均为 13px。
-  字号为逻辑像素，全平台统一默认值；已保存的 `settings.json`
-  值原样保留，不受默认值变更影响。
+- **默认字号**：编辑器等宽字号与界面字号默认值均为 13px。
+  字号为逻辑像素，全平台统一默认值；已保存的
+  `settings.json` 值原样保留，不受默认值变更影响。
 
 ### Added
 
+- **语法高亮覆盖补齐**：新增 Go、C/C++、HTML、CSS 专用
+  Tree-sitter grammar（gpui-kit 既有 feature），并开启
+  `tree-sitter-tsx` 修复 `.tsx` 此前只映射扩展名、未编译
+  grammar 而静默纯文本的问题。无专用 grammar 的语言降级
+  映射上色：XML/SVG 按 HTML、SCSS/Less 按 CSS、
+  Groovy/Gradle 与 Kotlin（默认构建）按 Java；Kotlin 专用
+  grammar 仍为可选 feature `kotlin-highlight`。既有覆盖
+  Rust、TypeScript、JavaScript、Python、Java、Swift、JSON、
+  TOML、YAML、Shell、Markdown 不变，`.ets` 按 TypeScript、
+  `.jsonc` 按 JavaScript。Linux 截图验证 Python、
+  JavaScript、TypeScript、Go、XML、Gradle 上色。
 - **统一设计规范**：新增 `docs/DESIGN.md`（表面层级、圆角阶梯
   4/6/8/12px、边框层级、统一状态语义、间距与字号层级、文件
   类型徽标、组件要点），`theme.rs` 新增对应设计 token 与文件

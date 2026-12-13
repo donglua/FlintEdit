@@ -26,7 +26,7 @@
 | # | 功能 | 判定 | 证据与差距 |
 |---|---|---|---|
 | 1 | 目录树 | ⚠️ | 实机展开、M/U 标记正常；但全仓扫描非按需懒加载（上限 20000），无 `.gitignore` 忽略切换，最近仓库只有数据层无 UI 入口 |
-| 2 | 代码编辑、保存、语法高亮 | ✅ | 实机编辑保存成功（状态栏提示）；Rust 高亮正常。`Cmd+F` 查找替换、括号匹配依赖 gpui-kit 内建，本仓无绑定，代码侧无法证实；高亮缺 Dart/Groovy/Gradle/XML/HTML/CSS，Kotlin 默认关 |
+| 2 | 代码编辑、保存、语法高亮 | ✅ | 实机编辑保存成功（状态栏提示）；Rust 高亮正常。`Cmd+F` 查找替换、括号匹配依赖 gpui-kit 内建，本仓无绑定，代码侧无法证实；高亮覆盖 Rust/TS/TSX/JS/Python/Java/Swift/Go/C/C++/HTML/CSS/JSON/TOML/YAML/Shell/Markdown，ETS 按 TS、XML 按 HTML、Groovy/Gradle 与 Kotlin（默认）按 Java 降级上色，Kotlin 专用 grammar 为可选 feature；Dart 仍纯文本 |
 | 3 | Quick Open | ⚠️ | `Ctrl+P` 实机可用；JetGit 的 `Cmd+Shift+O` 未绑 |
 | 4 | 全局搜索 | ⚠️ | `Ctrl+Shift+F` 实机命中并直达，编辑器聚焦时第一次按键可打开、Esc 可关闭（批次 2 修复焦点敏感）；后缀过滤只有 core 字段无 UI；无搜索替换（JetGit README 亦未宣称替换） |
 | 5 | 文件管理（新建/重命名/删除/Finder 定位） | ⚠️ | 文件树右键新建文件 / 文件夹、重命名、删除（带确认，同步清理 Tab 与展开记录）已落地（批次 1–2）；Finder / 文件管理器定位仍无 UI 入口，`reveal_in_file_manager` 为无调用方死代码 |
