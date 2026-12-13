@@ -9,7 +9,8 @@
 //!
 //! 两张表的模型保持不变：
 //! - `by_file`：每个文件的全部符号 + mtime，单文件编辑只需重解析它；
-//! - `defs_by_name`：符号名 → 定义点倒排表，`Cmd+Click` 查的就是它。
+//! - `defs_by_name`：符号名 → 定义引用倒排表（文件键 + 符号下标，
+//!   不克隆整份定义点），`Cmd+Click` 查的就是它。
 //!
 //! 解析委托给 `tree-sitter-tags`。它给出的 `utf16_column_range` 是 0-based
 //! UTF-16 列，正好是 GPUI 编辑器 `Position { line, character }` 需要的坐标，
@@ -18,7 +19,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
@@ -105,10 +106,22 @@ struct FileEntry {
     symbols: Vec<SymbolLocation>,
 }
 
+/// 倒排表里的一条定义引用：只存文件键与该文件符号表内下标。
+///
+/// 不再克隆整份 `SymbolLocation`：旧实现里每个定义在 `by_file` 与
+/// `defs_by_name` 各存一份，四条 `String`（路径/名字/种类/预览）
+/// 全部重复，大仓库索引内存因此翻倍。文件键用 `Arc<str>` 与
+/// `by_file` 的键共享同一分配，引用本身只占指针加下标。
+#[derive(Clone)]
+struct DefRef {
+    file: Arc<str>,
+    index: u32,
+}
+
 #[derive(Default)]
 struct IndexState {
-    by_file: HashMap<String, FileEntry>,
-    defs_by_name: HashMap<String, Vec<SymbolLocation>>,
+    by_file: HashMap<Arc<str>, FileEntry>,
+    defs_by_name: HashMap<String, Vec<DefRef>>,
 }
 
 impl IndexState {
@@ -394,7 +407,7 @@ impl SymbolIndex {
             // 里面的符号会永远可跳转。
             let mut expanded = Vec::new();
             for removal in &removals {
-                if state.by_file.contains_key(removal) {
+                if state.by_file.contains_key(removal.as_str()) {
                     expanded.push(removal.clone());
                     continue;
                 }
@@ -404,12 +417,12 @@ impl SymbolIndex {
                         .by_file
                         .keys()
                         .filter(|path| path.starts_with(&prefix))
-                        .cloned(),
+                        .map(|path| path.to_string()),
                 );
             }
             removals = expanded;
-            removals.retain(|rel| state.by_file.contains_key(rel));
-            candidates.retain(|rel| match state.by_file.get(rel) {
+            removals.retain(|rel| state.by_file.contains_key(rel.as_str()));
+            candidates.retain(|rel| match state.by_file.get(rel.as_str()) {
                 Some(entry) => file_mtime_nanos(&self.root.join(rel))
                     .is_some_and(|now| now != entry.mtime_nanos),
                 None => true,
@@ -441,13 +454,22 @@ impl SymbolIndex {
     /// 另一个模块去。
     pub fn goto_definition(&self, symbol: &str, current_file: Option<&str>) -> Vec<SymbolLocation> {
         let state = self.state.read().unwrap_or_else(|e| e.into_inner());
-        let Some(results) = state.defs_by_name.get(symbol) else {
+        let Some(refs) = state.defs_by_name.get(symbol) else {
             return Vec::new();
         };
         let current = current_file.map(|f| f.replace('\\', "/"));
         let current_dir = current.as_deref().and_then(|f| Path::new(f).parent());
 
-        let mut results = results.clone();
+        let mut results: Vec<SymbolLocation> = refs
+            .iter()
+            .filter_map(|r| {
+                state
+                    .by_file
+                    .get(&r.file)
+                    .and_then(|entry| entry.symbols.get(r.index as usize))
+                    .cloned()
+            })
+            .collect();
         results.sort_by(|a, b| {
             rank(a, current.as_deref(), current_dir)
                 .cmp(&rank(b, current.as_deref(), current_dir))
@@ -462,7 +484,7 @@ impl SymbolIndex {
     pub fn file_outline(&self, rel_file: &str) -> Vec<SymbolLocation> {
         let key = rel_file.replace('\\', "/");
         let state = self.state.read().unwrap_or_else(|e| e.into_inner());
-        let Some(entry) = state.by_file.get(&key) else {
+        let Some(entry) = state.by_file.get(key.as_str()) else {
             return Vec::new();
         };
         let mut symbols: Vec<SymbolLocation> = entry
@@ -491,16 +513,20 @@ fn rank(location: &SymbolLocation, current: Option<&str>, current_dir: Option<&P
 }
 
 fn index_entry(state: &mut IndexState, rel_path: String, entry: FileEntry) {
-    for symbol in &entry.symbols {
+    let file: Arc<str> = Arc::from(rel_path.as_str());
+    for (index, symbol) in entry.symbols.iter().enumerate() {
         if symbol.is_definition {
             state
                 .defs_by_name
                 .entry(symbol.name.clone())
                 .or_default()
-                .push(symbol.clone());
+                .push(DefRef {
+                    file: Arc::clone(&file),
+                    index: index as u32,
+                });
         }
     }
-    state.by_file.insert(rel_path, entry);
+    state.by_file.insert(file, entry);
 }
 
 fn remove_entry(state: &mut IndexState, rel_path: &str) {
@@ -516,7 +542,7 @@ fn remove_entry(state: &mut IndexState, rel_path: &str) {
         .collect();
     for name in names {
         if let Some(list) = state.defs_by_name.get_mut(name) {
-            list.retain(|loc| loc.file_path != rel_path);
+            list.retain(|def_ref| &*def_ref.file != rel_path);
             if list.is_empty() {
                 state.defs_by_name.remove(name);
             }
@@ -900,7 +926,9 @@ mod tests {
         tree.write("a.rs", "pub fn known() {}\n");
         let idx = tree.index();
         idx.rebuild_from_files(vec!["a.rs".into()]);
-        assert!(idx.goto_definition("does_not_exist_anywhere", None).is_empty());
+        assert!(idx
+            .goto_definition("does_not_exist_anywhere", None)
+            .is_empty());
     }
 
     /// mtime 未变的重复事件应被忽略，否则一次保存要重解析好几遍。
