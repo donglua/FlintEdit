@@ -35,7 +35,7 @@ Linux 用原生标题栏与窗口控件（合成器自带关闭/最大化/最小
 默认跟随系统，深浅两套）、图标（`icons.rs` 的 `FlintIcons` +
 `AppAssets`）、原语（`components/`）、`flint-core` 全部逻辑
 （含零依赖 Markdown 解析器，Source / Split / Preview 三模式已在
-Linux 深浅主题下截图验证；图片只画占位不加载、链接不可点击、
+Linux 深浅主题下截图验证；本地图片真加载、远程图片只画占位、预览链接可点击跳转本地文档、
 非完整 CommonMark）。平台分支只存在于 `platform/`（修饰键、
 等宽字体候选、文件管理器打开方式）与开窗路径。
 
