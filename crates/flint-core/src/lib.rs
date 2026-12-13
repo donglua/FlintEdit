@@ -8,6 +8,7 @@
 
 pub mod error;
 pub mod git;
+pub mod image;
 pub mod markdown;
 pub mod search;
 pub mod session;
@@ -34,6 +35,7 @@ pub use git::{
     detect_in_progress_op, InProgressOp, PullStrategy, PushOptions, PushPreview, RemoteInfo,
     ResetMode, TagInfo,
 };
+pub use image::{is_image_path, probe_image, ImageFormat, ImageInfo};
 pub use markdown::{is_markdown_path, parse_markdown, MdAlign, MdBlock, MdListItem, MdSpan};
 pub use session::{SessionStore, SessionSnapshot, TabSnapshot, MAX_RECENT_FILES};
 pub use search::{
