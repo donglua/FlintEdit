@@ -44,22 +44,22 @@ pub use gpui_kit::assets::IconName as FlintIconName;
 /// `Ban` 加入 .gitignore），共 47 个；图标增量仍须在 Mac 上实测复核。
 pub const FLINT_ICON_COUNT: usize = 47;
 
-/// FlintEdit 额外图标源（47 个 Lucide 图标，编译期选取）。
-///
-/// 选型覆盖工作台的五类用途，全部是通用 UI 语义，不绑定任何业务：
-///
-/// - 文件 / 目录：`File` `Files` `FileText` `FilePlus` `FileCode`
-///   `Folder` `FolderOpen` `FolderGit2` `FolderPlus`
-/// - 查找 / 关闭 / 确认：`Search` `X` `Check` `CheckCheck`
-///   `Plus` `Minus` `ChevronDown` `ChevronRight` `ChevronUp`
-///   `ChevronLeft` `ChevronsUpDown`
-/// - 设置与版本控制：`Settings` `GitBranch` `GitMerge`
-///   `GitPullRequest` `GitFork` `ClockArrowUp` `Clock`
-/// - 编辑操作：`Save` `Trash` `Copy` `Undo2` `Redo2` `RefreshCw`
-///   `Download` `Upload` `Eye` `EyeOff` `Funnel` `Ban`
-///   `ArrowDownToLine` `ArrowUpFromLine`
-/// - 状态与面板：`CircleDot` `TriangleAlert` `Info` `Terminal`
-///   `StickyNote` `PanelLeft`
+// FlintEdit 额外图标源（47 个 Lucide 图标，编译期选取）。
+//
+// 选型覆盖工作台的五类用途，全部是通用 UI 语义，不绑定任何业务：
+//
+// - 文件 / 目录：`File` `Files` `FileText` `FilePlus` `FileCode`
+//   `Folder` `FolderOpen` `FolderGit2` `FolderPlus`
+// - 查找 / 关闭 / 确认：`Search` `X` `Check` `CheckCheck`
+//   `Plus` `Minus` `ChevronDown` `ChevronRight` `ChevronUp`
+//   `ChevronLeft` `ChevronsUpDown`
+// - 设置与版本控制：`Settings` `GitBranch` `GitMerge`
+//   `GitPullRequest` `GitFork` `ClockArrowUp` `Clock`
+// - 编辑操作：`Save` `Trash` `Copy` `Undo2` `Redo2` `RefreshCw`
+//   `Download` `Upload` `Eye` `EyeOff` `Funnel` `Ban`
+//   `ArrowDownToLine` `ArrowUpFromLine`
+// - 状态与面板：`CircleDot` `TriangleAlert` `Info` `Terminal`
+//   `StickyNote` `PanelLeft`
 icon_assets!(
     pub FlintIcons,
     [
