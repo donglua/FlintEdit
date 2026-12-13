@@ -1127,6 +1127,17 @@ fn render_binary_compare(
         .into_any_element()
 }
 
+/// 由图片字节派生稳定的资产 ID：同一份字节跨渲染得到同一 ID，
+/// GPUI 资产缓存才能命中已解码结果。不同字节碰撞概率可忽略，
+/// 且碰撞时资产系统仍按字节相等校验，不会串图。
+fn stable_image_id(bytes: &[u8]) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
+
 fn render_binary_side(
     title: &str,
     side: Option<&BinarySide>,
@@ -1175,8 +1186,6 @@ fn render_binary_side(
             .child(info),
     );
     if let (Some(image), Some(bytes)) = (side.image, side.image_bytes.clone()) {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT_IMAGE_ID: AtomicU64 = AtomicU64::new(1);
         let format = match image.format {
             flint_core::image::ImageFormat::Png => ImageFormat::Png,
             flint_core::image::ImageFormat::Jpeg => ImageFormat::Jpeg,
@@ -1184,10 +1193,12 @@ fn render_binary_side(
             flint_core::image::ImageFormat::WebP => ImageFormat::Webp,
             flint_core::image::ImageFormat::Svg => ImageFormat::Svg,
         };
+        // 图片 ID 必须对同一份字节稳定：GPUI 资产系统以 ID 为缓存键，
+        // 每次渲染生成新 ID 会让解码结果永远落在旧键上，画面只剩棋盘格。
         let source = Arc::new(Image {
             format,
+            id: stable_image_id(&bytes),
             bytes,
-            id: NEXT_IMAGE_ID.fetch_add(1, Ordering::Relaxed),
         });
         col = col.child(
             div()
@@ -3153,6 +3164,14 @@ diff --git a/a.rs b/a.rs
         assert_eq!(view.edit_draft, "整个文件内容\n第二行\n");
         assert!(view.editing_right);
         assert!(!view.edit_dirty, "刚进入编辑不应算脏");
+    }
+
+    /// 图片资产 ID 必须对同一份字节稳定，否则资产缓存永远未命中，
+    /// 图片 Diff 只显示棋盘格底纹。
+    #[test]
+    fn stable_image_id_is_deterministic_per_bytes() {
+        assert_eq!(stable_image_id(b"png-bytes"), stable_image_id(b"png-bytes"));
+        assert_ne!(stable_image_id(b"old"), stable_image_id(b"new"));
     }
 
     /// 防抖窗口必须是 200ms：太短会让子进程排队，太长则「实时」感消失。
