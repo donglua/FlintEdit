@@ -33,6 +33,7 @@ pub struct RecentFiles {
     /// 输入框的过滤串（已小写）。
     pub filter: String,
     input: Option<Entity<InputState>>,
+    overlay_focus: OverlayFocus,
 }
 
 impl RecentFiles {
@@ -43,6 +44,7 @@ impl RecentFiles {
             open: false,
             filter: String::new(),
             input: None,
+            overlay_focus: OverlayFocus::new(),
         }
     }
 
@@ -88,6 +90,7 @@ impl RecentFiles {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.overlay_focus.capture_from(window, &*cx);
         self.show(candidates);
         if let Some(input) = self.input.clone() {
             input.update(cx, |state, cx| {
@@ -101,6 +104,12 @@ impl RecentFiles {
     pub fn hide(&mut self) {
         self.open = false;
         self.filter.clear();
+    }
+
+    /// 关闭并把焦点还给打开前的句柄。
+    pub fn hide_and_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hide();
+        self.overlay_focus.restore_to(window, cx);
     }
 
     /// 当前过滤后的可见列表。
@@ -215,7 +224,11 @@ impl Render for RecentFiles {
             .border_1()
             .border_color(colors.border)
             .rounded(px(crate::ui_kit::theme::RADIUS_XL))
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+            .occlude()
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                }
                 match ev.keystroke.key.as_str() {
                     "up" => {
                         this.move_up();
@@ -226,7 +239,7 @@ impl Render for RecentFiles {
                         cx.notify();
                     }
                     "escape" => {
-                        this.hide();
+                        this.hide_and_restore(window, cx);
                         cx.emit(RecentFilesEvent::Dismiss);
                         cx.notify();
                     }
@@ -280,7 +293,7 @@ impl Render for RecentFiles {
             )
             .child(list);
 
-        crate::workbench::dialog::overlay("recent-files", card).into_any_element()
+        card.into_any_element()
     }
 }
 

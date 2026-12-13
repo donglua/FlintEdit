@@ -1869,6 +1869,112 @@ impl Workbench {
 
     /// 取（必要时构造）Quick Open 弹窗。
     ///
+
+    /// 全局 Esc：关闭最上层浮层，返回是否已消费。
+    ///
+    /// 弹窗卡片自己的 `on_key_down` 只在焦点位于卡片内时触发；点击
+    /// 列表行、遮罩或编辑器后焦点离开卡片，Esc 就无人响应。因此根节点
+    /// 兜底：按键冒泡到根节点时按挂载逆序（后挂的在上层）只关一层。
+    /// 确认态（删除/推送/强推）先取消确认、不关弹窗，与卡片内 Esc 一致。
+    /// 无浮层打开时返回 `false`，不消费按键，编辑器等组件的 Esc 不受影响。
+    fn dismiss_topmost_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        macro_rules! dismiss {
+            ($field:ident) => {
+                if let Some(modal) = self.$field.clone().filter(|m| m.read(cx).open) {
+                    modal.update(cx, |m, cx| {
+                        m.hide_and_restore(window, cx);
+                        cx.notify();
+                    });
+                    cx.notify();
+                    return true;
+                }
+            };
+        }
+        dismiss!(file_ops_dialog);
+        dismiss!(settings_modal);
+        dismiss!(definition_picker);
+        dismiss!(recent_files);
+        if let Some(modal) = self.push_dialog.clone().filter(|m| m.read(cx).open) {
+            modal.update(cx, |m, cx| {
+                if m.force_prompt().is_some() {
+                    m.cancel_force();
+                } else {
+                    m.hide_and_restore(window, cx);
+                }
+                cx.notify();
+            });
+            cx.notify();
+            return true;
+        }
+        if let Some(modal) = self.tag_dialog.clone().filter(|m| m.read(cx).open) {
+            modal.update(cx, |m, cx| {
+                if m.confirm_prompt().is_some() {
+                    m.cancel_intent();
+                    m.focus_input(window, cx);
+                } else {
+                    m.hide_and_restore(window, cx);
+                }
+                cx.notify();
+            });
+            cx.notify();
+            return true;
+        }
+        if let Some(modal) = self.branch_popover.clone().filter(|m| m.read(cx).open) {
+            modal.update(cx, |m, cx| {
+                if m.confirm_prompt().is_some() {
+                    m.cancel_intent();
+                    m.focus_input(window, cx);
+                } else {
+                    m.hide_and_restore(window, cx);
+                }
+                cx.notify();
+            });
+            cx.notify();
+            return true;
+        }
+        dismiss!(quick_open);
+        // 小型下拉：编码菜单与 Diff 范围菜单。
+        let closed_encoding = self.status_bar.update(cx, |bar, cx| {
+            let closed = bar.close_encoding_menu();
+            if closed {
+                cx.notify();
+            }
+            closed
+        });
+        if closed_encoding {
+            return true;
+        }
+        let tab_host = self.tab_host.clone();
+        if tab_host.update(cx, |host, cx| host.close_diff_scope_menu(cx)) {
+            return true;
+        }
+        // 全局搜索是中心面板而非浮层；焦点不在面板内时 Esc 同样回编辑器。
+        if self.center_shown == CenterKind::FindInFiles {
+            self.show_editor(window, cx);
+            window.focus(&self.focus, cx);
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    /// 点击浮层外部时关闭小型下拉（编码 / Diff 范围菜单）。
+    /// 弹窗类浮层由各自遮罩的点击关闭，不在此处理。
+    fn close_dropdown_menus(&mut self, cx: &mut Context<Self>) {
+        let closed_encoding = self.status_bar.update(cx, |bar, cx| {
+            let closed = bar.close_encoding_menu();
+            if closed {
+                cx.notify();
+            }
+            closed
+        });
+        let tab_host = self.tab_host.clone();
+        let closed_scope = tab_host.update(cx, |host, cx| host.close_diff_scope_menu(cx));
+        if closed_encoding || closed_scope {
+            cx.notify();
+        }
+    }
+
     /// 构造并挂载全局搜索面板（`Cmd+Shift+F`）。
     ///
     /// 与 `ensure_quick_open` 的差别在于它是中心单面板（打开时替换
@@ -3724,6 +3830,21 @@ impl Render for Workbench {
                 let paths = paths.paths().to_vec();
                 this.handle_dropped_paths(&paths, window, cx);
             }))
+            // 全局 Esc 兜底：焦点不在弹窗卡片内时卡片收不到按键，
+            // 冒泡到根节点后关闭最上层浮层；无浮层时不消费。
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" && this.dismiss_topmost_overlay(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            // 点击外部关闭小型下拉；下拉自身的切换按钮与面板已
+            // `stop_propagation`，不会被这里误关。
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.close_dropdown_menus(cx);
+                }),
+            )
             // ---- 全局 Action 分发 ----
             .on_action(cx.listener(|this, _: &FindInFiles, window, cx| {
                 this.open_find_in_files(window, cx);
@@ -4183,9 +4304,10 @@ impl Render for Workbench {
 
         if qo_open {
             if let Some(qo) = self.quick_open.clone() {
+                let qo_for_backdrop = qo.clone();
                 root = root.child(
                     div()
-                        .id("quick-open-backdrop")
+                        .id("quick-open-overlay")
                         .absolute()
                         .top_0()
                         .left_0()
@@ -4194,6 +4316,21 @@ impl Render for Workbench {
                         .items_start()
                         .justify_center()
                         .pt(px(64.))
+                        .child(
+                            div()
+                                .id("quick-open-backdrop")
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                                .on_click(cx.listener(move |_, _, window, cx| {
+                                    qo_for_backdrop.update(cx, |qo, cx| {
+                                        qo.hide_and_restore(window, cx);
+                                        cx.notify();
+                                    });
+                                    cx.notify();
+                                })),
+                        )
                         .child(qo),
                 );
             }
@@ -4237,7 +4374,7 @@ impl Render for Workbench {
         .into_iter()
         .flatten()
         {
-            root = root.child(modal.into_overlay());
+            root = root.child(modal.into_overlay(cx));
         }
 
         root
@@ -4265,18 +4402,60 @@ enum Modal {
 }
 
 impl Modal {
-    fn into_overlay(self) -> AnyElement {
-        let (id, entity, centered): (&'static str, AnyElement, bool) = match self {
-            Modal::Branch(e) => ("branch-popover-backdrop", e.into_any_element(), false),
-            Modal::Tag(e) => ("tag-dialog-backdrop", e.into_any_element(), false),
-            Modal::Push(e) => ("push-dialog-backdrop", e.into_any_element(), false),
-            Modal::RecentFiles(e) => ("recent-files-backdrop", e.into_any_element(), false),
-            Modal::Definition(e) => ("definition-picker-backdrop", e.into_any_element(), false),
-            Modal::Settings(e) => ("settings-backdrop", e.into_any_element(), true),
-            Modal::FileOps(e) => ("file-ops-backdrop", e.into_any_element(), true),
+    /// 点击遮罩关闭：与 Esc 相同地关闭并恢复焦点（确认态一并关闭，
+    /// 点击外部即放弃整个弹窗）。
+    fn dismiss(&self, window: &mut Window, cx: &mut App) {
+        macro_rules! dismiss {
+            ($entity:expr) => {
+                $entity.update(cx, |m, cx| {
+                    m.hide_and_restore(window, cx);
+                    cx.notify();
+                })
+            };
+        }
+        match self {
+            Modal::Branch(e) => dismiss!(e),
+            Modal::Tag(e) => dismiss!(e),
+            Modal::Push(e) => dismiss!(e),
+            Modal::RecentFiles(e) => dismiss!(e),
+            Modal::Definition(e) => dismiss!(e),
+            Modal::Settings(e) => dismiss!(e),
+            Modal::FileOps(e) => dismiss!(e),
+        }
+    }
+
+    fn into_overlay(self, cx: &mut Context<Workbench>) -> AnyElement {
+        let (id, entity, centered): (&'static str, AnyElement, bool) = match &self {
+            Modal::Branch(e) => (
+                "branch-popover-backdrop",
+                e.clone().into_any_element(),
+                false,
+            ),
+            Modal::Tag(e) => ("tag-dialog-backdrop", e.clone().into_any_element(), false),
+            Modal::Push(e) => ("push-dialog-backdrop", e.clone().into_any_element(), false),
+            Modal::RecentFiles(e) => ("recent-files-backdrop", e.clone().into_any_element(), false),
+            Modal::Definition(e) => (
+                "definition-picker-backdrop",
+                e.clone().into_any_element(),
+                false,
+            ),
+            Modal::Settings(e) => ("settings-backdrop", e.clone().into_any_element(), true),
+            Modal::FileOps(e) => ("file-ops-backdrop", e.clone().into_any_element(), true),
         };
-        let mut overlay = div()
+        // 遮罩是卡片的兄弟节点而非父节点：卡片 `occlude` 后点击卡片
+        // 不会命中遮罩，点击卡片之外才关闭。遮罩盖满窗口也阻断了
+        // 点击穿透到编辑器（此前点遮罩会把焦点抢到编辑器，Esc 随之失效）。
+        let backdrop = div()
             .id(id)
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .on_click(cx.listener(move |_, _, window, cx| {
+                self.dismiss(window, cx);
+                cx.notify();
+            }));
+        let mut overlay = div()
             .absolute()
             .top_0()
             .left_0()
@@ -4288,7 +4467,7 @@ impl Modal {
         } else {
             overlay.items_start().pt(px(64.))
         };
-        overlay.child(entity).into_any_element()
+        overlay.child(backdrop).child(entity).into_any_element()
     }
 }
 

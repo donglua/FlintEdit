@@ -40,6 +40,7 @@ pub struct QuickOpen {
     pub open: bool,
     /// 单行输入状态（仅真窗口模式下存在）。
     input: Option<Entity<InputState>>,
+    overlay_focus: OverlayFocus,
 }
 
 impl QuickOpen {
@@ -51,6 +52,7 @@ impl QuickOpen {
             ranked: Vec::new(),
             open: false,
             input: None,
+            overlay_focus: OverlayFocus::new(),
         }
     }
 
@@ -94,6 +96,7 @@ impl QuickOpen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.overlay_focus.capture_from(window, &*cx);
         self.show(candidates);
         if let Some(input) = self.input.clone() {
             input.update(cx, |state, cx| {
@@ -108,6 +111,12 @@ impl QuickOpen {
         self.open = false;
         self.query.clear();
         self.ranked.clear();
+    }
+
+    /// 关闭并把焦点还给打开前的句柄。
+    pub fn hide_and_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hide();
+        self.overlay_focus.restore_to(window, cx);
     }
 
     /// 输入变化时重算候选。
@@ -217,7 +226,11 @@ impl Render for QuickOpen {
             .border_1()
             .border_color(colors.border)
             .rounded(px(crate::ui_kit::theme::RADIUS_XL))
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+            .occlude()
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                }
                 match ev.keystroke.key.as_str() {
                     "up" => {
                         this.move_up();
@@ -228,7 +241,7 @@ impl Render for QuickOpen {
                         cx.notify();
                     }
                     "escape" => {
-                        this.hide();
+                        this.hide_and_restore(window, cx);
                         cx.emit(QuickOpenEvent::Dismiss);
                         cx.notify();
                     }

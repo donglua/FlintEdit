@@ -929,6 +929,13 @@ impl EditableDiff {
     }
 
     /// 设置二进制对比数据（由工作台随 Diff 同步注入）。
+    /// 关闭 Diff 范围下拉（Esc / 点击外部时由工作台调用）。
+    pub fn close_scope_menu(&mut self) -> bool {
+        let was_open = self.scope_menu_open;
+        self.scope_menu_open = false;
+        was_open
+    }
+
     pub fn set_binary_compare(&mut self, compare: Option<Arc<BinaryCompare>>) {
         self.binary_compare = compare;
     }
@@ -1578,6 +1585,7 @@ fn render_diff_toolbar(
                 .text_color(colors.text)
                 .child(this.scope.label())
                 .child(icon(FlintIconName::ChevronDown))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.scope_menu_open = !this.scope_menu_open;
                     cx.notify();
@@ -1825,7 +1833,8 @@ fn render_diff_toolbar(
         .py_1()
         .bg(colors.chrome_bg)
         .border_b_1()
-        .border_color(colors.border);
+        .border_color(colors.border)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
     for scope in crate::state::DiffScope::ALL {
         let selected = scope == this.scope;
         menu = menu.child(
@@ -2443,6 +2452,15 @@ diff --git a/demo.rs b/demo.rs
 
     /// `render_hunk_header` 必须读 `DiffHunk` 的真实起止行，
     /// 不能写 `@@ Hunk N @@` 这种丢信息的序号。
+    #[test]
+    fn close_scope_menu_reports_whether_it_was_open() {
+        let mut d = EditableDiff::new();
+        assert!(!d.close_scope_menu(), "未打开时 Esc 不应被消费");
+        d.scope_menu_open = true;
+        assert!(d.close_scope_menu());
+        assert!(!d.scope_menu_open);
+    }
+
     #[test]
     fn hunk_header_uses_real_ranges() {
         let (_rows, diff) = rows_from(SAMPLE);

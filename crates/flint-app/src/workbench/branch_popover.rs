@@ -294,7 +294,7 @@ impl BranchPopover {
         }
     }
 
-    fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(input) = &self.input {
             input.update(cx, |state, cx| state.focus(window, cx));
         }
@@ -489,8 +489,11 @@ impl Render for BranchPopover {
         if let Some(focus) = &self.focus {
             card = card.track_focus(focus);
         }
-        card = card.on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+        card = card.occlude().on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
             let key = ev.keystroke.key.as_str();
+            if key == "escape" {
+                cx.stop_propagation();
+            }
             // 确认态优先：y/n 只对确认生效，不触发导航。
             if this.confirm_prompt().is_some() {
                 match key {

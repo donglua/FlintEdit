@@ -127,6 +127,15 @@ impl StatusBar {
         }
     }
 
+    /// 关闭编码菜单（Esc / 点击外部时由工作台调用）。
+    /// 返回是否原本打开，供调用方判断 Esc 是否已被消费。
+    pub fn close_encoding_menu(&mut self) -> bool {
+        let was_open = self.encoding_menu_open;
+        self.encoding_menu_open = false;
+        self.pending_convert = None;
+        was_open
+    }
+
     /// 显示一条操作提示，6 秒后自动清除。
     ///
     /// 此前 Toast 只写不清：Push 被拒的 `To <remote>` 一行会一直挂在
@@ -344,6 +353,7 @@ impl Render for StatusBar {
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
                     .child(SharedString::from(enc))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.encoding_menu_open = !this.encoding_menu_open;
                         this.pending_convert = None;
@@ -366,7 +376,9 @@ impl Render for StatusBar {
                 .bg(colors.sidebar_bg)
                 .border_1()
                 .border_color(colors.border)
-                .rounded(px(crate::ui_kit::theme::RADIUS_XL));
+                .rounded(px(crate::ui_kit::theme::RADIUS_XL))
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
             panel = panel.child(
                 div()

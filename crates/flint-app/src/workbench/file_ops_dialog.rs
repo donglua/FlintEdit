@@ -273,7 +273,7 @@ impl FileOpsDialog {
         self.error = None;
     }
 
-    fn hide_and_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn hide_and_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hide();
         self.overlay_focus.restore_to(window, cx);
     }
@@ -421,7 +421,13 @@ impl Render for FileOpsDialog {
         if let Some(focus) = &self.focus {
             card = card.track_focus(focus);
         }
-        card = card.on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+        card = card.occlude().on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+
+            if ev.keystroke.key == "escape" {
+
+                cx.stop_propagation();
+
+            }
             match ev.keystroke.key.as_str() {
                 "escape" => {
                     this.hide_and_restore(window, cx);

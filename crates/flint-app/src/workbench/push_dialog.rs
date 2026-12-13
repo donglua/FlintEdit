@@ -62,6 +62,7 @@ pub struct PushDialog {
     /// 这个标志用来把「还没加载」与「真的没有远端」区分开。
     pub remotes_loaded: bool,
     focus: Option<FocusHandle>,
+    overlay_focus: OverlayFocus,
 }
 
 impl PushDialog {
@@ -76,6 +77,7 @@ impl PushDialog {
             refreshed: false,
             remotes_loaded: false,
             focus: None,
+            overlay_focus: OverlayFocus::new(),
         }
     }
 
@@ -100,6 +102,7 @@ impl PushDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.overlay_focus.capture_from(window, &*cx);
         self.show(remotes, preview);
         if let Some(focus) = &self.focus {
             focus.focus(window, cx);
@@ -147,6 +150,12 @@ impl PushDialog {
     pub fn hide(&mut self) {
         self.open = false;
         self.confirming_force = false;
+    }
+
+    /// 关闭并把焦点还给打开前的句柄。
+    pub fn hide_and_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hide();
+        self.overlay_focus.restore_to(window, cx);
     }
 
     /// 当前选中的远端名。
@@ -321,8 +330,13 @@ impl Render for PushDialog {
             card = card.track_focus(focus);
         }
         card = card
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let key = ev.keystroke.key.as_str();
+                if key == "escape" {
+                    // 卡片已处理 Esc（关弹窗或取消确认态），不再冒泡到
+                    // 根节点的全局 Esc，避免一次按键连关两层。
+                    cx.stop_propagation();
+                }
                 if this.force_prompt().is_some() {
                     match key {
                         "y" => {
@@ -341,7 +355,7 @@ impl Render for PushDialog {
                 }
                 match key {
                     "escape" => {
-                        this.hide();
+                        this.hide_and_restore(window, cx);
                         cx.emit(PushDialogEvent::Dismiss);
                         cx.notify();
                     }

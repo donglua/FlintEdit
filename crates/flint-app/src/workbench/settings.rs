@@ -482,6 +482,9 @@ impl Render for SettingsModal {
             card = card.track_focus(focus);
         }
         card = card.on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+            if ev.keystroke.key == "escape" {
+                cx.stop_propagation();
+            }
             match ev.keystroke.key.as_str() {
                 // 回车即确认关闭：三项设置改动时已即时保存生效，
                 // 回车不需要再做什么，只关窗并把焦点还回去。

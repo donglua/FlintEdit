@@ -297,6 +297,20 @@ impl TabHost {
         self.diff_view = Some(diff);
     }
 
+    /// 关闭 Diff 范围下拉（Esc / 点击外部）；返回是否原本打开。
+    pub fn close_diff_scope_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.diff_view.clone() {
+            Some(diff) => diff.update(cx, |d, cx| {
+                let was_open = d.close_scope_menu();
+                if was_open {
+                    cx.notify();
+                }
+                was_open
+            }),
+            None => false,
+        }
+    }
+
     /// 切到 Diff Tab（Changes 面板「打开 Diff」/ Stash 预览共用）。
     ///
     /// 未注入 Diff 视图时是空操作：`set_diff_view` 之前没有任何入口

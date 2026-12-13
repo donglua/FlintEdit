@@ -63,6 +63,9 @@ pub fn card(id: &'static str, width: f32, cx: &App) -> Stateful<Div> {
         .border_1()
         .border_color(colors.border)
         .rounded(px(crate::ui_kit::theme::RADIUS_XL))
+        // 卡片阻断命中穿透：点击卡片内任意位置不得落到遮罩上，
+        // 遮罩点击关闭只应由卡片之外的点击触发。
+        .occlude()
 }
 
 /// 弹窗顶部标题栏：左侧标题，右侧提示（通常是「Esc 关闭」）。

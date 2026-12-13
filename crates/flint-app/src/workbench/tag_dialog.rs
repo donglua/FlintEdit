@@ -54,6 +54,7 @@ pub struct TagDialog {
     input: Option<Entity<InputState>>,
     message_input: Option<Entity<InputState>>,
     focus: Option<FocusHandle>,
+    overlay_focus: OverlayFocus,
 }
 
 impl TagDialog {
@@ -69,6 +70,7 @@ impl TagDialog {
             input: None,
             message_input: None,
             focus: None,
+            overlay_focus: OverlayFocus::new(),
         }
     }
 
@@ -133,6 +135,7 @@ impl TagDialog {
         self.new_message.clear();
         self.intent = TagIntent::None;
         self.open = true;
+        self.overlay_focus.capture_from(window, &*cx);
         if let Some(input) = self.input.clone() {
             input.update(cx, |state, cx| {
                 state.set_value("", window, cx);
@@ -148,6 +151,12 @@ impl TagDialog {
         self.creating = false;
         self.new_message.clear();
         self.intent = TagIntent::None;
+    }
+
+    /// 关闭并把焦点还给打开前的句柄。
+    pub fn hide_and_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hide();
+        self.overlay_focus.restore_to(window, cx);
     }
 
     /// 用最新数据替换标签列表，保留筛选与高亮。
@@ -269,7 +278,7 @@ impl TagDialog {
         }
     }
 
-    fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn focus_input(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(input) = &self.input {
             input.update(cx, |state, cx| state.focus(window, cx));
         }
@@ -387,6 +396,11 @@ impl Render for TagDialog {
         card = card
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let key = ev.keystroke.key.as_str();
+                if key == "escape" {
+                    // 卡片已处理 Esc（关弹窗或取消确认态），不再冒泡到
+                    // 根节点的全局 Esc，避免一次按键连关两层。
+                    cx.stop_propagation();
+                }
                 if this.confirm_prompt().is_some() {
                     match key {
                         "y" => {
@@ -415,7 +429,7 @@ impl Render for TagDialog {
                         cx.notify();
                     }
                     "escape" => {
-                        this.hide();
+                        this.hide_and_restore(window, cx);
                         cx.emit(TagDialogEvent::Dismiss);
                         cx.notify();
                     }
@@ -673,6 +687,16 @@ mod tests {
         assert_eq!(d.active, 1);
         d.move_down();
         assert_eq!(d.active, 0, "应回绕");
+    }
+
+    #[test]
+    fn overlay_focus_round_trip_state() {
+        let mut d = TagDialog::new();
+        assert!(!d.overlay_focus.is_open());
+        d.overlay_focus.capture(None);
+        assert!(d.overlay_focus.is_open());
+        assert_eq!(d.overlay_focus.restore(), None);
+        assert!(!d.overlay_focus.is_open());
     }
 
     #[test]

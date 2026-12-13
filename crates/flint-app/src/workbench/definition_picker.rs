@@ -162,6 +162,7 @@ pub struct DefinitionPicker {
     /// 持焦点的元素。`show()` 之前这里为 `None`（无窗口单测路径），
     /// 由 `show_and_focus()` 在真窗口里补上并真正 `focus()`。
     focus: Option<FocusHandle>,
+    overlay_focus: OverlayFocus,
 }
 
 impl Default for DefinitionPicker {
@@ -178,6 +179,7 @@ impl DefinitionPicker {
             candidates: Vec::new(),
             active: 0,
             focus: None,
+            overlay_focus: OverlayFocus::new(),
         }
     }
 
@@ -195,6 +197,7 @@ impl DefinitionPicker {
         if self.focus.is_none() {
             self.focus = Some(cx.focus_handle());
         }
+        self.overlay_focus.capture_from(window, &*cx);
         self.show(symbol, candidates);
         if let Some(focus) = &self.focus {
             focus.focus(window, cx);
@@ -215,6 +218,12 @@ impl DefinitionPicker {
         self.candidates.clear();
         self.symbol.clear();
         self.active = 0;
+    }
+
+    /// 关闭并把焦点还给打开前的句柄。
+    pub fn hide_and_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hide();
+        self.overlay_focus.restore_to(window, cx);
     }
 
     pub fn move_down(&mut self) {
@@ -330,17 +339,6 @@ impl Render for DefinitionPicker {
         }
 
         div()
-            .id("definition-picker-backdrop")
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .items_start()
-            .justify_center()
-            .pt(px(64.))
-            .child(
-                div()
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -349,11 +347,18 @@ impl Render for DefinitionPicker {
                     .bg(colors.sidebar_bg)
                     .border_1()
                     .border_color(colors.border)
-                    .rounded(px(crate::ui_kit::theme::RADIUS_XL))
+            .rounded(px(crate::ui_kit::theme::RADIUS_XL))
+            .occlude()
                     // `track_focus` 是让 `.on_key_down` 生效的前提：
                     // 没有焦点句柄的元素永远收不到键盘事件。
                     .when_some(self.focus.clone(), |el, focus| el.track_focus(&focus))
-                    .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                    .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+
+                        if ev.keystroke.key == "escape" {
+
+                            cx.stop_propagation();
+
+                        }
                         match ev.keystroke.key.as_str() {
                             "up" => {
                                 this.move_up();
@@ -364,7 +369,7 @@ impl Render for DefinitionPicker {
                                 cx.notify();
                             }
                             "escape" => {
-                                this.hide();
+                                this.hide_and_restore(window, cx);
                                 cx.emit(DefinitionPickerEvent::Dismiss);
                                 cx.notify();
                             }
@@ -389,8 +394,7 @@ impl Render for DefinitionPicker {
                                 self.symbol, total
                             ))),
                     )
-                    .child(list),
-            )
+            .child(list)
             .into_any_element()
     }
 }

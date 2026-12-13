@@ -344,6 +344,7 @@ impl Render for FindInFilesPanel {
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
                     if ev.keystroke.key == "escape" {
+                        cx.stop_propagation();
                         cx.emit(FindInFilesEvent::Dismiss);
                     }
                 }))
@@ -495,6 +496,7 @@ impl Render for FindInFilesPanel {
                     // 只能靠点文件树/标签离开，与 QuickOpen 的 Esc 习惯
                     // 不一致（审计小问题实机确认）。
                     "escape" => {
+                        cx.stop_propagation();
                         cx.emit(FindInFilesEvent::Dismiss);
                     }
                     _ => {}
