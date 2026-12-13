@@ -149,8 +149,9 @@ cp -R "$APP_DIR" "$DMG_STAGE/FlintEdit.app"
 ln -s /Applications "$DMG_STAGE/Applications"
 
 printf '==> 打包 %s\n' "$DMG_PATH"
+# zlib-level=9：UDZO 默认压缩级别偏低，最高级别只增加打包耗时。
 hdiutil create -volname "FlintEdit" -srcfolder "$DMG_STAGE" \
-  -ov -format UDZO "$DMG_PATH" >/dev/null
+  -ov -format UDZO -imagekey zlib-level=9 "$DMG_PATH" >/dev/null
 
 # 打包后校验：挂载镜像断言根目录含 FlintEdit.app 及其可执行文件。
 MOUNT_DIR="$STAGE_DIR/mount"
