@@ -730,3 +730,86 @@ macOS 平台初始化冷轮 233 ms，预取遮蔽空间显著更大，
 建窗（X11 窗口 + Vulkan surface，软件渲染环境），应用层
 构造在 1 ms 量级；继续压首帧只能靠平台层或窗口创建方式，
 不在应用代码可削减范围内。
+
+### 优化后 Mac 复测（2026-12-13，同日第二轮）
+
+启动优化（预取并行等四项）落地后同机复测，
+`scripts/bench_gpui.sh --no-dmg`，双后端各 3 轮
+（round 1 为构建后首次启动的 cold 口径，不进 warm 均值；
+未做 `sudo purge`，不是纯冷启动）。恢复场景为 10 Tab
+（`lazy_tabs=9`、`materialized_tabs=1`）。
+
+| 指标 | 门禁 | `gpui-pre` | `gpui-fast` | 判定 |
+| :--- | :--- | ---: | ---: | :--- |
+| 热启动 `first_render_done`（warm 均值，n=2）| ≤ 220 ms | **244 ms**（244 / 244）| **233 ms**（235 / 232）| ❌ 未通过 |
+| 冷轮 `first_render_done` | — | 296 ms | 246 ms | 参考 |
+| warm 外部窗口检出均值 | — | 394 ms | 379 ms | 保守上界 |
+| 10 Tab 稳态内存（eager，`phys_footprint`）| ≤ 50 MB | **44 MB** | **45 MB** | ✅ 通过 |
+| 裸二进制 | — | — | 30,187,488 bytes | 参考 |
+
+优化前 warm 为 267 ms（`gpui-fast`），本轮 233 ms，
+改善 34 ms，但仍高于 220 ms 门禁 13 ms。滚动采样窗口
+峰值内存 `gpui-pre` 56 MB / `gpui-fast` 58 MB，未做手动
+连续滚动大 Diff 时为空闲口径，不与稳态口径混用。
+
+启动阶段明细（冷轮，应用内埋点）：
+
+| 阶段 | `gpui-pre` | `gpui-fast` | 段耗时（fast）|
+| :--- | ---: | ---: | :--- |
+| `main_enter` | 0 ms | 0 ms | — |
+| `prefetch_done` | 15 ms | 16 ms | 预取与平台初始化并行 |
+| `app_run_enter` | 131 ms | 114 ms | 114 ms（平台初始化）|
+| `ui_kit_init_done` | 138 ms | 121 ms | 7 ms |
+| `keys_and_menus_done` | 148 ms | 136 ms | 15 ms |
+| `prefetch_joined` | 149 ms | 136 ms | 等待 0 ms（已遮住）|
+| `window_closure_enter` | 287 ms | 236 ms | 100 ms（平台建窗）|
+| `workbench_new_done` | 288 ms | 236 ms | <1 ms |
+| `attach_repo_done` | 292 ms | 240 ms | 4 ms |
+| `restore_tabs_done` | 292 ms | 241 ms | 1 ms |
+| `window_opened` / `first_render_done` | 296 ms | 246 ms | 5 ms |
+| `initial_status_ready` | 431 ms | 379 ms | 后台 git status |
+
+剩余构成（fast 冷轮 246 ms）：平台初始化 114 ms +
+平台建窗 100 ms 合计 214 ms（87%），应用层同步工作
+（ui_kit 初始化、键位与菜单、Workbench 构造、仓库接入、
+Tab 恢复）合计约 32 ms。窗口选项已核对：无毛玻璃
+（`window_background` 为默认不透明）、标题栏为默认样式、
+几何恢复只传 bounds，无可削减的窗口选项成本；建窗段
+为 NSWindow + Metal surface 创建与任务调度。
+
+在此基础上再落地两项（本轮复测之后，待下轮 Mac 复测）：
+
+1. **渐进式加载**：首帧只呈现最小壳（主题底色、TabBar
+   与面板骨架，占位 store，布局尺寸与最终一致），仓库
+   接入与会话 Tab 恢复排到建窗任务之后异步填充。
+   埋点口径随之区分：`first_render_done` 为壳首帧，
+   新增 `content_ready` 为内容填充完成时刻，
+   `initial_status_ready` 为业务数据就绪；三者分开报告，
+   壳首帧不冒充完整就绪。
+2. **原生菜单延迟安装**：菜单注册排到建窗任务之后，
+   不再占首帧路径；快捷键绑定仍在开窗前同步注册，
+   菜单出现前快捷键由全局绑定处理。
+
+埋点同时细化：`app_constructed` 分开平台对象构造与
+运行循环启动，`keys_done` / `menus_done` 分开键位与
+菜单，`window_open_requested` 分开应用侧同步工作与
+平台建窗。按本轮段耗时估算，两项合计可移出首帧路径
+约 15–20 ms（菜单注册与仓库接入/Tab 恢复），warm
+有望进入 220 ms 内，但以 Mac 复测为准，不预先判定
+通过。若复测仍超门禁，剩余大头为平台初始化与建窗
+（合计约 214 ms 冷轮口径），应用层可削减空间基本
+耗尽，届时可选方案为：接受现状并在发布说明如实
+标注、调整门禁口径（如按后端或冷热分开）、或投入
+平台层（GPUI 后端）优化；门禁调整需单独决策，
+不在此自行变更。
+
+Linux 对照（instabox 无 GPU VM、Xvfb + lavapipe，release，
+打开 FlintEdit 仓库本身、无恢复 Tab，warm 4 轮）：壳首帧
+`first_render_done` 61–63 ms（上一轮 63–64 ms），
+`content_ready` 81–86 ms，`initial_status_ready`
+89–94 ms。阶段分布：`app_constructed` 约 2 ms、
+`app_run_enter` 约 4 ms、`window_open_requested` 约
+5 ms、`window_closure_enter` 约 60–63 ms，即 Linux
+剩余首帧仍几乎全部是平台建窗；菜单与内容填充任务在
+首帧后约 19–20 ms 执行（任务调度间隔，Linux 上菜单
+安装本身为空操作）。

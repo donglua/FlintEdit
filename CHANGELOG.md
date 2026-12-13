@@ -20,6 +20,12 @@
 
 ### Changed
 
+- **启动渐进式加载**：首帧先呈现最小壳（主题底色、TabBar 与
+  面板骨架，布局尺寸与最终一致），仓库接入、会话 Tab 恢复与
+  原生菜单安装在首帧后异步填充；快捷键绑定仍在开窗前同步
+  注册。启动埋点新增 `app_constructed`、`keys_done`、
+  `menus_done`、`window_open_requested`、`content_ready`，
+  壳首帧（`first_render_done`）与内容就绪分开计量。
 - **默认字号**：编辑器等宽字号默认值由 13px 改为 14px，界面
   字号默认保持 13px。字号为逻辑像素，全平台统一默认值；
   已保存的 `settings.json` 值原样保留，不受默认值变更影响。
