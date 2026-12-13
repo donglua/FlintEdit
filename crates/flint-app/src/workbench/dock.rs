@@ -353,7 +353,10 @@ impl Workbench {
     /// 回调里追一个会变的值。
     fn subscribe_system_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let preference = self.theme_preference;
-        theme::sync_with_system(cx, preference, theme::system_dark(window));
+        // 开窗当下先按存储的偏好应用一次：`install()` 只装了默认深色，
+        // 而 `sync_with_system` 对非 System 偏好是空操作，不补这一步
+        // 存储的 Light/Dark 偏好在启动后不会生效。
+        theme::apply_preference(cx, preference, theme::system_dark(window));
         let subscription = cx.observe_window_appearance(window, move |_, window, cx| {
             theme::sync_with_system(cx, preference, theme::system_dark(window));
         });
