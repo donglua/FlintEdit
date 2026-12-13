@@ -227,7 +227,7 @@ impl FlintEditColors {
             editor_bg: c(0x1e2026),
             sidebar_bg: c(0x24262a),
             chrome_bg: c(0x282a2e),
-            border: c(0x393b40),
+            border: c_a(0xffffff, 0.07),
             text: c(0xdfe1e5),
             // Phase 1 修复：旧 `#8a8f98` 在 chrome（4.42）与 overlay（4.08）
             // 上低于 WCAG AA 4.5:1。`#9aa0aa` 在 6 个 Dark 表面上的最小值
@@ -257,7 +257,7 @@ impl FlintEditColors {
             diff_del_inline_bg: c(0x5c3f3f),
             diff_filler_bg: c(0x232528),
             diff_hunk_bg: c(0x33363c),
-            gutter_bg: c(0x24262a),
+            gutter_bg: c(0x1e2026),
             // 行号色与 `text_muted` 同值：旧 `#6b6f78` 在编辑器上仅 3.23，
             // 远低于 AA；行号是小字号文本，同样按 4.5:1 要求。
             gutter_text: c(0x9aa0aa),
@@ -318,7 +318,7 @@ impl FlintEditColors {
             editor_bg: c(0xffffff),
             sidebar_bg: c(0xf3f4f6),
             chrome_bg: c(0xeef0f3),
-            border: c(0xd0d4da),
+            border: c_a(0x000000, 0.08),
             text: c(0x1e2026),
             text_muted: c(0x575e68),
             text_secondary: c(0x3a4048),
@@ -345,7 +345,7 @@ impl FlintEditColors {
             diff_del_inline_bg: c(0xf5c6c0),
             diff_filler_bg: c(0xf7f8fa),
             diff_hunk_bg: c(0xe8eaee),
-            gutter_bg: c(0xf3f4f6),
+            gutter_bg: c(0xffffff),
             gutter_text: c(0x575e68),
 
             status_modified: c(0x275c9e),
@@ -450,31 +450,41 @@ pub const TEXT_MD: f32 = 14.;
 /// 无扩展名用 `File` 语义的空缩写由调用方处理（这里返回灰底
 /// 空串，调用方画通用图标）。
 pub fn file_badge(extension: &str) -> (&'static str, Hsla) {
+    file_badge_for(extension, current_variant() == ThemeVariant::Dark)
+}
+
+/// 文件类型徽标（按主题变体取色）：返回缩写与前景色，调用方以该色
+/// 低透明度作底、原色作字（色调徽标），避免实底色块在列表中抢视觉。
+/// 深色取亮色档、浅色取深色档，两档在各自表面上均可辨。
+pub fn file_badge_for(extension: &str, dark: bool) -> (&'static str, Hsla) {
+    let pick = |dark_hex: u32, light_hex: u32| c(if dark { dark_hex } else { light_hex });
     match extension.to_ascii_lowercase().as_str() {
-        "rs" => ("rs", c(0xc7512c)),
-        "ts" | "tsx" => ("ts", c(0x2f66d0)),
-        "js" | "jsx" | "mjs" | "cjs" => ("js", c(0xb58900)),
-        "json" | "jsonc" => ("{}", c(0xa67c00)),
-        "toml" | "yaml" | "yml" => ("≡", c(0xa67c00)),
-        "md" | "markdown" => ("md", c(0x5b6b7f)),
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" => ("img", c(0x7c4dff)),
-        "py" => ("py", c(0x2c6739)),
-        "go" => ("go", c(0x0f766e)),
-        "java" | "kt" | "kts" => ("jv", c(0xa93140)),
-        "swift" => ("sw", c(0xc7512c)),
-        "c" | "h" => ("c", c(0x5b6b7f)),
-        "cpp" | "cc" | "hpp" => ("c+", c(0x5b6b7f)),
-        "html" | "htm" => ("<>", c(0xc7512c)),
-        "css" | "scss" => ("css", c(0x2f66d0)),
-        "sh" | "bash" | "zsh" => ("sh", c(0x3f4a3a)),
-        "lock" => ("lk", c(0x6b7280)),
-        _ => ("", c(0x6b7280)),
+        "rs" => ("rs", pick(0xe8a07d, 0xb34a1f)),
+        "ts" | "tsx" => ("ts", pick(0x92b6ff, 0x2f5fc4)),
+        "js" | "jsx" | "mjs" | "cjs" => ("js", pick(0xd9bb74, 0x8a6d14)),
+        "json" | "jsonc" => ("{}", pick(0xd9bb74, 0x8a6d14)),
+        "toml" | "yaml" | "yml" => ("\u{2261}", pick(0xd9bb74, 0x8a6d14)),
+        "md" | "markdown" => ("md", pick(0x7cc0bd, 0x2f7f7b)),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" => {
+            ("img", pick(0x8ec796, 0x2c6739))
+        }
+        "py" => ("py", pick(0x8ec796, 0x2c6739)),
+        "go" => ("go", pick(0x74b5b2, 0x0f766e)),
+        "java" | "kt" | "kts" => ("jv", pick(0xf0a3ab, 0xa93140)),
+        "swift" => ("sw", pick(0xe8a07d, 0xb34a1f)),
+        "c" | "h" => ("c", pick(0xa8b3c2, 0x4a5568)),
+        "cpp" | "cc" | "hpp" => ("c+", pick(0xa8b3c2, 0x4a5568)),
+        "html" | "htm" => ("<>", pick(0xe3aa83, 0xb35d2a)),
+        "css" | "scss" => ("css", pick(0xbfa3da, 0x6d4fc4)),
+        "sh" | "bash" | "zsh" => ("sh", pick(0x8ec796, 0x2c6739)),
+        "lock" => ("lk", pick(0xa8aeb8, 0x5f6670)),
+        _ => ("", pick(0xa8aeb8, 0x5f6670)),
     }
 }
 
 /// Diff 页徽标底色（紫底 `±`，与文件徽标同尺寸）。
 pub fn diff_badge_bg() -> Hsla {
-    c(0x7c4dff)
+    c(0xb39dff)
 }
 
 /// 用户在设置里持久化的主题偏好（RFC §4.2 双轨同步不变量）。
@@ -838,14 +848,21 @@ pub fn install(cx: &mut App) {
 /// 浮层阴影（RFC §4.2 `shadow_rgba` 的形状部分，见
 /// `ui_kit::components::overlay`）。
 ///
-/// 单层投影：下偏 8px、模糊 12px、无扩散，颜色取色板的 `shadow`
+/// 双层投影：环境层下偏 16px、模糊 20px，接触层下偏 2px、模糊 4px，无扩散，颜色取色板的 `shadow`
 ///（Dark `rgba(0,0,0,0.36)`、Light `rgba(35,42,52,0.16)`）。
 /// 模糊取 CSS `shadow-lg`（24px）的一半：GPUI 的 `blur_radius` 是高斯
 /// σ，CSS 的 blur 是 2σ，直接照抄会晕开一倍。Mac 实机视觉验收时再微调。
 pub fn overlay_shadow(colors: &FlintEditColors) -> Vec<BoxShadow> {
-    vec![BoxShadow::new(px(0.), px(8.), colors.shadow)
-        .blur_radius(px(12.))
-        .spread_radius(px(0.))]
+    let mut contact = colors.shadow;
+    contact.a *= 0.55;
+    vec![
+        BoxShadow::new(px(0.), px(16.), colors.shadow)
+            .blur_radius(px(20.))
+            .spread_radius(px(0.)),
+        BoxShadow::new(px(0.), px(2.), contact)
+            .blur_radius(px(4.))
+            .spread_radius(px(0.)),
+    ]
 }
 
 /// 按用户偏好安装主题（设置持久化后的入口）。
@@ -1054,17 +1071,17 @@ mod tests {
         }
     }
 
-    /// 浮层阴影：单层、下偏 8px、模糊 12px，颜色取色板的 `shadow`。
+    /// 浮层阴影：双层（环境层下偏 16px 模糊 20px + 接触层下偏 2px 模糊 4px），颜色取色板的 `shadow`。
     #[test]
     fn overlay_shadow_uses_palette_shadow_color() {
         let palette = FlintEditColors::darcula();
         let shadows = overlay_shadow(&palette);
-        assert_eq!(shadows.len(), 1, "浮层阴影目前是单层投影");
+        assert_eq!(shadows.len(), 2, "浮层阴影为双层投影");
         let shadow = &shadows[0];
         assert_eq!(shadow.color, palette.shadow);
         assert_eq!(shadow.offset.x, px(0.));
-        assert_eq!(shadow.offset.y, px(8.));
-        assert_eq!(shadow.blur_radius, px(12.));
+        assert_eq!(shadow.offset.y, px(16.));
+        assert_eq!(shadow.blur_radius, px(20.));
         assert_eq!(shadow.spread_radius, px(0.));
         assert!(!shadow.inset, "浮层阴影是外投影，不是内阴影");
     }
@@ -1082,7 +1099,7 @@ mod tests {
         assert_eq!(palette.surface_input, c(0x1b1c1f));
         assert_eq!(palette.surface_hover, c(0x33363b));
         assert_eq!(palette.surface_active, c(0x3a3e44));
-        assert_eq!(palette.gutter_bg, c(0x24262a));
+        assert_eq!(palette.gutter_bg, palette.editor_bg);
     }
 
     /// 十六进制 → Hsla 的转换必须保真：写错通道会让整块界面偏色。

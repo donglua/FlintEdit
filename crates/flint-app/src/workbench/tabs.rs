@@ -1872,7 +1872,9 @@ pub fn encode_with_choice(
 }
 
 /// Tab 文件类型徽标：16×16 色块 + 缩写白字（docs/DESIGN.md §7）。
-fn file_badge_element(label: &str, bg: Hsla) -> Div {
+fn file_badge_element(label: &str, fg: Hsla) -> Div {
+    let mut bg = fg;
+    bg.a = 0.16;
     div()
         .w(px(16.))
         .h(px(16.))
@@ -1883,8 +1885,8 @@ fn file_badge_element(label: &str, bg: Hsla) -> Div {
         .rounded(px(theme::RADIUS_SM))
         .bg(bg)
         .text_size(px(8.))
-        .font_weight(FontWeight::BOLD)
-        .text_color(white())
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(fg)
         .child(SharedString::from(label.to_string()))
 }
 

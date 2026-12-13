@@ -368,7 +368,9 @@ fn render_tree_row(
             .into_any_element()
     } else {
         let ext = row.label.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
-        let (badge, bg) = theme::file_badge(ext);
+        let (badge, fg) = theme::file_badge(ext);
+        let mut bg = fg;
+        bg.a = 0.16;
         if badge.is_empty() {
             div()
                 .w(px(16.))
@@ -391,8 +393,8 @@ fn render_tree_row(
                 .rounded(px(theme::RADIUS_SM))
                 .bg(bg)
                 .text_size(px(8.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(white())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(fg)
                 .child(SharedString::from(badge))
                 .into_any_element()
         }
