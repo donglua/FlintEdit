@@ -64,8 +64,10 @@
 拖拽悬停边框环、链接与焦点边框。不用 `accent` 作大面积底色，
 不用 `accent` 色文字压在 `selection_bg` 上（对比度不足）。
 
-危险操作用 `danger` 色文字 + `diff_del_bg` 悬停底，不做实底红
-按钮。成功/警告分别用 `success` / `warning`，只作状态提示。
+危险操作：确认对话框的危险按钮用实底 `danger_bg` + 白字
+（悬停 `danger_bg_hover`，配白字过 AA；`danger` 文字色本身
+不作实底）；行内危险入口用 `danger` 色文字 + `diff_del_bg`
+悬停底。成功/警告分别用 `success` / `warning`，只作状态提示。
 
 ## 5. 间距
 
@@ -138,9 +140,17 @@ Diff 页徽标为紫底 `±`。徽标色为固定色板（`theme::file_badge`）
 - **状态栏**：24px，`chrome_bg` 底 + 上 `border` 线，
   `TEXT_XS` 次要文字；状态片段用 `RADIUS_SM` 小块，语义色
   只作文字色或浅底。
-- **按钮**：`RADIUS_MD`。Primary 为 `accent` 实底白字；
-  Secondary 为 `surface_input` 底 + `border` 描边；Ghost 无边框
-  悬停现 `surface_hover`；Danger 见 §4。
+- **按钮**：`RADIUS_MD`，统一走 `FlintButton` 原语。Primary 为
+  `accent` 实底白字（悬停 `accent_hover`）；Secondary 为
+  `surface_hover` 灰底 + `border_strong` 描边（悬停
+  `surface_active`）；Ghost 无边框悬停现 `surface_hover`；
+  Danger 见 §4。对话框按钮用 Md 尺寸（28px 高、最小宽 76px、
+  半粗），禁用态统一灰底 + `text_muted`。
+- **确认对话框**：440px 宽、20px 内边距、12px 纵向间距；
+  标题 `TEXT_MD` 半粗，正文界面字号 + `text_secondary` +
+  1.45 倍行高，错误行用 `danger` 文字色；按钮取消在左、
+  默认动作在右，回车确认、Esc 取消。列表型弹窗卡片内边距
+  12px、间距 8px，标题同为 `TEXT_MD` 半粗。
 - **输入框**：`surface_input` 底 + `border` 描边 +
   `RADIUS_MD`，焦点边框 `accent`。
 - **浮层**：`surface_overlay` 底 + `border_strong` 描边 +
