@@ -48,6 +48,43 @@ use flint_core::RepoWriteQueue;
 /// 替代 RFC-001 示例的 `com.donglua.flintedit`。
 const APP_ID: &str = "io.github.donglua.flintedit";
 
+/// 全部窗口共用的 `WindowOptions`：标题 + app_id + 平台标题栏形态。
+///
+/// macOS 走 Overlay Titlebar：系统标题栏透明，红绿灯融入应用自绘的
+/// 40px 顶部栏（`workbench::dock`），标题栏与工具栏合一。红绿灯
+/// 位置按顶部栏高度对齐：按钮直径约 14px，纵向居中于 40px 栏
+/// （y = (40 - 14) / 2 = 13），左侧留白 12px 与栏内边距一致；
+/// 顶部栏左侧为红绿灯预留 78px（12 + 3*14 + 2*8 间距 + 8 间隔），
+/// 全屏时红绿灯隐藏、预留收回。拖拽由顶部栏自绘区承担
+/// （`app_owns_titlebar_drag`），双击走系统标题栏双击语义
+/// （缩放/最小化跟随系统设置）。
+///
+/// Linux 保持原生标题栏与现有顶部栏形态，不做透明化。
+/// 毛玻璃/半透明背景默认不开：无实机性能数据前不引入。
+fn window_options(title: Option<SharedString>) -> WindowOptions {
+    #[cfg(target_os = "macos")]
+    let titlebar = Some(TitlebarOptions {
+        title,
+        appears_transparent: true,
+        traffic_light_position: Some(point(px(12.), px(13.))),
+    });
+    #[cfg(not(target_os = "macos"))]
+    let titlebar = Some(TitlebarOptions {
+        title,
+        ..Default::default()
+    });
+    WindowOptions {
+        titlebar,
+        // Wayland 合成器靠 `app_id` 关联应用图标与任务栏分组；缺失时任务栏
+        // 只显示占位图标。必须与 `packaging/linux/io.github.donglua.flintedit.desktop`
+        // 的文件名严格一致，否则匹配不上。macOS 忽略该字段。
+        app_id: Some(APP_ID.to_string()),
+        #[cfg(target_os = "macos")]
+        app_owns_titlebar_drag: true,
+        ..Default::default()
+    }
+}
+
 /// 应用级共享运行时：多窗口注册表 + 共享写队列 + 会话存储。
 struct AppRuntime {
     session_store: Arc<SessionStore>,
@@ -338,15 +375,7 @@ fn open_repo_window(
 
     let options = WindowOptions {
         window_bounds: bounds.map(WindowBounds::Windowed),
-        titlebar: Some(TitlebarOptions {
-            title: Some(SharedString::from("FlintEdit")),
-            ..Default::default()
-        }),
-        // Wayland 合成器靠 `app_id` 关联应用图标与任务栏分组；缺失时任务栏
-        // 只显示占位图标。必须与 `packaging/linux/io.github.donglua.flintedit.desktop`
-        // 的文件名严格一致，否则匹配不上。macOS 忽略该字段。
-        app_id: Some(APP_ID.to_string()),
-        ..Default::default()
+        ..window_options(Some(SharedString::from("FlintEdit")))
     };
 
     let rt_for_win = runtime.clone();
@@ -492,12 +521,9 @@ fn open_empty_window_for(
     runtime: Rc<AppRuntime>,
     cx: &mut App,
 ) {
-    // 空窗口同样要带 `app_id`：否则从「未打开仓库」状态启动时，
-    // Wayland 下这个窗口就没有应用身份，任务栏图标与分组都会丢。
-    let options = WindowOptions {
-        app_id: Some(APP_ID.to_string()),
-        ..Default::default()
-    };
+    // 空窗口同样走共用选项：`app_id` 缺失时 Wayland 下窗口没有
+    // 应用身份，macOS 下红绿灯也需与顶部栏对齐。
+    let options = window_options(Some(SharedString::from("FlintEdit")));
     gpui_kit::open_window(options, cx, move |window, cx| {
         let view = cx.new(|cx| {
             let mut wb = Workbench::new(window, cx);
@@ -597,14 +623,7 @@ fn open_plain_directory_window(
     cx: &mut App,
     untitled: bool,
 ) {
-    let options = WindowOptions {
-        titlebar: Some(TitlebarOptions {
-            title: Some(SharedString::from("FlintEdit")),
-            ..Default::default()
-        }),
-        app_id: Some(APP_ID.to_string()),
-        ..Default::default()
-    };
+    let options = window_options(Some(SharedString::from("FlintEdit")));
     let dir_for_win = dir.clone();
     gpui_kit::open_window(options, cx, move |window, cx| {
         let session_store = runtime.session_store.clone();
@@ -644,14 +663,7 @@ fn open_single_file_window(path: PathBuf, runtime: Rc<AppRuntime>, cx: &mut App)
         eprintln!("无法打开文件 {}：没有文件名", path.display());
         return;
     };
-    let options = WindowOptions {
-        titlebar: Some(TitlebarOptions {
-            title: Some(SharedString::from(format!("FlintEdit — {name}"))),
-            ..Default::default()
-        }),
-        app_id: Some(APP_ID.to_string()),
-        ..Default::default()
-    };
+    let options = window_options(Some(SharedString::from(format!("FlintEdit — {name}"))));
     let parent_for_win = parent.clone();
     let name_for_win = name.clone();
     gpui_kit::open_window(options, cx, move |window, cx| {

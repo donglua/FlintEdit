@@ -3467,11 +3467,14 @@ impl Render for Workbench {
                 )
         });
 
-        // 顶部 chrome 条：分支胶囊 + 标签入口（效果图标题栏位置；Linux
-        // 原生标题栏之下、内容区顶部）。非 Git 或分支未读到时整条不画，
-        // 不留空带。分支胶囊点击沿用 BranchPopover（与 ⌘B / 菜单同一
-        // 入口）；标签弹窗此前只有 macOS 菜单入口，Linux 无从打开，
-        // 因此在胶囊旁常驻一个「标签」入口（两平台一致）。
+        // 顶部 chrome 条：项目名 + 分支胶囊 + 标签入口。macOS 为
+        // Overlay Titlebar（系统标题栏透明、红绿灯融入本栏，见
+        // `main::window_options`），本栏即标题栏：常驻渲染，左侧为
+        // 红绿灯预留空间（全屏时收回），空白区可拖拽移窗、双击
+        // 走系统标题栏双击语义。Linux 原生标题栏之下、内容区顶部，
+        // 形态不变。非 Git 或分支未读到时只保留项目名/应用名与
+        // 搜索、设置入口，分支与同步动作不画。分支胶囊点击沿用
+        // BranchPopover（与 ⌘B / 菜单同一入口）；标签入口两平台一致。
         let branch_pill = {
             let store = self.repo_store.read(cx);
             store.status.as_ref().and_then(|status| {
@@ -3490,7 +3493,8 @@ impl Render for Workbench {
             .root()
             .and_then(|r| r.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_default();
-        let top_bar = branch_pill.map(|label| {
+        let has_branch = branch_pill.is_some();
+        let top_bar = {
             // 顶部栏右侧动作按钮（图标 + 英文标签，Ghost 样式）。
             let sync_button = |id: &'static str,
                                icon_name: FlintIconName,
@@ -3517,6 +3521,7 @@ impl Render for Workbench {
                     }))
             };
             div()
+                .id("top-bar")
                 .flex()
                 .flex_row()
                 .items_center()
@@ -3524,6 +3529,11 @@ impl Render for Workbench {
                 .h(px(40.))
                 .flex_shrink_0()
                 .px_3()
+                // macOS 红绿灯预留：12 左留白 + 3*14 按钮 + 2*8 间距
+                // + 8 与项目名间隔 = 78；全屏红绿灯隐藏，收回预留。
+                .when(cfg!(target_os = "macos") && !window.is_fullscreen(), |d| {
+                    d.pl(px(78.))
+                })
                 .bg(colors.chrome_bg)
                 .border_b_1()
                 .border_color(colors.border)
@@ -3543,54 +3553,81 @@ impl Render for Workbench {
                         .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(colors.text)
                         .child(icon(FlintIconName::FolderGit2))
-                        .child(SharedString::from(project_name.clone()))
+                        .child(SharedString::from(if project_name.is_empty() {
+                            "FlintEdit".to_string()
+                        } else {
+                            project_name.clone()
+                        }))
                         .child(icon(FlintIconName::ChevronDown))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.open_repo_picker(cx);
                         })),
                 )
-                .child(
-                    div()
-                        .id("branch-pill")
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .px_2()
-                        .py_1()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(colors.surface_hover))
-                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                        .text_color(colors.text)
-                        .child(icon(FlintIconName::GitBranch))
-                        .child(SharedString::from(label))
-                        .child(icon(FlintIconName::ChevronDown))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_branch_popover(window, cx);
-                        })),
-                )
-                .child(
-                    div()
-                        .id("tag-entry")
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .px_2()
-                        .py_1()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
-                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                        .text_color(colors.text_muted)
-                        .child("标签")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.tag_target_oid = None;
-                            this.open_tag_dialog(window, cx);
-                        })),
-                )
-                .child(div().flex_1())
+                .when_some(branch_pill, |bar, label| {
+                    bar.child(
+                        div()
+                            .id("branch-pill")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .py_1()
+                            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(colors.surface_hover))
+                            .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                            .text_color(colors.text)
+                            .child(icon(FlintIconName::GitBranch))
+                            .child(SharedString::from(label))
+                            .child(icon(FlintIconName::ChevronDown))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_branch_popover(window, cx);
+                            })),
+                    )
+                })
+                .when(has_branch, |bar| {
+                    bar.child(
+                        div()
+                            .id("tag-entry")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .py_1()
+                            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
+                            .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                            .text_color(colors.text_muted)
+                            .child("标签")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.tag_target_oid = None;
+                                this.open_tag_dialog(window, cx);
+                            })),
+                    )
+                })
+                // 空白拖拽区：macOS Overlay Titlebar 下拖拽移窗与
+                // 双击缩放/最小化（系统设置语义）；Linux 原生标题栏
+                // 已承担拖拽，本区仅作间隔。
+                .child(div().id("top-bar-drag").flex_1().h_full().when(
+                    cfg!(target_os = "macos"),
+                    |d| {
+                        d.window_control_area(WindowControlArea::Drag)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|_, event: &MouseDownEvent, window, _| {
+                                    if event.click_count == 1 {
+                                        window.start_window_move();
+                                    }
+                                }),
+                            )
+                            .on_double_click(|_, window, _| {
+                                window.titlebar_double_click();
+                            })
+                    },
+                ))
                 .child(
                     div()
                         .id("top-search")
@@ -3625,28 +3662,30 @@ impl Render for Workbench {
                             this.open_settings(window, cx);
                         })),
                 )
-                .child(sync_button(
-                    "top-fetch",
-                    FlintIconName::Download,
-                    "Fetch",
-                    SyncAction::Fetch,
-                    cx,
-                ))
-                .child(sync_button(
-                    "top-pull",
-                    FlintIconName::ArrowDownToLine,
-                    "Pull",
-                    SyncAction::Pull,
-                    cx,
-                ))
-                .child(sync_button(
-                    "top-push",
-                    FlintIconName::ArrowUpFromLine,
-                    "Push",
-                    SyncAction::Push,
-                    cx,
-                ))
-        });
+                .when(has_branch, |bar| {
+                    bar.child(sync_button(
+                        "top-fetch",
+                        FlintIconName::Download,
+                        "Fetch",
+                        SyncAction::Fetch,
+                        cx,
+                    ))
+                    .child(sync_button(
+                        "top-pull",
+                        FlintIconName::ArrowDownToLine,
+                        "Pull",
+                        SyncAction::Pull,
+                        cx,
+                    ))
+                    .child(sync_button(
+                        "top-push",
+                        FlintIconName::ArrowUpFromLine,
+                        "Push",
+                        SyncAction::Push,
+                        cx,
+                    ))
+                })
+        };
 
         let mut root = div()
             .track_focus(&self.focus)
@@ -4066,7 +4105,7 @@ impl Render for Workbench {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .when_some(top_bar, |d, bar| d.child(bar))
+                    .child(top_bar)
                     .when_some(init_banner, |d, banner| d.child(banner))
                     .child(
                         div()

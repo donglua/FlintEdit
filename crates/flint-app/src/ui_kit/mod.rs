@@ -46,6 +46,7 @@ pub mod prelude {
     // platform::* 导出到 gpui 根命名空间。
     pub use gpui_kit::{
         point, uniform_list, AnyWindowHandle, TaskExt as _, TitlebarOptions, WindowBounds,
+        WindowControlArea,
     };
 
     // 字体构造与字体描述。只有 `ui_kit/theme.rs` 的等宽字体探测用到：
@@ -75,6 +76,8 @@ pub mod prelude {
     pub use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
     pub use gpui_kit::component::theme::Theme;
     pub use gpui_kit::{ScrollStrategy, UniformListScrollHandle};
+    // 双击标题栏缩放（macOS Overlay Titlebar 拖拽区）。
+    pub use gpui_kit::component::InteractiveElementExt as _;
 
     // Markdown 预览富文本：`StyledText` 高亮区间 + 等宽字体覆盖，
     // 以及预览列的滚动句柄。业务代码不直接 `use gpui_kit`，经此中转。
