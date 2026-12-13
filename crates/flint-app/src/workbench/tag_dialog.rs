@@ -16,6 +16,7 @@
 //! - 标签删除不可恢复（reflog 不覆盖 `refs/tags`），必须确认。
 //! - 推送会写到远端、可能触发 CI 与发布流程，同样必须确认。
 
+use crate::ui_kit::motion;
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme;
 use crate::workbench::dialog_shell as shell;
@@ -386,7 +387,13 @@ impl Render for TagDialog {
                         )),
                 );
 
-            list = list.child(row);
+            list = list.child(motion::selection_transition(
+                SharedString::from(format!("tag-row-{i}")),
+                is_active,
+                colors.editor_bg,
+                colors.selection_bg,
+                row,
+            ));
         }
 
         let mut card = shell::card("tag-dialog-card", shell::DIALOG_WIDTH, cx);

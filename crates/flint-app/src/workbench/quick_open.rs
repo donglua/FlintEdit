@@ -7,6 +7,7 @@
 //! 一个刻意的取舍：**不做文件内容搜索**，只按路径匹配。
 //! 全仓检索需要 ripgrep 级别的索引，与本视图的「毫秒级弹窗」定位冲突。
 
+use crate::ui_kit::motion;
 use crate::ui_kit::prelude::*;
 
 use crate::state::rank_paths;
@@ -193,8 +194,7 @@ impl Render for QuickOpen {
                 colors.editor_bg
             };
             let path_for_click = path.clone();
-            list = list.child(
-                div()
+            let row = div()
                     .id(ElementId::Name(SharedString::from(format!("qo-{i}"))))
                     .px_2()
                     .py_1()
@@ -212,8 +212,14 @@ impl Render for QuickOpen {
                         this.hide();
                         cx.emit(QuickOpenEvent::OpenFile(path_for_click.clone()));
                         cx.notify();
-                    })),
-            );
+                    }));
+            list = list.child(motion::selection_transition(
+                SharedString::from(format!("qo-{i}")),
+                is_active,
+                colors.editor_bg,
+                colors.selection_bg,
+                row,
+            ));
         }
 
         let mut card = div()

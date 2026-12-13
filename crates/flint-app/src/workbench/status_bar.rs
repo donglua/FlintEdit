@@ -16,6 +16,7 @@ use crate::ui_kit::prelude::*;
 use flint_core::text::encoding::EncodingChoice;
 
 use crate::state::RepoStore;
+use crate::ui_kit::motion;
 use crate::ui_kit::theme;
 
 /// 编码选择器里的可选项。
@@ -286,15 +287,18 @@ impl Render for StatusBar {
         }
 
         if let Some(toast) = self.toast.clone() {
-            left = left.child(
-                div()
+            // 代次作动画 id：连续 Toast 每条都重播滑入。
+            let toast_el = div()
                     .px_2()
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .bg(colors.selection_bg)
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text)
-                    .child(SharedString::from(toast)),
-            );
+                    .child(SharedString::from(toast));
+            left = left.child(motion::toast_in(
+                ElementId::NamedInteger("statusbar-toast".into(), self.toast_generation),
+                toast_el,
+            ));
         }
 
         if self.can_undo_discard {

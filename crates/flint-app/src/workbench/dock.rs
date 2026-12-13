@@ -14,6 +14,7 @@ use flint_core::RepoWatcher;
 
 use crate::platform::menus::app_actions::*;
 use crate::state::{RepoEvent, RepoStore, StoreHandle};
+use crate::ui_kit::motion;
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme;
 use crate::views::{
@@ -4331,7 +4332,7 @@ impl Render for Workbench {
                                     cx.notify();
                                 })),
                         )
-                        .child(qo),
+                        .child(motion::pop_in("quick-open-pop", qo)),
                 );
             }
         }
@@ -4467,7 +4468,13 @@ impl Modal {
         } else {
             overlay.items_start().pt(px(64.))
         };
-        overlay.child(backdrop).child(entity).into_any_element()
+        overlay
+            .child(backdrop)
+            .child(motion::pop_in(
+                ElementId::Name(SharedString::from(format!("{id}-pop"))),
+                entity,
+            ))
+            .into_any_element()
     }
 }
 

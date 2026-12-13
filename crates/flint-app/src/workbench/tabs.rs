@@ -17,6 +17,7 @@ use flint_core::session::{SessionStore, TabSnapshot};
 use flint_core::text::encoding::{DecodedText, EncodingChoice, LineEnding};
 
 use crate::state::{Debounce, LazyTabMeta, RepoStore, TabStore};
+use crate::ui_kit::motion;
 use crate::ui_kit::theme;
 
 /// 单层统一 TabBar 高度（RFC-001 §4.3：40px）。
@@ -2077,7 +2078,7 @@ impl Render for TabHost {
             } else {
                 chip.hover(|s| s.bg(colors.surface_hover))
             };
-            scroll_area = scroll_area.child(chip);
+            scroll_area = scroll_area.child(motion::fade_in("tab-diff-in", motion::TAB_IN, chip));
         }
 
         for (i, tab) in self.tabs.tabs.iter().enumerate() {
@@ -2186,7 +2187,11 @@ impl Render for TabHost {
             } else {
                 tab_el.hover(|s| s.bg(colors.surface_hover))
             };
-            scroll_area = scroll_area.child(tab_el);
+            scroll_area = scroll_area.child(motion::fade_in(
+                ElementId::Name(SharedString::from(format!("tab-in-{}", tab.path))),
+                motion::TAB_IN,
+                tab_el,
+            ));
         }
 
         // 溢出箭头：仅在对应方向还有滚出可见区的 Tab 时出现，

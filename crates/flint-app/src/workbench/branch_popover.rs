@@ -19,6 +19,7 @@
 //!   非强制删除，需要强删的场景应由用户明确去终端操作 —— 一个误点就丢掉
 //!   未合并分支的风险，不值得为省一次切终端而承担。
 
+use crate::ui_kit::motion;
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme;
 use crate::workbench::dialog_shell as shell;
@@ -462,7 +463,13 @@ impl Render for BranchPopover {
                 );
             }
 
-            list = list.child(row);
+            list = list.child(motion::selection_transition(
+                SharedString::from(format!("branch-row-{i}")),
+                is_active,
+                colors.editor_bg,
+                colors.selection_bg,
+                row,
+            ));
         }
 
         // Phase 3：卡片改用 `ui_kit` 的 `overlay_card`（`surface_overlay` 底 +
