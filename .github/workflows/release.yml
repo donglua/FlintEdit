@@ -1,0 +1,97 @@
+# 发布包构建与上传。推送 v* tag 时自动运行；也可手动指定已有 tag
+# 重跑（例如补传资产），构建内容始终取该 tag 的代码。
+# Linux 使用 ubuntu-22.04（glibc 2.35），与发布兼容口径一致。
+# macOS 产物未签名、未公证。
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload assets for"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    name: Linux package
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # 仓库使用 SHA-256 对象格式；actions/checkout v6 起支持。
+      - name: Check out tag
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfontconfig1-dev libfreetype6-dev libwayland-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev \
+            libdbus-1-dev libssl-dev libvulkan-dev \
+            mesa-vulkan-drivers libgl1-mesa-dri xz-utils
+
+      - name: Show toolchain
+        run: rustup show
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: linux-release-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-release-cargo-
+
+      - name: Package Linux tar.xz
+        run: bash scripts/package_linux.sh --version "$TAG" --skip-appimage
+
+      - name: Upload to GitHub Release
+        run: |
+          ls -lh release-assets/
+          gh release upload "$TAG" release-assets/*.tar.xz --clobber
+
+  macos:
+    name: macOS package
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out tag
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - name: Show toolchain
+        run: rustup show
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-release-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: macos-release-cargo-
+
+      - name: Package macOS dmg
+        run: bash scripts/package_macos.sh --version "$TAG"
+
+      - name: Upload to GitHub Release
+        run: |
+          ls -lh release-assets/
+          gh release upload "$TAG" release-assets/*.dmg --clobber
