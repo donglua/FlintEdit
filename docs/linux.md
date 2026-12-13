@@ -188,6 +188,14 @@ macOS（macos-latest），均执行
 `rust-toolchain.toml` 决定。CI 只做构建与测试，不产出发布包；
 macOS GUI、IME 与打包不在 CI 范围内，仍待实机验证。
 
+仓库使用 SHA-256 对象格式（提交 SHA 为 64 位十六进制）。
+`actions/checkout` 以 SHA-1 初始化本地仓库，拉取时会报
+`mismatched algorithms: client sha1; server sha256`，因此
+workflow 不使用该 action，改为显式
+`git init --object-format=sha256` 后按触发 ref 拉取并检出
+`FETCH_HEAD`；访问令牌经 HTTP extraheader 传递，不写入
+remote URL 配置。本地克隆需 git 2.40 或更新版本。
+
 Linux CI 镜像的 glibc 高于发布兼容口径（2.35），CI 产物不得
 用作发布包。发布构建固定 glibc 2.35 口径时常用 ubuntu-22.04
 镜像，但该镜像将于 **2027-04-17 完全停止支持**。发布构建的
