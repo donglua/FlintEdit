@@ -553,7 +553,7 @@ pub fn parse_inline(text: &str) -> Vec<MdSpan> {
         let mut consumed_pair = false;
         for (marker, kind) in [("**", 0u8), ("__", 0), ("~~", 1)] {
             if rest.starts_with(marker) {
-                if let Some(end) = rest[2..].find(marker) {
+                if let Some(end) = find_closing_pair(&rest[2..], marker) {
                     if end > 0 {
                         flush(&mut buf, &mut spans);
                         let inner = parse_inline(&rest[2..2 + end]);
@@ -598,6 +598,23 @@ pub fn parse_inline(text: &str) -> Vec<MdSpan> {
     }
     flush(&mut buf, &mut spans);
     spans
+}
+
+/// 找双字符标记的闭合位置。`***` 三连时优先靠后的 `**`：
+/// `**粗 *粗斜***` 的闭合是最后两个星号，取第一个会把斜体
+/// 的闭合星号吞进粗体内容。
+fn find_closing_pair(haystack: &str, marker: &str) -> Option<usize> {
+    let mut search_from = 0;
+    loop {
+        let rel = haystack[search_from..].find(marker)?;
+        let pos = search_from + rel;
+        let after = &haystack[pos + marker.len()..];
+        if after.starts_with(marker.chars().next().unwrap()) && marker != "~~" {
+            search_from = pos + 1;
+            continue;
+        }
+        return Some(pos);
+    }
 }
 
 /// 解析 `[label](url)` 中 `](url)` 部分的后续：入参是 `[` 之后的内容，
@@ -712,6 +729,14 @@ mod tests {
     fn unclosed_markers_stay_literal_and_snake_case_safe() {
         let spans = parse_inline("未闭合 **粗体 与 snake_case_name");
         assert_eq!(text_of(&spans), "未闭合 **粗体 与 snake_case_name");
+    }
+
+    #[test]
+    fn nested_bold_italic_triple_star() {
+        let spans = parse_inline("**粗 *粗斜*** 尾");
+        assert_eq!(text_of(&spans), "粗 粗斜 尾");
+        let MdSpan::Bold(inner) = &spans[0] else { panic!("{spans:?}") };
+        assert!(inner.iter().any(|s| matches!(s, MdSpan::Italic(_))));
     }
 
     #[test]
