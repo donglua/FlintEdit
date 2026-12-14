@@ -391,6 +391,14 @@ pub fn ai_generate_blocked_reason(has_staged: bool, has_profile: bool) -> Option
     }
 }
 
+/// 状态行去重：与常驻禁用理由同文案时不重复渲染。
+pub fn visible_ai_status<'a>(
+    status: Option<&'a str>,
+    blocked: Option<&str>,
+) -> Option<&'a str> {
+    status.filter(|s| Some(*s) != blocked)
+}
+
 /// 清理模型输出：去掉整体代码块围栏与首尾空白，保留正文原样。
 pub fn clean_generated_message(text: &str) -> String {
     let trimmed = text.trim();
@@ -749,7 +757,8 @@ impl ChangesPanel {
             (!staged.is_empty(), store.repo().cloned(), titles)
         };
         if !has_staged {
-            self.ai_status = ai_generate_blocked_reason(false, true).map(str::to_string);
+            // 禁用理由由渲染层常驻显示，不再写入状态行，避免重复。
+            self.ai_status = None;
             self.ai_status_is_error = false;
             cx.notify();
             return;
@@ -1755,7 +1764,9 @@ impl Render for ChangesPanel {
                 );
             }
         }
-        if let Some(status) = self.ai_status.clone() {
+        if let Some(status) =
+            visible_ai_status(self.ai_status.as_deref(), ai_blocked).map(str::to_string)
+        {
             commit_panel = commit_panel.child(
                 div()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
@@ -2225,6 +2236,15 @@ mod tests {
         assert_eq!(ai_generate_blocked_reason(false, false), None);
         assert_eq!(ai_generate_blocked_reason(true, true), None);
         assert!(ai_generate_blocked_reason(false, true).is_some());
+    }
+
+    #[test]
+    fn visible_ai_status_dedupes_blocked_reason() {
+        let blocked = ai_generate_blocked_reason(false, true);
+        assert_eq!(visible_ai_status(blocked, blocked), None);
+        assert_eq!(visible_ai_status(Some("done"), blocked), Some("done"));
+        assert_eq!(visible_ai_status(None, blocked), None);
+        assert_eq!(visible_ai_status(Some("done"), None), Some("done"));
     }
 
     #[test]
