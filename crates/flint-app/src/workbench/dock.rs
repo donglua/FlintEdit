@@ -3586,16 +3586,11 @@ impl Render for Workbench {
                         ))),
                 )
                 .child(
-                    div()
+                    FlintButton::new("初始化 Git 仓库")
+                        .variant(ButtonVariant::Primary)
+                        .size(ButtonSize::Sm)
+                        .render(&colors)
                         .id("init-repo-button")
-                        .px_3()
-                        .py_1()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                        .cursor_pointer()
-                        .bg(colors.accent)
-                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                        .text_color(colors.accent_fg)
-                        .child("初始化 Git 仓库")
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(dir) = this.pending_init_root.clone() {
                                 this.pending_init_root = None;
@@ -3604,14 +3599,11 @@ impl Render for Workbench {
                         })),
                 )
                 .child(
-                    div()
+                    FlintButton::icon_only(FlintIconName::X)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .render(&colors)
                         .id("dismiss-init-banner")
-                        .px_2()
-                        .py_1()
-                        .cursor_pointer()
-                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                        .text_color(colors.text_muted)
-                        .child("×")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.pending_init_root = None;
                             cx.notify();
@@ -3655,21 +3647,14 @@ impl Render for Workbench {
                                text: &'static str,
                                action: SyncAction,
                                cx: &mut Context<Self>| {
-                div()
+                FlintButton::new(text)
+                    .icon(icon_name)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .render(&colors)
                     .id(id)
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .px_2()
-                    .py_1()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                    .cursor_pointer()
+                    .text_color(colors.text_secondary)
                     .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
-                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                    .text_color(colors.text_muted)
-                    .child(icon(icon_name))
-                    .child(text)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.run_sync(action, cx);
                     }))
@@ -3698,13 +3683,14 @@ impl Render for Workbench {
                         .flex_row()
                         .items_center()
                         .gap_1()
-                        .px_2()
-                        .py_1()
+                        .h(px(26.))
+                        .px_2p5()
                         .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                         .cursor_pointer()
                         .bg(colors.surface_hover)
                         .hover(|s| s.bg(colors.surface_active))
                         .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(colors.text)
                         .child(icon(if project_name.is_empty() {
                             FlintIconName::FolderOpen
@@ -3729,12 +3715,13 @@ impl Render for Workbench {
                             .flex_row()
                             .items_center()
                             .gap_1()
-                            .px_2()
-                            .py_1()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                            .h(px(26.))
+                            .px_3()
+                            .rounded_full()
                             .cursor_pointer()
-                            .hover(|s| s.bg(colors.surface_hover))
-                            .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                            .bg(colors.selection_bg)
+                            .hover(|s| s.bg(colors.surface_active))
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text)
                             .child(icon(FlintIconName::GitBranch))
                             .child(SharedString::from(label))
@@ -3746,20 +3733,13 @@ impl Render for Workbench {
                 })
                 .when(has_branch, |bar| {
                     bar.child(
-                        div()
+                        FlintButton::new("标签")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .render(&colors)
                             .id("tag-entry")
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .px_2()
-                            .py_1()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                            .cursor_pointer()
+                            .text_color(colors.text_secondary)
                             .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
-                            .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                            .text_color(colors.text_muted)
-                            .child("标签")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.tag_target_oid = None;
                                 this.open_tag_dialog(window, cx);
@@ -3787,61 +3767,52 @@ impl Render for Workbench {
                     },
                 ))
                 .child(
-                    div()
+                    FlintButton::icon_only(FlintIconName::Search)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Md)
+                        .render(&colors)
                         .id("top-search")
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(28.))
-                        .h(px(28.))
-                        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                        .cursor_pointer()
+                        .text_color(colors.text_secondary)
                         .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
-                        .text_color(colors.text_muted)
-                        .child(icon(FlintIconName::Search))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_find_in_files(window, cx);
                         })),
                 )
                 .child(
-                    div()
+                    FlintButton::icon_only(FlintIconName::Settings)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Md)
+                        .render(&colors)
                         .id("top-settings")
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(28.))
-                        .h(px(28.))
-                        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                        .cursor_pointer()
+                        .text_color(colors.text_secondary)
                         .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
-                        .text_color(colors.text_muted)
-                        .child(icon(FlintIconName::Settings))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_settings(window, cx);
                         })),
                 )
                 .when(has_branch, |bar| {
-                    bar.child(sync_button(
-                        "top-fetch",
-                        FlintIconName::Download,
-                        "Fetch",
-                        SyncAction::Fetch,
-                        cx,
-                    ))
-                    .child(sync_button(
-                        "top-pull",
-                        FlintIconName::ArrowDownToLine,
-                        "Pull",
-                        SyncAction::Pull,
-                        cx,
-                    ))
-                    .child(sync_button(
-                        "top-push",
-                        FlintIconName::ArrowUpFromLine,
-                        "Push",
-                        SyncAction::Push,
-                        cx,
-                    ))
+                    bar.child(div().w(px(1.)).h(px(16.)).bg(colors.border))
+                        .child(sync_button(
+                            "top-fetch",
+                            FlintIconName::Download,
+                            "Fetch",
+                            SyncAction::Fetch,
+                            cx,
+                        ))
+                        .child(sync_button(
+                            "top-pull",
+                            FlintIconName::ArrowDownToLine,
+                            "Pull",
+                            SyncAction::Pull,
+                            cx,
+                        ))
+                        .child(sync_button(
+                            "top-push",
+                            FlintIconName::ArrowUpFromLine,
+                            "Push",
+                            SyncAction::Push,
+                            cx,
+                        ))
                 })
         };
 

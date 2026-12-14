@@ -2504,28 +2504,15 @@ impl Render for TabHost {
             for candidate in super::markdown_preview::MdMode::ALL {
                 let selected = candidate == mode;
                 segmented = segmented.child(
-                    div()
+                    FlintButton::new(candidate.label())
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .active(selected)
+                        .render(&colors)
                         .id(ElementId::Name(SharedString::from(format!(
                             "md-mode-{}",
                             candidate.label()
                         ))))
-                        .px_2()
-                        .py_1()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .bg(if selected {
-                            colors.surface_active
-                        } else {
-                            colors.sidebar_bg
-                        })
-                        .text_color(if selected {
-                            colors.text
-                        } else {
-                            colors.text_muted
-                        })
-                        .hover(|style| style.bg(colors.surface_hover).text_color(colors.text))
-                        .child(candidate.label())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.set_markdown_mode(candidate, cx);
                         })),
@@ -2981,15 +2968,7 @@ impl Render for TabHost {
                 } else {
                     "无法加载文件内容"
                 };
-                div()
-                    .flex()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                    .text_color(colors.text_muted)
-                    .child(hint)
-                    .into_any_element()
+                empty_state(FlintIconName::FileText, hint, "", &colors).into_any_element()
             }
         };
 

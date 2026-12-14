@@ -342,10 +342,7 @@ impl Render for FindInFilesPanel {
                 .flex()
                 .flex_col()
                 .size_full()
-                .p_3()
                 .bg(colors.editor_bg)
-                .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                .text_color(colors.text_muted)
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
                     if ev.keystroke.key == "escape" {
@@ -353,9 +350,30 @@ impl Render for FindInFilesPanel {
                         cx.emit(FindInFilesEvent::Dismiss);
                     }
                 }))
-                .child("未打开仓库，无法搜索")
+                .child(panel_header("SEARCH · PROJECT", vec![], &colors))
+                .child(empty_state(
+                    FlintIconName::Search,
+                    "未打开仓库，无法搜索",
+                    "打开项目目录后即可全局搜索文件内容。",
+                    &colors,
+                ))
                 .into_any_element();
         }
+
+        let panel_hdr = panel_header(
+            "SEARCH · PROJECT",
+            vec![FlintButton::new("Aa")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .active(self.case_sensitive)
+                .render(&colors)
+                .id("fif-case")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.toggle_case_sensitive(cx);
+                }))
+                .into_any_element()],
+            &colors,
+        );
 
         let mut header = div()
             .flex()
@@ -363,38 +381,14 @@ impl Render for FindInFilesPanel {
             .items_center()
             .gap_2()
             .px_2()
-            .py_1()
+            .py_1p5()
+            .bg(colors.chrome_bg)
             .border_b_1()
             .border_color(colors.border);
 
         if let Some(input) = &self.input {
             header = header.child(div().flex_1().min_w_0().child(Input::new(input)));
         }
-
-        let case_bg = if self.case_sensitive {
-            colors.selection_bg
-        } else {
-            colors.sidebar_bg
-        };
-        header = header.child(
-            div()
-                .id("fif-case")
-                .px_2()
-                .py_1()
-                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                .cursor_pointer()
-                .bg(case_bg)
-                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                .text_color(if self.case_sensitive {
-                    colors.text
-                } else {
-                    colors.text_muted
-                })
-                .child("Aa")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.toggle_case_sensitive(cx);
-                })),
-        );
 
         let summary = if self.searching {
             "搜索中…".to_string()
@@ -419,8 +413,10 @@ impl Render for FindInFilesPanel {
         };
 
         let status_bar = div()
-            .px_2()
+            .px_3()
             .py_1()
+            .border_b_1()
+            .border_color(colors.border_hairline)
             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
             .text_color(colors.text_muted)
             .child(SharedString::from(summary));
@@ -432,31 +428,31 @@ impl Render for FindInFilesPanel {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .py_1()
             .overflow_y_scroll()
             .track_scroll(&self.scroll_handle);
 
         for (i, m) in self.state.matches.iter().take(MAX_VISIBLE_ROWS).enumerate() {
             let is_active = i == self.active;
-            let bg = if is_active {
-                colors.selection_bg
-            } else {
-                colors.editor_bg
-            };
             let m_for_click = m.clone();
             list = list.child(
                 div()
                     .id(ElementId::Name(SharedString::from(format!("fif-{i}"))))
+                    .mx_1()
                     .px_2()
                     .py_1()
+                    .rounded(px(theme::RADIUS_MD))
                     .cursor_pointer()
-                    .bg(bg)
-                    .hover(|s| s.bg(colors.surface_hover))
+                    .when(is_active, |d| d.bg(colors.selection_bg))
+                    .when(!is_active, |d| {
+                        d.hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
+                    })
                     .font_family(mono)
                     .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                     .text_color(if is_active {
                         colors.text
                     } else {
-                        colors.text_muted
+                        colors.text_secondary
                     })
                     .child(SharedString::from(Self::row_label(m)))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -510,6 +506,7 @@ impl Render for FindInFilesPanel {
                     _ => {}
                 }
             }))
+            .child(panel_hdr)
             .child(header)
             .child(status_bar)
             .child(list)

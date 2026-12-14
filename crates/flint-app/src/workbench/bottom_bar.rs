@@ -96,13 +96,12 @@ impl Render for BottomBar {
             .overflow_y_scroll();
 
         if entries.is_empty() {
-            list = list.child(
-                div()
-                    .p_2()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                    .text_color(colors.text_muted)
-                    .child("暂无 Git 命令记录。执行 Stage / Commit / Pull 等操作后会显示在这里。"),
-            );
+            list = list.child(empty_state(
+                FlintIconName::Terminal,
+                "暂无 Git 命令记录",
+                "执行 Stage / Commit / Pull 等操作后会显示在这里。",
+                &colors,
+            ));
         } else {
             // 最新在前。只渲染可视范围内的一小段：底栏高度有限，
             // 一次画 500 行会拖慢整个窗口的重绘（每帧都要走一遍布局）。
@@ -135,9 +134,11 @@ impl Render for BottomBar {
                     .flex()
                     .flex_col()
                     .w_full()
-                    .px_2()
-                    .py_1()
+                    .px_3()
+                    .py_1p5()
                     .bg(bg)
+                    .border_b_1()
+                    .border_color(colors.border_hairline)
                     .child(
                         div()
                             .font_family(mono)
@@ -166,26 +167,16 @@ impl Render for BottomBar {
             .flex_col()
             .size_full()
             .bg(colors.editor_bg)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .px_2()
-                    .py_1()
-                    .bg(colors.chrome_bg)
-                    .border_b_1()
-                    .border_color(colors.border)
-                    .child(
-                        div()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .child(SharedString::from(format!(
-                                "Git 命令 · {} 条",
-                                self.log.entries().len()
-                            ))),
-                    ),
-            )
+            .child(panel_header(
+                "GIT COMMANDS",
+                vec![pill(
+                    format!("{} 条", self.log.entries().len()),
+                    PillTone::Neutral,
+                    &colors,
+                )
+                .into_any_element()],
+                &colors,
+            ))
             .child(list)
     }
 }

@@ -341,10 +341,11 @@ impl Render for GitGraphView {
             let mut bar = div()
                 .flex()
                 .flex_row()
+                .flex_shrink_0()
                 .items_center()
                 .gap_2()
-                .px_2()
-                .py_1()
+                .h(px(crate::ui_kit::components::PANEL_HEADER_HEIGHT))
+                .px_3()
                 .bg(colors.chrome_bg)
                 .border_b_1()
                 .border_color(colors.border);
@@ -353,22 +354,18 @@ impl Render for GitGraphView {
                 .child(
                     div()
                         .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(colors.text)
                         .child(SharedString::from(match &self.file_filter {
                             Some(path) => format!("历史：{path}"),
                             None => "Git Log".to_string(),
                         })),
                 )
-                .child(
-                    div()
-                        .px_1()
-                        .rounded_full()
-                        .bg(colors.surface_hover)
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.text_muted)
-                        .child(SharedString::from(format!("{}", self.rows.len()))),
-                )
+                .child(pill(
+                    format!("{}", self.rows.len()),
+                    PillTone::Neutral,
+                    &colors,
+                ))
                 .child(div().flex_1());
 
             // 分支选择器：全部 + 各分支 chip。文件历史模式下不显示
@@ -430,20 +427,20 @@ impl Render for GitGraphView {
                 .size_full()
                 .bg(colors.editor_bg)
                 .child(header)
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                        .text_color(colors.text_muted)
-                        .child(if self.query.is_empty() {
-                            "该仓库还没有提交"
-                        } else {
-                            "没有匹配的提交"
-                        }),
-                );
+                .child(empty_state(
+                    FlintIconName::GitBranch,
+                    if self.query.is_empty() {
+                        "该仓库还没有提交"
+                    } else {
+                        "没有匹配的提交"
+                    },
+                    if self.query.is_empty() {
+                        "创建首个提交后这里会展示分支拓扑与历史。"
+                    } else {
+                        "尝试清空搜索词或切换分支过滤条件。"
+                    },
+                    &colors,
+                ));
         }
 
         let lane_w = self.lane_width();
@@ -525,31 +522,12 @@ impl Render for GitGraphView {
             }
         }
         if self.selected_oid.is_none() {
-            files = files.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .px_4()
-                    .text_color(colors.text_muted)
-                    .child(icon(FlintIconName::Clock))
-                    .child(
-                        div()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(colors.text)
-                            .child("Select a commit"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_center()
-                            .child("Inspect its message, author, and changed files here."),
-                    ),
-            );
+            files = files.child(empty_state(
+                FlintIconName::Clock,
+                "Select a commit",
+                "Inspect its message, author, and changed files here.",
+                &colors,
+            ));
         }
         let mut prev_dir: Option<String> = None;
         for (i, diff) in self.commit_diffs.iter().enumerate() {
@@ -659,33 +637,22 @@ impl Render for GitGraphView {
                             .gap_1()
                             // 取消按钮在前，避免误点危险按钮。
                             .child(
-                                div()
+                                FlintButton::new("取消")
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ButtonSize::Xs)
+                                    .render(&colors)
                                     .id("graph-reset-hard-cancel")
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                    .cursor_pointer()
-                                    .bg(colors.chrome_bg)
-                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                    .text_color(colors.text)
-                                    .child("取消")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.cancel_hard_reset();
                                         cx.notify();
                                     })),
                             )
                             .child(
-                                div()
+                                FlintButton::new("确认丢弃并 Reset")
+                                    .variant(ButtonVariant::Danger)
+                                    .size(ButtonSize::Xs)
+                                    .render(&colors)
                                     .id("graph-reset-hard-confirm")
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                    .cursor_pointer()
-                                    .bg(colors.danger_bg)
-                                    .hover(|s| s.bg(colors.danger_bg_hover))
-                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                    .text_color(colors.accent_fg)
-                                    .child("确认丢弃并 Reset")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(ev) = this.confirm_hard_reset() {
                                             cx.emit(ev);
@@ -712,17 +679,23 @@ impl Render for GitGraphView {
                         .child(div().flex_1().min_h_0().child(list))
                         .children(show_more.then(|| {
                             div()
-                                .id("git-graph-more")
-                                .px_2()
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .py_1()
-                                .cursor_pointer()
-                                .bg(colors.diff_hunk_bg)
-                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                .text_color(colors.accent_text)
-                                .child("加载更多")
-                                .on_click(cx.listener(|_, _, _, cx| {
-                                    cx.emit(GitGraphEvent::LoadMore);
-                                }))
+                                .border_t_1()
+                                .border_color(colors.border_hairline)
+                                .child(
+                                    FlintButton::new("加载更多")
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::Sm)
+                                        .render(&colors)
+                                        .id("git-graph-more")
+                                        .text_color(colors.accent_text)
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            cx.emit(GitGraphEvent::LoadMore);
+                                        })),
+                                )
                         })),
                 )
                 .child(files)
@@ -788,12 +761,20 @@ fn branch_chip(
         .bg(if active {
             colors.selection_bg
         } else {
-            colors.diff_hunk_bg
+            colors.surface_hover
         })
         .text_color(if active {
             colors.text
         } else {
-            colors.text_muted
+            colors.text_secondary
+        })
+        .hover(|s| {
+            s.bg(if active {
+                colors.selection_bg
+            } else {
+                colors.surface_active
+            })
+            .text_color(colors.text)
         })
         .child(label)
         .on_click(cx.listener(move |this, _, _, cx| {
