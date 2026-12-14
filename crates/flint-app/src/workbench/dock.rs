@@ -37,7 +37,7 @@ use crate::workbench::recent_files::{RecentFiles as RecentFilesModal, RecentFile
 use crate::workbench::settings::{AppSettings, SettingsEvent, SettingsModal};
 use crate::workbench::stash::{StashEvent, StashPanel};
 use crate::workbench::status_bar::{StatusBar, StatusBarEvent, ToastKind};
-use crate::workbench::tabs::{TabHost, TabHostEvent};
+use crate::workbench::tabs::{TabHost, TabHostEvent, WelcomeAction};
 use crate::workbench::tag_dialog::{TagDialog as TagDialogModal, TagDialogEvent};
 
 /// 左侧栏宽度（逻辑像素）。Darcula 的默认观感约 240，够放两级目录。
@@ -1017,6 +1017,14 @@ impl Workbench {
                     large_file,
                 } => {
                     let active_file = path.clone();
+                    // Tab 切换同步文件树高亮（展开祖先 + 滚进可见区，
+                    // 不抢焦点，见 FileTreePanel::reveal_path）。
+                    if let Some(path) = path {
+                        this.left_panel.update(cx, |tree, cx| {
+                            tree.reveal_path(path);
+                            cx.notify();
+                        });
+                    }
                     this.status_bar.update(cx, |sb, cx| {
                         if sb.active_file != active_file {
                             sb.active_file = active_file;
@@ -1075,6 +1083,15 @@ impl Workbench {
                         cx.notify();
                     });
                 }
+                TabHostEvent::Welcome(action) => match action {
+                    WelcomeAction::OpenFolder => this.open_repo_picker(cx),
+                    WelcomeAction::QuickOpen => this.toggle_quick_open(window, cx),
+                    WelcomeAction::FindInFiles => this.open_find_in_files(window, cx),
+                    WelcomeAction::RecentFiles => this.open_recent_files(window, cx),
+                    WelcomeAction::OpenRecentProject(path) => {
+                        cx.emit(WorkbenchEvent::OpenRepo(path.clone()));
+                    }
+                },
             },
         )
         .detach();
@@ -2423,6 +2440,38 @@ impl Workbench {
         let modal = self.ensure_recent_files(window, cx);
         modal.update(cx, |m, cx| {
             m.show_and_focus(recent, window, cx);
+        });
+        cx.notify();
+    }
+
+    /// 打开 / 关闭 Quick Open（快捷键与欢迎页主操作共用）。
+    fn toggle_quick_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 弹窗关闭时不构造实体：那等于「按 Esc 付出一次构造代价」。
+        let is_open = self.quick_open.as_ref().is_some_and(|qo| qo.read(cx).open);
+        if is_open {
+            if let Some(qo) = self.quick_open.clone() {
+                qo.update(cx, |qo, cx| {
+                    qo.hide();
+                    cx.notify();
+                });
+            }
+            cx.notify();
+            return;
+        }
+        let candidates = {
+            let tree = self.left_panel.read(cx);
+            if tree.loaded {
+                tree.all_files.clone()
+            } else if let Some(root) = self.repo_store.read(cx).root() {
+                crate::state::list_tracked_files(root, 20_000)
+            } else {
+                Vec::new()
+            }
+        };
+        self.close_overlays_except(OverlayKind::QuickOpen, window, cx);
+        let qo = self.ensure_quick_open(window, cx);
+        qo.update(cx, |qo, cx| {
+            qo.show_and_focus(candidates, window, cx);
         });
         cx.notify();
     }
@@ -4319,34 +4368,7 @@ impl Render for Workbench {
                 this.goto_definition_at_cursor(window, cx);
             }))
             .on_action(cx.listener(|this, _: &QuickOpen, window, cx| {
-                // 弹窗关闭时不构造实体：那等于「按 Esc 付出一次构造代价」。
-                let is_open = this.quick_open.as_ref().is_some_and(|qo| qo.read(cx).open);
-                if is_open {
-                    if let Some(qo) = this.quick_open.clone() {
-                        qo.update(cx, |qo, cx| {
-                            qo.hide();
-                            cx.notify();
-                        });
-                    }
-                    cx.notify();
-                    return;
-                }
-                let candidates = {
-                    let tree = this.left_panel.read(cx);
-                    if tree.loaded {
-                        tree.all_files.clone()
-                    } else if let Some(root) = this.repo_store.read(cx).root() {
-                        crate::state::list_tracked_files(root, 20_000)
-                    } else {
-                        Vec::new()
-                    }
-                };
-                this.close_overlays_except(OverlayKind::QuickOpen, window, cx);
-                let qo = this.ensure_quick_open(window, cx);
-                qo.update(cx, |qo, cx| {
-                    qo.show_and_focus(candidates, window, cx);
-                });
-                cx.notify();
+                this.toggle_quick_open(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenRepo, _window, cx| {
                 let rx = cx.prompt_for_paths(PathPromptOptions {

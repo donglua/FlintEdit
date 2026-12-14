@@ -205,6 +205,94 @@ pub enum TabHostEvent {
     /// 点击 Blame 行：请求在 Git Log 中定位该提交。
     BlameCommit(String),
     Toast(String, super::status_bar::ToastKind),
+    /// 欢迎页启动面板的主操作（打开目录 / 快速打开等）。
+    /// 这些入口的执行方都在 `Workbench`（目录选择器、顶层弹窗），
+    /// `TabHost` 只表达意图，与其它事件同一分工。
+    Welcome(WelcomeAction),
+}
+
+/// 欢迎页启动面板可触发的动作。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WelcomeAction {
+    /// 打开项目目录（目录选择器）。
+    OpenFolder,
+    /// 快速打开文件弹窗。
+    QuickOpen,
+    /// 在文件中查找面板。
+    FindInFiles,
+    /// 最近文件弹窗。
+    RecentFiles,
+    /// 打开最近项目（完整路径）。
+    OpenRecentProject(PathBuf),
+}
+
+/// 欢迎页「最近项目」列表：去掉当前项目、去重、截断到 `limit`。
+///
+/// 当前项目已在窗口里打开，再列出来点开只是激活本窗口，
+/// 对启动面板没有信息量；去重是因为 `windows.json` 由多个
+/// 窗口进程合并写入，同一路径可能出现多次。
+pub fn welcome_recent_projects(
+    recent: &[String],
+    current: Option<&str>,
+    limit: usize,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for path in recent {
+        if path.is_empty() || Some(path.as_str()) == current || out.contains(path) {
+            continue;
+        }
+        out.push(path.clone());
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out
+}
+
+/// 欢迎页「最近文件」列表：过滤空路径与草稿缓冲，截断到 `limit`。
+pub fn welcome_recent_files(recent: &[String], limit: usize) -> Vec<String> {
+    recent
+        .iter()
+        .filter(|path| !path.is_empty() && !path.starts_with("scratch:"))
+        .take(limit)
+        .cloned()
+        .collect()
+}
+
+/// 键帽标签序列：主修饰键 + 其余按键逐个成帽（如 `Ctrl` `Shift` `F`）。
+pub fn kbd_labels(modifier: &str, keys: &[&str]) -> Vec<String> {
+    let mut labels = vec![modifier.to_string()];
+    labels.extend(keys.iter().map(|key| key.to_string()));
+    labels
+}
+
+/// 渲染一枚键帽（kbd）：浅底、描边、底部加粗一档模拟键体厚度。
+fn kbd_chip(label: &str, colors: &theme::FlintEditColors) -> Div {
+    div()
+        .min_w(px(22.))
+        .h(px(20.))
+        .px_1p5()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(theme::RADIUS_SM))
+        .bg(colors.surface_hover)
+        .border_1()
+        .border_color(colors.border_strong)
+        .border_b_2()
+        .text_size(px(theme::TEXT_XS))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(colors.text_secondary)
+        .child(SharedString::from(label.to_string()))
+}
+
+/// 渲染一组键帽（主修饰键 + 按键）。
+fn kbd_row(keys: &[&str], colors: &theme::FlintEditColors) -> Div {
+    let mut row = div().flex().flex_row().items_center().gap_1().flex_shrink_0();
+    for label in kbd_labels(crate::platform::shortcut_hint_name(), keys) {
+        row = row.child(kbd_chip(&label, colors));
+    }
+    row
 }
 
 impl EventEmitter<TabHostEvent> for TabHost {}
@@ -247,6 +335,9 @@ pub struct TabHost {
     repo_root: Option<PathBuf>,
     /// 内存中的最近文件表（最新在前）。磁盘那份是它的持久化副本。
     recent_files: Vec<String>,
+    /// 最近打开的项目路径（最新在前），`bind_session` 时从
+    /// `windows.json` 载入，供欢迎页启动面板展示；渲染期不碰磁盘。
+    recent_projects: Vec<String>,
     /// 最近文件落盘任务的串行链。
     recent_write: Task<()>,
     /// 是否显示行侧 Blame 注释栏（菜单/快捷键切换，不持久化）。
@@ -441,6 +532,7 @@ impl TabHost {
             session_store: None,
             repo_root: None,
             recent_files: Vec::new(),
+            recent_projects: Vec::new(),
             recent_write: Task::ready(()),
             blame_visible: false,
             inline_blame: true,
@@ -825,6 +917,7 @@ impl TabHost {
             .load_snapshot(&root.to_string_lossy())
             .map(|s| s.recent_files)
             .unwrap_or_default();
+        self.recent_projects = store.load_windows().recent_repos;
         self.repo_root = Some(root);
         self.session_store = Some(store);
     }
@@ -2556,6 +2649,446 @@ fn file_badge_element(label: &str, fg: Hsla) -> Div {
         .child(SharedString::from(label.to_string()))
 }
 
+impl TabHost {
+    /// 欢迎页启动面板（无文件 Tab 时的空状态）。
+    ///
+    /// 结构：Logo 与标题、主操作卡（打开目录 / 快速打开 /
+    /// 在文件中查找 / 最近文件，每行右侧是对应快捷键的键帽）、
+    /// 最近项目、最近文件。主操作只发 [`WelcomeAction`] 事件，
+    /// 执行方是 `Workbench`；最近文件点击直接走 `open_path`，
+    /// 与文件树打开同一条路径（最近表记录、图片/归档分流都在那里）。
+    fn render_welcome(
+        &self,
+        colors: &theme::FlintEditColors,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let current = self
+            .repo_root
+            .as_ref()
+            .map(|root| root.to_string_lossy().into_owned());
+        let projects = welcome_recent_projects(&self.recent_projects, current.as_deref(), 3);
+        let files = welcome_recent_files(&self.recent_files, 4);
+
+        // 主操作行：图标 + 标签/说明 + 键帽。首行（打开目录）是
+        // 主操作，实底强调色；其余行悬停才现底色。
+        let action_row = |id: &'static str,
+                          icon_name: FlintIconName,
+                          label: &'static str,
+                          desc: &'static str,
+                          keys: &'static [&'static str],
+                          action: WelcomeAction,
+                          primary: bool,
+                          cx: &mut Context<Self>| {
+            let fg = if primary {
+                colors.accent_fg
+            } else {
+                colors.text
+            };
+            let desc_fg = if primary {
+                colors.accent_fg
+            } else {
+                colors.text_muted
+            };
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .px_3()
+                .py_2p5()
+                .rounded(px(theme::RADIUS_LG))
+                .cursor_pointer()
+                .when(primary, |d| d.bg(colors.accent).hover(|s| s.bg(colors.accent_hover)))
+                .when(!primary, |d| d.hover(|s| s.bg(colors.surface_hover)))
+                .child(
+                    div()
+                        .w(px(28.))
+                        .h(px(28.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(theme::RADIUS_MD))
+                        .when(primary, |d| d.bg(colors.surface_hover))
+                        .when(!primary, |d| {
+                            d.bg(colors.surface_card)
+                                .border_1()
+                                .border_color(colors.border_subtle)
+                                .text_color(colors.text_secondary)
+                        })
+                        .child(icon(icon_name)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(fg)
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                                .text_color(desc_fg)
+                                .child(desc),
+                        ),
+                )
+                .child(kbd_row(keys, colors))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(TabHostEvent::Welcome(action.clone()));
+                }))
+        };
+
+        let section_title = |label: &'static str| {
+            div()
+                .px_1()
+                .text_size(px(theme::TEXT_XS))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(colors.text_muted)
+                .child(label)
+        };
+
+        // Logo 标记：强调色圆角方块 + 字母与三枚火花圆点，
+        // 与应用图标同一构图语言（深色底上的火花在浅色下改
+        // 用强调底保证对比）。
+        let logo = div()
+            .relative()
+            .w(px(56.))
+            .h(px(56.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(theme::RADIUS_XL))
+            .bg(colors.accent)
+            .child(
+                div()
+                    .text_size(px(28.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(colors.accent_fg)
+                    .child("F"),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(7.))
+                    .right(px(7.))
+                    .w(px(6.))
+                    .h(px(6.))
+                    .rounded_full()
+                    .bg(rgb(0xff8a3d)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(13.))
+                    .right(px(15.))
+                    .w(px(5.))
+                    .h(px(5.))
+                    .rounded_full()
+                    .bg(rgb(0xffb03d)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(19.))
+                    .right(px(22.))
+                    .w(px(4.))
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(rgb(0xffd23d)),
+            );
+
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_4()
+            .child(logo)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(24.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(colors.text)
+                            .child("FlintEdit"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                            .text_color(colors.text_muted)
+                            .child(tr(
+                                "Open a project, or pick up where you left off.",
+                                "打开一个项目，或从上次停下的地方继续。",
+                            )),
+                    ),
+            );
+
+        let actions = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .rounded(px(theme::RADIUS_XL))
+            .border_1()
+            .border_color(colors.border_subtle)
+            .bg(colors.surface_card)
+            .child(action_row(
+                "welcome-open-folder",
+                FlintIconName::FolderOpen,
+                tr("Open Folder…", "打开目录…"),
+                tr("Choose a project directory to work in", "选择要工作的项目目录"),
+                &["O"],
+                WelcomeAction::OpenFolder,
+                true,
+                cx,
+            ))
+            .child(action_row(
+                "welcome-quick-open",
+                FlintIconName::Search,
+                tr("Quick Open…", "快速打开…"),
+                tr("Find a file by name in this project", "按文件名在本项目中查找"),
+                &["P"],
+                WelcomeAction::QuickOpen,
+                false,
+                cx,
+            ))
+            .child(action_row(
+                "welcome-find-in-files",
+                FlintIconName::FileText,
+                tr("Find in Files…", "在文件中查找…"),
+                tr("Search file contents across the project", "在整个项目中搜索文件内容"),
+                &["Shift", "F"],
+                WelcomeAction::FindInFiles,
+                false,
+                cx,
+            ))
+            .child(action_row(
+                "welcome-recent-files",
+                FlintIconName::Clock,
+                tr("Recent Files…", "最近打开的文件…"),
+                tr("Jump back to a file you edited recently", "回到最近编辑过的文件"),
+                &["E"],
+                WelcomeAction::RecentFiles,
+                false,
+                cx,
+            ));
+
+        let mut panel = div()
+            .w(px(600.))
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(header)
+            .child(actions);
+
+        // 最近项目：名称 + 完整路径，点击在对应窗口打开。
+        let mut project_list = div().flex().flex_col().gap_1();
+        if projects.is_empty() {
+            project_list = project_list.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_color(colors.text_muted)
+                    .child(tr(
+                        "Projects you open will appear here.",
+                        "打开过的项目会出现在这里。",
+                    )),
+            );
+        }
+        for (i, project) in projects.iter().enumerate() {
+            let name = project
+                .rsplit(['/', '\\'])
+                .next()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(project.as_str())
+                .to_string();
+            let path = project.clone();
+            project_list = project_list.child(
+                div()
+                    .id(ElementId::Name(SharedString::from(format!(
+                        "welcome-project-{i}"
+                    ))))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(theme::RADIUS_MD))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(colors.surface_hover))
+                    .child(
+                        div()
+                            .text_color(colors.text_secondary)
+                            .child(icon(FlintIconName::FolderGit2)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(colors.text)
+                                    .child(SharedString::from(name)),
+                            )
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                                    .text_color(colors.text_muted)
+                                    .child(SharedString::from(project.clone())),
+                            ),
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(TabHostEvent::Welcome(WelcomeAction::OpenRecentProject(
+                            PathBuf::from(path.clone()),
+                        )));
+                    })),
+            );
+        }
+        panel = panel.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(section_title(tr("RECENT PROJECTS", "最近项目")))
+                .child(project_list),
+        );
+
+        // 最近文件：文件名 + 所在目录，点击直接打开。
+        let mut file_list = div().flex().flex_col().gap_1();
+        if files.is_empty() {
+            file_list = file_list.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_color(colors.text_muted)
+                    .child(tr(
+                        "Files you open in this project will appear here.",
+                        "在本项目打开过的文件会出现在这里。",
+                    )),
+            );
+        }
+        for (i, file) in files.iter().enumerate() {
+            let (dir, name) = match file.rsplit_once('/') {
+                Some((dir, name)) => (dir.to_string(), name.to_string()),
+                None => (String::new(), file.clone()),
+            };
+            let path = file.clone();
+            file_list = file_list.child(
+                div()
+                    .id(ElementId::Name(SharedString::from(format!(
+                        "welcome-file-{i}"
+                    ))))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(theme::RADIUS_MD))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(colors.surface_hover))
+                    .child(
+                        div()
+                            .text_color(colors.text_secondary)
+                            .child(icon(FlintIconName::File)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                                    .text_color(colors.text)
+                                    .child(SharedString::from(name)),
+                            )
+                            .when(!dir.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .overflow_hidden()
+                                        .text_size(px(
+                                            crate::ui_kit::theme::ui_font_size_xs(),
+                                        ))
+                                        .text_color(colors.text_muted)
+                                        .child(SharedString::from(dir)),
+                                )
+                            }),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(root) = this.repo_root.clone() {
+                            this.open_path(&path, &root, window, cx);
+                        }
+                    })),
+            );
+        }
+        panel = panel.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(section_title(tr("RECENT FILES", "最近文件")))
+                .child(file_list),
+        );
+
+        panel = panel.child(
+            div()
+                .text_center()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                .text_color(colors.text_muted)
+                .child(tr(
+                    "Drop files here to open them",
+                    "把文件拖到这里打开",
+                )),
+        );
+
+        // 外层 Div 与 Render 的其余分支同型；滚动区需要 id
+        // 保存滚动状态，单独一层 Stateful 放在里面。
+        div()
+            .size_full()
+            .bg(colors.editor_bg)
+            .child(
+                div()
+                    .id("welcome-panel")
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .size_full()
+                    .overflow_y_scroll()
+                    .px_6()
+                    .child(div().flex_1().min_h(px(24.)))
+                    .child(panel)
+                    .child(div().flex_1().min_h(px(24.))),
+            )
+    }
+}
+
+
 impl Render for TabHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // 惰性 Tab 的 materialize 在这里补做。
@@ -2576,50 +3109,11 @@ impl Render for TabHost {
         // 编译失败后纠正，见 RFC 附录 E）。
         let window_focused = window.is_window_active();
 
-        // 没有文件 Tab 且不在 Diff 页时才是空状态；Diff 页本身就是
-        // 内容，不需要文件 Tab 才能进。
+        // 没有文件 Tab 且不在 Diff 页时显示欢迎页启动面板：
+        // Logo、主操作（带键帽标注）、最近项目与最近文件。
+        // Diff 页本身就是内容，不需要文件 Tab 才能进。
         if self.tabs.tabs.is_empty() && !self.showing_diff {
-            return div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .size_full()
-                .bg(colors.editor_bg)
-                .child(
-                    div()
-                        .text_lg()
-                        .text_color(colors.text_muted)
-                        .child("FlintEdit"),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                        .text_color(colors.text_muted)
-                        .child(format!(
-                            "{}  {}+P",
-                            tr("Quick Open", "快速打开"),
-                            crate::platform::shortcut_hint_name()
-                        ))
-                        .child(format!(
-                            "{}  {}+Shift+F",
-                            tr("Find in Files", "在文件中查找"),
-                            crate::platform::shortcut_hint_name()
-                        ))
-                        .child(format!(
-                            "{}  {}+E",
-                            tr("Recent Files", "最近打开的文件"),
-                            crate::platform::shortcut_hint_name()
-                        ))
-                        .child(tr(
-                            "Drop files here to open them",
-                            "把文件拖到这里打开",
-                        )),
-                );
+            return self.render_welcome(&colors, cx);
         }
 
         // 激活项变化时把激活 Tab 滚进可见区（打开新 Tab、键盘切换、
@@ -3942,5 +4436,43 @@ mod tests {
             next_tab_target(true, true, 0, 2, -1),
             Some(TabStepTarget::File(1))
         );
+    }
+
+    #[test]
+    fn welcome_recent_projects_excludes_current_dedupes_and_caps() {
+        let recent = vec![
+            "/work/current".to_string(),
+            "/work/alpha".to_string(),
+            "/work/alpha".to_string(),
+            "".to_string(),
+            "/work/beta".to_string(),
+            "/work/gamma".to_string(),
+        ];
+        assert_eq!(
+            welcome_recent_projects(&recent, Some("/work/current"), 2),
+            vec!["/work/alpha".to_string(), "/work/beta".to_string()]
+        );
+        assert_eq!(welcome_recent_projects(&recent, None, 10).len(), 4);
+    }
+
+    #[test]
+    fn welcome_recent_files_filters_scratch_and_caps() {
+        let recent = vec![
+            "scratch:draft".to_string(),
+            "src/main.rs".to_string(),
+            "".to_string(),
+            "README.md".to_string(),
+            "docs/a.md".to_string(),
+        ];
+        assert_eq!(
+            welcome_recent_files(&recent, 2),
+            vec!["src/main.rs".to_string(), "README.md".to_string()]
+        );
+    }
+
+    #[test]
+    fn kbd_labels_put_modifier_first() {
+        assert_eq!(kbd_labels("Ctrl", &["P"]), vec!["Ctrl", "P"]);
+        assert_eq!(kbd_labels("Cmd", &["Shift", "F"]), vec!["Cmd", "Shift", "F"]);
     }
 }
