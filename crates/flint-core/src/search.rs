@@ -475,9 +475,8 @@ fn scan_hits(
     out: &mut Vec<SearchMatch>,
     limit: usize,
 ) -> bool {
-    let mut line_text_cache: Option<String> = None;
-
     for (idx, raw_line) in content.lines().enumerate() {
+        let mut line_text_cache: Option<String> = None;
         // CRLF 文件里 `lines()` 已去掉 `\r`，但 `column` 是按去 `\r` 后的
         // 字符串算的，与编辑器列号一致。
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
@@ -1012,5 +1011,32 @@ mod tests {
         assert_eq!(first.matches.len(), 5);
         assert_eq!(first.matches, second.matches);
         assert_eq!(first.matches[0].path, "f00.rs");
+    }
+
+    #[test]
+    fn multi_line_matches_in_same_file_report_distinct_line_texts() {
+        let dir = TempDir::new("multiline_preview");
+        dir.write(
+            "demo.rs",
+            "first_line needle alpha\nsecond_line needle beta\n第三行 NEEDLE gamma\n",
+        );
+        let eng = engine(&dir);
+
+        // Case-insensitive (hits ASCII fast path + non-ASCII path)
+        let res = eng
+            .search(&SearchQuery::new("needle"), &CancelToken::new())
+            .unwrap();
+        assert_eq!(res.matches.len(), 3);
+        assert_eq!(res.matches[0].line_text, "first_line needle alpha");
+        assert_eq!(res.matches[1].line_text, "second_line needle beta");
+        assert_eq!(res.matches[2].line_text, "第三行 NEEDLE gamma");
+
+        // Case-sensitive
+        let mut q = SearchQuery::new("needle");
+        q.case_sensitive = true;
+        let res = eng.search(&q, &CancelToken::new()).unwrap();
+        assert_eq!(res.matches.len(), 2);
+        assert_eq!(res.matches[0].line_text, "first_line needle alpha");
+        assert_eq!(res.matches[1].line_text, "second_line needle beta");
     }
 }
