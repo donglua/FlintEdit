@@ -934,3 +934,10 @@ macOS 真机 `phys_footprint` 实测在 90–139 MB 区间
 与文案已同步，README、`docs/linux.md`、
 `docs/FEATURE_AUDIT.md`、`docs/ROADMAP.md` 的现行口径一并
 更新。此前各节的实测数字与当时门禁判定为历史记录，不改写。
+
+归档预览落地后同日 Linux 实测（`bash scripts/package_linux.sh
+--skip-appimage`，xz `-9e`）：release 二进制 54,507,056 B，
+`FlintEdit-0.1.0-linux-x86_64.tar.xz` 11,525,744 B
+（10.99 MiB）≤ 15 MiB ✅。deflate 解压复用依赖树中已有的
+`flate2`（纯 Rust 后端），`Cargo.lock` 无新增包，仅
+`flint-core` 增加一条依赖边。macOS `.dmg` 待真机打包确认。

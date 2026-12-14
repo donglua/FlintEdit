@@ -4,6 +4,16 @@
 
 ### Added
 
+- **归档预览**：`.jar` / `.apk` / `.zip` 打开为归档 Tab
+  （摘要卡 + 条目列表 + 文本条目有界预览 64 KiB）。ZIP
+  中央目录手写解析（含 ZIP64 基本支持、条目数上限、
+  路径穿越条目拒绝预览、畸形输入报错不崩溃），条目仅
+  stored/deflate 有界解压。JAR 展示 `MANIFEST.MF` 主属性、
+  类与签名文件计数；APK 解析二进制 `AndroidManifest.xml`
+  （包名、版本、min/target SDK、权限、组件计数）、
+  `classes*.dex` 类列表与 `lib/**/*.so` 列表。会话恢复、
+  重命名迁移、关闭清理与编码转换守卫与图片/二进制 Tab
+  同等处理；中英双语文案。
 - **提交历史弹出层**：Commit 面板 History 改为锚定在
   Commit Message 标题行上方展开的弹出卡片（Recent
   messages 标题 + 可滚动的最近提交信息列表），不再内联

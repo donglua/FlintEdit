@@ -24,7 +24,7 @@ FlintEdit 源自 [`donglua/JetGit`](https://github.com/donglua/JetGit) 深化而
 | 热启动 | ≤ 220 ms | 115 ms（Linux 无 GPU VM、软件渲染，参考值；JetGit 基线 206 ms） |
 | 10 Tab 稳态内存 | ≤ 50 MB | 132 MB PSS（同上 VM，含约 40 MB 软件渲染栈）——**未通过**，真 GPU 机器待复测，门禁口径暂不动（JetGit 基线 41 MB） |
 | Release `.dmg`（macOS） | ≤ 15 MiB | 约 9.92 MiB（仓外脚本数字，待 Mac 实机回填；旧 < 8.5 MB 门禁已 superseded，见 RFC-001 附录 H） |
-| Release `.tar.xz`（Linux） | ≤ 15 MiB | 10.27 MiB（xz -6 实测；2026-12-12 按平台重定，见 RFC-001 附录 H） |
+| Release `.tar.xz`（Linux） | ≤ 15 MiB | 10.99 MiB（xz -9e 实测，2026-12-14；门禁调整见 `docs/BENCHMARKS.md` 第十六节） |
 
 门禁脚本：`scripts/bench_gpui.sh`（启动耗时、10 Tab 内存与 `.dmg` 包体；`--linux` 变体改测 `.tar.xz` 体积门禁）。
 
@@ -72,10 +72,11 @@ macOS 沉浸头部、菜单、动效与整体观感待人工实机验收。
 ### Linux（已验证 / 未验证）
 
 - [x] `cargo build -p flint-app` 通过；`flint` 可启动、打开文件 / 目录 / 空草稿（Xvfb + Mesa lavapipe 软件渲染 GUI 截图验证，含 `Ctrl+N` 新建空窗口、无参数启动回退当前目录）
-- [x] `cargo test -p flint-core`（261 passed）与 `cargo test -p flint-app`（414 passed，含 WCAG AA 与原语单测；另有 1 个符号索引计时断言高负载下抖动，单跑通过）
+- [x] `cargo test -p flint-core`（307 passed）与 `cargo test -p flint-app`（479 passed，含 WCAG AA 与原语单测；另有 1 个符号索引计时断言高负载下抖动，单跑通过）
 - [x] Markdown Source / Split / Preview 三模式（分段控件与 `Ctrl+Shift+V` 切换、Split 实时刷新，深浅主题截图验证）；本地图片真加载、远程图片不加载只占位、预览链接可点击（本地文档新 Tab 打开并定位锚点标题，外部链接交系统默认程序）、非完整 CommonMark
+- [x] 归档 Tab：`.jar` / `.apk` / `.zip` 摘要卡 + 条目列表 + 文本条目预览（JAR 清单属性、APK 包名/版本/SDK/权限/组件/dex 类/native 库，深浅主题截图验证；macOS 未验证）
 - [x] 图片 Tab：PNG / JPEG / GIF / WebP / SVG 打开预览（适配 / 实际大小 / 步进缩放、棋盘格透明底、格式尺寸信息栏，深浅主题截图验证）；二进制信息卡与 Diff 图片/信息对比已落地（GUI 与 macOS 未验证）
-- [x] `./scripts/package_linux.sh` 产出 `.tar.xz` 10.27 MiB ≤ 15 MiB，包内容完整；桌面入口三处 app_id 一致（`io.github.donglua.flintedit`）
+- [x] `./scripts/package_linux.sh` 产出 `.tar.xz` 10.99 MiB ≤ 15 MiB，包内容完整；桌面入口三处 app_id 一致（`io.github.donglua.flintedit`）
 - [x] 热启动 115 ms（无 GPU VM 参考值）≤ 220 ms
 - [ ] 10 Tab 内存 ≤ 50 MB：VM 实测 132 MB PSS **未通过**，真 GPU 机器待复测
 - [ ] 两个仓库窗口退出 → 无参数重启恢复的完整 GUI 循环复验（关窗/退出恢复列表、展开目录与左栏面板已有单测，`Ctrl+N` 与退出落盘已 GUI 验证）
