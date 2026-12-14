@@ -472,13 +472,15 @@ impl Render for GitGraphView {
 
         // 选中提交的文件列表。
         let mut files = div()
+            .id("git-graph-commit-details")
             .flex()
             .flex_col()
             .w(px(300.))
             .h_full()
+            .min_h_0()
             .border_l_1()
             .border_color(colors.border)
-            .overflow_hidden();
+            .overflow_y_scroll();
         files = files.child(
             div()
                 .px_2()

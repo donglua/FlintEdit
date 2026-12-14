@@ -82,6 +82,7 @@ pub struct FindInFilesPanel {
 
     focus: FocusHandle,
     input: Option<Entity<InputState>>,
+    scroll_handle: ScrollHandle,
 }
 
 impl FindInFilesPanel {
@@ -98,6 +99,7 @@ impl FindInFilesPanel {
             searching: false,
             focus: cx.focus_handle(),
             input: None,
+            scroll_handle: ScrollHandle::new(),
         }
     }
 
@@ -262,21 +264,25 @@ impl FindInFilesPanel {
     }
 
     pub fn move_down(&mut self) {
-        if self.state.matches.is_empty() {
+        let len = self.state.matches.len().min(MAX_VISIBLE_ROWS);
+        if len == 0 {
             return;
         }
-        self.active = (self.active + 1) % self.state.matches.len();
+        self.active = (self.active + 1) % len;
+        self.scroll_handle.scroll_to_item(self.active);
     }
 
     pub fn move_up(&mut self) {
-        if self.state.matches.is_empty() {
+        let len = self.state.matches.len().min(MAX_VISIBLE_ROWS);
+        if len == 0 {
             return;
         }
         self.active = if self.active == 0 {
-            self.state.matches.len() - 1
+            len - 1
         } else {
             self.active - 1
         };
+        self.scroll_handle.scroll_to_item(self.active);
     }
 
     /// 回车确认：返回当前高亮的匹配。
@@ -425,7 +431,8 @@ impl Render for FindInFilesPanel {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .overflow_hidden();
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll_handle);
 
         for (i, m) in self.state.matches.iter().take(MAX_VISIBLE_ROWS).enumerate() {
             let is_active = i == self.active;

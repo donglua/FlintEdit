@@ -309,7 +309,13 @@ impl Render for StashPanel {
             .confirm_text_for(&stashes)
             .map(|text| (text, self.pending_drop.unwrap_or(0)));
 
-        let mut list = div().flex().flex_col().flex_1().min_h_0().overflow_hidden();
+        let mut list = div()
+            .id("stash-list")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
 
         if stashes.is_empty() {
             list = list.child(

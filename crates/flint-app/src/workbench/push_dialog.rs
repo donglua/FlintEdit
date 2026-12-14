@@ -485,7 +485,7 @@ impl Render for PushDialog {
                 .flex()
                 .flex_col()
                 .max_h(px(shell::DIALOG_LIST_MAX_H))
-                .overflow_hidden();
+                .overflow_y_scroll();
             if p.commits.is_empty() {
                 commits = commits.child(
                     div()

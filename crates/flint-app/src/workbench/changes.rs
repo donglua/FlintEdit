@@ -783,7 +783,13 @@ impl Render for ChangesPanel {
         }
 
         // 两个分组（滚动列表区占据剩余高度）。
-        let mut lists_area = div().flex().flex_col().flex_1().min_h_0().overflow_hidden();
+        let mut lists_area = div()
+            .id("changes-lists-area")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         for (side, entries) in [
             (ChangeSide::Unstaged, &unstaged),
             (ChangeSide::Staged, &staged),

@@ -42,6 +42,7 @@ pub struct QuickOpen {
     /// 单行输入状态（仅真窗口模式下存在）。
     input: Option<Entity<InputState>>,
     overlay_focus: OverlayFocus,
+    scroll_handle: ScrollHandle,
 }
 
 impl QuickOpen {
@@ -54,6 +55,7 @@ impl QuickOpen {
             open: false,
             input: None,
             overlay_focus: OverlayFocus::new(),
+            scroll_handle: ScrollHandle::new(),
         }
     }
 
@@ -140,6 +142,7 @@ impl QuickOpen {
             return;
         }
         self.active = (self.active + 1) % self.ranked.len();
+        self.scroll_handle.scroll_to_item(self.active);
     }
 
     /// 上移高亮。
@@ -152,6 +155,7 @@ impl QuickOpen {
         } else {
             self.active - 1
         };
+        self.scroll_handle.scroll_to_item(self.active);
     }
 
     /// 回车确认：返回选中的路径。
@@ -174,7 +178,13 @@ impl Render for QuickOpen {
             return div().into_any_element();
         }
 
-        let mut list = div().flex().flex_col().max_h(px(400.)).overflow_hidden();
+        let mut list = div()
+            .id("quick-open-list")
+            .flex()
+            .flex_col()
+            .max_h(px(400.))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll_handle);
 
         if self.ranked.is_empty() {
             list = list.child(

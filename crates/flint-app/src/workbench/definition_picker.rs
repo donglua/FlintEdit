@@ -163,6 +163,7 @@ pub struct DefinitionPicker {
     /// 由 `show_and_focus()` 在真窗口里补上并真正 `focus()`。
     focus: Option<FocusHandle>,
     overlay_focus: OverlayFocus,
+    scroll_handle: ScrollHandle,
 }
 
 impl Default for DefinitionPicker {
@@ -180,6 +181,7 @@ impl DefinitionPicker {
             active: 0,
             focus: None,
             overlay_focus: OverlayFocus::new(),
+            scroll_handle: ScrollHandle::new(),
         }
     }
 
@@ -231,6 +233,7 @@ impl DefinitionPicker {
             return;
         }
         self.active = (self.active + 1) % self.candidates.len().min(MAX_VISIBLE);
+        self.scroll_handle.scroll_to_item(self.active);
     }
 
     pub fn move_up(&mut self) {
@@ -243,6 +246,7 @@ impl DefinitionPicker {
         } else {
             self.active - 1
         };
+        self.scroll_handle.scroll_to_item(self.active);
     }
 
     /// 回车确认：返回选中的位置。
@@ -278,7 +282,13 @@ impl Render for DefinitionPicker {
         let rows = self.rows();
         let total = self.candidates.len();
 
-        let mut list = div().flex().flex_col().max_h(px(320.)).overflow_hidden();
+        let mut list = div()
+            .id("definition-picker-list")
+            .flex()
+            .flex_col()
+            .max_h(px(320.))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll_handle);
         for (i, row) in rows.iter().enumerate() {
             let is_active = i == self.active;
             let bg = if is_active {

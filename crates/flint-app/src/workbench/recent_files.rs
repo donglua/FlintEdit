@@ -34,6 +34,7 @@ pub struct RecentFiles {
     pub filter: String,
     input: Option<Entity<InputState>>,
     overlay_focus: OverlayFocus,
+    scroll_handle: ScrollHandle,
 }
 
 impl RecentFiles {
@@ -45,6 +46,7 @@ impl RecentFiles {
             filter: String::new(),
             input: None,
             overlay_focus: OverlayFocus::new(),
+            scroll_handle: ScrollHandle::new(),
         }
     }
 
@@ -130,6 +132,7 @@ impl RecentFiles {
             return;
         }
         self.active = (self.active + 1) % n;
+        self.scroll_handle.scroll_to_item(self.active);
     }
 
     pub fn move_up(&mut self) {
@@ -142,6 +145,7 @@ impl RecentFiles {
         } else {
             self.active - 1
         };
+        self.scroll_handle.scroll_to_item(self.active);
     }
 
     /// 回车确认：返回选中路径。
@@ -165,7 +169,13 @@ impl Render for RecentFiles {
         }
 
         let visible: Vec<String> = self.visible().into_iter().cloned().collect();
-        let mut list = div().flex().flex_col().max_h(px(360.)).overflow_hidden();
+        let mut list = div()
+            .id("recent-files-list")
+            .flex()
+            .flex_col()
+            .max_h(px(360.))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll_handle);
 
         if visible.is_empty() {
             list = list.child(

@@ -332,7 +332,7 @@ impl Render for TagDialog {
             .flex()
             .flex_col()
             .max_h(px(shell::DIALOG_LIST_MAX_H))
-            .overflow_hidden();
+            .overflow_y_scroll();
 
         if rows.is_empty() {
             list = list.child(

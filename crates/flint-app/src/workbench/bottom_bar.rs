@@ -86,7 +86,13 @@ impl Render for BottomBar {
         let colors = theme::colors(cx);
         let entries = self.log.entries();
 
-        let mut list = div().flex().flex_col().size_full().overflow_hidden();
+        let mut list = div()
+            .id("bottom-bar-list")
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_h_0()
+            .overflow_y_scroll();
 
         if entries.is_empty() {
             list = list.child(
