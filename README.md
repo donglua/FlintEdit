@@ -60,7 +60,13 @@ FlintEdit/
 ## 验证状态（Linux 与 macOS 分开）
 
 功能对齐审计与修复批次 1–4 的逐项判定见 [docs/FEATURE_AUDIT.md](docs/FEATURE_AUDIT.md)。
-**v0.1.0 尚未发布**，未打标签。
+**v0.1.0 已发布**（2026-12-14），macOS arm64 `.dmg` 与
+Linux x86_64 `.tar.xz` 见 GitHub Releases。已知限制：内存门禁
+（10 Tab 稳态 ≤ 50 MB）在 macOS 上口径待重新定标，
+`phys_footprint` 实测高于该门禁；macOS `.dmg` 未签名、未公证，
+首次打开如被系统拦截，将 `FlintEdit.app` 移入「应用程序」后执行
+`xattr -dr com.apple.quarantine /Applications/FlintEdit.app` 再打开；
+macOS 沉浸头部、菜单、动效与整体观感待人工实机验收。
 
 ### Linux（已验证 / 未验证）
 

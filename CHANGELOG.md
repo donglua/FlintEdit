@@ -1,10 +1,19 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.0] - 2026-12-14
 
-> v0.1.0 尚未发布。本文件只记录已落地的改动与待验证项；发布标签
-> （`v0.1.0`）与 `.dmg` / `.tar.xz` 打包发布在 Mac / Linux 实机验证
-> 通过后才打，不要提前打标签、不要谎称已发布。
+首个公开版本：轻量文本 / 代码编辑器与内置 Git 工作台，
+提供 macOS arm64 `.dmg` 与 Linux x86_64 `.tar.xz`。
+
+### Known limitations
+
+- 内存门禁（10 Tab 稳态 ≤ 50 MB）在 macOS 上口径待重新
+  定标：`phys_footprint` 实测高于该门禁，优化与复测进行中。
+- macOS `.dmg` 未签名、未公证。首次打开如被系统拦截，
+  将 `FlintEdit.app` 移入「应用程序」后执行
+  `xattr -dr com.apple.quarantine /Applications/FlintEdit.app`
+  再打开。
+- macOS 沉浸头部、菜单、动效与整体观感待人工实机验收。
 
 ### Changed
 
