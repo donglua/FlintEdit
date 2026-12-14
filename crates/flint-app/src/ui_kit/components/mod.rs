@@ -1,6 +1,6 @@
 //! 零业务依赖原语（Phase 1）。
 //!
-//! 六个原语只依赖 `ui_kit` 自身（主题、图标）与 gpui-kit 的
+//! 各原语只依赖 `ui_kit` 自身（主题、图标）与 gpui-kit 的
 //! `prelude`，**严禁** `use` 任何 `flint-core` 或 Git 业务类型；
 //! `workbench/` 与 `views/` 消费主题、图标、原语时只经由 `ui_kit`。
 //!
@@ -8,6 +8,7 @@
 //! 它们的实体在渲染时链式挂接，原语不发明回调类型。
 
 pub mod button;
+pub mod card;
 pub mod checkbox;
 pub mod empty_state;
 pub mod overlay;
@@ -16,6 +17,10 @@ pub mod pill;
 pub mod split_pane;
 
 pub use button::{style_for as button_style_for, ButtonSize, ButtonStyle, ButtonVariant, FlintButton};
+pub use card::{
+    card_section_title, group_card, group_card_style, nav_item, nav_item_style, GroupCardStyle,
+    NavItemStyle,
+};
 pub use checkbox::{checkbox, checkbox_box, checkbox_box_style, CHECKBOX_SIZE};
 pub use empty_state::empty_state;
 pub use overlay::{overlay_backdrop, overlay_card, OverlayFocus};

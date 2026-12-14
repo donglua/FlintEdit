@@ -46,6 +46,14 @@ pub struct FlintEditColors {
     pub surface_rail: Hsla,
     /// 弹窗 / Popover / 右键菜单 / Tooltip 底色。
     pub surface_overlay: Hsla,
+    /// 分组卡片底色（`group_card` 原语，见 `docs/DESIGN.md` §1/§8）。
+    ///
+    /// 卡片压在浮层或面板之上时靠这一档与下层分开：深色比
+    /// `surface_overlay` 略亮一档（介于浮层与悬停之间），浅色为
+    /// 浅灰（浮层为白、面板为更浅的灰，卡片取中间档）。正文与
+    /// 次要文字在其上均过 WCAG AA（深色次要文字 5.17、浅色
+    /// 5.74，见 `wcag_aa_*` 测试，卡片已纳入表面集）。
+    pub surface_card: Hsla,
     /// 搜索框 / Commit Message 输入框底色。
     pub surface_input: Hsla,
     /// 列表行 / 按钮悬停底色。
@@ -242,6 +250,7 @@ impl FlintEditColors {
             selection_bg: c(0x2f4a73),
             surface_rail: c(0x23252a),
             surface_overlay: c(0x2d3035),
+            surface_card: c(0x31343a),
             surface_input: c(0x1b1c1f),
             surface_hover: c(0x33363b),
             surface_active: c(0x3a3e44),
@@ -334,6 +343,7 @@ impl FlintEditColors {
             selection_bg: c(0xd3e1f7),
             surface_rail: c(0xe8eaee),
             surface_overlay: c(0xffffff),
+            surface_card: c(0xeef0f3),
             surface_input: c(0xffffff),
             surface_hover: c(0xe6e9ee),
             surface_active: c(0xdadee5),
@@ -437,11 +447,15 @@ pub const RADIUS_LG: f32 = 8.;
 /// 浮层卡片圆角：模态窗、Popover、命令面板。
 pub const RADIUS_XL: f32 = 12.;
 
-/// 4px 基准栅格。
+/// 4px 基准栅格。`SPACE_5` / `SPACE_6` 用于大表面留白
+/// （设置模态内边距、分组卡片间距、空状态留白），
+/// 组件内边距仍取 `SPACE_2`～`SPACE_4`，见 `docs/DESIGN.md` §5。
 pub const SPACE_1: f32 = 4.;
 pub const SPACE_2: f32 = 8.;
 pub const SPACE_3: f32 = 12.;
 pub const SPACE_4: f32 = 16.;
+pub const SPACE_5: f32 = 20.;
+pub const SPACE_6: f32 = 24.;
 
 /// Tab 内文件徽标、行内操作图标。
 pub const ICON_SM: f32 = 14.;
@@ -1099,6 +1113,8 @@ pub const SURFACE_CHROME_DARK: &str = "#282a2e";
 pub const SURFACE_CHROME_LIGHT: &str = "#eef0f3";
 pub const SURFACE_OVERLAY_DARK: &str = "#2d3035";
 pub const SURFACE_OVERLAY_LIGHT: &str = "#ffffff";
+pub const SURFACE_CARD_DARK: &str = "#31343a";
+pub const SURFACE_CARD_LIGHT: &str = "#eef0f3";
 pub const SURFACE_INPUT_DARK: &str = "#1b1c1f";
 pub const SURFACE_INPUT_LIGHT: &str = "#ffffff";
 pub const SURFACE_HOVER_DARK: &str = "#33363b";
@@ -1126,7 +1142,10 @@ mod tests {
     fn design_tokens_form_ordered_scales() {
         // 圆角阶梯严格递增（外层 ≥ 内层的前提）。
         assert!(RADIUS_SM < RADIUS_MD && RADIUS_MD < RADIUS_LG && RADIUS_LG < RADIUS_XL);
-        assert_eq!([SPACE_1, SPACE_2, SPACE_3, SPACE_4], [4., 8., 12., 16.]);
+        assert_eq!(
+            [SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, SPACE_6],
+            [4., 8., 12., 16., 20., 24.]
+        );
         assert!(ICON_SM < ICON_MD);
         assert!(TEXT_XS < TEXT_SM && TEXT_SM < TEXT_MD);
     }
@@ -1359,24 +1378,26 @@ mod tests {
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 
-    fn rfc_surfaces_dark() -> [(&'static str, &'static str); 6] {
+    fn rfc_surfaces_dark() -> [(&'static str, &'static str); 7] {
         [
             ("surface_editor", SURFACE_EDITOR_DARK),
             ("surface_rail", SURFACE_RAIL_DARK),
             ("surface_panel", SURFACE_PANEL_DARK),
             ("surface_chrome", SURFACE_CHROME_DARK),
             ("surface_overlay", SURFACE_OVERLAY_DARK),
+            ("surface_card", SURFACE_CARD_DARK),
             ("surface_input", SURFACE_INPUT_DARK),
         ]
     }
 
-    fn rfc_surfaces_light() -> [(&'static str, &'static str); 6] {
+    fn rfc_surfaces_light() -> [(&'static str, &'static str); 7] {
         [
             ("surface_editor", SURFACE_EDITOR_LIGHT),
             ("surface_rail", SURFACE_RAIL_LIGHT),
             ("surface_panel", SURFACE_PANEL_LIGHT),
             ("surface_chrome", SURFACE_CHROME_LIGHT),
             ("surface_overlay", SURFACE_OVERLAY_LIGHT),
+            ("surface_card", SURFACE_CARD_LIGHT),
             ("surface_input", SURFACE_INPUT_LIGHT),
         ]
     }
@@ -1440,8 +1461,8 @@ mod tests {
 
     /// Darcula 正文色在 RFC Dark 表面上的 AA 断言。
     ///
-    /// 正文 `#dfe1e5` 在 6 个 Dark 表面上最小 10.11（overlay），强调前景
-    /// `#ffffff` 最小 13.24（overlay），全部远高于 4.5:1。
+    /// 正文 `#dfe1e5` 在 Dark 表面集上最小 9.53（分组卡片底），强调前景
+    /// `#ffffff` 在 overlay 上 13.24，全部远高于 4.5:1。
     #[test]
     fn wcag_aa_darcula_body_text_on_dark_surfaces() {
         let mut failures: Vec<String> = Vec::new();
@@ -1479,6 +1500,8 @@ mod tests {
             );
         }
         assert!((contrast_ratio("#a1a7b3", SURFACE_OVERLAY_DARK) - 5.48).abs() < 0.05);
+        // 分组卡片底是 Dark 表面集里最亮的一档，次要文字在其上 5.17。
+        assert!((contrast_ratio("#a1a7b3", SURFACE_CARD_DARK) - 5.17).abs() < 0.05);
         assert!((contrast_ratio("#a1a7b3", SURFACE_EDITOR_DARK) - 6.82).abs() < 0.05);
     }
 
@@ -1540,6 +1563,7 @@ mod tests {
         let dark = FlintEditColors::darcula();
         assert_eq!(dark.surface_rail, c(0x23252a));
         assert_eq!(dark.surface_overlay, c(0x2d3035));
+        assert_eq!(dark.surface_card, c(0x31343a));
         assert_eq!(dark.surface_input, c(0x1b1c1f));
         assert_eq!(dark.surface_hover, c(0x33363b));
         assert_eq!(dark.surface_active, c(0x3a3e44));
@@ -1555,6 +1579,7 @@ mod tests {
         assert_eq!(light.chrome_bg, c(0xeef0f3));
         assert_eq!(light.surface_rail, c(0xe8eaee));
         assert_eq!(light.surface_overlay, c(0xffffff));
+        assert_eq!(light.surface_card, c(0xeef0f3));
         assert_eq!(light.surface_input, c(0xffffff));
         assert_eq!(light.surface_hover, c(0xe6e9ee));
         assert_eq!(light.surface_active, c(0xdadee5));
@@ -1568,7 +1593,7 @@ mod tests {
 
     /// Phase 4 定稿：Light 正文色 `#1e2026` 与次要文字 `#575e68`
     /// 是 FlintEdit 的定稿选择（RFC 未定义，见 `light()` 的注释），
-    /// 在全部 6 个 Light 表面上均 ≥ 4.5:1：正文最小 13.52（rail），
+    /// 在全部 Light 表面（含分组卡片底）上均 ≥ 4.5:1：正文最小 13.52（rail），
     /// 次要文字最小 5.44（rail）。数值断言的期望值是用同一算法实算的。
     #[test]
     fn wcag_aa_light_text_on_all_light_surfaces() {
@@ -1588,6 +1613,9 @@ mod tests {
         }
         assert!((contrast_ratio("#1e2026", SURFACE_RAIL_LIGHT) - 13.52).abs() < 0.05);
         assert!((contrast_ratio("#575e68", SURFACE_RAIL_LIGHT) - 5.44).abs() < 0.05);
+        // 分组卡片浅灰底上次要文字 5.74、正文 14.26。
+        assert!((contrast_ratio("#575e68", SURFACE_CARD_LIGHT) - 5.74).abs() < 0.05);
+        assert!((contrast_ratio("#1e2026", SURFACE_CARD_LIGHT) - 14.26).abs() < 0.05);
         // 正文在 Diff / Merge 底色上同样 ≥ 4.5:1（最小为合并对方底色上的 13.34）。
         for bg in ["#e2f0e4", "#fbe4e1", "#e8eaee", "#dbeafe"] {
             assert!(
@@ -1765,6 +1793,25 @@ mod tests {
         assert!(
             panel_light > chrome_light,
             "Light 下 panel 应比 chrome 更亮"
+        );
+
+        // 分组卡片档位：Dark 比浮层亮一档、仍暗于悬停底；Light 为
+        // 浅灰，暗于白色浮层与面板，压在两者之上都可辨。
+        assert!(
+            relative_luminance(SURFACE_OVERLAY_DARK) < relative_luminance(SURFACE_CARD_DARK),
+            "Dark 分组卡片应比浮层亮一档"
+        );
+        assert!(
+            relative_luminance(SURFACE_CARD_DARK) < relative_luminance(SURFACE_HOVER_DARK),
+            "Dark 分组卡片应暗于悬停底"
+        );
+        assert!(
+            relative_luminance(SURFACE_CARD_LIGHT) < relative_luminance(SURFACE_OVERLAY_LIGHT),
+            "Light 分组卡片应暗于白色浮层"
+        );
+        assert!(
+            relative_luminance(SURFACE_CARD_LIGHT) < relative_luminance(SURFACE_PANEL_LIGHT),
+            "Light 分组卡片应暗于面板"
         );
     }
 
