@@ -51,20 +51,23 @@ pub fn overlay(id: &'static str, content: impl IntoElement) -> AnyElement {
 
 /// 弹窗卡片的统一外观：与 `overlay_card` 同一浮层样式
 /// （`surface_overlay` 底 + `border_strong` 描边 + `RADIUS_XL` +
-/// 单层投影），内边距 12px、纵向间距 8px。
+/// 双层投影），内边距 `SPACE_4`（16px）、纵向间距 `SPACE_3`
+///（12px），见 `docs/DESIGN.md` §5/§8。所有列表型弹窗共用
+/// 本函数，改内边距只改这里。
 pub fn card(id: &'static str, width: f32, cx: &App) -> Stateful<Div> {
     let colors = theme::colors(cx);
     overlay_card(vec![], &colors)
         .id(ElementId::Name(SharedString::from(id)))
-        .gap_2()
+        .gap_3()
         .w(px(width))
-        .p_3()
+        .p_4()
         // 卡片阻断命中穿透：点击卡片内任意位置不得落到遮罩上，
         // 遮罩点击关闭只应由卡片之外的点击触发。
         .occlude()
 }
 
 /// 弹窗顶部标题栏：左侧标题，右侧提示（通常是「Esc 关闭」）。
+/// 无横向内边距，与卡片内边距对齐（同 `dialog_header`）。
 pub fn header(title: impl Into<SharedString>, hint: impl Into<SharedString>, cx: &App) -> Div {
     let colors = theme::colors(cx);
     div()
@@ -72,8 +75,6 @@ pub fn header(title: impl Into<SharedString>, hint: impl Into<SharedString>, cx:
         .flex_row()
         .items_center()
         .justify_between()
-        .px_2()
-        .py_1()
         .child(
             div()
                 .text_size(px(crate::ui_kit::theme::TEXT_MD))
@@ -91,14 +92,15 @@ pub fn header(title: impl Into<SharedString>, hint: impl Into<SharedString>, cx:
 
 /// 一行可点击的列表项。
 ///
-/// 遵循 `docs/DESIGN.md §8`：左右内缩 4px、`RADIUS_MD` 圆角、透明静息底
-/// （不把较暗的 `editor_bg` 铺成条带破坏 `surface_overlay` 层次），选中用
-/// `selection_bg`，悬停 `surface_hover`。
+/// 遵循 `docs/DESIGN.md §8`：选中底铺满卡片内容宽（卡片
+/// 内边距即内缩，不再叠加行外边距）、`RADIUS_MD` 圆角、透明
+/// 静息底（不把较暗的 `editor_bg` 铺成条带破坏
+/// `surface_overlay` 层次），选中用 `selection_bg`，悬停
+/// `surface_hover`。
 pub fn list_row(id: impl Into<SharedString>, active: bool, cx: &App) -> Stateful<Div> {
     let colors = theme::colors(cx);
     div()
         .id(ElementId::Name(id.into()))
-        .mx_1()
         .px_2()
         .py_1p5()
         .rounded(px(theme::RADIUS_MD))

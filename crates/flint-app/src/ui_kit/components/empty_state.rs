@@ -1,7 +1,9 @@
 //! 空状态原语：居中图标、标题与辅助说明。
 //!
 //! 统一空白视图（文件空状态、Search 无仓库、Stash 空记录、Git Log 未选中/空历史）
-//! 的视觉层级与留白，避免各面板自写散落的纯文本提示。
+//! 的视觉层级与留白，避免各面板自写散落的纯文本提示。图标圈
+//! 用分组卡片表面（`surface_card` + `border_subtle` 描边），
+//! 留白取间距阶梯大档（`SPACE_6`），见 `docs/DESIGN.md` §5/§8。
 
 use crate::ui_kit::icons::{icon, FlintIconName};
 use crate::ui_kit::prelude::*;
@@ -21,16 +23,18 @@ pub fn empty_state(
         .flex_1()
         .items_center()
         .justify_center()
-        .gap_2()
-        .px_4()
-        .py_4()
+        .gap_3()
+        .px_6()
+        .py_6()
         .text_color(palette.text_muted)
         .child(
             div()
-                .w(px(32.))
-                .h(px(32.))
+                .w(px(40.))
+                .h(px(40.))
                 .rounded_full()
-                .bg(palette.surface_hover)
+                .bg(palette.surface_card)
+                .border_1()
+                .border_color(palette.border_subtle)
                 .flex()
                 .items_center()
                 .justify_center()

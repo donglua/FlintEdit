@@ -467,27 +467,17 @@ impl Render for BranchPopover {
             ));
         }
 
-        // Phase 3：卡片改用 `ui_kit` 的 `overlay_card`（`surface_overlay` 底 +
-        // `BoxShadow` 投影），不再用 `dialog_shell::card` 的平色卡片；
-        // 定位仍走 Dock 的居中遮罩（与其它弹窗同一 `pt(64.)` 基线），
-        // 真正锚定到分支按钮的触发点定位是后续工作，不在这里假装。
-        // `overlay_card` 在构造时收一部分 children，剩余内容用 `Div::child`
-        // 继续追加；随后挂 `track_focus` 与 `on_key_down`。
-        let mut children: Vec<AnyElement> =
-            vec![
-                shell::header("分支", "↑↓ 选择 · 回车切换 · Del 删除 · Esc 关闭", cx)
-                    .into_any_element(),
-            ];
-
+        // 卡片走 `dialog_shell::card` 统一外壳（`overlay_card`
+        // 浮层样式 + 统一内边距），与其它弹窗同步；定位仍走 Dock
+        // 的居中遮罩（与其它弹窗同一 `pt(64.)` 基线），真正锚定
+        // 到分支按钮的触发点定位是后续工作，不在这里假装。随后挂
+        // `track_focus` 与 `on_key_down`。
+        let mut card = shell::card("branch-popover-card", shell::DIALOG_WIDTH, cx).child(
+            shell::header("分支", "↑↓ 选择 · 回车切换 · Del 删除 · Esc 关闭", cx),
+        );
         if let Some(input) = &self.input {
-            children.push(Input::new(input).into_any_element());
+            card = card.child(Input::new(input));
         }
-
-        let mut card = overlay_card(children, &colors)
-            .id("branch-popover-card")
-            .w(px(shell::DIALOG_WIDTH))
-            .p_3()
-            .gap_2();
         if let Some(focus) = &self.focus {
             card = card.track_focus(focus);
         }
