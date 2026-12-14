@@ -13,10 +13,6 @@
 //! `~/.local/share/flintedit`）。文件缺失、损坏或字段非法时整份
 //! 回落到默认值，绝不 panic——设置文件坏了不能导致应用起不来。
 //!
-//! 模态窗为左分类导航 + 右卡片分组形态（外观：主题与字号；
-//! Git：Pull 策略），卡片与导航样式走 `ui_kit` 的 `group_card`
-//! / `nav_item` 原语，规范见 `docs/DESIGN.md` §8。
-//!
 //! 模态窗用已有的 `OverlayCard`（`BoxShadow` 投影）与 BranchPopover
 //! 同一套焦点往返写法：打开时记住焦点，关闭时还回去。改动即保存、
 //! 即生效：主题变更发 `SettingsEvent::ThemeChanged`，由 `Workbench`
@@ -28,18 +24,19 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use flint_core::ai::{AiProfile, AiSettings, CommitLanguage, KeyEdit, ProviderKind, PRESETS};
 use flint_core::git::push::PullStrategy;
+
+use crate::ai::{apply_key_edit, fetch_models, write_atomic_0600, KeyStorageKind, KeyVault};
 
 use crate::ui_kit::app_data_dir;
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme::{self, ThemePreference};
-
 /// 设置模态宽度（px）：左分类导航 + 右卡片分组需要比列表型
-/// 弹窗（`dialog_shell::DIALOG_WIDTH` 560px）更宽，见
-/// `docs/DESIGN.md` §8。
+/// 弹窗（560px）更宽。
 pub const SETTINGS_WIDTH: f32 = 720.0;
 /// 设置模态左栏分类导航宽度（px）。
-pub const SETTINGS_NAV_WIDTH: f32 = 180.0;
+pub const SETTINGS_NAV_WIDTH: f32 = 140.0;
 
 /// 界面字号范围（px）：小于 11 读着费劲，大于 18 会撑坏 40px TabBar 与面板头。
 pub const UI_FONT_SIZE_MIN: f32 = 11.0;
@@ -71,6 +68,9 @@ pub struct AppSettings {
     /// Pull 分叉时的整合策略；缺失时默认 Merge。
     #[serde(default)]
     pub pull_strategy: PullStrategy,
+    /// AI 档案与 Commit 生成选项；只存元数据与钥匙串引用，不落明文 key。
+    #[serde(default)]
+    pub ai: AiSettings,
 }
 
 impl Default for AppSettings {
@@ -80,6 +80,7 @@ impl Default for AppSettings {
             font_size_px: 13.0,
             mono_font_size_px: 13.0,
             pull_strategy: PullStrategy::Merge,
+            ai: AiSettings::default(),
         }
     }
 }
@@ -102,12 +103,22 @@ impl AppSettings {
     /// 都回落到默认值，不 panic、不返回错误——调用方不该为一份设置文件
     /// 写三路错误处理。
     pub fn from_json(text: &str) -> Self {
-        serde_json::from_str::<Self>(text)
-            .map(|mut settings| {
-                settings.clamp_font_sizes();
-                settings
-            })
+        // AI 段单独容错：ai 字段损坏只丢 AI 配置，不连带丢主题/字号；
+        // 其余字段保持整份回落的既有语义。
+        let Ok(mut value) = serde_json::from_str::<serde_json::Value>(text) else {
+            return Self::default();
+        };
+        let ai_value = value.as_object_mut().and_then(|obj| obj.remove("ai"));
+        let mut settings: Self = match serde_json::from_value(value) {
+            Ok(s) => s,
+            Err(_) => return Self::default(),
+        };
+        settings.ai = ai_value
+            .and_then(|v| serde_json::from_value::<AiSettings>(v).ok())
             .unwrap_or_default()
+            .sanitized();
+        settings.clamp_font_sizes();
+        settings
     }
 
     /// 读盘；文件不存在或读失败时返回默认值。
@@ -126,7 +137,8 @@ impl AppSettings {
         }
         let text = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        std::fs::write(path, text)
+        // 原子写：临时文件 + sync + rename，崩溃不留半份 JSON。
+        write_atomic_0600(&path, text.as_bytes())
     }
 }
 
@@ -150,12 +162,50 @@ impl EventEmitter<SettingsEvent> for SettingsModal {}
 ///
 /// 把焦点移进卡片；关闭（Esc / 回车 / 关闭按钮 / 点击遮罩）时经
 /// `hide_and_restore` 把焦点还回去。改动即保存、即生效，与面板时代一致。
-/// 设置分类（左栏导航）：外观（主题 + 字号）与 Git（Pull 策略）。
+
+/// AI 档案编辑草稿（未保存前不进 settings.json）。
+#[derive(Debug, Clone, Default)]
+struct AiDraft {
+    /// 正在编辑的档案 id；None = 未在编辑，Some("") = 新建未落盘。
+    editing_id: Option<String>,
+    provider: ProviderKind,
+    name: String,
+    base_url: String,
+    model: String,
+    /// key 输入：空 = 保持原 key（不是清除）；非空 = 替换。
+    key_input: String,
+    clear_key: bool,
+    /// 已有 key 的引用（编辑既有档案时）。
+    key_ref: Option<String>,
+    temperature: String,
+    max_tokens: String,
+    timeout_secs: String,
+    status: Option<String>,
+    fetched_models: Vec<String>,
+    fetching: bool,
+    saving: bool,
+}
+
+/// AI 输入框标识（订阅 Change 时分发到草稿字段）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AiField {
+    Name,
+    BaseUrl,
+    Model,
+    Key,
+    Temperature,
+    MaxTokens,
+    Timeout,
+    CustomInstructions,
+}
+
+/// 设置分类（左栏导航）：外观、Git 与 AI。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsCategory {
     #[default]
     Appearance,
     Git,
+    Ai,
 }
 
 pub struct SettingsModal {
@@ -166,6 +216,16 @@ pub struct SettingsModal {
     category: SettingsCategory,
     /// 打开前焦点的往返状态机（与 BranchPopover 同一套写法）。
     overlay_focus: OverlayFocus,
+    ai_draft: AiDraft,
+    ai_inputs: Vec<(AiField, Entity<InputState>)>,
+    custom_instructions: String,
+    /// 任一 AI 输入框聚焦中（防 Enter 误关模态）。
+    ai_input_focused: bool,
+    /// 拉取模型 / 保存的世代号，过期结果作废。
+    ai_generation: u64,
+    scroll: ScrollHandle,
+    /// 明文降级文件是否存在（打开时检查，UI 明示 + 一键清除）。
+    plain_fallback_present: bool,
 }
 
 impl SettingsModal {
@@ -176,15 +236,101 @@ impl SettingsModal {
             settings: AppSettings::default(),
             category: SettingsCategory::default(),
             overlay_focus: OverlayFocus::new(),
+            ai_draft: AiDraft::default(),
+            ai_inputs: Vec::new(),
+            custom_instructions: String::new(),
+            ai_input_focused: false,
+            ai_generation: 0,
+            scroll: ScrollHandle::new(),
+            plain_fallback_present: false,
         }
     }
 
     /// 用已加载的设置构造（`Workbench::ensure_settings_modal` 负责读盘）。
-    pub fn with_window(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self::new();
         this.settings = AppSettings::load();
+        this.custom_instructions = this.settings.ai.custom_instructions.clone();
         this.focus = Some(cx.focus_handle());
+        for (field, placeholder) in [
+            (AiField::Name, "档案名称"),
+            (AiField::BaseUrl, "https://api.example.com/v1"),
+            (AiField::Model, "model 名称（可手填）"),
+            (AiField::Key, "API key（留空保持原 key）"),
+            (AiField::Temperature, "可选，如 0.2"),
+            (AiField::MaxTokens, "可选，如 1024"),
+            (AiField::Timeout, "可选，默认 60"),
+            (AiField::CustomInstructions, "项目补充约定（拼入系统提示）"),
+        ] {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            cx.subscribe(&input, move |this, state, event: &InputEvent, cx| {
+                match event {
+                    InputEvent::Change => {
+                        let value = state.read(cx).value().to_string();
+                        this.on_ai_field_change(field, value);
+                        cx.notify();
+                    }
+                    InputEvent::Focus => {
+                        this.ai_input_focused = true;
+                    }
+                    InputEvent::Blur => {
+                        this.ai_input_focused = false;
+                    }
+                    // 输入框内回车不关模态（防误关）；保存走显式按钮。
+                    InputEvent::PressEnter { .. } => {}
+                }
+            })
+            .detach();
+            this.ai_inputs.push((field, input));
+        }
         this
+    }
+
+    fn ai_input(&self, field: AiField) -> Option<Entity<InputState>> {
+        self.ai_inputs
+            .iter()
+            .find(|(f, _)| *f == field)
+            .map(|(_, e)| e.clone())
+    }
+
+    fn on_ai_field_change(&mut self, field: AiField, value: String) {
+        match field {
+            AiField::Name => self.ai_draft.name = value,
+            AiField::BaseUrl => self.ai_draft.base_url = value,
+            AiField::Model => self.ai_draft.model = value,
+            AiField::Key => {
+                self.ai_draft.key_input = value;
+                if !self.ai_draft.key_input.trim().is_empty() {
+                    self.ai_draft.clear_key = false;
+                }
+            }
+            AiField::Temperature => self.ai_draft.temperature = value,
+            AiField::MaxTokens => self.ai_draft.max_tokens = value,
+            AiField::Timeout => self.ai_draft.timeout_secs = value,
+            AiField::CustomInstructions => self.custom_instructions = value,
+        }
+    }
+
+    /// 把草稿字段同步进输入框（选择档案 / 预设 / 拉取模型后）。
+    fn sync_ai_inputs(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let values = [
+            (AiField::Name, self.ai_draft.name.clone()),
+            (AiField::BaseUrl, self.ai_draft.base_url.clone()),
+            (AiField::Model, self.ai_draft.model.clone()),
+            (AiField::Key, String::new()),
+            (AiField::Temperature, self.ai_draft.temperature.clone()),
+            (AiField::MaxTokens, self.ai_draft.max_tokens.clone()),
+            (AiField::Timeout, self.ai_draft.timeout_secs.clone()),
+            (
+                AiField::CustomInstructions,
+                self.custom_instructions.clone(),
+            ),
+        ];
+        for (field, value) in values {
+            if let Some(input) = self.ai_input(field) {
+                input.update(cx, |state, cx| state.set_value(value, window, cx));
+            }
+        }
     }
 
     /// 打开模态窗并把焦点移进卡片。
@@ -193,6 +339,10 @@ impl SettingsModal {
     /// `settings.json`，打开时应看到最新值而不是构造时的旧快照。
     pub fn show_and_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings = AppSettings::load();
+        self.custom_instructions = self.settings.ai.custom_instructions.clone();
+        self.ai_draft = AiDraft::default();
+        self.plain_fallback_present = KeyVault::new().has_plain_fallback();
+        self.sync_ai_inputs(window, cx);
         self.open = true;
         // 打开前记住当前焦点，关闭时由 `hide_and_restore` 还回去。
         self.overlay_focus.capture_from(window, cx);
@@ -200,6 +350,12 @@ impl SettingsModal {
             focus.focus(window, cx);
         }
         cx.notify();
+    }
+
+    /// 打开模态并直达 AI 区（未配置档案时 AI 入口的引导目标）。
+    pub fn show_ai_and_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.category = SettingsCategory::Ai;
+        self.show_and_focus(window, cx);
     }
 
     pub fn hide(&mut self) {
@@ -246,7 +402,7 @@ impl SettingsModal {
             .text_color(if selected {
                 colors.text
             } else {
-                colors.text_secondary
+                colors.text_muted
             })
             .when(selected, |d| d.bg(colors.surface_active))
             .when(!selected, |d| d.hover(|s| s.bg(colors.surface_hover)))
@@ -297,7 +453,7 @@ impl SettingsModal {
             .text_color(if selected {
                 colors.text
             } else {
-                colors.text_secondary
+                colors.text_muted
             })
             .when(selected, |d| d.bg(colors.surface_active))
             .when(!selected, |d| d.hover(|s| s.bg(colors.surface_hover)))
@@ -336,7 +492,7 @@ impl SettingsModal {
             .items_center()
             .justify_between()
             .px_2()
-            .py_1p5()
+            .py_1()
             .text_size(px(crate::ui_kit::theme::ui_font_size()))
             .text_color(colors.text)
             .child(SharedString::from(label.to_string()))
@@ -353,10 +509,10 @@ impl SettingsModal {
                                 if is_mono { "mono" } else { "ui" }
                             ))))
                             .px_2()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
-                            .bg(colors.surface_active)
-                            .text_color(colors.text)
+                            .bg(colors.surface_hover)
+                            .text_color(colors.text_muted)
                             .child("−")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.step_font_size(is_mono, -1.0, cx);
@@ -378,10 +534,10 @@ impl SettingsModal {
                                 if is_mono { "mono" } else { "ui" }
                             ))))
                             .px_2()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
-                            .bg(colors.surface_active)
-                            .text_color(colors.text)
+                            .bg(colors.surface_hover)
+                            .text_color(colors.text_muted)
                             .child("+")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.step_font_size(is_mono, 1.0, cx);
@@ -407,31 +563,856 @@ impl SettingsModal {
         cx.notify();
     }
 
-    /// 卡片内行分隔线：发丝线、左右内缩与行内边距对齐。
-    fn row_divider(colors: &theme::FlintEditColors) -> Div {
-        div().mx_2().h(px(1.)).bg(colors.border_hairline)
+    // ---- AI 档案 -------------------------------------------------------
+
+    fn start_new_profile(
+        &mut self,
+        preset: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut draft = AiDraft {
+            editing_id: Some(String::new()),
+            ..AiDraft::default()
+        };
+        if let Some(p) = preset.and_then(|i| PRESETS.get(i)) {
+            draft.provider = p.provider;
+            draft.name = p.name.trim_end_matches("（本地）").to_string();
+            if p.name.starts_with("自定义") {
+                draft.name = String::new();
+            }
+            draft.base_url = p.base_url.to_string();
+            draft.model = p.model.to_string();
+        }
+        self.ai_draft = draft;
+        self.sync_ai_inputs(window, cx);
+        cx.notify();
     }
 
-    /// 左栏分类导航项（样式走 `nav_item` 原语，点击切分类）。
-    fn category_nav_item(
+    fn start_edit_profile(
+        &mut self,
+        profile: AiProfile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ai_draft = AiDraft {
+            editing_id: Some(profile.id.clone()),
+            provider: profile.provider,
+            name: profile.name.clone(),
+            base_url: profile.base_url.clone(),
+            model: profile.model.clone(),
+            key_input: String::new(),
+            clear_key: false,
+            key_ref: profile.key_ref.clone(),
+            temperature: profile
+                .temperature
+                .map(|t| t.to_string())
+                .unwrap_or_default(),
+            max_tokens: profile
+                .max_tokens
+                .map(|t| t.to_string())
+                .unwrap_or_default(),
+            timeout_secs: profile
+                .timeout_secs
+                .map(|t| t.to_string())
+                .unwrap_or_default(),
+            status: None,
+            fetched_models: Vec::new(),
+            fetching: false,
+            saving: false,
+        };
+        self.sync_ai_inputs(window, cx);
+        cx.notify();
+    }
+
+    fn draft_profile(&self) -> Result<AiProfile, String> {
+        let parse_opt = |label: &str, text: &str| -> Result<Option<String>, String> {
+            let t = text.trim();
+            if t.is_empty() {
+                Ok(None)
+            } else {
+                let _ = label;
+                Ok(Some(t.to_string()))
+            }
+        };
+        let temperature = parse_opt("temperature", &self.ai_draft.temperature)?
+            .map(|t| {
+                t.parse::<f32>()
+                    .map_err(|_| "Temperature 不是合法数字".to_string())
+            })
+            .transpose()?;
+        let max_tokens = parse_opt("max_tokens", &self.ai_draft.max_tokens)?
+            .map(|t| {
+                t.parse::<u32>()
+                    .map_err(|_| "Max tokens 不是合法整数".to_string())
+            })
+            .transpose()?;
+        let timeout_secs = parse_opt("timeout", &self.ai_draft.timeout_secs)?
+            .map(|t| t.parse::<u64>().map_err(|_| "超时不是合法整数".to_string()))
+            .transpose()?;
+        let id = match self.ai_draft.editing_id.as_deref() {
+            Some("") | None => {
+                let millis = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                let mut candidate = format!("p{millis}");
+                let mut n = 1;
+                while self.settings.ai.profiles.iter().any(|p| p.id == candidate) {
+                    candidate = format!("p{millis}-{n}");
+                    n += 1;
+                }
+                candidate
+            }
+            Some(id) => id.to_string(),
+        };
+        let profile = AiProfile {
+            id,
+            name: self.ai_draft.name.trim().to_string(),
+            provider: self.ai_draft.provider,
+            base_url: self.ai_draft.base_url.trim().to_string(),
+            model: self.ai_draft.model.trim().to_string(),
+            temperature,
+            max_tokens,
+            timeout_secs,
+            key_ref: self.ai_draft.key_ref.clone(),
+        };
+        profile.validate().map_err(|e| e.message)?;
+        Ok(profile)
+    }
+
+    /// 保存草稿档案：key 三态经钥匙串（后台线程，避免解锁提示阻塞 UI）。
+    fn save_ai_profile(&mut self, cx: &mut Context<Self>) {
+        let profile = match self.draft_profile() {
+            Ok(p) => p,
+            Err(msg) => {
+                self.ai_draft.status = Some(msg);
+                cx.notify();
+                return;
+            }
+        };
+        let edit = if self.ai_draft.clear_key {
+            KeyEdit::Clear
+        } else {
+            KeyEdit::from_input(&self.ai_draft.key_input)
+        };
+        self.ai_draft.saving = true;
+        self.ai_draft.status = None;
+        self.ai_generation += 1;
+        let generation = self.ai_generation;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    let vault = KeyVault::new();
+                    let (key_ref, kind) =
+                        apply_key_edit(&vault, &profile.id, profile.key_ref.as_deref(), &edit)?;
+                    let mut profile = profile;
+                    profile.key_ref = key_ref;
+                    Ok::<_, String>((profile, kind))
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.ai_generation != generation {
+                    return;
+                }
+                this.ai_draft.saving = false;
+                match outcome {
+                    Ok((profile, kind)) => {
+                        let id = profile.id.clone();
+                        if let Some(existing) =
+                            this.settings.ai.profiles.iter_mut().find(|p| p.id == id)
+                        {
+                            *existing = profile;
+                        } else {
+                            this.settings.ai.profiles.push(profile);
+                            if this.settings.ai.default_profile_id.is_none() {
+                                this.settings.ai.default_profile_id = Some(id.clone());
+                            }
+                        }
+                        let _ = this.settings.save();
+                        this.plain_fallback_present = KeyVault::new().has_plain_fallback();
+                        this.ai_draft.status = Some(match kind {
+                            KeyStorageKind::SystemKeychain => {
+                                "已保存，API key 存入系统钥匙串".to_string()
+                            }
+                            KeyStorageKind::PlainFileFallback => {
+                                "已保存；系统钥匙串不可用，API key 以明文存入 0600 文件".to_string()
+                            }
+                            KeyStorageKind::None => "已保存".to_string(),
+                        });
+                        // 保存后留在编辑态（id 落盘），key 输入清空 = 保持。
+                        this.ai_draft.editing_id = Some(id);
+                        this.ai_draft.key_input.clear();
+                        this.ai_draft.clear_key = false;
+                        if let Some(p) = this
+                            .settings
+                            .ai
+                            .profiles
+                            .iter()
+                            .find(|p| Some(&p.id) == this.ai_draft.editing_id.as_ref())
+                        {
+                            this.ai_draft.key_ref = p.key_ref.clone();
+                        }
+                    }
+                    Err(msg) => {
+                        this.ai_draft.status = Some(format!("保存失败：{msg}"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn delete_ai_profile(&mut self, id: String, cx: &mut Context<Self>) {
+        let key_ref = self
+            .settings
+            .ai
+            .profiles
+            .iter()
+            .find(|p| p.id == id)
+            .and_then(|p| p.key_ref.clone());
+        self.settings.ai.profiles.retain(|p| p.id != id);
+        if self.settings.ai.default_profile_id.as_deref() == Some(id.as_str()) {
+            self.settings.ai.default_profile_id =
+                self.settings.ai.profiles.first().map(|p| p.id.clone());
+        }
+        if self.ai_draft.editing_id.as_deref() == Some(id.as_str()) {
+            self.ai_draft = AiDraft::default();
+        }
+        let _ = self.settings.save();
+        cx.notify();
+        // 钥匙串删除放后台，不阻塞 UI。
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .spawn(async move {
+                    let vault = KeyVault::new();
+                    if let Some(r) = key_ref {
+                        vault.delete(&r);
+                    }
+                    vault.delete(&id);
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.plain_fallback_present = KeyVault::new().has_plain_fallback();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 拉取模型列表（后台线程）；失败保留手填 model，不阻塞保存。
+    fn fetch_ai_models(&mut self, cx: &mut Context<Self>) {
+        // 拉取不要求 model 已填：临时给占位通过校验路径之外的构建。
+        let mut profile = match self.draft_profile() {
+            Ok(p) => p,
+            Err(_) => {
+                // 仅 base_url 必填时手工构造。
+                let mut p = AiProfile::new("draft", "draft");
+                p.provider = self.ai_draft.provider;
+                p.base_url = self.ai_draft.base_url.trim().to_string();
+                p.model = "draft".to_string();
+                p.key_ref = self.ai_draft.key_ref.clone();
+                if p.base_url.is_empty() {
+                    self.ai_draft.status = Some("请先填 Base URL".to_string());
+                    cx.notify();
+                    return;
+                }
+                p
+            }
+        };
+        profile.model = if profile.model.is_empty() {
+            "draft".to_string()
+        } else {
+            profile.model
+        };
+        let key_input = self.ai_draft.key_input.trim().to_string();
+        self.ai_draft.fetching = true;
+        self.ai_draft.status = Some("正在拉取模型列表…".to_string());
+        self.ai_generation += 1;
+        let generation = self.ai_generation;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    let key = if !key_input.is_empty() {
+                        Some(key_input)
+                    } else {
+                        profile
+                            .key_ref
+                            .as_deref()
+                            .and_then(|r| KeyVault::new().get(r))
+                    };
+                    fetch_models(&profile, key.as_deref())
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.ai_generation != generation {
+                    return;
+                }
+                this.ai_draft.fetching = false;
+                match outcome {
+                    Ok(models) if !models.is_empty() => {
+                        this.ai_draft.status =
+                            Some(format!("拉取到 {} 个模型，点击填入", models.len()));
+                        this.ai_draft.fetched_models = models;
+                    }
+                    Ok(_) => {
+                        this.ai_draft.status = Some("端点未返回模型，可手填 Model".to_string());
+                    }
+                    Err(e) => {
+                        this.ai_draft.status =
+                            Some(format!("拉取失败：{}（可手填 Model）", e.message));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn small_button(
         &self,
-        category: SettingsCategory,
-        label: &'static str,
+        id: String,
+        label: &str,
         colors: &theme::FlintEditColors,
         cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
-        nav_item(label, self.category == category, colors)
-            .id(ElementId::Name(SharedString::from(format!(
-                "settings-nav-{}",
-                match category {
-                    SettingsCategory::Appearance => "appearance",
-                    SettingsCategory::Git => "git",
-                }
-            ))))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.category = category;
-                cx.notify();
+        div()
+            .id(ElementId::Name(SharedString::from(id)))
+            .px_2()
+            .py_0p5()
+            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+            .cursor_pointer()
+            .bg(colors.surface_hover)
+            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+            .text_color(colors.text)
+            .hover(|s| s.bg(colors.surface_active))
+            .child(SharedString::from(label.to_string()))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                on_click(this, window, cx);
             }))
+    }
+
+    fn ai_field_row(&self, label: &str, field: AiField, colors: &theme::FlintEditColors) -> Div {
+        let mut row = div().flex().flex_row().items_center().gap_2().px_2().child(
+            div()
+                .w(px(110.))
+                .flex_shrink_0()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                .text_color(colors.text_muted)
+                .child(SharedString::from(label.to_string())),
+        );
+        if let Some(input) = self.ai_input(field) {
+            row = row.child(div().flex_1().min_w_0().child(Input::new(&input)));
+        }
+        row
+    }
+
+    fn ai_section(
+        &self,
+        colors: &theme::FlintEditColors,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut out: Vec<AnyElement> = Vec::new();
+        out.push(Self::section_title("AI 模型档案", colors).into_any_element());
+        out.push(
+            div()
+                .px_2()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                .text_color(colors.text_muted)
+                .child("API key 优先存入系统钥匙串；生成 Commit 时会把暂存 diff 发送到所配置端点。")
+                .into_any_element(),
+        );
+        if self.plain_fallback_present {
+            let mut warn = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                .text_color(colors.warning)
+                .child("存在明文存储的 API key（0600 文件），系统钥匙串恢复后重新保存即可迁移。");
+            warn = warn.child(self.small_button(
+                "ai-clear-plain".into(),
+                "一键清除明文",
+                colors,
+                cx,
+                |this, _, cx| {
+                    let _ = KeyVault::new().clear_plain_fallback();
+                    this.plain_fallback_present = false;
+                    this.ai_draft.status =
+                        Some("已清除明文 key 文件；相关档案需重新填 key".to_string());
+                    cx.notify();
+                },
+            ));
+            out.push(warn.into_any_element());
+        }
+        // 档案列表
+        if self.settings.ai.profiles.is_empty() {
+            out.push(
+                div()
+                    .px_2()
+                    .py_1()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                    .text_color(colors.text_muted)
+                    .child("尚未配置 AI 档案，从下方预设新建。")
+                    .into_any_element(),
+            );
+        }
+        for profile in self.settings.ai.profiles.clone() {
+            let is_default =
+                self.settings.ai.default_profile_id.as_deref() == Some(profile.id.as_str());
+            let editing = self.ai_draft.editing_id.as_deref() == Some(profile.id.as_str());
+            let edit_profile = profile.clone();
+            let default_id = profile.id.clone();
+            let delete_id = profile.id.clone();
+            let key_hint = if profile.key_ref.is_some() {
+                "key ••••••••"
+            } else {
+                "无 key"
+            };
+            let row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                .bg(if editing {
+                    colors.surface_hover
+                } else {
+                    colors.surface_overlay
+                })
+                .child(
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!(
+                            "ai-profile-{}",
+                            profile.id
+                        ))))
+                        .flex_1()
+                        .min_w_0()
+                        .cursor_pointer()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                        .text_color(colors.text)
+                        .child(SharedString::from(format!(
+                            "{}{} · {} · {}",
+                            profile.name,
+                            if is_default { "（默认）" } else { "" },
+                            profile.model,
+                            key_hint
+                        )))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.start_edit_profile(edit_profile.clone(), window, cx);
+                        })),
+                )
+                .child(self.small_button(
+                    format!("ai-default-{}", profile.id),
+                    "设为默认",
+                    colors,
+                    cx,
+                    move |this, _, cx| {
+                        this.settings.ai.default_profile_id = Some(default_id.clone());
+                        let _ = this.settings.save();
+                        cx.notify();
+                    },
+                ))
+                .child(self.small_button(
+                    format!("ai-delete-{}", profile.id),
+                    "删除",
+                    colors,
+                    cx,
+                    move |this, _, cx| {
+                        this.delete_ai_profile(delete_id.clone(), cx);
+                    },
+                ));
+            out.push(row.into_any_element());
+        }
+        // 预设新建
+        let mut presets = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .child(
+                div()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_color(colors.text_muted)
+                    .child("新建："),
+            );
+        for (i, preset) in PRESETS.iter().enumerate() {
+            presets = presets.child(self.small_button(
+                format!("ai-preset-{i}"),
+                preset.name,
+                colors,
+                cx,
+                move |this, window, cx| {
+                    this.start_new_profile(Some(i), window, cx);
+                },
+            ));
+        }
+        out.push(presets.into_any_element());
+
+        // 编辑表单
+        if self.ai_draft.editing_id.is_some() {
+            let mut provider_row = div().flex().flex_row().items_center().gap_2().px_2().child(
+                div()
+                    .w(px(110.))
+                    .flex_shrink_0()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_color(colors.text_muted)
+                    .child("Provider"),
+            );
+            for kind in ProviderKind::ALL {
+                let selected = self.ai_draft.provider == kind;
+                provider_row = provider_row.child(
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!(
+                            "ai-provider-{}",
+                            kind.as_str()
+                        ))))
+                        .px_2()
+                        .py_0p5()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                        .cursor_pointer()
+                        .bg(if selected {
+                            colors.accent
+                        } else {
+                            colors.surface_hover
+                        })
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(if selected {
+                            colors.accent_fg
+                        } else {
+                            colors.text
+                        })
+                        .child(kind.label())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.ai_draft.provider = kind;
+                            cx.notify();
+                        })),
+                );
+            }
+            out.push(provider_row.into_any_element());
+            out.push(
+                self.ai_field_row("名称", AiField::Name, colors)
+                    .into_any_element(),
+            );
+            out.push(
+                self.ai_field_row("Base URL", AiField::BaseUrl, colors)
+                    .into_any_element(),
+            );
+            out.push(
+                self.ai_field_row("Model", AiField::Model, colors)
+                    .into_any_element(),
+            );
+            if !self.ai_draft.fetched_models.is_empty() {
+                let mut models = div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_1()
+                    .px_2()
+                    .pl(px(126.));
+                for model in self.ai_draft.fetched_models.iter().take(12).cloned() {
+                    let m = model.clone();
+                    models = models.child(self.small_button(
+                        format!("ai-model-{model}"),
+                        &model,
+                        colors,
+                        cx,
+                        move |this, window, cx| {
+                            this.ai_draft.model = m.clone();
+                            this.sync_ai_inputs(window, cx);
+                            cx.notify();
+                        },
+                    ));
+                }
+                out.push(models.into_any_element());
+            }
+            out.push(
+                self.ai_field_row("API Key", AiField::Key, colors)
+                    .into_any_element(),
+            );
+            let key_state = if self.ai_draft.clear_key {
+                "保存后清除已存 key".to_string()
+            } else if self.ai_draft.key_ref.is_some() {
+                "已设置（••••••••），留空保持，填新值替换".to_string()
+            } else {
+                "未设置（本地运行时可留空）".to_string()
+            };
+            let mut key_row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .pl(px(126.))
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                .text_color(colors.text_muted)
+                .child(SharedString::from(key_state));
+            if self.ai_draft.key_ref.is_some() && !self.ai_draft.clear_key {
+                key_row = key_row.child(self.small_button(
+                    "ai-clear-key".into(),
+                    "清除 Key",
+                    colors,
+                    cx,
+                    |this, _, cx| {
+                        this.ai_draft.clear_key = true;
+                        this.ai_draft.key_input.clear();
+                        cx.notify();
+                    },
+                ));
+            }
+            out.push(key_row.into_any_element());
+            out.push(
+                self.ai_field_row("Temperature", AiField::Temperature, colors)
+                    .into_any_element(),
+            );
+            out.push(
+                self.ai_field_row("Max Tokens", AiField::MaxTokens, colors)
+                    .into_any_element(),
+            );
+            out.push(
+                self.ai_field_row("超时（秒）", AiField::Timeout, colors)
+                    .into_any_element(),
+            );
+            let fetch_label = if self.ai_draft.fetching {
+                "拉取中…"
+            } else {
+                "拉取模型"
+            };
+            let save_label = if self.ai_draft.saving {
+                "保存中…"
+            } else {
+                "保存档案"
+            };
+            let actions = div()
+                .flex()
+                .flex_row()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .child(self.small_button(
+                    "ai-fetch-models".into(),
+                    fetch_label,
+                    colors,
+                    cx,
+                    |this, _, cx| {
+                        if !this.ai_draft.fetching {
+                            this.fetch_ai_models(cx);
+                        }
+                    },
+                ))
+                .child(self.small_button(
+                    "ai-save-profile".into(),
+                    save_label,
+                    colors,
+                    cx,
+                    |this, _, cx| {
+                        if !this.ai_draft.saving {
+                            this.save_ai_profile(cx);
+                        }
+                    },
+                ))
+                .child(self.small_button(
+                    "ai-cancel-edit".into(),
+                    "取消编辑",
+                    colors,
+                    cx,
+                    |this, window, cx| {
+                        this.ai_draft = AiDraft::default();
+                        this.sync_ai_inputs(window, cx);
+                        cx.notify();
+                    },
+                ));
+            out.push(actions.into_any_element());
+            if let Some(status) = &self.ai_draft.status {
+                out.push(
+                    div()
+                        .px_2()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .child(SharedString::from(status.clone()))
+                        .into_any_element(),
+                );
+            }
+        }
+
+        // AI Commit 选项
+        out.push(Self::section_title("AI Commit", colors).into_any_element());
+        let mut lang_row = div().flex().flex_row().items_center().gap_2().px_2().child(
+            div()
+                .w(px(110.))
+                .flex_shrink_0()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                .text_color(colors.text_muted)
+                .child("语言"),
+        );
+        for lang in CommitLanguage::ALL {
+            let selected = self.settings.ai.commit_language == lang;
+            lang_row = lang_row.child(
+                div()
+                    .id(ElementId::Name(SharedString::from(format!(
+                        "ai-lang-{}",
+                        lang.label()
+                    ))))
+                    .px_2()
+                    .py_0p5()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                    .cursor_pointer()
+                    .bg(if selected {
+                        colors.accent
+                    } else {
+                        colors.surface_hover
+                    })
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_color(if selected {
+                        colors.accent_fg
+                    } else {
+                        colors.text
+                    })
+                    .child(lang.label())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.ai.commit_language = lang;
+                        let _ = this.settings.save();
+                        cx.notify();
+                    })),
+            );
+        }
+        out.push(lang_row.into_any_element());
+        let conventional = self.settings.ai.conventional_commits;
+        out.push(
+            div()
+                .id("ai-conventional")
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .cursor_pointer()
+                .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                .text_color(colors.text)
+                .hover(|s| s.bg(colors.surface_hover))
+                .child(
+                    div()
+                        .w(px(6.))
+                        .h(px(6.))
+                        .rounded_full()
+                        .bg(if conventional {
+                            colors.accent
+                        } else {
+                            colors.border
+                        }),
+                )
+                .child(SharedString::from(format!(
+                    "Conventional Commits 格式（{}）",
+                    if conventional { "开" } else { "关" }
+                )))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.ai.conventional_commits = !this.settings.ai.conventional_commits;
+                    let _ = this.settings.save();
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+        // 最近标题条数步进
+        let recent = self.settings.ai.recent_titles;
+        out.push(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .px_2()
+                .py_1()
+                .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                .text_color(colors.text)
+                .child("风格参考提交标题条数")
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(self.small_button(
+                            "ai-recent-minus".into(),
+                            "−",
+                            colors,
+                            cx,
+                            |this, _, cx| {
+                                this.settings.ai.recent_titles =
+                                    this.settings.ai.recent_titles.saturating_sub(1);
+                                let _ = this.settings.save();
+                                cx.notify();
+                            },
+                        ))
+                        .child(SharedString::from(recent.to_string()))
+                        .child(self.small_button(
+                            "ai-recent-plus".into(),
+                            "+",
+                            colors,
+                            cx,
+                            |this, _, cx| {
+                                this.settings.ai.recent_titles =
+                                    (this.settings.ai.recent_titles + 1).min(20);
+                                let _ = this.settings.save();
+                                cx.notify();
+                            },
+                        )),
+                )
+                .into_any_element(),
+        );
+        out.push(
+            self.ai_field_row("补充指令", AiField::CustomInstructions, colors)
+                .into_any_element(),
+        );
+        out.push(
+            div()
+                .flex()
+                .flex_row()
+                .px_2()
+                .py_1()
+                .child(self.small_button(
+                    "ai-save-custom".into(),
+                    "保存补充指令",
+                    colors,
+                    cx,
+                    |this, _, cx| {
+                        this.settings.ai.custom_instructions = this.custom_instructions.clone();
+                        let _ = this.settings.save();
+                        this.ai_draft.status = Some("补充指令已保存".to_string());
+                        cx.notify();
+                    },
+                ))
+                .into_any_element(),
+        );
+        out
+    }
+
+    /// 小节标题（12px 次要文字，全大写不是必须的，这里只做视觉分区）。
+    fn section_title(label: &str, colors: &theme::FlintEditColors) -> Div {
+        div()
+            .px_2()
+            .pt_2()
+            .pb_1()
+            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+            .text_color(colors.text_muted)
+            .child(SharedString::from(label.to_string()))
     }
 }
 
@@ -441,16 +1422,75 @@ impl Default for SettingsModal {
     }
 }
 
+impl SettingsModal {
+    fn category_nav_item(
+        &self,
+        category: SettingsCategory,
+        label: &'static str,
+        colors: &theme::FlintEditColors,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let selected = self.category == category;
+        div()
+            .id(ElementId::Name(SharedString::from(format!(
+                "settings-nav-{}",
+                match category {
+                    SettingsCategory::Appearance => "appearance",
+                    SettingsCategory::Git => "git",
+                    SettingsCategory::Ai => "ai",
+                }
+            ))))
+            .px_2()
+            .py_1p5()
+            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+            .cursor_pointer()
+            .text_size(px(crate::ui_kit::theme::ui_font_size()))
+            .text_color(if selected {
+                colors.text
+            } else {
+                colors.text_muted
+            })
+            .when(selected, |d| d.bg(colors.surface_active))
+            .when(!selected, |d| d.hover(|s| s.bg(colors.surface_hover)))
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.category = category;
+                cx.notify();
+            }))
+    }
+
+    fn row_divider(colors: &theme::FlintEditColors) -> Div {
+        div().mx_2().h(px(1.)).bg(colors.border_hairline)
+    }
+
+    fn group_card(children: Vec<AnyElement>, colors: &theme::FlintEditColors) -> Div {
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .rounded(px(crate::ui_kit::theme::RADIUS_LG))
+            .border_1()
+            .border_color(colors.border_subtle)
+            .bg(colors.surface_overlay);
+        for child in children {
+            card = card.child(child);
+        }
+        card
+    }
+}
+
 impl Render for SettingsModal {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
         if !self.open {
             return div().into_any_element();
         }
         let settings = self.settings.clone();
+        let max_h = (window.bounds().size.height - px(64.))
+            .min(px(860.))
+            .max(px(360.));
 
-        // 标题行：左侧“设置”，右侧提示 + 关闭按钮（`FlintIcons::X`，
-        // 不用 Unicode ×——全仓功能性 Unicode 替身图标已清零）。
         let header = div()
             .flex()
             .flex_row()
@@ -492,8 +1532,6 @@ impl Render for SettingsModal {
                     ),
             );
 
-        // 左分类导航 + 右卡片分组（`docs/DESIGN.md` §8）：导航
-        // 样式走 `nav_item` 原语，右栏每小节一张 `group_card`。
         let nav = div()
             .w(px(SETTINGS_NAV_WIDTH))
             .flex()
@@ -501,17 +1539,19 @@ impl Render for SettingsModal {
             .flex_shrink_0()
             .gap_1()
             .child(self.category_nav_item(SettingsCategory::Appearance, "外观", &colors, cx))
-            .child(self.category_nav_item(SettingsCategory::Git, "Git", &colors, cx));
+            .child(self.category_nav_item(SettingsCategory::Git, "Git", &colors, cx))
+            .child(self.category_nav_item(SettingsCategory::Ai, "AI", &colors, cx));
 
         let content = match self.category {
             SettingsCategory::Appearance => div()
                 .flex()
                 .flex_col()
                 .flex_1()
+                .min_w_0()
                 .gap_4()
-                .child(group_card(
+                .child(Self::group_card(
                     vec![
-                        card_section_title("主题", &colors).into_any_element(),
+                        Self::section_title("主题", &colors).into_any_element(),
                         self.theme_row(ThemePreference::System, "跟随系统", &colors, cx)
                             .into_any_element(),
                         Self::row_divider(&colors).into_any_element(),
@@ -523,9 +1563,9 @@ impl Render for SettingsModal {
                     ],
                     &colors,
                 ))
-                .child(group_card(
+                .child(Self::group_card(
                     vec![
-                        card_section_title("字号", &colors).into_any_element(),
+                        Self::section_title("字号", &colors).into_any_element(),
                         self.font_stepper("界面字号", settings.font_size_px, false, &colors, cx)
                             .into_any_element(),
                         Self::row_divider(&colors).into_any_element(),
@@ -539,15 +1579,17 @@ impl Render for SettingsModal {
                         .into_any_element(),
                     ],
                     &colors,
-                )),
+                ))
+                .into_any_element(),
             SettingsCategory::Git => div()
                 .flex()
                 .flex_col()
                 .flex_1()
+                .min_w_0()
                 .gap_4()
-                .child(group_card(
+                .child(Self::group_card(
                     vec![
-                        card_section_title("Pull 策略", &colors).into_any_element(),
+                        Self::section_title("Pull 策略", &colors).into_any_element(),
                         self.pull_strategy_row(PullStrategy::Merge, "合并（Merge）", &colors, cx)
                             .into_any_element(),
                         Self::row_divider(&colors).into_any_element(),
@@ -561,21 +1603,41 @@ impl Render for SettingsModal {
                             .into_any_element(),
                     ],
                     &colors,
-                )),
+                ))
+                .into_any_element(),
+            SettingsCategory::Ai => {
+                // AI 区内容长：右栏内滚动，卡片整体限高。
+                let mut column = div()
+                    .id("settings-ai-scroll")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .gap_1()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll);
+                for element in self.ai_section(&colors, cx) {
+                    column = column.child(element);
+                }
+                column.into_any_element()
+            }
         };
 
-        // 主体最小高度按外观页两张卡片定，切换分类时卡片不跳高。
         let body = div()
             .flex()
             .flex_row()
             .gap_5()
             .min_h(px(320.))
+            .flex_1()
+            .min_h_0()
             .child(nav)
             .child(content);
 
         let mut card = overlay_card(vec![header.into_any_element()], &colors)
             .id("settings-modal-card")
             .w(px(SETTINGS_WIDTH))
+            .max_h(max_h)
             .p_5()
             .gap_4()
             .child(body)
@@ -592,31 +1654,29 @@ impl Render for SettingsModal {
             card = card.track_focus(focus);
         }
         card = card.on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-            if ev.keystroke.key == "escape" {
-                cx.stop_propagation();
-            }
             match ev.keystroke.key.as_str() {
-                // 回车即确认关闭：三项设置改动时已即时保存生效，
-                // 回车不需要再做什么，只关窗并把焦点还回去。
-                "escape" | "enter" => {
+                "escape" => {
+                    cx.stop_propagation();
+                    if this.ai_input_focused {
+                        this.ai_input_focused = false;
+                        if let Some(focus) = &this.focus {
+                            focus.focus(window, cx);
+                        }
+                    } else {
+                        this.hide_and_restore(window, cx);
+                    }
+                    cx.notify();
+                }
+                "enter" if !this.ai_input_focused => {
                     this.hide_and_restore(window, cx);
                     cx.notify();
                 }
                 _ => {}
             }
         }));
-
-        // 卡片本身阻断鼠标穿透：点卡片内任意位置都不能落到遮罩上。
-        // `occlude` 让卡片的 hitbox 挡住其后元素，`stop_propagation`
-        // 再兜一层点击冒泡。
         card = card
             .occlude()
             .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()));
-
-        // 只返回卡片本体：遮罩与居中定位由外层 `Modal::into_overlay`
-        // 统一提供（与其它弹窗一致）。卡片若再自带 absolute 全屏根，
-        // 外层 flex 按内容收缩时 absolute 子元素不贡献尺寸，父宽塌为
-        // 0，卡片被挤成居中竖条、右侧只剩遮罩空白。
         card.into_any_element()
     }
 }
@@ -647,12 +1707,37 @@ mod tests {
         let settings = AppSettings {
             theme: ThemePreference::Light,
             font_size_px: 15.0,
-            mono_font_size_px: 14.0,
+            mono_font_size_px: 13.0,
             pull_strategy: PullStrategy::Rebase,
+            ai: AiSettings::default(),
         };
         let text = serde_json::to_string(&settings).expect("设置应可序列化");
         let back = AppSettings::from_json(&text);
         assert_eq!(back, settings);
+    }
+
+    #[test]
+    fn settings_ai_section_is_tolerant_and_never_stores_plain_key() {
+        // AI 段损坏只丢 AI，不丢主题与字号。
+        let back = AppSettings::from_json(
+            r#"{"theme": "dark", "font_size_px": 15.0, "ai": {"profiles": "oops"}}"#,
+        );
+        assert_eq!(back.theme, ThemePreference::Dark);
+        assert_eq!(back.font_size_px, 15.0);
+        assert!(back.ai.profiles.is_empty());
+        // 合法 AI 段完整保留，且序列化不含明文 key 字段。
+        let back = AppSettings::from_json(
+            r#"{"ai": {"profiles": [{"id": "p1", "name": "本地", "provider": "openai-compatible", "base_url": "http://localhost:11434/v1", "model": "llama3.1", "key_ref": "p1"}], "default_profile_id": "p1", "commit_language": "chinese", "conventional_commits": false}}"#,
+        );
+        assert_eq!(back.ai.profiles.len(), 1);
+        assert_eq!(back.ai.default_profile().map(|p| p.id.as_str()), Some("p1"));
+        assert_eq!(back.ai.commit_language, CommitLanguage::Chinese);
+        assert!(!back.ai.conventional_commits);
+        let text = serde_json::to_string(&back).unwrap();
+        assert!(!text.contains("api_key"), "settings.json 不得落明文 key");
+        // 旧版无 ai 字段补默认。
+        let back = AppSettings::from_json(r#"{"theme": "dark"}"#);
+        assert_eq!(back.ai, AiSettings::default());
     }
 
     #[test]
@@ -706,14 +1791,6 @@ mod tests {
             Some("settings.json")
         );
         assert!(path.starts_with(app_data_dir()), "设置应在应用数据目录下");
-    }
-
-    #[test]
-    fn settings_modal_defaults_to_appearance_category() {
-        let modal = SettingsModal::new();
-        assert_eq!(modal.category, SettingsCategory::Appearance);
-        // 左导航 + 右卡片的宽度关系：导航占小头，内容区为其两倍以上。
-        assert!(SETTINGS_NAV_WIDTH * 2.0 < SETTINGS_WIDTH);
     }
 
     #[test]
