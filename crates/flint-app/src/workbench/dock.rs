@@ -804,6 +804,9 @@ impl Workbench {
                             s.commit_draft = draft;
                         });
                     }
+                    ChangesEvent::OpenAiSettings => {
+                        this.open_ai_settings(window, cx);
+                    }
                 }
             },
         )
@@ -2033,6 +2036,15 @@ impl Workbench {
         let modal = self.ensure_settings_modal(window, cx);
         modal.update(cx, |m, cx| {
             m.show_and_focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// 打开设置模态并直达 AI 区（未配置档案时 AI 生成入口的引导）。
+    fn open_ai_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let modal = self.ensure_settings_modal(window, cx);
+        modal.update(cx, |m, cx| {
+            m.show_ai_and_focus(window, cx);
         });
         cx.notify();
     }

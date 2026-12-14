@@ -9,8 +9,12 @@
 //!   （否则一个回车就把用户的改动删了）。
 //! - Commit 面板支持 Commit / Amend / 历史消息复用 / Conventional Commits 前缀。
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
+use crate::workbench::settings::AppSettings;
 
 use flint_core::git::status::{FileStatusEntry, FileStatusKind, InProgressOp};
 
@@ -367,6 +371,43 @@ pub fn history_entry_label(message: &str) -> String {
     }
 }
 
+/// AI 生成的 diff 字符预算：超预算按文件截断并在提示中声明
+/// （见 `flint_core::ai::truncate_diff`），不静默丢弃。
+pub const AI_DIFF_BUDGET_CHARS: usize = 24_000;
+
+/// AI 生成按钮的禁用理由（纯逻辑）。
+///
+/// 未配置档案时不禁用：点击引导到 Settings 的 AI 区。已配置但
+/// 无暂存变更时禁用——输入唯一来源是 staged diff，勾选
+/// commit-all（`-a`）也不例外，不静默改喂 unstaged。
+pub fn ai_generate_blocked_reason(has_staged: bool, has_profile: bool) -> Option<&'static str> {
+    if has_profile && !has_staged {
+        Some(tr(
+            "AI generation needs staged changes (staged diff only; -a does not count)",
+            "AI 生成需要已暂存的改动（只用暂存 diff，-a 不算）",
+        ))
+    } else {
+        None
+    }
+}
+
+/// 清理模型输出：去掉整体代码块围栏与首尾空白，保留正文原样。
+pub fn clean_generated_message(text: &str) -> String {
+    let trimmed = text.trim();
+    if let Some(rest) = trimmed.strip_prefix("```") {
+        // 首行可能是语言标记（```text），围栏只在整体包裹时剥离。
+        if let Some(end) = rest.rfind("```") {
+            let inner = &rest[..end];
+            let inner = match inner.split_once('\n') {
+                Some((first, body)) if !first.contains(' ') && first.len() <= 16 => body,
+                _ => inner,
+            };
+            return inner.trim().to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
 /// Local Changes 面板向工作台发出的交互事件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangesEvent {
@@ -408,6 +449,8 @@ pub enum ChangesEvent {
     /// 反而会让用户误以为生效了。
     AddToGitignore(String),
     MessageDraftChanged(String),
+    /// 未配置 AI 档案时点击生成：引导到 Settings 的 AI 区。
+    OpenAiSettings,
 }
 
 impl EventEmitter<ChangesEvent> for ChangesPanel {}
@@ -432,6 +475,27 @@ pub struct ChangesPanel {
     pub commit_all: bool,
     /// 最近一次操作的错误提示。
     pub error: Option<String>,
+    /// AI 生成世代号：取消 / 用户编辑 / 新一轮生成都会递增，
+    /// 过期流式结果一律作废，不覆盖用户编辑。
+    ai_generation: u64,
+    ai_generating: bool,
+    ai_cancel: Option<Arc<AtomicBool>>,
+    /// 生成前草稿：撤销回生成前内容；生成失败且无产出时自动恢复。
+    ai_before: Option<String>,
+    /// 最近一次由流式填入的文本（区分程序填入与用户编辑）。
+    ai_last_applied: String,
+    ai_applying: bool,
+    /// AI 状态行（生成中 / 完成 / 失败原因），与提交错误分开。
+    ai_status: Option<String>,
+    ai_status_is_error: bool,
+    /// 临时切换的档案 id（None = 用默认档案，不落盘）。
+    ai_profile_override: Option<String>,
+    ai_profiles_open: bool,
+    /// 档案元数据缓存（id, 名称），按 settings.json mtime 刷新。
+    ai_profiles: Vec<(String, String)>,
+    ai_default_profile_id: Option<String>,
+    ai_settings_mtime: Option<std::time::SystemTime>,
+    ai_profiles_loaded: bool,
 }
 
 impl ChangesPanel {
@@ -448,6 +512,20 @@ impl ChangesPanel {
             history_open: false,
             commit_all: false,
             error: None,
+            ai_generation: 0,
+            ai_generating: false,
+            ai_cancel: None,
+            ai_before: None,
+            ai_last_applied: String::new(),
+            ai_applying: false,
+            ai_status: None,
+            ai_status_is_error: false,
+            ai_profile_override: None,
+            ai_profiles_open: false,
+            ai_profiles: Vec::new(),
+            ai_default_profile_id: None,
+            ai_settings_mtime: None,
+            ai_profiles_loaded: false,
         }
     }
 
@@ -472,6 +550,23 @@ impl ChangesPanel {
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| match event {
             InputEvent::Change => {
                 let text = state.read(cx).value().to_string();
+                // 生成中用户手动编辑：作废本轮流式结果并取消请求，
+                // 已生成部分与用户编辑都保留，绝不被后续增量覆盖。
+                if this.ai_generating && !this.ai_applying && text != this.ai_last_applied {
+                    this.ai_generation += 1;
+                    if let Some(cancel) = &this.ai_cancel {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                    this.ai_generating = false;
+                    this.ai_status = Some(
+                        tr(
+                            "Generation stopped: message was edited",
+                            "已停止生成：提交信息已被编辑",
+                        )
+                        .to_string(),
+                    );
+                    this.ai_status_is_error = false;
+                }
                 this.message = text.clone();
                 cx.emit(ChangesEvent::MessageDraftChanged(text));
                 cx.notify();
@@ -546,7 +641,333 @@ impl ChangesPanel {
         cx.notify();
     }
 
+    /// 按 settings.json 的 mtime 刷新档案元数据缓存（渲染期调用，
+    /// 只 stat 不读盘；文件变化才重读）。
+    fn refresh_ai_profiles(&mut self) {
+        let mtime = std::fs::metadata(AppSettings::path())
+            .and_then(|m| m.modified())
+            .ok();
+        if self.ai_profiles_loaded && mtime == self.ai_settings_mtime {
+            return;
+        }
+        self.ai_profiles_loaded = true;
+        self.ai_settings_mtime = mtime;
+        let settings = AppSettings::load();
+        self.ai_profiles = settings
+            .ai
+            .profiles
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+        self.ai_default_profile_id = settings
+            .ai
+            .default_profile()
+            .map(|p| p.id.clone());
+        if let Some(id) = &self.ai_profile_override {
+            if !self.ai_profiles.iter().any(|(pid, _)| pid == id) {
+                self.ai_profile_override = None;
+            }
+        }
+    }
+
+    fn ai_active_profile_id(&self) -> Option<String> {
+        self.ai_profile_override
+            .clone()
+            .filter(|id| self.ai_profiles.iter().any(|(pid, _)| pid == id))
+            .or_else(|| self.ai_default_profile_id.clone())
+    }
+
+    fn ai_active_profile_name(&self) -> Option<String> {
+        let id = self.ai_active_profile_id()?;
+        self.ai_profiles
+            .iter()
+            .find(|(pid, _)| *pid == id)
+            .map(|(_, name)| name.clone())
+    }
+
+    /// 程序化填入生成文本（与用户编辑区分，见订阅里的守卫）。
+    fn apply_ai_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.ai_last_applied = text.to_string();
+        self.ai_applying = true;
+        self.set_message(text, window, cx);
+        self.ai_applying = false;
+    }
+
+    /// 取消生成：保留已生成部分，撤销入口仍可用。
+    pub fn cancel_ai_generate(&mut self, cx: &mut Context<Self>) {
+        if let Some(cancel) = &self.ai_cancel {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.ai_status = Some(tr("Cancelling…", "正在取消…").to_string());
+        self.ai_status_is_error = false;
+        cx.notify();
+    }
+
+    /// 撤销回生成前内容。
+    pub fn undo_ai_generate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ai_generating {
+            return;
+        }
+        if let Some(before) = self.ai_before.take() {
+            self.ai_status = None;
+            self.set_message(&before, window, cx);
+        }
+    }
+
+    /// 启动 AI Commit 生成：staged diff 为唯一输入，后台线程流式
+    /// 请求，增量经 channel 回主线程逐段填入。结果只是草稿，
+    /// 不自动 commit。未配置档案时引导 Settings AI 区。
+    pub fn start_ai_generate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ai_generating {
+            return;
+        }
+        self.refresh_ai_profiles();
+        let settings = AppSettings::load();
+        let profile = self
+            .ai_active_profile_id()
+            .and_then(|id| settings.ai.profiles.iter().find(|p| p.id == id).cloned())
+            .or_else(|| settings.ai.default_profile().cloned());
+        let Some(profile) = profile else {
+            cx.emit(ChangesEvent::OpenAiSettings);
+            return;
+        };
+        let (has_staged, repo, recent_titles) = {
+            let store = self.repo_store.read(cx);
+            let (staged, _) = store.grouped();
+            let titles = store
+                .commit_message_history
+                .iter()
+                .filter_map(|m| m.lines().next().map(str::to_string))
+                .collect::<Vec<_>>();
+            (!staged.is_empty(), store.repo().cloned(), titles)
+        };
+        if !has_staged {
+            self.ai_status = ai_generate_blocked_reason(false, true).map(str::to_string);
+            self.ai_status_is_error = false;
+            cx.notify();
+            return;
+        }
+        let Some(repo) = repo else {
+            self.ai_status = Some(tr("No repository is open", "未打开仓库").to_string());
+            self.ai_status_is_error = true;
+            cx.notify();
+            return;
+        };
+
+        self.ai_generation += 1;
+        let generation = self.ai_generation;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.ai_cancel = Some(cancel.clone());
+        self.ai_generating = true;
+        self.ai_profiles_open = false;
+        self.ai_before = Some(self.message.clone());
+        self.ai_last_applied = String::new();
+        self.ai_status = Some(if crate::i18n::is_zh() {
+            format!(
+                "正在用 {} 生成…暂存 diff 将发送到所配置端点",
+                profile.name
+            )
+        } else {
+            format!(
+                "Generating with {}… the staged diff is sent to the configured endpoint",
+                profile.name
+            )
+        });
+        self.ai_status_is_error = false;
+        cx.notify();
+
+        enum AiStreamMsg {
+            Delta(String),
+            Done { truncated: bool },
+            Failed(String),
+            Cancelled,
+        }
+        // 失败标题按界面语言本地化，服务端细节（已脱敏）附后。
+        fn localized_failure(e: &flint_core::ai::AiError) -> String {
+            use flint_core::ai::AiErrorKind as K;
+            let headline = match e.kind {
+                K::Auth => tr("Authentication failed; check the API key and endpoint", "鉴权失败：请检查 API key 与端点"),
+                K::RateLimit => tr("Rate limited (429); try again later", "请求被限流（429），请稍后重试"),
+                K::Timeout => tr("Request timed out", "请求超时"),
+                K::Network => tr("Network request failed", "网络请求失败"),
+                K::Server => tr("Server error", "服务端错误"),
+                K::EmptyResponse => tr("The model returned an empty response", "模型返回了空响应"),
+                K::InvalidConfig => tr("Invalid AI profile configuration", "AI 档案配置无效"),
+                K::InvalidResponse => tr("Unexpected response from endpoint", "端点响应不符合预期"),
+                K::Cancelled => tr("Generation cancelled", "已取消生成"),
+            };
+            match e.message.split_once('：') {
+                Some((_, detail)) if !detail.trim().is_empty() => {
+                    format!("{headline}: {}", detail.trim())
+                }
+                _ => headline.to_string(),
+            }
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<AiStreamMsg>();
+        let ai_settings = settings.ai.clone();
+        std::thread::spawn(move || {
+            let send_failed = |tx: &std::sync::mpsc::Sender<AiStreamMsg>, msg: String| {
+                let _ = tx.send(AiStreamMsg::Failed(msg));
+            };
+            let staged = match repo.staged_diff() {
+                Ok(staged) => staged,
+                Err(e) => {
+                    send_failed(
+                        &tx,
+                        if crate::i18n::is_zh() {
+                            format!("读取暂存 diff 失败：{e}")
+                        } else {
+                            format!("Failed to read staged diff: {e}")
+                        },
+                    );
+                    return;
+                }
+            };
+            if staged.is_empty() {
+                send_failed(
+                    &tx,
+                    tr(
+                        "No staged changes; stage files first",
+                        "没有已暂存的改动，请先暂存文件",
+                    )
+                    .to_string(),
+                );
+                return;
+            }
+            let truncated = flint_core::ai::truncate_diff(&staged.raw, AI_DIFF_BUDGET_CHARS);
+            let (system, user) =
+                flint_core::ai::build_commit_prompt(&ai_settings, &truncated.text, &recent_titles);
+            let api_key = profile
+                .key_ref
+                .as_deref()
+                .and_then(|r| crate::ai::KeyVault::new().get(r));
+            let delta_tx = tx.clone();
+            let result = crate::ai::chat_stream(
+                &profile,
+                api_key.as_deref(),
+                &system,
+                &user,
+                &cancel,
+                move |delta| {
+                    let _ = delta_tx.send(AiStreamMsg::Delta(delta.to_string()));
+                },
+            );
+            match result {
+                Ok(_) => {
+                    let _ = tx.send(AiStreamMsg::Done {
+                        truncated: truncated.truncated,
+                    });
+                }
+                Err(e) if e.kind == flint_core::ai::AiErrorKind::Cancelled => {
+                    let _ = tx.send(AiStreamMsg::Cancelled);
+                }
+                // AiError 已分类且脱敏，不暴露原始响应体；不自动重试。
+                Err(e) => send_failed(&tx, localized_failure(&e)),
+            }
+        });
+
+        cx.spawn_in(window, async move |this, cx| {
+            let mut accumulated = String::new();
+            loop {
+                let mut terminal: Option<AiStreamMsg> = None;
+                loop {
+                    match rx.try_recv() {
+                        Ok(AiStreamMsg::Delta(delta)) => accumulated.push_str(&delta),
+                        Ok(msg) => {
+                            terminal = Some(msg);
+                            break;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            terminal = Some(AiStreamMsg::Failed(
+                                tr("Generation thread ended unexpectedly", "生成线程异常结束")
+                                    .to_string(),
+                            ));
+                            break;
+                        }
+                    }
+                }
+                let snapshot = accumulated.clone();
+                let is_terminal = terminal.is_some();
+                let keep_going = this
+                    .update_in(cx, |this, window, cx| {
+                        if this.ai_generation != generation {
+                            return false;
+                        }
+                        if !snapshot.is_empty() && snapshot != this.ai_last_applied {
+                            this.apply_ai_text(&snapshot, window, cx);
+                        }
+                        match &terminal {
+                            None => true,
+                            Some(AiStreamMsg::Done { truncated }) => {
+                                this.ai_generating = false;
+                                let cleaned = clean_generated_message(&snapshot);
+                                if !cleaned.is_empty() && cleaned != snapshot {
+                                    this.apply_ai_text(&cleaned, window, cx);
+                                }
+                                this.ai_status = Some(if *truncated {
+                                    tr(
+                                        "Draft generated (diff was truncated to budget); review before committing",
+                                        "草稿已生成（diff 已按预算截断），提交前请检查",
+                                    )
+                                    .to_string()
+                                } else {
+                                    tr(
+                                        "Draft generated; review before committing",
+                                        "草稿已生成，提交前请检查",
+                                    )
+                                    .to_string()
+                                });
+                                this.ai_status_is_error = false;
+                                cx.notify();
+                                false
+                            }
+                            Some(AiStreamMsg::Cancelled) => {
+                                this.ai_generating = false;
+                                this.ai_status = Some(
+                                    tr(
+                                        "Generation cancelled; partial draft kept",
+                                        "已取消生成，保留已生成部分",
+                                    )
+                                    .to_string(),
+                                );
+                                this.ai_status_is_error = false;
+                                cx.notify();
+                                false
+                            }
+                            Some(AiStreamMsg::Failed(msg)) => {
+                                this.ai_generating = false;
+                                // 无产出时恢复原输入；有部分产出则保留草稿。
+                                if snapshot.trim().is_empty() {
+                                    if let Some(before) = this.ai_before.take() {
+                                        this.apply_ai_text(&before, window, cx);
+                                    }
+                                }
+                                this.ai_status = Some(msg.clone());
+                                this.ai_status_is_error = true;
+                                cx.notify();
+                                false
+                            }
+                            Some(AiStreamMsg::Delta(_)) => unreachable!(),
+                        }
+                    })
+                    .unwrap_or(false);
+                if !keep_going || is_terminal {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(40))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
     pub fn try_commit(&mut self, push_after: bool, cx: &mut Context<Self>) {
+        // 生成中不提交半截草稿；等生成完成或取消后再提交。
+        if self.ai_generating {
+            return;
+        }
         // Amend + 自动 Push 需要 force-with-lease，超出本入口语义。
         let push_after = push_after && !self.amend;
         let (has_staged, has_conflicts, blocked) = {
@@ -618,6 +1039,7 @@ impl Render for ChangesPanel {
             )
         };
 
+        self.refresh_ai_profiles();
         let mut root = div().flex().flex_col().size_full().bg(colors.sidebar_bg);
 
         // 面板头：Dock 分组条已消掉，面板标题由这里承担（同文件树的
@@ -1108,6 +1530,151 @@ impl Render for ChangesPanel {
                     ),
             )
             .child(prefix_bar);
+
+        // AI 生成行：生成按钮 + 档案临时切换 + 取消 / 撤销。
+        // 无档案时按钮引导 Settings AI 区；有档案无暂存时禁用并说明。
+        let ai_has_profile = !self.ai_profiles.is_empty();
+        let ai_blocked = ai_generate_blocked_reason(has_staged, ai_has_profile);
+        let mut ai_bar = div().flex().flex_row().items_center().gap_1();
+        if self.ai_generating {
+            ai_bar = ai_bar.child(
+                FlintButton::new(tr("Cancel generation", "取消生成"))
+                    .variant(ButtonVariant::Secondary)
+                    .size(ButtonSize::Xs)
+                    .render(&colors)
+                    .id("ai-cancel-button")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cancel_ai_generate(cx);
+                    })),
+            );
+        } else {
+            ai_bar = ai_bar.child(
+                FlintButton::new(if ai_has_profile {
+                    tr("AI Generate", "AI 生成")
+                } else {
+                    tr("AI Generate (configure…)", "AI 生成（去配置…）")
+                })
+                .variant(ButtonVariant::Secondary)
+                .size(ButtonSize::Xs)
+                .disabled(ai_blocked.is_some())
+                .render(&colors)
+                .id("ai-generate-button")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.start_ai_generate(window, cx);
+                })),
+            );
+        }
+        if ai_has_profile {
+            let profile_label = self
+                .ai_active_profile_name()
+                .unwrap_or_else(|| tr("Default profile", "默认档案").to_string());
+            ai_bar = ai_bar.child(
+                FlintButton::new(profile_label)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .muted(true)
+                    .active(self.ai_profiles_open)
+                    .render(&colors)
+                    .id("ai-profile-picker")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.refresh_ai_profiles();
+                        this.ai_profiles_open = !this.ai_profiles_open;
+                        cx.notify();
+                    })),
+            );
+        }
+        if !self.ai_generating
+            && self
+                .ai_before
+                .as_deref()
+                .is_some_and(|before| before != self.message)
+        {
+            ai_bar = ai_bar.child(
+                FlintButton::new(tr("Undo", "撤销"))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .muted(true)
+                    .render(&colors)
+                    .id("ai-undo-button")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.undo_ai_generate(window, cx);
+                    })),
+            );
+        }
+        commit_panel = commit_panel.child(ai_bar);
+
+        if self.ai_profiles_open && ai_has_profile {
+            let mut picker = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_1()
+                .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                .bg(colors.surface_overlay)
+                .border_1()
+                .border_color(colors.border_subtle);
+            for (idx, (pid, name)) in self.ai_profiles.clone().into_iter().enumerate() {
+                let is_default = self.ai_default_profile_id.as_deref() == Some(pid.as_str());
+                let is_active = self.ai_active_profile_id().as_deref() == Some(pid.as_str());
+                let label = if is_default {
+                    if crate::i18n::is_zh() {
+                        format!("{name}（默认）")
+                    } else {
+                        format!("{name} (default)")
+                    }
+                } else {
+                    name.clone()
+                };
+                picker = picker.child(
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!(
+                            "ai-profile-{idx}"
+                        ))))
+                        .px_1()
+                        .py_0p5()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                        .cursor_pointer()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(if is_active {
+                            colors.text
+                        } else {
+                            colors.text_muted
+                        })
+                        .hover(|st| st.bg(colors.surface_hover).text_color(colors.text))
+                        .child(SharedString::from(label))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            // 临时切换只影响本次生成，不改默认档案。
+                            this.ai_profile_override = Some(pid.clone());
+                            this.ai_profiles_open = false;
+                            cx.notify();
+                        })),
+                );
+            }
+            commit_panel = commit_panel.child(picker);
+        }
+
+        if let Some(blocked) = ai_blocked {
+            if !self.ai_generating {
+                commit_panel = commit_panel.child(
+                    div()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .child(blocked),
+                );
+            }
+        }
+        if let Some(status) = self.ai_status.clone() {
+            commit_panel = commit_panel.child(
+                div()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_color(if self.ai_status_is_error {
+                        colors.danger
+                    } else {
+                        colors.text_muted
+                    })
+                    .child(SharedString::from(status)),
+            );
+        }
 
         if self.history_open {
             let mut history_list = div()
@@ -1600,5 +2167,27 @@ mod tests {
         let staged = build_rows(&refs, ChangeSide::Staged, ChangesViewMode::Tree);
         let readme_staged = staged.iter().find(|r| r.path == "README.md").unwrap();
         assert_eq!(readme_staged.status, FileStatusKind::Added);
+    }
+
+    #[test]
+    fn ai_generate_blocked_only_when_profile_without_staged() {
+        // 无档案不禁用（点击引导配置）；有档案无暂存禁用，
+        // commit-all 勾选也不改变这一口径（函数不接收该标志）。
+        assert_eq!(ai_generate_blocked_reason(false, false), None);
+        assert_eq!(ai_generate_blocked_reason(true, true), None);
+        assert!(ai_generate_blocked_reason(false, true).is_some());
+    }
+
+    #[test]
+    fn clean_generated_message_strips_fence_only_when_wrapped() {
+        assert_eq!(clean_generated_message("feat: x\n"), "feat: x");
+        assert_eq!(
+            clean_generated_message("```text\nfeat: x\n\nbody\n```"),
+            "feat: x\n\nbody"
+        );
+        assert_eq!(
+            clean_generated_message("feat: keep ``` inside"),
+            "feat: keep ``` inside"
+        );
     }
 }

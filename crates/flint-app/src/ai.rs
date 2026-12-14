@@ -622,4 +622,108 @@ mod tests {
         assert_eq!(kind, KeyStorageKind::None);
         assert_eq!(vault.get("p1"), None);
     }
+
+    /// 本地 mock HTTP 服务（TcpListener 假服务）：接受一个连接，
+    /// 读完请求后回放固定响应。返回 (端口, 请求接收端)。
+    fn mock_server(
+        response: String,
+    ) -> (u16, std::sync::mpsc::Receiver<String>) {
+        use std::io::Read as _;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request = String::new();
+            let mut content_length = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    content_length = v.trim().parse().unwrap_or(0);
+                }
+                request.push_str(&line);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut body = vec![0u8; content_length];
+            reader.read_exact(&mut body).unwrap();
+            request.push_str(&String::from_utf8_lossy(&body));
+            let _ = tx.send(request);
+            stream.write_all(response.as_bytes()).unwrap();
+            stream.flush().unwrap();
+        });
+        (port, rx)
+    }
+
+    fn mock_profile(port: u16) -> AiProfile {
+        let mut p = AiProfile::new("mock", "Mock");
+        p.base_url = format!("http://127.0.0.1:{port}/v1");
+        p.model = "mock-model".into();
+        p.timeout_secs = Some(10);
+        p
+    }
+
+    #[test]
+    fn chat_stream_against_local_mock_sse() {
+        let sse = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"feat: \"}}]}
+
+",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"mock draft\"}}]}
+
+",
+            "data: [DONE]
+
+"
+        );
+        let response = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{sse}"
+        );
+        let (port, request_rx) = mock_server(response);
+        let cancel = AtomicBool::new(false);
+        let mut deltas = Vec::new();
+        let full = chat_stream(
+            &mock_profile(port),
+            Some("sk-mockkey"),
+            "sys",
+            "staged diff here",
+            &cancel,
+            |d| deltas.push(d.to_string()),
+        )
+        .unwrap();
+        assert_eq!(full, "feat: mock draft");
+        assert_eq!(deltas, vec!["feat: ", "mock draft"]);
+        let request = request_rx.recv().unwrap();
+        assert!(request.contains("/v1/chat/completions"));
+        assert!(request.contains("staged diff here"));
+    }
+
+    #[test]
+    fn chat_stream_auth_failure_is_classified_and_redacted() {
+        let body = r#"{"error":{"message":"bad key sk-mockkey123456"}}"#;
+        let response = format!(
+            "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (port, _) = mock_server(response);
+        let cancel = AtomicBool::new(false);
+        let err = chat_stream(&mock_profile(port), Some("sk-mockkey123456"), "s", "u", &cancel, |_| {})
+            .unwrap_err();
+        assert_eq!(err.kind, AiErrorKind::Auth);
+        assert!(!err.message.contains("mockkey123456"), "不得回显 key: {}", err.message);
+    }
+
+    #[test]
+    fn chat_stream_empty_response_is_error() {
+        let response = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: [DONE]\n\n".to_string();
+        let (port, _) = mock_server(response);
+        let cancel = AtomicBool::new(false);
+        let err = chat_stream(&mock_profile(port), None, "s", "u", &cancel, |_| {}).unwrap_err();
+        assert_eq!(err.kind, AiErrorKind::EmptyResponse);
+    }
 }
