@@ -368,7 +368,7 @@ pub fn install(cx: &mut App) {
         MenuItem::separator(),
         MenuItem::action(tr("Commit Graph", "提交拓扑图"), OpenGitGraph),
         MenuItem::action(tr("File History", "文件历史"), OpenFileHistory),
-        MenuItem::action(tr("Inline Blame", "行侧 Blame"), ToggleBlame),
+        MenuItem::action(tr("Blame Gutter", "Blame 栏"), ToggleBlame),
         MenuItem::action(tr("Stash Panel", "Stash 面板"), ToggleStashPanel),
         MenuItem::separator(),
         MenuItem::action(tr("Files Panel", "文件面板"), ShowFilesPanel),

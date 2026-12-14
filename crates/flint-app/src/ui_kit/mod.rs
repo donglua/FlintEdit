@@ -69,7 +69,7 @@ pub mod prelude {
     };
     pub use gpui_kit::component::input::{
         Copy, Cut, Editor, EditorState, Input, InputEvent, InputState, Paste, Position, Redo,
-        Search, SelectAll, Textarea, TextareaState, Undo,
+        RopeExt as _, Search, SelectAll, Textarea, TextareaState, Undo,
     };
     pub use gpui_kit::component::label::Label;
     // 右键菜单：GitGraph 提交行需要它（checkout / cherry-pick / revert /

@@ -7,7 +7,9 @@
 //! - 界面语言（`Language`，默认 English，见 `crate::i18n`）；
 //! - 界面字号（`font_size_px`，默认 13px）；
 //! - 编辑器等宽字号（`mono_font_size_px`，默认 13px）；
-//! - Pull 策略（`PullStrategy`，默认 Merge，2026-12-12 定稿）。
+//! - Pull 策略（`PullStrategy`，默认 Merge，2026-12-12 定稿）；
+//! - 行内 Blame 注释（`inline_blame`，默认开）：光标行行尾显示
+//!   作者 / 相对时间 / 提交摘要，点击跳转提交详情。
 //!
 //! 持久化：`app_data_dir()/settings.json`（与会话存储同一目录，
 //! macOS `~/Library/Application Support/FlintEdit`，Linux
@@ -59,6 +61,10 @@ fn default_mono_font_size() -> f32 {
     13.0
 }
 
+fn default_inline_blame() -> bool {
+    true
+}
+
 /// 应用级设置（可序列化，见 [`AppSettings::load`] / [`AppSettings::save`]）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -80,6 +86,9 @@ pub struct AppSettings {
     /// 界面语言；缺失时默认 English（旧版设置文件无此字段）。
     #[serde(default)]
     pub language: Language,
+    /// 编辑器行内 Blame 注释；缺失时默认开（旧版设置文件无此字段）。
+    #[serde(default = "default_inline_blame")]
+    pub inline_blame: bool,
 }
 
 impl Default for AppSettings {
@@ -91,6 +100,7 @@ impl Default for AppSettings {
             pull_strategy: PullStrategy::Merge,
             ai: AiSettings::default(),
             language: Language::English,
+            inline_blame: true,
         }
     }
 }
@@ -161,6 +171,8 @@ pub enum SettingsEvent {
     FontSizeChanged { ui: f32, mono: f32 },
     /// 界面语言变更。
     LanguageChanged(Language),
+    /// 行内 Blame 注释开关变更。
+    InlineBlameChanged(bool),
 }
 
 // Phase 4 漏掉了这个实现（全仓其它发事件的实体都有）：`cx.emit` 与
@@ -540,6 +552,37 @@ impl SettingsModal {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.settings.pull_strategy = strategy;
                 let _ = this.settings.save();
+                cx.notify();
+            }))
+    }
+
+    /// 行内 Blame 开关行（复选框 + 标签，点击整行切换）。
+    fn inline_blame_row(
+        &self,
+        colors: &theme::FlintEditColors,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        div()
+            .id("settings-inline-blame")
+            .px_2()
+            .py_1p5()
+            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+            .cursor_pointer()
+            .hover(|s| s.bg(colors.surface_hover))
+            .child(checkbox(
+                self.settings.inline_blame,
+                i18n::tr(
+                    "Show blame annotation on the cursor line",
+                    "在光标行行尾显示 Blame 注释",
+                ),
+                colors,
+            ))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings.inline_blame = !this.settings.inline_blame;
+                let _ = this.settings.save();
+                cx.emit(SettingsEvent::InlineBlameChanged(
+                    this.settings.inline_blame,
+                ));
                 cx.notify();
             }))
     }
@@ -1689,6 +1732,19 @@ impl Render for SettingsModal {
                     ],
                     &colors,
                 ))
+                .child(Self::group_card(
+                    vec![
+                        Self::section_title(i18n::tr("Inline Blame", "行内 Blame"), &colors).into_any_element(),
+                        self.inline_blame_row(&colors, cx).into_any_element(),
+                        div()
+                            .px_2()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .child(i18n::tr("Author, relative time and commit summary at the end of the cursor line; click the annotation to open the commit.", "光标行行尾显示作者、相对时间与提交摘要；点击注释打开该提交详情。"))
+                            .into_any_element(),
+                    ],
+                    &colors,
+                ))
                 .into_any_element(),
             SettingsCategory::Ai => {
                 let mut column = div().flex().flex_col().w_full().gap_1();
@@ -1804,6 +1860,7 @@ mod tests {
             pull_strategy: PullStrategy::Rebase,
             ai: AiSettings::default(),
             language: Language::SimplifiedChinese,
+            inline_blame: false,
         };
         let text = serde_json::to_string(&settings).expect("设置应可序列化");
         let back = AppSettings::from_json(&text);
@@ -1869,6 +1926,17 @@ mod tests {
         //（与主题未知字面量的处理一致，见 `from_json` 注释）。
         let back = AppSettings::from_json(r#"{"language": "fr"}"#);
         assert_eq!(back, AppSettings::default());
+    }
+
+    #[test]
+    fn settings_inline_blame_defaults_on_and_roundtrips() {
+        assert!(AppSettings::default().inline_blame);
+        // 旧版 settings.json 没有该字段时补默认开，不丢其它字段。
+        let back = AppSettings::from_json(r#"{"theme": "dark"}"#);
+        assert!(back.inline_blame);
+        assert_eq!(back.theme, ThemePreference::Dark);
+        let back = AppSettings::from_json(r#"{"inline_blame": false}"#);
+        assert!(!back.inline_blame);
     }
 
     #[test]

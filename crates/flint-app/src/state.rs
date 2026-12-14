@@ -2356,12 +2356,14 @@ impl StoreHandle {
                     store.blame_generation = store.blame_generation.wrapping_add(1);
                     cx.notify();
                 }
-                Err(err) => {
-                    // 未跟踪文件无法 blame：清空并提示，不是致命错误。
+                Err(_err) => {
+                    // 未跟踪文件无法 blame：清空即可。行内注释默认
+                    // 开启、打开文件即拉取，这里弹错会让每个未跟踪
+                    // 文件都报一次错；无数据时注释与行侧栏自然不显示。
                     store.blame_path = Some(path_for_store);
                     store.blame_lines = Arc::new(Vec::new());
                     store.blame_generation = store.blame_generation.wrapping_add(1);
-                    cx.emit(RepoEvent::Toast(humanize_error(&err)));
+                    cx.notify();
                 }
             })
             .ok();

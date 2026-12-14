@@ -128,6 +128,61 @@ pub fn blame_row_metas(lines: &[flint_core::git::blame::BlameLine]) -> Vec<Blame
     out
 }
 
+/// 相对时间标签（行内 Blame 注释用）：`3 days ago` / `3 天前`。
+///
+/// 只做粗粒度分档（分钟/小时/天/周/月/年），不引日期库：
+/// 注释要的是「这行大概多久以前改的」，精确日期在提交详情里。
+/// 未来时间（时钟偏差、伪造提交时间）按「刚刚」处理，不显示负数。
+pub fn relative_time_label(timestamp: i64, now: i64) -> String {
+    let delta = now.saturating_sub(timestamp);
+    let zh = crate::i18n::is_zh();
+    let (value, en_unit, zh_unit) = if delta < 60 {
+        return if zh { "刚刚".to_string() } else { "just now".to_string() };
+    } else if delta < 3_600 {
+        (delta / 60, "minute", "分钟")
+    } else if delta < 86_400 {
+        (delta / 3_600, "hour", "小时")
+    } else if delta < 7 * 86_400 {
+        (delta / 86_400, "day", "天")
+    } else if delta < 30 * 86_400 {
+        (delta / (7 * 86_400), "week", "周")
+    } else if delta < 365 * 86_400 {
+        (delta / (30 * 86_400), "month", "个月")
+    } else {
+        (delta / (365 * 86_400), "year", "年")
+    };
+    if zh {
+        format!("{value} {zh_unit}前")
+    } else if value == 1 {
+        format!("1 {en_unit} ago")
+    } else {
+        format!("{value} {en_unit}s ago")
+    }
+}
+
+/// 行内 Blame 注释文案：`作者, 相对时间 • 提交摘要`。
+///
+/// 未提交行只显示未提交标记（作者与摘要是 git 的占位文本，
+/// 显示出来只会误导）。摘要截断到 60 个字符，避免长标题
+/// 把注释推出视口；完整信息点击注释进提交详情看。
+pub fn inline_blame_label(line: &flint_core::git::blame::BlameLine, now: i64) -> String {
+    if line.is_local() {
+        return tr("Uncommitted changes", "未提交的改动").to_string();
+    }
+    let summary: String = if line.summary.chars().count() > 60 {
+        let cut: String = line.summary.chars().take(59).collect();
+        format!("{cut}…")
+    } else {
+        line.summary.clone()
+    };
+    let when = relative_time_label(line.timestamp, now);
+    if crate::i18n::is_zh() {
+        format!("{}，{} • {}", line.author, when, summary)
+    } else {
+        format!("{}, {} • {}", line.author, when, summary)
+    }
+}
+
 /// TabHost 向工作台发出的事件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabHostEvent {
@@ -182,8 +237,11 @@ pub struct TabHost {
     recent_files: Vec<String>,
     /// 最近文件落盘任务的串行链。
     recent_write: Task<()>,
-    /// 是否显示行侧 Blame 注释栏。
+    /// 是否显示行侧 Blame 注释栏（菜单/快捷键切换，不持久化）。
     pub blame_visible: bool,
+    /// 是否在光标行行尾显示行内 Blame 注释（设置持久化，
+    /// 默认开；启动时由 `Workbench` 按 `settings.json` 注入）。
+    pub inline_blame: bool,
     /// Blame 数据（按行）。空表示未加载或不支持（未跟踪文件）。
     pub blame_lines: Arc<Vec<flint_core::git::blame::BlameLine>>,
     /// 当前 `blame_lines` 对应的文件相对路径。
@@ -349,6 +407,7 @@ impl TabHost {
             recent_files: Vec::new(),
             recent_write: Task::ready(()),
             blame_visible: false,
+            inline_blame: true,
             blame_lines: Arc::new(Vec::new()),
             blame_path: None,
             blame_scroll: UniformListScrollHandle::new(),
@@ -998,6 +1057,12 @@ impl TabHost {
                 .is_some_and(|active| active.entity_id() == editor.entity_id());
             if is_active {
                 cx.emit(TabHostEvent::CursorChanged(host.active_cursor_position(cx)));
+                // 行内 Blame 注释锚在光标行：光标移动与滚动都要
+                // 重渲染宿主把注释挪到新行。编辑器实体的通知
+                // 本身不触发宿主渲染（状态栏走上面的事件）。
+                if host.inline_blame {
+                    cx.notify();
+                }
             }
         })
         .detach();
@@ -1350,6 +1415,12 @@ impl TabHost {
                 .is_some_and(|active| active.entity_id() == editor.entity_id());
             if is_active {
                 cx.emit(TabHostEvent::CursorChanged(host.active_cursor_position(cx)));
+                // 行内 Blame 注释锚在光标行：光标移动与滚动都要
+                // 重渲染宿主把注释挪到新行。编辑器实体的通知
+                // 本身不触发宿主渲染（状态栏走上面的事件）。
+                if host.inline_blame {
+                    cx.notify();
+                }
             }
         })
         .detach();
@@ -1573,6 +1644,13 @@ impl TabHost {
                                 let current = editor.read(cx).value();
                                 tab.refresh_dirty(&current);
                             }
+                        }
+                        // 保存后磁盘内容变了，blame 归属随之变化
+                        //（未提交行集合更新）：注释开着时重新拉取。
+                        if (host.blame_visible || host.inline_blame)
+                            && host.active_path().as_deref() == Some(path.as_str())
+                        {
+                            cx.emit(TabHostEvent::BlameNeeded(path.clone()));
                         }
                         cx.emit(TabHostEvent::Toast(format!("已保存 {path}")));
                     }
@@ -1902,6 +1980,12 @@ impl TabHost {
                 .is_some_and(|active| active.entity_id() == editor.entity_id());
             if is_active {
                 cx.emit(TabHostEvent::CursorChanged(host.active_cursor_position(cx)));
+                // 行内 Blame 注释锚在光标行：光标移动与滚动都要
+                // 重渲染宿主把注释挪到新行。编辑器实体的通知
+                // 本身不触发宿主渲染（状态栏走上面的事件）。
+                if host.inline_blame {
+                    cx.notify();
+                }
             }
         })
         .detach();
@@ -1961,6 +2045,119 @@ impl TabHost {
         }
     }
 
+    /// 设置行内 Blame 注释开关（设置界面 / 启动注入）。
+    ///
+    /// 返回「需要加载哪一个文件的 blame」：开启且当前文件
+    /// 还没有数据时返回其路径，调用方去后台取；其余情况
+    /// 返回 `None`。关闭时不清空数据，行侧栏可能还在用。
+    pub fn set_inline_blame(&mut self, enabled: bool, cx: &mut Context<Self>) -> Option<String> {
+        self.inline_blame = enabled;
+        cx.notify();
+        if !enabled {
+            return None;
+        }
+        let path = self.tabs.active_tab()?.path.clone();
+        if is_scratch_path(&path)
+            || flint_core::image::is_image_path(&path)
+            || self.binary_views.contains_key(&path)
+        {
+            return None;
+        }
+        if self.blame_path.as_deref() != Some(path.as_str()) || self.blame_lines.is_empty() {
+            Some(path)
+        } else {
+            None
+        }
+    }
+
+    /// 光标行行尾的行内 Blame 注释元素；无数据/未开启时 `None`。
+    ///
+    /// 定位用编辑器上一帧布局给出的几何（`range_to_bounds` /
+    /// `input_bounds`，窗口坐标），换算到编辑器容器坐标时补上
+    /// 组件外框的内边距：边框 1px + 编辑器内边距（左 6 / 上 8，
+    /// 见 gpui-component `Input` 对多行编辑器的 paddings）。
+    /// 注释是绝对定位浮层，不进文本布局，不影响编辑与选区；
+    /// 行尾超出视口时被容器裁掉，与代码本身的横向滚动一致。
+    fn inline_blame_annotation(
+        &self,
+        editor: &Entity<EditorState>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.inline_blame || self.blame_lines.is_empty() {
+            return None;
+        }
+        // 数据必须属于当前文件：切 Tab 后新数据到达前不显示旧注释。
+        if self.blame_path.as_deref() != self.active_path().as_deref() {
+            return None;
+        }
+        let state = editor.read(cx);
+        let line = state.cursor_position().line as usize;
+        // 光标行超出 blame 行数（新增行尚未保存/提交）按未提交处理。
+        let (label, oid) = match self.blame_lines.get(line) {
+            Some(entry) if entry.lineno == line + 1 => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                let oid = (!entry.is_local()).then(|| entry.oid.clone());
+                (inline_blame_label(entry, now), oid)
+            }
+            _ => (tr("Uncommitted changes", "未提交的改动").to_string(), None),
+        };
+        // 当前行文本的字节范围（不含行尾换行），行尾坐标由此而来。
+        let text = state.text();
+        if line >= text.lines_len() {
+            return None;
+        }
+        let start = text.line_start_offset(line);
+        // `line_end_offset` 指向行尾 `\n`（或文末）；CRLF 时再退一格
+        // 越过 `\r`，避免注释锚到换行符之后。
+        let mut end = text.line_end_offset(line);
+        if end > start && text.char_at(end - 1) == Some('\r') {
+            end -= 1;
+        }
+        let end_bounds = state.range_to_bounds(&(start..end))?;
+        let input = state.input_bounds();
+        // 光标行已滚出视口（上一帧几何过期）时不画，避免注释
+        // 悬在错误的行上；下一帧布局更新后自然恢复。
+        if end_bounds.origin.y < input.origin.y - end_bounds.size.height
+            || end_bounds.origin.y > input.origin.y + input.size.height
+        {
+            return None;
+        }
+        const FRAME_LEFT: f32 = 7.0;
+        const FRAME_TOP: f32 = 9.0;
+        const GAP: f32 = 28.0;
+        let left = end_bounds.right() - input.origin.x + px(FRAME_LEFT + GAP);
+        let top = end_bounds.origin.y - input.origin.y + px(FRAME_TOP);
+        let colors = theme::colors(cx);
+        let clickable = oid.is_some();
+        Some(
+            div()
+                .id("inline-blame-annotation")
+                .absolute()
+                .left(left)
+                .top(top)
+                .h(px(theme::editor_line_height()))
+                .flex()
+                .items_center()
+                .whitespace_nowrap()
+                .text_size(px(theme::editor_font_size_sm()))
+                .text_color(colors.text_muted)
+                .when(clickable, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.text_color(colors.accent))
+                })
+                .child(SharedString::from(label))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    if let Some(oid) = &oid {
+                        cx.emit(TabHostEvent::BlameCommit(oid.clone()));
+                    }
+                }))
+                .into_any_element(),
+        )
+    }
+
     /// 载入 blame 结果。
     pub fn set_blame_lines(
         &mut self,
@@ -1979,7 +2176,7 @@ impl TabHost {
         }
         self.blame_lines = Arc::new(Vec::new());
         self.blame_path = None;
-        if self.blame_visible {
+        if self.blame_visible || self.inline_blame {
             if let Some(path) = current {
                 if !is_scratch_path(&path)
                     && !flint_core::image::is_image_path(&path)
@@ -2809,7 +3006,10 @@ impl Render for TabHost {
                 // 移到点击处，然后事件冒泡到这一层；此时读 `cursor_position`
                 // 拿到的就是「点中的那个字符」，不必自己做坐标→字符的反解，
                 // 也就不用依赖 `Editor` 内部的布局细节（决策 §10 假设 4）。
+                let annotation = self.inline_blame_annotation(&editor, cx);
                 let editor_el = div()
+                    .relative()
+                    .overflow_hidden()
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
@@ -2829,7 +3029,8 @@ impl Render for TabHost {
                             }
                         }),
                     )
-                    .child(Editor::new(&editor).size_full());
+                    .child(Editor::new(&editor).size_full())
+                    .when_some(annotation, |d, annotation| d.child(annotation));
                 // Blame 栏：固定在左侧的窄列，使用 `uniform_list` 虚拟化渲染，
                 // 只显示「短 oid · 作者」，大文件也能无上限展示。
                 let source_el = if self.blame_visible {
@@ -3126,6 +3327,42 @@ mod tests {
             vec![0, 0, 1, 2, 2]
         );
         assert!(!metas[0].is_local && metas[3].is_local && metas[4].is_local);
+    }
+
+    #[test]
+    fn relative_time_label_buckets() {
+        // 默认语言 English（并行测试不依赖当前语言的约定见 i18n 测试）。
+        let now = 1_800_000_000;
+        assert_eq!(relative_time_label(now, now), "just now");
+        assert_eq!(relative_time_label(now + 3600, now), "just now");
+        assert_eq!(relative_time_label(now - 60, now), "1 minute ago");
+        assert_eq!(relative_time_label(now - 5 * 60, now), "5 minutes ago");
+        assert_eq!(relative_time_label(now - 3_600, now), "1 hour ago");
+        assert_eq!(relative_time_label(now - 3 * 86_400, now), "3 days ago");
+        assert_eq!(relative_time_label(now - 14 * 86_400, now), "2 weeks ago");
+        assert_eq!(relative_time_label(now - 60 * 86_400, now), "2 months ago");
+        assert_eq!(relative_time_label(now - 730 * 86_400, now), "2 years ago");
+    }
+
+    #[test]
+    fn inline_blame_label_formats_author_time_summary() {
+        let now = 1_800_000_000;
+        let mut line = blame_line("aaaaaaa1", 1);
+        line.author = "Alice".to_string();
+        line.timestamp = now - 2 * 86_400;
+        line.summary = "fix parser".to_string();
+        assert_eq!(
+            inline_blame_label(&line, now),
+            "Alice, 2 days ago \u{2022} fix parser"
+        );
+        // 长摘要截断到 60 字符（含省略号）。
+        line.summary = "x".repeat(100);
+        let label = inline_blame_label(&line, now);
+        assert!(label.ends_with('…'));
+        assert_eq!(label.chars().count(), "Alice, 2 days ago \u{2022} ".chars().count() + 60);
+        // 未提交行只显示标记，不带 git 占位作者/摘要。
+        let local = blame_line("0000000000000000000000000000000000000000", 2);
+        assert_eq!(inline_blame_label(&local, now), "Uncommitted changes");
     }
 
     // ---- 惰性 Tab（RFC-003 §3.2 / Open Question 3）----
