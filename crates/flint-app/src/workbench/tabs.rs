@@ -2206,15 +2206,25 @@ impl Render for TabHost {
             f32::from(self.tab_scroll.max_offset().x),
         );
         let mut bar = div()
+            .relative()
             .flex()
             .flex_row()
             .items_center()
             .w_full()
             .h(px(TAB_BAR_HEIGHT_PX))
             .bg(colors.chrome_bg)
-            .border_b_1()
-            .border_color(colors.border)
-            .overflow_hidden();
+            .overflow_hidden()
+            // 底线画在最底层：非激活 Tab 与右侧控制区下方可见 1px 分隔线，
+            // 激活 Tab（editor_bg + h_full）直接覆盖此线，实现与编辑区无缝连通。
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(1.))
+                    .bg(colors.border),
+            );
         let mut scroll_area = div()
             .id("tab-bar-scroll")
             .flex()
@@ -2309,9 +2319,9 @@ impl Render for TabHost {
             let dirty = tab.is_dirty(cx);
             let group_name = format!("tab-group-{i}");
             // 脏标记与关闭按钮同位：静止显示 8px accent 圆点（脏时）或
-            // 隐藏的 ×，悬停 Tab 时 × 显形、圆点隐去；激活 Tab 的 ×
-            // 常显。占位尺寸固定，标题不跳动。
-            let close_fg = if is_active {
+            // 隐藏的 ×，悬停 Tab 时 × 显形、圆点隐去；非脏激活 Tab 的 ×
+            // 常显，脏激活 Tab 同样静止先显圆点、悬停换 ×，避免二者重叠。
+            let close_fg = if is_active && !dirty {
                 colors.text_muted
             } else {
                 transparent_black()
@@ -2379,6 +2389,7 @@ impl Render for TabHost {
                 .px_2p5()
                 .ml_1()
                 .h_full()
+                .max_w(px(200.))
                 .flex_shrink_0()
                 .cursor_pointer()
                 .rounded_tl(px(theme::RADIUS_LG))
@@ -2391,6 +2402,10 @@ impl Render for TabHost {
                 .child(file_badge_element(&badge_label, badge_bg))
                 .child(
                     div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .text_size(px(theme::TEXT_SM))
                         .text_color(fg)
                         .when(is_active, |d| d.font_weight(FontWeight::BOLD))
