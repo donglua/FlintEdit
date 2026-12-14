@@ -40,15 +40,35 @@ pub fn ease_in_out_cubic(t: f32) -> f32 {
     }
 }
 
-/// 弹层入场：淡入 + 自上方 8px 落定。`id` 必须在同一父级内唯一，
-/// 且元素移除后重挂载会重播（弹窗每次打开都播，符合预期）。
+/// 弹层入场：淡入 + 自上方 8px 落定（位移 -8 → 0）。`id` 必须在
+/// 同一父级内唯一，且元素移除后重挂载会重播（弹窗每次打开都播，
+/// 符合预期）。
+///
+/// 位移方向：起点在终点上方 8px（负边距），向下沉降到 0。反过来
+/// （正边距起步、向上浮）会让卡片先压住下方内容再弹回。
 pub fn pop_in(id: impl Into<ElementId>, content: impl IntoElement) -> AnyElement {
     div()
         .child(content)
         .with_animation(
             id,
             Animation::new(POP_IN).with_easing(ease_out_cubic),
-            |el, t| el.opacity(t).mt(px(8.0 * (1.0 - t))),
+            |el, t| el.opacity(t).mt(px(-8.0 * (1.0 - t))),
+        )
+        .into_any_element()
+}
+
+/// 面板内容入场：`PANEL_IN` 纯淡入。左栏面板切换 / 底栏打开时
+/// 内容挂载即播；面板实体常驻、元素移除后重挂载会重播，正是
+/// 切换时想要的一次过渡。只动画透明度，不动画尺寸/位移，避免
+/// 列表滚动位置与布局在切换瞬间跳动。
+pub fn panel_in(id: impl Into<ElementId>, content: impl IntoElement) -> AnyElement {
+    div()
+        .size_full()
+        .child(content)
+        .with_animation(
+            id,
+            Animation::new(PANEL_IN).with_easing(ease_out_cubic),
+            |el, t| el.opacity(t),
         )
         .into_any_element()
 }

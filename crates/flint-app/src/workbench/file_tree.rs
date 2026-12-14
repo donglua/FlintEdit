@@ -16,6 +16,7 @@ use crate::ui_kit::prelude::*;
 use flint_core::git::status::FileStatusKind;
 
 use crate::state::{build_change_tree, list_repo_dirs, list_tracked_files, RepoStore};
+use crate::ui_kit::motion;
 use crate::ui_kit::theme;
 
 /// 目录树里的一个可见行。
@@ -906,7 +907,9 @@ impl Render for FileTreePanel {
         };
 
         let has_root = self.repo_store.read(cx).root().is_some();
-        div()
+        motion::panel_in(
+            "panel-files-in",
+            div()
             .flex()
             .flex_col()
             .size_full()
@@ -932,7 +935,8 @@ impl Render for FileTreePanel {
                         has_root,
                     ))
                     .child(list),
-            )
+            ),
+        )
     }
 }
 

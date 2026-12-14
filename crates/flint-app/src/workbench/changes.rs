@@ -19,6 +19,7 @@ use crate::workbench::settings::AppSettings;
 use flint_core::git::status::{FileStatusEntry, FileStatusKind, InProgressOp};
 
 use crate::state::{CommitBlocked, RepoStore};
+use crate::ui_kit::motion;
 use crate::ui_kit::theme;
 use crate::workbench::dialog_shell as shell;
 
@@ -1936,7 +1937,7 @@ impl Render for ChangesPanel {
             );
         }
 
-        root
+        motion::panel_in("panel-changes-in", root)
     }
 }
 

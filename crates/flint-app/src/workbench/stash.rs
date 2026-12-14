@@ -16,6 +16,7 @@ use flint_core::git::stash::StashEntry;
 use crate::i18n::tr;
 use crate::state::RepoStore;
 use crate::ui_kit::prelude::*;
+use crate::ui_kit::motion;
 use crate::ui_kit::theme;
 
 /// Stash 面板向工作台发出的意图。
@@ -469,14 +470,17 @@ impl Render for StashPanel {
             list = list.child(row);
         }
 
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .bg(colors.sidebar_bg)
-            .child(header)
-            .children(create_panel)
-            .child(list)
+        motion::panel_in(
+            "panel-stash-in",
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .bg(colors.sidebar_bg)
+                .child(header)
+                .children(create_panel)
+                .child(list),
+        )
     }
 }
 

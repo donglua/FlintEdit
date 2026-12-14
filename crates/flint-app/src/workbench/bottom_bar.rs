@@ -13,6 +13,7 @@ use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 
 use crate::state::GitLogStore;
+use crate::ui_kit::motion;
 use crate::ui_kit::theme;
 
 /// 底栏面板。
@@ -172,11 +173,13 @@ impl Render for BottomBar {
             }
         }
 
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .bg(colors.editor_bg)
+        motion::panel_in(
+            "panel-bottom-in",
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .bg(colors.editor_bg)
             .child(panel_header(
                 "GIT COMMANDS",
                 vec![pill(
@@ -191,7 +194,8 @@ impl Render for BottomBar {
                 .into_any_element()],
                 &colors,
             ))
-            .child(list)
+                .child(list),
+        )
     }
 }
 
