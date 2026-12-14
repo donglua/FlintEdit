@@ -19,6 +19,12 @@
 | NavRail | `surface_rail` | 左侧导航轨 |
 | Chrome | `chrome_bg` | 顶栏、TabBar、面板头、状态栏 |
 | 浮层 | `surface_overlay` | 弹窗、Popover、菜单、Tooltip |
+| 分组卡片 | `surface_card` | 浮层 / 面板之上的分组卡片（`group_card` 原语）、空状态图标圈 |
+
+`surface_card` 是浮层之上的再一档：深色比 `surface_overlay`
+略亮（介于浮层与 `surface_hover` 之间），浅色为浅灰（浮层
+为白、面板为更浅的灰）；卡片压在浮层或面板上靠这一档加
+`border_subtle` 描边与下层分开，不靠投影。
 | 输入 | `surface_input` | 搜索框、提交信息输入框 |
 
 ## 2. 圆角阶梯
@@ -27,12 +33,13 @@
 |---|---|---|
 | `RADIUS_SM` | 4px | 行内小元素：徽标、关闭按钮、复选框、Diff 行内标记 |
 | `RADIUS_MD` | 6px | 控件：按钮、输入框、列表行选中底、NavRail 项、分段控件 |
-| `RADIUS_LG` | 8px | 卡片：激活 Tab 顶部圆角、弹窗内分组 |
-| `RADIUS_XL` | 12px | 浮层卡片：模态窗、Popover、命令面板 |
+| `RADIUS_LG` | 8px | 激活 Tab 顶部圆角 |
+| `RADIUS_XL` | 12px | 浮层卡片与分组卡片：模态窗、Popover、命令面板、`group_card` |
 | 全圆 | — | 胶囊（分支胶囊、计数角标）、脏标记圆点、状态圆点 |
 
 同一组件内外层圆角遵循「外层 ≥ 内层」：浮层卡片 `RADIUS_XL` 内的
-按钮与输入框用 `RADIUS_MD`，行选中底用 `RADIUS_MD`。
+按钮与输入框用 `RADIUS_MD`，行选中底用 `RADIUS_MD`；分组卡片
+同为 `RADIUS_XL`，其内选项行选中底与步进器按钮用 `RADIUS_MD`。
 
 ## 3. 边框与分隔线
 
@@ -72,9 +79,18 @@
 ## 5. 间距
 
 4px 基准栅格：`SPACE_1`=4、`SPACE_2`=8、`SPACE_3`=12、
-`SPACE_4`=16。组件内边距取 8/12px，图标与文字间距 6px，
-列表行左右内边距 8px；文件树与变更列表行高 26px，Git Log
-行高 32px，行选中底左右各内缩 4px。面板头与 TabBar 高 40px 对齐；状态栏高 24px。
+`SPACE_4`=16、`SPACE_5`=20、`SPACE_6`=24。组件内边距取
+8/12px，图标与文字间距 6px，列表行左右内边距 8px；文件树
+与变更列表行高 26px，Git Log 行高 32px，行选中底左右各
+内缩 4px。面板头与 TabBar 高 40px 对齐；状态栏高 24px。
+
+大表面留白取阶梯大档：列表型弹窗卡片内边距 `SPACE_4`、
+纵向间距 `SPACE_3`（`dialog_shell::card` 统一，标题与卡片
+内边距对齐、行选中底铺满内容宽）；分组卡片内边距
+`SPACE_4`、卡片间距 `SPACE_4`；设置模态内边距 `SPACE_5`，
+左导航与右内容间距 `SPACE_5`；空状态留白 `SPACE_6`。
+新界面只引用 `SPACE_*` 档位，不写阶梯外数值（行高、栏宽
+等结构尺寸除外）。
 
 ## 6. 字号层级
 
@@ -150,8 +166,28 @@ Markdown 标题按编辑器字号等比偏移；Diff/合并行高为编辑器
 - **确认对话框**：440px 宽、20px 内边距、12px 纵向间距；
   标题 `TEXT_MD` 半粗，正文界面字号 + `text_secondary` +
   1.45 倍行高，错误行用 `danger` 文字色；按钮取消在左、
-  默认动作在右，回车确认、Esc 取消。列表型弹窗卡片内边距
-  12px、间距 8px，标题同为 `TEXT_MD` 半粗。
+  默认动作在右，回车确认、Esc 取消。列表型弹窗（分支 /
+  标签 / 推送 / 快速打开 / 最近文件 / 定义选择）卡片内边距
+  `SPACE_4`、纵向间距 `SPACE_3`，标题同为 `TEXT_MD` 半粗，
+  统一走 `dialog_shell::card`，不自写卡片内边距。
+- **分组卡片与分类导航**：设置类界面为「左分类导航 + 右
+  卡片分组」。右栏每小节一张 `group_card`（`surface_card`
+  底 + `RADIUS_XL` + `border_subtle` 描边 + `SPACE_4`
+  内边距），小节标题界面字号半粗（`card_section_title`），
+  选项行左右内边距 8px、上下 6px、选中 `surface_active`
+  底 + `RADIUS_MD`，行间 `border_hairline` 发丝分隔线；
+  左栏分类项走 `nav_item` 原语（选中 `surface_active` 底
+  + `RADIUS_MD` + 半粗，未选中 `text_secondary`、悬停
+  `surface_hover`）。卡片与导航样式只在 `ui_kit` 原语层
+  定义，业务界面只组装内容。
+- **设置模态**：720px 宽、`SPACE_5` 内边距；左栏 180px
+  分类导航（外观：主题 + 字号；Git：Pull 策略），右栏卡片
+  分组，底部设置文件路径说明。改动即保存即生效，Esc /
+  回车关闭、点击遮罩关闭、焦点往返与其它模态一致；主体
+  最小高度固定，切换分类不跳高。
+- **空状态**：居中图标圈（40px，`surface_card` 底 +
+  `border_subtle` 描边）+ `TEXT_MD` 半粗标题 + 次要说明，
+  `SPACE_6` 留白，统一走 `empty_state` 原语。
 - **输入框**：`surface_input` 底 + `border` 描边 +
   `RADIUS_MD`，焦点边框 `accent`。
 - **浮层**：`surface_overlay` 底 + `border_strong` 描边 +
@@ -182,9 +218,11 @@ Markdown 标题按编辑器字号等比偏移；Diff/合并行高为编辑器
 
 ## 9. 对比度
 
-正文与次要文字在全部表面上满足 WCAG AA（≥4.5:1），由
-`theme.rs` 的 `wcag_aa_*` 测试锁定；新增表面或文字色必须同步
-扩展测试。图形元素（徽标、指示线、圆点）≥3:1。
+正文与次要文字在全部表面（含 `surface_card` 分组卡片底：
+深色次要文字 5.17:1、浅色 5.74:1）上满足 WCAG AA
+（≥4.5:1），由 `theme.rs` 的 `wcag_aa_*` 测试锁定；新增
+表面或文字色必须同步扩展测试。图形元素（徽标、指示线、
+圆点）≥3:1。
 
 语法高亮为自有双轨配色（`theme::syntax_colors` 整表覆写组件库
 默认）：关键字、字符串、数字、函数、类型五类色相分离，深色为
