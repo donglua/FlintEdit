@@ -776,6 +776,11 @@ fn build_key_bindings() -> Vec<KeyBinding> {
     } else {
         "ctrl-shift-alt"
     };
+    const ALT_MOD: &str = if cfg!(target_os = "macos") {
+        "cmd-alt"
+    } else {
+        "ctrl-alt"
+    };
 
     // `KeyBinding::new` 要 `&'static str`，而拼接必然产生临时 String。
     // 用 `Box::leak` 把拼接结果升为 `'static`：绑定只在启动时建一次，
@@ -788,6 +793,8 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         // 打开 / 文件
         KeyBinding::new(k(M, "n"), NewWindow, None),
         KeyBinding::new(k(M, "p"), QuickOpen, None),
+        // JetBrains Navigate -> File 习惯键位
+        KeyBinding::new(k(MS, "o"), QuickOpen, None),
         KeyBinding::new(k(M, "o"), OpenRepo, None),
         KeyBinding::new(k(M, "s"), SaveFile, None),
         KeyBinding::new(k(M, "w"), CloseTab, None),
@@ -795,18 +802,25 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(k(M, "r"), RefreshStatus, None),
         KeyBinding::new(k(M, "enter"), Commit, None),
         KeyBinding::new(k(M, "k"), Commit, None),
+        KeyBinding::new(k(ALT_MOD, "m"), ToggleAmend, None),
         // ---- P1（RFC-004）键位调整，见 decisions 文档 §9 ----
         //
         // `Cmd+Shift+P` 由「直接推送」改为「打开推送弹窗」：用户需要先看到
         // ahead/behind 与待推提交再决定推不推。弹窗里按回车即完成同样的推送。
+        // 同步支持 JetBrains 规范的 Push (`Cmd/Ctrl+Shift+K`) 与 Update (`Cmd/Ctrl+T`)。
         KeyBinding::new(k(MS, "p"), OpenPushDialog, None),
+        KeyBinding::new(k(MS, "k"), OpenPushDialog, None),
         KeyBinding::new(k(MS, "l"), Pull, None),
+        KeyBinding::new(k(M, "t"), Pull, None),
         // `Cmd+Shift+F` 留给 Step 3 的 Find in Files；Fetch 让到
         // `Cmd+Shift+Alt+F`。
         //
         // 平台前缀不能直接写死 `cmd-shift-alt`：非 macOS 上主修饰键是 ctrl，
         // 因此按平台拼一份。
         KeyBinding::new(k(FETCH_MOD, "f"), Fetch, None),
+        KeyBinding::new(k(FETCH_MOD, "s"), CreateStash, None),
+        KeyBinding::new(k(MS, "m"), OpenMergeResolver, None),
+        KeyBinding::new(k(ALT_MOD, "enter"), ContinueOperation, None),
         // 撤销回滚避开文本撤销的 Cmd/Ctrl+Z 与重做的 Cmd+Shift+Z /
         // Ctrl+Y，使用 Cmd/Ctrl+Alt+Z。
         KeyBinding::new(
@@ -967,9 +981,14 @@ mod key_binding_tests {
         for (key, action) in [
             ("n", "flint::NewWindow"),
             ("p", "flint::QuickOpen"),
+            ("shift-o", "flint::QuickOpen"),
             ("s", "flint::SaveFile"),
             ("w", "flint::CloseTab"),
             ("k", "flint::Commit"),
+            ("t", "flint::Pull"),
+            ("shift-k", "flint::OpenPushDialog"),
+            ("shift-m", "flint::OpenMergeResolver"),
+            ("alt-m", "flint::ToggleAmend"),
             (",", "flint::OpenSettings"),
         ] {
             let expected = format!("{primary}-{key}");
