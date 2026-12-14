@@ -576,13 +576,17 @@ impl ChangesPanel {
                     this.ai_status_is_error = false;
                 }
                 this.message = text.clone();
+                this.error = None;
                 cx.emit(ChangesEvent::MessageDraftChanged(text));
                 cx.notify();
             }
             InputEvent::PressEnter {
                 secondary: true, ..
             } => {
-                this.try_commit(false, cx);
+                if let Some(reason) = this.try_commit(false, cx) {
+                    this.error = Some(reason.to_string());
+                    cx.notify();
+                }
             }
             _ => {}
         })
@@ -979,14 +983,24 @@ impl ChangesPanel {
         .detach();
     }
 
-    pub fn try_commit(&mut self, push_after: bool, cx: &mut Context<Self>) {
+    /// 获取提交信息输入控件句柄（`Cmd/Ctrl+K` 呼出 Commit 面板时用于聚焦）。
+    pub fn message_input(&self) -> Option<Entity<TextareaState>> {
+        self.message_input.clone()
+    }
+
+    /// 尝试提交：可提交或由下游统一拦阻时发出 `ChangesEvent::Commit` 并返回 `None`；
+    /// 缺少提交信息 / 未暂存变更等情况返回阻止原因，避免快捷键无任何反馈。
+    pub fn try_commit(&mut self, push_after: bool, cx: &mut Context<Self>) -> Option<&'static str> {
         // 生成中不提交半截草稿；等生成完成或取消后再提交。
         if self.ai_generating {
-            return;
+            return Some(tr(
+                "Generating commit message, please wait",
+                "正在生成提交信息，请稍候",
+            ));
         }
         // Amend + 自动 Push 需要 force-with-lease，超出本入口语义。
         let push_after = push_after && !self.amend;
-        let (has_staged, has_conflicts, blocked) = {
+        let (has_staged, has_conflicts, in_progress_op, blocked) = {
             let store = self.repo_store.read(cx);
             let (s, _) = store.grouped();
             let conflicts = store
@@ -994,31 +1008,46 @@ impl ChangesPanel {
                 .as_ref()
                 .map(|st| st.conflicted_count() > 0)
                 .unwrap_or(false);
+            let op = store.status.as_ref().and_then(|st| st.in_progress_op);
             (
                 !s.is_empty(),
                 conflicts,
+                op,
                 store.ensure_commit_allowed(self.amend).err(),
             )
         };
-        if let Some(reason) = blocked {
+        if let Some(_reason) = blocked {
+            self.error = None;
             cx.emit(ChangesEvent::Commit {
                 message: self.message.clone(),
                 amend: self.amend,
                 all: self.commit_all,
                 push_after,
             });
-            let _ = reason;
-            return;
+            return None;
         }
-        if can_commit(&self.message, has_staged, has_conflicts, self.commit_all)
-            || (self.amend && !has_conflicts)
-        {
+        let (can, reason) = commit_panel_state(
+            &self.message,
+            has_staged,
+            has_conflicts,
+            self.commit_all,
+            self.amend,
+            in_progress_op,
+        );
+        if can {
+            self.error = None;
             cx.emit(ChangesEvent::Commit {
                 message: self.message.clone(),
                 amend: self.amend,
                 all: self.commit_all,
                 push_after,
             });
+            None
+        } else {
+            let msg = reason.unwrap_or(tr("Cannot commit yet", "当前无法提交"));
+            self.error = Some(msg.to_string());
+            cx.notify();
+            Some(msg)
         }
     }
 }

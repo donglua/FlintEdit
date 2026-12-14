@@ -1608,6 +1608,49 @@ impl Workbench {
         cx.notify();
     }
 
+    fn focus_changes_input(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(input) = self.changes_panel.read(cx).message_input() {
+            input.update(cx, |state, cx| {
+                state.focus(window, cx);
+            });
+        }
+    }
+
+    /// 触发 Commit 快捷键（`Cmd/Ctrl+K` / `Cmd/Ctrl+Alt+K`）：
+    /// - 遵循 JetBrains 习惯：若当前未打开 Changes/Commit 面板，先展开并聚焦提交输入框；
+    /// - 已在 Changes 面板时直接尝试提交；条件未齐则聚焦输入框并明确提示原因，不静默吞掉。
+    fn handle_commit_shortcut(
+        &mut self,
+        push_after: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.effective_mode(cx).is_git() {
+            self.select_nav_item(NavRailItem::Changes, window, cx);
+            return;
+        }
+        let changes_visible = self.left_open && self.left_shown == NavRailItem::Changes;
+        if !changes_visible {
+            self.select_nav_item(NavRailItem::Changes, window, cx);
+            self.focus_changes_input(window, cx);
+            if !push_after {
+                cx.notify();
+                return;
+            }
+        }
+        let blocked_reason = self
+            .changes_panel
+            .update(cx, |panel, cx| panel.try_commit(push_after, cx));
+        if let Some(reason) = blocked_reason {
+            self.focus_changes_input(window, cx);
+            self.status_bar.update(cx, |sb, cx| {
+                sb.set_toast(reason.to_string(), cx);
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
     /// 步进调整编辑器字号（并持久到设置，保证 Settings 面板同步）。
     fn step_editor_font(&mut self, delta: f32, window: &mut Window, cx: &mut Context<Self>) {
         let mut settings = AppSettings::load();
@@ -4241,15 +4284,11 @@ impl Render for Workbench {
                     cx.notify();
                 });
             }))
-            .on_action(cx.listener(|this, _: &Commit, _window, cx| {
-                this.changes_panel.update(cx, |panel, cx| {
-                    panel.try_commit(false, cx);
-                });
+            .on_action(cx.listener(|this, _: &Commit, window, cx| {
+                this.handle_commit_shortcut(false, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &CommitAndPush, _window, cx| {
-                this.changes_panel.update(cx, |panel, cx| {
-                    panel.try_commit(true, cx);
-                });
+            .on_action(cx.listener(|this, _: &CommitAndPush, window, cx| {
+                this.handle_commit_shortcut(true, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleAmend, window, cx| {
                 this.changes_panel.update(cx, |panel, cx| {
