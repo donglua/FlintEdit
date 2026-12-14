@@ -13,6 +13,9 @@ chardetng = "1.0"
 encoding_rs = "0.8"
 # 仓库文件监听：双窗口防抖，放行 .git/HEAD 与 .git/index。
 notify = "9"
+# 归档预览的 deflate 解压：已在依赖树中，关默认特性用纯 Rust
+# 后端（miniz_oxide），不引入 C zlib。
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 # 符号索引（RFC-004 P1 Step 4）：可选 feature，默认关闭。
 #
