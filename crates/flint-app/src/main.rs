@@ -149,7 +149,21 @@ fn main() {
     let prefetch = spawn_startup_prefetch(args, session_store.clone(), write_queue.clone());
     let mut prefetch = Some(prefetch);
 
+    // 系统打开事件队列（macOS 拖目录/文件到 Dock 图标、Finder「打开方式」）：
+    // 平台回调没有 App 上下文，只能先入队；run 闭包里排空首批，
+    // 之后由轮询任务持续排空。必须在 run 之前注册，冷启动时系统
+    // 可能在首帧之前就投递打开事件，晚注册会丢。
+    let open_queue: Rc<RefCell<Vec<PathBuf>>> = Rc::new(RefCell::new(Vec::new()));
+    let queue_for_cb = open_queue.clone();
     let app = gpui_kit::application().with_assets(AppAssets);
+    app.on_open_urls(move |urls| {
+        let mut queue = queue_for_cb.borrow_mut();
+        for url in &urls {
+            if let Some(path) = path_from_open_url(url) {
+                queue.push(path);
+            }
+        }
+    });
     startup_trace::mark(stage::APP_CONSTRUCTED);
     app.run(move |cx| {
         startup_trace::mark(stage::APP_RUN_ENTER);
@@ -191,16 +205,24 @@ fn main() {
             .borrow_mut()
             .seed_geometry_cache(prefetched.saved);
 
-        if let Some(path) = prefetched.single_file {
-            open_single_file_window(path, runtime, cx);
-        } else if prefetched.windows.is_empty() {
-            open_empty_window_for(None, runtime, cx);
-        } else {
+        // 冷启动经系统打开事件进入（拖到 Dock 图标启动）时，
+        // 打开目标以事件队列为准，不再叠加会话恢复窗口。
+        let queued: Vec<PathBuf> = open_queue.borrow_mut().drain(..).collect();
+        if !queued.is_empty() {
+            for path in queued {
+                open_system_path(path, runtime.clone(), cx);
+            }
+        } else if !prefetched.single_files.is_empty() || !prefetched.windows.is_empty() {
+            for path in prefetched.single_files {
+                open_single_file_window(path, runtime.clone(), cx);
+            }
             for window in prefetched.windows {
                 let path = window.path.clone();
                 let open_untitled = window.open_untitled;
                 open_repo_window(path, runtime.clone(), cx, open_untitled, Some(window));
             }
+        } else {
+            open_empty_window_for(None, runtime.clone(), cx);
         }
         startup_trace::mark_once(stage::WINDOW_OPEN_REQUESTED);
 
@@ -215,6 +237,28 @@ fn main() {
             });
         })
         .detach();
+
+        // 运行期系统打开事件（应用已运行时拖到 Dock 图标）：
+        // 平台回调只入队，这里周期排空并打开。250 ms 轮询对
+        // 拖放体感无感知，空队列时只是一次 RefCell 检查。
+        let rt_poll = runtime.clone();
+        let queue_poll = open_queue.clone();
+        cx.spawn(async move |cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(250))
+                .await;
+            let paths: Vec<PathBuf> = queue_poll.borrow_mut().drain(..).collect();
+            if paths.is_empty() {
+                continue;
+            }
+            let rt = rt_poll.clone();
+            cx.update(|cx| {
+                for path in paths {
+                    open_system_path(path, rt.clone(), cx);
+                }
+            });
+        })
+        .detach();
     });
 }
 
@@ -223,8 +267,8 @@ fn main() {
 struct StartupPrefetch {
     /// `windows.json` 快照（播种几何缓存，免主线程再读盘）。
     saved: WindowsSnapshot,
-    /// 单文件启动路径（`flint <file>`），与 `windows` 互斥。
-    single_file: Option<PathBuf>,
+    /// 单文件启动路径（`flint <file>...`，桌面文件 %F 可传多个）。
+    single_files: Vec<PathBuf>,
     /// 待打开的仓库/目录窗口，顺序与同步打开一致。
     windows: Vec<PrefetchedWindow>,
 }
@@ -256,21 +300,24 @@ fn spawn_startup_prefetch(
         let saved = session_store.load_windows();
         let mut result = StartupPrefetch {
             saved,
-            single_file: None,
+            single_files: Vec::new(),
             windows: Vec::new(),
         };
 
-        let targets: Vec<(PathBuf, bool)> = match args.first() {
-            Some(first) => {
-                let path = PathBuf::from(first);
+        let targets: Vec<(PathBuf, bool)> = if !args.is_empty() {
+            // 多个参数逐个分流：文件开单文件窗口，目录开项目窗口。
+            // 桌面文件 %F 与命令行多选都走这里。
+            let mut dirs = Vec::new();
+            for arg in &args {
+                let path = PathBuf::from(arg);
                 if path.is_file() {
-                    result.single_file = Some(path);
-                    Vec::new()
+                    result.single_files.push(path);
                 } else {
-                    vec![(path, false)]
+                    dirs.push((path, false));
                 }
             }
-            None => {
+            dirs
+        } else {
                 let restore =
                     flint_app::window_manager::restorable_repo_paths(&result.saved, |path| {
                         path.is_dir()
@@ -280,7 +327,6 @@ fn spawn_startup_prefetch(
                 } else {
                     restore.into_iter().map(|path| (path, false)).collect()
                 }
-            }
         };
 
         for (path, open_untitled) in targets {
@@ -738,6 +784,70 @@ fn init_repo_then_open(
     .detach();
 }
 
+
+/// 系统打开事件的目标分流：目录按项目打开，文件按单文件打开。
+fn open_system_path(path: PathBuf, runtime: Rc<AppRuntime>, cx: &mut App) {
+    if path.is_file() {
+        open_single_file_window(path, runtime, cx);
+    } else {
+        open_repo_window(path, runtime, cx, false, None);
+    }
+}
+
+/// 把系统打开事件的 URL 转成本地路径。
+///
+/// 只接受 `file://`（含 `file://localhost/`），其余 scheme 忽略；
+/// 路径做百分号解码，非法编码按字面保留，不丢弃整个事件。
+fn path_from_open_url(url: &str) -> Option<PathBuf> {
+    let rest = url.strip_prefix("file://")?;
+    let path = if let Some(stripped) = rest.strip_prefix("localhost") {
+        stripped
+    } else if rest.starts_with('/') {
+        rest
+    } else {
+        // file://host/path 中 host 非 localhost 的不打开。
+        return None;
+    };
+    if path.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(percent_decode(path)))
+}
+
+/// 百分号解码为 UTF-8 字符串；非法序列原样保留。
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let pair = if bytes[i] == b'%' && i + 2 < bytes.len() {
+            match (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                (Some(hi), Some(lo)) => Some(hi * 16 + lo),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(byte) = pair {
+            out.push(byte);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 /// 注册全部快捷键。
 ///
 /// **不能写 `secondary-`**：`KeyBinding::new` 内部走 `Keystroke::parse`，
@@ -1029,6 +1139,28 @@ mod key_binding_tests {
             "missing {expected} -> flint::ToggleMarkdownPreview"
         );
     }
+    #[test]
+    fn open_url_parsing_accepts_file_urls_only() {
+        use super::path_from_open_url;
+        use std::path::PathBuf;
+        assert_eq!(
+            path_from_open_url("file:///Users/a/project"),
+            Some(PathBuf::from("/Users/a/project"))
+        );
+        assert_eq!(
+            path_from_open_url("file://localhost/Users/a/project"),
+            Some(PathBuf::from("/Users/a/project"))
+        );
+        // 空格与中文的百分号编码必须解码，否则含空格目录打不开。
+        assert_eq!(
+            path_from_open_url("file:///Users/a/my%20proj/%E4%B8%AD%E6%96%87"),
+            Some(PathBuf::from("/Users/a/my proj/中文"))
+        );
+        assert_eq!(path_from_open_url("https://example.com/x"), None);
+        assert_eq!(path_from_open_url("file://otherhost/x"), None);
+        assert_eq!(path_from_open_url("file://"), None);
+    }
+
 }
 
 // 退出刷盘逻辑已接入 `AppRuntime::flush_all`、`window.on_window_should_close`
