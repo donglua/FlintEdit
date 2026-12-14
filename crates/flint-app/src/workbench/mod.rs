@@ -1,5 +1,6 @@
 //! 工作台：Dock 装配、文件树、变更、Quick Open、状态栏、底栏、Tab 宿主。
 
+pub mod archive_view;
 pub mod bottom_bar;
 pub mod branch_popover;
 pub mod changes;

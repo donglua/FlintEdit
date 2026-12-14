@@ -292,6 +292,9 @@ pub struct TabHost {
     image_views: HashMap<String, super::image_view::ImageTabState>,
     /// 二进制 Tab 的信息卡（按路径记）。与图片 Tab 同理不建编辑器。
     binary_views: HashMap<String, flint_core::binary::BinaryCard>,
+    /// 归档（jar/apk/zip）Tab 的视图状态（按路径记）。
+    /// 与图片/二进制 Tab 同理不建编辑器。
+    archive_views: HashMap<String, super::archive_view::ArchiveTabState>,
 }
 
 /// 把一行文本里的 **UTF-8 字节偏移** 换算成 **UTF-16 码元偏移**。
@@ -358,6 +361,7 @@ pub(crate) fn can_convert_encoding(
     is_scratch: bool,
     is_image: bool,
     is_binary: bool,
+    is_archive: bool,
 ) -> Result<(), &'static str> {
     if showing_diff {
         return Err("当前处于 Diff 视图，无法转换文件编码");
@@ -365,8 +369,8 @@ pub(crate) fn can_convert_encoding(
     if is_scratch {
         return Err("草稿缓冲区没有磁盘文件，无法转码");
     }
-    if is_image || is_binary {
-        return Err("二进制或图片文件不支持编码转换");
+    if is_image || is_binary || is_archive {
+        return Err("二进制、图片或归档文件不支持编码转换");
     }
     Ok(())
 }
@@ -422,6 +426,7 @@ impl TabHost {
             last_tab_overflow: false,
             image_views: HashMap::new(),
             binary_views: HashMap::new(),
+            archive_views: HashMap::new(),
         }
     }
 
@@ -590,6 +595,81 @@ impl TabHost {
         self.emit_active_tab(cx);
         self.sync_blame_for_active(cx);
         cx.notify();
+    }
+
+    /// 活动 Tab 是否为归档预览。
+    pub fn active_is_archive(&self) -> bool {
+        !self.showing_diff
+            && self
+                .tabs
+                .active_tab()
+                .is_some_and(|tab| flint_core::archive::is_archive_path(&tab.path))
+    }
+
+    /// 打开（或激活）归档 Tab：只读中央目录与摘要，不建编辑器。
+    /// 文件不存在时静默返回；结构损坏时建 Tab 并在视图内报错。
+    pub fn open_archive_tab(
+        &mut self,
+        path: &str,
+        root: &Path,
+        activate_tab: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(existing) = self.tabs.find(path) {
+            self.record_recent_file(path, cx);
+            if activate_tab {
+                self.activate(existing, None, cx);
+            }
+            return;
+        }
+        let Some(kind) = flint_core::archive::archive_kind_for_path(path) else {
+            return;
+        };
+        let Some(state) =
+            super::archive_view::ArchiveTabState::load(root.join(path), kind)
+        else {
+            return;
+        };
+        self.archive_views.insert(path.to_string(), state);
+        self.record_recent_file(path, cx);
+        let display = path.rsplit('/').next().unwrap_or(path).to_string();
+        self.tabs.tabs.push(crate::state::Tab {
+            path: path.to_string(),
+            display,
+            editor: None,
+            saved_fingerprint: TextFingerprint::empty(),
+            dirty: false,
+            large_file: false,
+            encoding: String::new(),
+            line_ending: "LF",
+            encoding_choice: EncodingChoice::Utf8,
+            line_ending_kind: LineEnding::Lf,
+            has_bom: false,
+            guard: flint_core::text::encoding::LargeFileGuard {
+                large_file_mode: false,
+                has_overlong_line: false,
+                byte_len: 0,
+                longest_line_bytes: 0,
+            },
+            lazy: None,
+        });
+        if activate_tab || self.tabs.tabs.len() == 1 {
+            self.tabs.active = self.tabs.tabs.len() - 1;
+        }
+        self.showing_diff = false;
+        self.emit_active_tab(cx);
+        self.sync_blame_for_active(cx);
+        cx.notify();
+    }
+
+    /// 归档条目点击：切换活动归档 Tab 的预览条目。
+    pub fn select_archive_entry(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tabs.active_tab() {
+            if let Some(state) = self.archive_views.get_mut(&tab.path) {
+                state.select_entry(index);
+                cx.notify();
+            }
+        }
     }
 
     /// 活动 Tab 是否为二进制信息卡。
@@ -863,6 +943,10 @@ impl TabHost {
             self.open_image_tab(&path, &root, activate_tab, cx);
             return;
         }
+        if flint_core::archive::is_archive_path(&path) {
+            self.open_archive_tab(&path, &root, activate_tab, cx);
+            return;
+        }
         if self.open_binary_tab_if_binary(&path, &root, activate_tab, cx) {
             return;
         }
@@ -969,6 +1053,10 @@ impl TabHost {
     ) {
         if flint_core::image::is_image_path(path) {
             self.open_image_tab(path, root, true, cx);
+            return;
+        }
+        if flint_core::archive::is_archive_path(path) {
+            self.open_archive_tab(path, root, true, cx);
             return;
         }
         if self.open_binary_tab_if_binary(path, root, true, cx) {
@@ -1118,6 +1206,7 @@ impl TabHost {
         // 图片 Tab 没有编辑器也不需要 materialize。
         if self.tabs.tabs[index].editor.is_none()
             && !flint_core::image::is_image_path(&self.tabs.tabs[index].path)
+            && !flint_core::archive::is_archive_path(&self.tabs.tabs[index].path)
             && !self.binary_views.contains_key(&self.tabs.tabs[index].path)
         {
             match window {
@@ -1304,6 +1393,25 @@ impl TabHost {
         if flint_core::image::is_image_path(&path) {
             return;
         }
+        // 会话恢复的归档 Tab 保持归档形态：补建视图状态，
+        // 清惰性占位，不按二进制/文本解码。
+        if let Some(kind) = flint_core::archive::archive_kind_for_path(&path) {
+            if !self.archive_views.contains_key(&path) {
+                if let Some(root) = self.repo_root.clone() {
+                    if let Some(state) =
+                        super::archive_view::ArchiveTabState::load(root.join(&path), kind)
+                    {
+                        self.archive_views.insert(path.clone(), state);
+                    }
+                }
+            }
+            if let Some(tab) = self.tabs.tabs.get_mut(index) {
+                tab.lazy = None;
+            }
+            self.emit_active_tab(cx);
+            cx.notify();
+            return;
+        }
         let Some(meta) = tab.lazy.clone() else {
             return;
         };
@@ -1454,10 +1562,12 @@ impl TabHost {
         // 图片/二进制/Markdown 状态随 Tab 关闭释放。
         self.image_views.remove(&closed_path);
         self.binary_views.remove(&closed_path);
+        self.archive_views.remove(&closed_path);
         self.md_modes.remove(&closed_path);
         let active_is_lazy = self.tabs.active_tab().is_some_and(|t| {
             t.editor.is_none()
                 && !flint_core::image::is_image_path(&t.path)
+                && !flint_core::archive::is_archive_path(&t.path)
                 && !self.binary_views.contains_key(&t.path)
         });
         self.pending_materialize = reconcile_pending_after_close(
@@ -1539,6 +1649,22 @@ impl TabHost {
             if let Some(new_path) = crate::workbench::file_tree::remap_prefix(&key, from, to) {
                 if let Some(card) = self.binary_views.remove(&key) {
                     self.binary_views.insert(new_path, card);
+                }
+            }
+        }
+        let archive_keys: Vec<String> = self.archive_views.keys().cloned().collect();
+        for key in archive_keys {
+            if let Some(new_path) = crate::workbench::file_tree::remap_prefix(&key, from, to) {
+                if let Some(mut state) = self.archive_views.remove(&key) {
+                    if let Some(root) = &self.repo_root {
+                        state.abs_path = root.join(&new_path);
+                    }
+                    // 重命名可能改变扩展名（jar 改名 zip 等），
+                    // 类型随新路径重定，摘要口径保持一致。
+                    if let Some(kind) = flint_core::archive::archive_kind_for_path(&new_path) {
+                        state.kind = kind;
+                    }
+                    self.archive_views.insert(new_path, state);
                 }
             }
         }
@@ -1836,11 +1962,14 @@ impl TabHost {
         let is_image =
             self.image_views.contains_key(&tab.path) || flint_core::image::is_image_path(&tab.path);
         let is_binary = self.binary_views.contains_key(&tab.path);
+        let is_archive = self.archive_views.contains_key(&tab.path)
+            || flint_core::archive::is_archive_path(&tab.path);
         if let Err(msg) = can_convert_encoding(
             self.showing_diff,
             is_scratch_path(&tab.path),
             is_image,
             is_binary,
+            is_archive,
         ) {
             cx.emit(TabHostEvent::Toast(msg.to_string()));
             return;
@@ -2059,6 +2188,7 @@ impl TabHost {
         let path = self.tabs.active_tab()?.path.clone();
         if is_scratch_path(&path)
             || flint_core::image::is_image_path(&path)
+            || flint_core::archive::is_archive_path(&path)
             || self.binary_views.contains_key(&path)
         {
             return None;
@@ -2180,6 +2310,7 @@ impl TabHost {
             if let Some(path) = current {
                 if !is_scratch_path(&path)
                     && !flint_core::image::is_image_path(&path)
+                    && !flint_core::archive::is_archive_path(&path)
                     && !self.binary_views.contains_key(&path)
                 {
                     cx.emit(TabHostEvent::BlameNeeded(path));
@@ -2946,6 +3077,36 @@ impl Render for TabHost {
             }
         }
 
+        // 归档 Tab：摘要卡 + 条目列表 + 文本预览。
+        // 会话恢复的归档 Tab 没有视图状态，在这里按仓库根补建。
+        if self.active_is_archive() {
+            let path = self.tabs.active_tab().map(|t| t.path.clone());
+            if let Some(path) = path {
+                if !self.archive_views.contains_key(&path) {
+                    if let (Some(root), Some(kind)) = (
+                        self.repo_root.clone(),
+                        flint_core::archive::archive_kind_for_path(&path),
+                    ) {
+                        if let Some(state) =
+                            super::archive_view::ArchiveTabState::load(root.join(&path), kind)
+                        {
+                            self.archive_views.insert(path.clone(), state);
+                        }
+                    }
+                }
+                if let Some(state) = self.archive_views.get(&path) {
+                    let body = super::archive_view::render_archive(state, &colors, cx);
+                    return div()
+                        .flex()
+                        .flex_col()
+                        .size_full()
+                        .bg(colors.editor_bg)
+                        .child(bar)
+                        .child(body);
+                }
+            }
+        }
+
         // 二进制 Tab：信息卡（格式 / 大小 / 十六进制预览）。
         if self.active_is_binary() {
             if let Some(path) = self.tabs.active_tab().map(|t| t.path.clone()) {
@@ -3669,11 +3830,12 @@ mod tests {
 
     #[test]
     fn convert_encoding_guard_blocks_diff_image_binary_and_scratch() {
-        assert!(can_convert_encoding(true, false, false, false).is_err());
-        assert!(can_convert_encoding(false, true, false, false).is_err());
-        assert!(can_convert_encoding(false, false, true, false).is_err());
-        assert!(can_convert_encoding(false, false, false, true).is_err());
-        assert!(can_convert_encoding(false, false, false, false).is_ok());
+        assert!(can_convert_encoding(true, false, false, false, false).is_err());
+        assert!(can_convert_encoding(false, true, false, false, false).is_err());
+        assert!(can_convert_encoding(false, false, true, false, false).is_err());
+        assert!(can_convert_encoding(false, false, false, true, false).is_err());
+        assert!(can_convert_encoding(false, false, false, false, true).is_err());
+        assert!(can_convert_encoding(false, false, false, false, false).is_ok());
     }
 
     #[test]
