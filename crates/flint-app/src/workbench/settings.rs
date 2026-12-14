@@ -38,6 +38,9 @@ use crate::ui_kit::theme::{self, ThemePreference};
 /// 设置模态宽度（px）：左分类导航 + 右卡片分组需要比列表型
 /// 弹窗（560px）更宽。
 pub const SETTINGS_WIDTH: f32 = 720.0;
+/// 设置模态固定高度（px）：切换分类不改变卡片高度，超出
+/// 内容在右栏内滚动；窗口更矮时按窗口高度封顶。
+pub const SETTINGS_HEIGHT: f32 = 600.0;
 /// 设置模态左栏分类导航宽度（px）。
 pub const SETTINGS_NAV_WIDTH: f32 = 140.0;
 
@@ -1526,6 +1529,8 @@ impl SettingsModal {
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.category = category;
+                // 切页回到内容顶部，避免沿用上一分类的滚动位置。
+                this.scroll.scroll_to_top_of_item(0);
                 cx.notify();
             }))
     }
@@ -1558,9 +1563,8 @@ impl Render for SettingsModal {
             return div().into_any_element();
         }
         let settings = self.settings.clone();
-        let max_h = (window.bounds().size.height - px(64.))
-            .min(px(860.))
-            .max(px(360.));
+        // 固定高度：只随窗口封顶，不随分类内容伸缩。
+        let card_h = (window.bounds().size.height - px(64.)).min(px(SETTINGS_HEIGHT));
 
         let header = div()
             .flex()
@@ -1617,8 +1621,7 @@ impl Render for SettingsModal {
             SettingsCategory::Appearance => div()
                 .flex()
                 .flex_col()
-                .flex_1()
-                .min_w_0()
+                .w_full()
                 .gap_4()
                 .child(Self::group_card(
                     vec![
@@ -1667,8 +1670,7 @@ impl Render for SettingsModal {
             SettingsCategory::Git => div()
                 .flex()
                 .flex_col()
-                .flex_1()
-                .min_w_0()
+                .w_full()
                 .gap_4()
                 .child(Self::group_card(
                     vec![
@@ -1689,17 +1691,7 @@ impl Render for SettingsModal {
                 ))
                 .into_any_element(),
             SettingsCategory::Ai => {
-                // AI 区内容长：右栏内滚动，卡片整体限高。
-                let mut column = div()
-                    .id("settings-ai-scroll")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .gap_1()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll);
+                let mut column = div().flex().flex_col().w_full().gap_1();
                 for element in self.ai_section(&colors, cx) {
                     column = column.child(element);
                 }
@@ -1707,11 +1699,20 @@ impl Render for SettingsModal {
             }
         };
 
+        // 右栏统一滚动容器：内容长短只影响滚动，不影响卡片高度。
+        let content = div()
+            .id("settings-content-scroll")
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(content);
+
         let body = div()
             .flex()
             .flex_row()
             .gap_5()
-            .min_h(px(320.))
             .flex_1()
             .min_h_0()
             .child(nav)
@@ -1720,7 +1721,7 @@ impl Render for SettingsModal {
         let mut card = overlay_card(vec![header.into_any_element()], &colors)
             .id("settings-modal-card")
             .w(px(SETTINGS_WIDTH))
-            .max_h(max_h)
+            .h(card_h)
             .p_5()
             .gap_4()
             .child(body)
@@ -1776,6 +1777,13 @@ mod tests {
         assert_eq!(settings.font_size_px, 13.0);
         assert_eq!(settings.mono_font_size_px, 13.0);
         assert_eq!(settings.language, Language::English);
+    }
+
+    #[test]
+    fn settings_modal_size_is_fixed_across_categories() {
+        // 固定宽高：切换分类只滚动右栏内容，卡片不伸缩。
+        assert_eq!(SETTINGS_WIDTH, 720.0);
+        assert_eq!(SETTINGS_HEIGHT, 600.0);
     }
 
     #[test]
