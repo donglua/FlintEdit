@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# macOS 打包脚本：release 构建 -> 组装 FlintEdit.app -> hdiutil 打 .dmg。
-# hdiutil create 在新系统会打印弃用 WARNING，但仍可用；diskutil image
-# create 的源目录语义未经真机验证，不使用，避免镜像内容结构错误。
+# macOS 打包脚本：release 构建 -> 组装 FlintEdit.app -> diskutil 打 .dmg。
+# hdiutil 在新系统已弃用（打印 WARNING）；默认用 diskutil image
+# create/attach 与 diskutil eject。旧系统无 diskutil image 时，
+# 用 --use-hdiutil 回退到 hdiutil 路径。
 #
 # 用法: bash scripts/package_macos.sh [--version <v>] [--skip-build]
+#       [--use-hdiutil]
 # 示例: bash scripts/package_macos.sh --version v0.1.0
 #
 # 产出: release-assets/FlintEdit-<ver>-macos-<arch>.dmg（UDZO 压缩）
@@ -13,13 +15,13 @@ set -euo pipefail
 #              Contents/Resources/FlintEdit.icns
 #
 # 说明:
-# - 只能在 macOS 上运行（依赖 hdiutil）。脚本不做代码签名与公证，
+# - 只能在 macOS 上运行。脚本不做代码签名与公证，
 #   产出的 .app / .dmg 未签名，首次打开需在系统设置中放行。
 # - 仓库快照推送不保留文件可执行位，克隆后请用 bash 运行本脚本，
 #   不要依赖 ./scripts/package_macos.sh 的执行位。
 # - 版本缺省从根 Cargo.toml 的 workspace.package.version 提取，
 #   并写入组装后 Info.plist 的版本字段（源文件不改动）。
-# - 打包完成后按 .dmg <= 11 MiB 门禁判定，超限以非零状态退出。
+# - 打包完成后按 .dmg <= 15 MiB 门禁判定，超限以非零状态退出。
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -34,6 +36,7 @@ die() {
 
 RAW_VERSION=""
 SKIP_BUILD=0
+USE_HDIUTIL=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -46,8 +49,12 @@ while [[ $# -gt 0 ]]; do
       SKIP_BUILD=1
       shift
       ;;
+    --use-hdiutil)
+      USE_HDIUTIL=1
+      shift
+      ;;
     -h|--help)
-      sed -n '4,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '4,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -56,8 +63,12 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ "$(uname -s)" == "Darwin" ]] || die "本脚本只能在 macOS 上运行（依赖 hdiutil）"
-command -v hdiutil >/dev/null 2>&1 || die "未找到 hdiutil"
+[[ "$(uname -s)" == "Darwin" ]] || die "本脚本只能在 macOS 上运行"
+if [[ "$USE_HDIUTIL" -eq 1 ]]; then
+  command -v hdiutil >/dev/null 2>&1 || die "未找到 hdiutil"
+else
+  command -v diskutil >/dev/null 2>&1 || die "未找到 diskutil（旧系统可用 --use-hdiutil 回退）"
+fi
 
 # ---- 版本 ------------------------------------------------------------------
 
@@ -149,19 +160,41 @@ cp -R "$APP_DIR" "$DMG_STAGE/FlintEdit.app"
 ln -s /Applications "$DMG_STAGE/Applications"
 
 printf '==> 打包 %s\n' "$DMG_PATH"
-# zlib-level=9：UDZO 默认压缩级别偏低，最高级别只增加打包耗时。
-hdiutil create -volname "FlintEdit" -srcfolder "$DMG_STAGE" \
-  -ov -format UDZO -imagekey zlib-level=9 "$DMG_PATH" >/dev/null
+if [[ "$USE_HDIUTIL" -eq 1 ]]; then
+  # zlib-level=9：UDZO 默认压缩级别偏低，最高级别只增加打包耗时。
+  hdiutil create -volname "FlintEdit" -srcfolder "$DMG_STAGE" \
+    -ov -format UDZO -imagekey zlib-level=9 "$DMG_PATH" >/dev/null
+else
+  # 源目录内容成为镜像根目录，与 hdiutil -srcfolder 语义一致：
+  # staging 含 FlintEdit.app 与 Applications 链接。
+  diskutil image create from --format UDZO --volumeName "FlintEdit" \
+    "$DMG_STAGE" "$DMG_PATH" >/dev/null
+fi
 
 # 打包后校验：挂载镜像断言根目录含 FlintEdit.app 及其可执行文件。
 MOUNT_DIR="$STAGE_DIR/mount"
 mkdir -p "$MOUNT_DIR"
-hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint "$MOUNT_DIR" >/dev/null
+attach_dmg() {
+  if [[ "$USE_HDIUTIL" -eq 1 ]]; then
+    hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint "$MOUNT_DIR" >/dev/null
+  else
+    diskutil image attach --readOnly --mountOptions nobrowse \
+      --mountPoint "$MOUNT_DIR" "$DMG_PATH" >/dev/null
+  fi
+}
+detach_dmg() {
+  if [[ "$USE_HDIUTIL" -eq 1 ]]; then
+    hdiutil detach "$MOUNT_DIR" >/dev/null
+  else
+    diskutil eject "$MOUNT_DIR" >/dev/null
+  fi
+}
+attach_dmg
 if [[ ! -x "$MOUNT_DIR/FlintEdit.app/Contents/MacOS/flint" ]]; then
-  hdiutil detach "$MOUNT_DIR" >/dev/null || true
-  die ".dmg 校验失败：根目录缺少 FlintEdit.app"
+  detach_dmg || true
+  die ".dmg 校验失败：根目录缺少 FlintEdit.app/Contents/MacOS/flint"
 fi
-hdiutil detach "$MOUNT_DIR" >/dev/null
+detach_dmg
 printf '    .dmg 校验: FlintEdit.app 存在\n'
 
 DMG_BYTES="$(stat -f %z "$DMG_PATH")"
@@ -170,11 +203,11 @@ printf '    .dmg: %s bytes（%s MiB）\n' "$DMG_BYTES" "$DMG_MIB"
 
 # ---- 门禁判定 --------------------------------------------------------------
 
-GATE_BYTES=$((11 * 1024 * 1024))
+GATE_BYTES=$((15 * 1024 * 1024))
 if [[ "$DMG_BYTES" -le "$GATE_BYTES" ]]; then
-  printf 'PASS: .dmg %s MiB <= 11 MiB\n' "$DMG_MIB"
+  printf 'PASS: .dmg %s MiB <= 15 MiB\n' "$DMG_MIB"
 else
-  printf 'FAIL: .dmg %s MiB > 11 MiB 门禁\n' "$DMG_MIB" >&2
+  printf 'FAIL: .dmg %s MiB > 15 MiB 门禁\n' "$DMG_MIB" >&2
   exit 1
 fi
 

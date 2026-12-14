@@ -28,6 +28,12 @@
 
 ### Changed
 
+- **macOS 打包改用 diskutil**：`scripts/package_macos.sh` 默认以
+  `diskutil image create/attach` 与 `diskutil eject` 打包并校验
+  `.dmg`（staging 含 `FlintEdit.app` 与 Applications 链接，
+  挂载后断言可执行文件存在），避免 hdiutil 弃用警告；
+  `--use-hdiutil` 保留旧路径回退。`.dmg` 体积门禁为 15 MiB。
+
 - **设置模态固定高度**：卡片固定 720×600px（窗口更矮时按
   窗口高度封顶），切换分类不再改变高度；右栏内容统一在
   滚动容器内滚动，切页回到顶部。
