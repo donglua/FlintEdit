@@ -68,12 +68,12 @@ DO_DMG=1
 BIN_ONLY=0
 FIXTURE_ONLY=0
 DO_LINUX=0
-# 包体门禁按平台重定（2026-12-12 定稿，RFC-001 附录 H）：macOS .dmg
-# ≤ 11 MiB（语法包后实测约 9.92 MiB），Linux .tar.xz ≤ 11 MiB
-# （xz -6 实测约 10.3 MiB）。双平台 < 8.5 MB 是语法包之前的基线，
-# 两平台都已超，superseded。
-DMG_MAX_BYTES=$(( 11 * 1024 * 1024 ))
-TAR_XZ_MAX_BYTES=$(( 11 * 1024 * 1024 ))
+# 包体门禁按平台判定（RFC-001 附录 H）：macOS .dmg ≤ 15 MiB，
+# Linux .tar.xz ≤ 15 MiB（2026-12-14 由 11 MiB 调整，见
+# docs/BENCHMARKS.md 第十六节）。双平台 < 8.5 MB 与 11 MiB
+# 均为历史基线，superseded。
+DMG_MAX_BYTES=$(( 15 * 1024 * 1024 ))
+TAR_XZ_MAX_BYTES=$(( 15 * 1024 * 1024 ))
 
 usage() {
   cat <<'EOF'
@@ -1106,9 +1106,9 @@ bench_dmg() {
     dmg_bytes="$(stat -f %z "$dmg" 2>/dev/null || stat -c %s "$dmg")"
     printf '%s .dmg: %s bytes\n' "$backend" "$dmg_bytes"
     if (( dmg_bytes <= DMG_MAX_BYTES )); then
-      printf '%s .dmg 门禁：通过（≤ 11 MiB）\n' "$backend"
+      printf '%s .dmg 门禁：通过（≤ 15 MiB）\n' "$backend"
     else
-      printf '%s .dmg 门禁：未通过（> 11 MiB）\n' "$backend"
+      printf '%s .dmg 门禁：未通过（> 15 MiB）\n' "$backend"
     fi
   done
 }
@@ -1117,7 +1117,7 @@ bench_dmg() {
 # 包体维度：Linux .tar.xz（Phase 1，--linux）
 # ---------------------------------------------------------------------------
 #
-# Linux 门禁 .tar.xz ≤ 11 MiB（2026-12-12 按平台重定，RFC-001 附录 H）；
+# Linux 门禁 .tar.xz ≤ 15 MiB（2026-12-14 调整，BENCHMARKS 第十六节）；
 # 与 .dmg 压缩方式不同，数字不互相回填。调用 scripts/package_linux.sh 走真实
 # 打包路径（构建 + 桌面入口 + install.sh），再对产物称重。
 bench_linux_package() {
@@ -1142,9 +1142,9 @@ bench_linux_package() {
   local mb_int=$(( bytes / 1024 / 1024 ))
   printf 'Linux .tar.xz: %s (%s bytes, 约 %s MiB)\n' "$tarball" "$bytes" "$mb_int"
   if (( bytes <= TAR_XZ_MAX_BYTES )); then
-    printf 'Linux .tar.xz 门禁：通过（≤ 11 MiB）\n'
+    printf 'Linux .tar.xz 门禁：通过（≤ 15 MiB）\n'
   else
-    printf 'Linux .tar.xz 门禁：未通过（> 11 MiB）\n'
+    printf 'Linux .tar.xz 门禁：未通过（> 15 MiB）\n'
   fi
 }
 

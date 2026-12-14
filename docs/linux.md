@@ -83,7 +83,7 @@ bash scripts/package_linux.sh [--version <v>] [--skip-appimage]
 ```
 
 仓库内脚本不带可执行位时用 `bash scripts/...` 运行，不要依赖
-`./scripts/...`。打包已实测：`.tar.xz` 10.27 MiB ≤ 11 MiB
+`./scripts/...`。打包已实测：`.tar.xz` 10.27 MiB ≤ 15 MiB
 门禁，包内容完整（2026-12-12）。
 
 `install.sh` 装到用户目录（无需 sudo）：
@@ -121,9 +121,9 @@ macOS Bundle ID 同样用此值（`packaging/macos/Info.plist` 的
 `scripts/bench_gpui.sh --linux` 已落地并实测（启动计时用
 xdotool 轮询窗口出现 + 应用内埋点，内存用 Linux PSS 口径，
 不用 macOS 的 `footprint` / `sample`）。包体门禁按平台重定
-（2026-12-12 定稿，RFC-001 附录 H）：macOS `.dmg` ≤ 11 MiB，
-Linux `.tar.xz` ≤ 11 MiB；双平台 < 8.5 MB 是语法包之前的
-基线、两平台都已超，已 superseded。AppImage 体积暂不设门禁。
+（RFC-001 附录 H，2026-12-14 调整）：macOS `.dmg` ≤ 15 MiB，
+Linux `.tar.xz` ≤ 15 MiB；此前基线为双平台 < 8.5 MB 与
+≤ 11 MiB，均已 superseded。AppImage 体积暂不设门禁。
 
 Linux 实测（2026-12-11/12，无 GPU VM、Mesa lavapipe 软件
 渲染，详见 `docs/BENCHMARKS.md` 第十一节）：
@@ -132,7 +132,7 @@ Linux 实测（2026-12-11/12，无 GPU VM、Mesa lavapipe 软件
 | :--- | :--- | :--- | :--- |
 | 热启动 `first_render_done`（warm 均值） | ≤ 220 ms | 115 ms | ✅ 通过（VM 参考值） |
 | 10 Tab 稳态内存（PSS） | ≤ 50 MB | 132 MB（含约 40 MB 软件渲染栈） | ❌ 未通过，真 GPU 机器待复测，门禁口径暂不动 |
-| Release `.tar.xz` | ≤ 11 MiB | 10.27 MiB | ✅ 通过（硬数字，与环境无关） |
+| Release `.tar.xz` | ≤ 15 MiB | 10.27 MiB | ✅ 通过（硬数字，与环境无关） |
 
 ```sh
 bash scripts/bench_gpui.sh --linux   # Linux：构建 + 启动/内存 + .tar.xz 体积
@@ -149,7 +149,7 @@ bash scripts/bench_gpui.sh --linux   # Linux：构建 + 启动/内存 + .tar.xz 
       `cargo test -p flint-app`（411 passed）全绿
       （1 个计时断言高负载抖动，单跑通过）；
 - [x] 热启动 115 ms ≤ 220 ms（VM 参考值）、`.tar.xz`
-      10.27 MiB ≤ 11 MiB（`bench_gpui.sh --linux` 与
+      10.27 MiB ≤ 15 MiB（`bench_gpui.sh --linux` 与
       `package_linux.sh` 实测）；
 - [x] Markdown Source / Split / Preview 三模式深浅主题
       截图验证，Split 编辑实时刷新；

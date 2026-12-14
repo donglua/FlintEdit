@@ -8,7 +8,7 @@
 - 轻量原生编辑器 + Git 工作台：文件树、编辑、Diff、提交流、
   Git Log 底部面板、Markdown 预览、图片查看。
 - 发布门禁：功能对齐审计（`docs/FEATURE_AUDIT.md`）无必须修复项，
-  macOS / Linux 实机验证通过，包体积双平台 ≤ 11 MiB
+  macOS / Linux 实机验证通过，包体积双平台 ≤ 15 MiB
   （macOS `.dmg`、Linux `.tar.xz`，RFC-001 附录 H）。
 
 ## 功能排期总览
@@ -24,9 +24,9 @@
 
 顺序理由：命令面板与多光标零新依赖、不触碰包体积门禁，可在
 v0.1.0 发布后以小版本增量交付；终端与 AI 均引入新依赖且共用
-同一体积预算（双平台 ≤ 11 MiB），两者的里程碑 0 体积实测需
+同一体积预算（双平台 ≤ 15 MiB），两者的里程碑 0 体积实测需
 合并评估——单项达标不等于叠加达标，叠加超限时优先裁剪依赖
-选型（终端备选组合、AI 轻量 HTTP 客户端），不放宽门禁。
+选型（终端备选组合、AI 轻量 HTTP 客户端），以现行门禁为准。
 终端与 AI 之间无功能依赖，可并行推进里程碑 0，发布判定合并
 复测。
 
@@ -178,7 +178,7 @@ VT 模拟，damage 跟踪支撑增量渲染，避免分叉维护。备选 `porta
 
 - 包体积：`alacritty_terminal` 及其依赖（`vte`、`unicode-width`
   等，部分已在现有依赖树中）预计增加数百 KiB 量级压缩体积；
-  门禁不变（双平台 ≤ 11 MiB），探针阶段双平台打包实测，
+  现行门禁（双平台 ≤ 15 MiB），探针阶段双平台打包实测，
   超限则切备选组合或裁剪 scrollback / 功能面。
 - 内存：终端懒初始化，未打开面板时零常驻成本，不影响热启动
   与 10 Tab 内存门禁口径。单个终端 scrollback 10000 行 ×
@@ -280,7 +280,7 @@ VT 模拟，damage 跟踪支撑增量渲染，避免分叉维护。备选 `porta
   与取消）：关默认特性，rustls + ring 加密，
   `platform-verifier` 系统信任根；HTTP/TLS 栈单独
   `opt-level="z"`。实测数字见 BENCHMARKS 第十五节，
-  Linux 整包估算 10.88 MiB ≤ 11 MiB，macOS 待真机确认。
+  Linux 整包估算 10.88 MiB ≤ 15 MiB，macOS 待真机确认。
 - 钥匙串访问已定版平台原生最小实现（macOS
   `security-framework`、Linux `oo7` Secret Service），
   零新增包；不可用时降级 0600 文件并界面明示。

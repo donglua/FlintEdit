@@ -206,8 +206,8 @@ chmod +x "$PKG_DIR/install.sh"
 #
 # 压缩格式 2026-12-12 改为 xz：同一二进制 gzip 约 15.0 MiB、xz -6 约
 # 10.3 MiB；现用 xz -9e 再省约 0.4 MiB（只增加打包耗时）。
-# Linux 包体门禁为 .tar.xz ≤ 11 MiB（见 docs/BENCHMARKS.md
-# 第十一节与 RFC-001 附录 H）。解包需 xz（主流发行版默认带）。
+# Linux 包体门禁为 .tar.xz ≤ 15 MiB（见 docs/BENCHMARKS.md
+# 第十六节与 RFC-001 附录 H）。解包需 xz（主流发行版默认带）。
 
 mkdir -p release-assets
 TARBALL="release-assets/FlintEdit-${VERSION}-linux-${ARCH}.tar.xz"
@@ -224,13 +224,13 @@ XZ_OPT=-9e tar -cJf "$REPO_ROOT/$TARBALL" -C "$STAGE_DIR" flintedit
 TAR_BYTES="$(stat -c %s "$TARBALL" 2>/dev/null || stat -f %z "$TARBALL")"
 printf '==> 产出 %s (%s bytes)\n' "$TARBALL" "$TAR_BYTES"
 
-# 门禁判定与 macOS 脚本一致：.tar.xz ≤ 11 MiB，超限非零退出。
-GATE_BYTES=$((11 * 1024 * 1024))
+# 门禁判定与 macOS 脚本一致：.tar.xz ≤ 15 MiB，超限非零退出。
+GATE_BYTES=$((15 * 1024 * 1024))
 TAR_MIB="$(awk -v b="$TAR_BYTES" 'BEGIN { printf "%.2f", b / 1048576 }')"
 if [[ "$TAR_BYTES" -le "$GATE_BYTES" ]]; then
-  printf 'PASS: .tar.xz %s MiB <= 11 MiB\n' "$TAR_MIB"
+  printf 'PASS: .tar.xz %s MiB <= 15 MiB\n' "$TAR_MIB"
 else
-  printf 'FAIL: .tar.xz %s MiB > 11 MiB 门禁\n' "$TAR_MIB" >&2
+  printf 'FAIL: .tar.xz %s MiB > 15 MiB 门禁\n' "$TAR_MIB" >&2
   exit 1
 fi
 

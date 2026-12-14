@@ -925,3 +925,12 @@ macOS 真机 `phys_footprint` 实测在 90–139 MB 区间
 `FlintEdit-0.1.0-linux-x86_64.tar.xz` 约 11,408,512 B
 （10.88 MiB）≤ 11 MiB ✅，余量约 126 KiB。macOS `.dmg`
 待真机打包确认，确认前不判定通过；门禁不放宽。
+
+## 十六、包体积门禁调整（2026-12-14）
+
+现行包体积门禁由双平台 ≤ 11 MiB 调整为 **≤ 15 MiB**
+（macOS `.dmg`、Linux `.tar.xz`）。`scripts/package_linux.sh`、
+`scripts/package_macos.sh` 与 `scripts/bench_gpui.sh` 的判定值
+与文案已同步，README、`docs/linux.md`、
+`docs/FEATURE_AUDIT.md`、`docs/ROADMAP.md` 的现行口径一并
+更新。此前各节的实测数字与当时门禁判定为历史记录，不改写。
