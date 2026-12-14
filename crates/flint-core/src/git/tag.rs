@@ -79,7 +79,8 @@ impl GitRepo {
     /// （弹窗）需要区分「名字不合法」与「git 调用失败」，前者是用户输入问题，
     /// 应当就地提示而不是弹错误日志。
     pub fn validate_tag_name(&self, name: &str) -> Result<bool> {
-        if name.trim().is_empty() {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || trimmed.starts_with('-') {
             return Ok(false);
         }
         // `--allow-onelevel`：允许 `v1.0.0` 这种单层名字（默认要求至少一个 `/`）。
@@ -111,6 +112,9 @@ impl GitRepo {
                 stderr: format!("标签名 `{name}` 不合法：不能包含空格、`..`、`~`、`^`、`:`、`?`、`*`、`[`，不能以 `/` 开头或结尾"),
             });
         }
+        if let Some(t) = target {
+            crate::git::repo::validate_non_flag(t, "标签目标提交")?;
+        }
         if let Some(m) = message {
             if m.trim().is_empty() {
                 return Err(GitError::CommandFailed {
@@ -140,12 +144,7 @@ impl GitRepo {
     ///
     /// 标签删除是不可恢复的（reflog 不覆盖 `refs/tags`），调用方必须二次确认。
     pub fn delete_tag(&self, name: &str) -> Result<CommandOutcome> {
-        if name.trim().is_empty() {
-            return Err(GitError::CommandFailed {
-                code: None,
-                stderr: "标签名不能为空".to_string(),
-            });
-        }
+        crate::git::repo::validate_non_flag(name, "标签名")?;
         self.run_logged(&["tag", "-d", name])
     }
 }
@@ -257,12 +256,25 @@ mod tests {
         r.commit_file("a.txt", "hi\n", "first");
         let repo = r.open();
 
-        for bad in ["has space", "a..b", "a~b", "a^b", "a:b", "a?b", "a*b", "a[b"] {
+        for bad in [
+            "-d",
+            "--file=/etc/passwd",
+            "has space",
+            "a..b",
+            "a~b",
+            "a^b",
+            "a:b",
+            "a?b",
+            "a*b",
+            "a[b",
+        ] {
             let valid = repo.validate_tag_name(bad).unwrap();
             assert!(!valid, "`{bad}` 应被判为非法标签名");
             let res = repo.create_tag(bad, None, None);
             assert!(res.is_err(), "`{bad}` 应被 create_tag 拒绝");
         }
+        assert!(repo.create_tag("v1", Some("-d"), None).is_err());
+        assert!(repo.delete_tag("-d").is_err());
 
         // 合法名
         for good in ["v1.0.0", "release/2026-12", "hotfix_1"] {

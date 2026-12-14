@@ -590,4 +590,17 @@ mod tests {
             ),
         }
     }
+
+    #[test]
+    fn rejects_flag_like_operation_arguments() {
+        let r = TempRepo::new("op_flag_inject");
+        r.commit_file("a.txt", "base\n", "base");
+        let repo = r.open();
+
+        assert!(repo.merge_branch("--exec=id").is_err());
+        assert!(repo.rebase("--exec=id").is_err());
+        assert!(repo.cherry_pick("--strategy=ours").is_err());
+        assert!(repo.revert_commit("--no-commit", false).is_err());
+        assert!(repo.reset_to_commit("--hard", ResetMode::Soft).is_err());
+    }
 }

@@ -331,6 +331,7 @@ impl GitRepo {
     /// 前者与空树比对，后者默认输出 combined diff（我们用 `-m` 的替代
     /// `--first-parent` 语义会让用户困惑，因此保持 git 默认行为）。
     pub fn commit_diffs(&self, oid: &str) -> Result<Vec<crate::git::diff::FileDiff>> {
+        crate::git::repo::validate_non_flag(oid, "提交")?;
         let out = self.run_logged(&[
             "show",
             "--no-color",
@@ -338,6 +339,7 @@ impl GitRepo {
             "--format=",
             "--unified=3",
             oid,
+            "--",
         ])?;
         if !out.success {
             return Err(GitError::CommandFailed {
@@ -785,6 +787,7 @@ mod tests {
         assert!(repo
             .commit_diffs("0000000000000000000000000000000000000000")
             .is_err());
+        assert!(repo.commit_diffs("--output=/tmp/should_fail").is_err());
     }
 
     /// 文件历史只应包含碰过该文件的提交，按时间倒序。

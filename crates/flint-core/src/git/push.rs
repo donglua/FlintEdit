@@ -336,6 +336,7 @@ impl GitRepo {
 
     /// 抓取指定远端。
     pub fn fetch_remote(&self, remote: &str) -> Result<crate::git::actions::CommandOutcome> {
+        crate::git::repo::validate_non_flag(remote, "远端名")?;
         self.run_logged_with_timeout(&["fetch", "--prune", remote], TimeoutClass::Network)
     }
 
@@ -384,18 +385,8 @@ impl GitRepo {
         &self,
         opts: &PushOptions,
     ) -> Result<crate::git::actions::CommandOutcome> {
-        if opts.remote.trim().is_empty() {
-            return Err(GitError::CommandFailed {
-                code: None,
-                stderr: "push 需要指定远端".to_string(),
-            });
-        }
-        if opts.branch.trim().is_empty() {
-            return Err(GitError::CommandFailed {
-                code: None,
-                stderr: "push 需要指定分支".to_string(),
-            });
-        }
+        crate::git::repo::validate_non_flag(&opts.remote, "push 远端")?;
+        crate::git::repo::validate_non_flag(&opts.branch, "push 分支")?;
 
         let mut args: Vec<&str> = vec!["push"];
         if opts.set_upstream {
@@ -424,12 +415,7 @@ impl GitRepo {
         name: &str,
         remote: Option<&str>,
     ) -> Result<crate::git::actions::CommandOutcome> {
-        if name.trim().is_empty() {
-            return Err(GitError::CommandFailed {
-                code: None,
-                stderr: "标签名不能为空".to_string(),
-            });
-        }
+        crate::git::repo::validate_non_flag(name, "标签名")?;
         let remote = match remote {
             Some(r) => r.to_string(),
             None => self.default_remote()?.unwrap_or_default(),
@@ -440,6 +426,7 @@ impl GitRepo {
                 stderr: "仓库没有配置任何远端，无法推送标签".to_string(),
             });
         }
+        crate::git::repo::validate_non_flag(&remote, "远端名")?;
         let tag_ref = format!("refs/tags/{name}");
         self.run_logged_with_timeout(&["push", &remote, &tag_ref], TimeoutClass::Network)
     }
@@ -712,6 +699,25 @@ mod tests {
             repo.push_with_options(&PushOptions::new("origin", ""))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn rejects_flag_like_remote_branch_and_tag_args() {
+        let r = TempRepo::new("push_flag_inject");
+        r.commit_file("a.txt", "1\n", "c1");
+        let repo = r.open();
+
+        assert!(repo.fetch_remote("--upload-pack=id").is_err());
+        assert!(
+            repo.push_with_options(&PushOptions::new("--receive-pack=id", "main"))
+                .is_err()
+        );
+        assert!(
+            repo.push_with_options(&PushOptions::new("origin", "--force"))
+                .is_err()
+        );
+        assert!(repo.push_tag("-d", Some("origin")).is_err());
+        assert!(repo.push_tag("v1", Some("--receive-pack=id")).is_err());
     }
 
     #[test]

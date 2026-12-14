@@ -174,6 +174,7 @@ impl GitRepo {
 
     /// 切换分支。`create = true` 时等价于 `git switch -c`。
     pub fn switch_branch(&self, name: &str, create: bool) -> Result<CommandOutcome> {
+        crate::git::repo::validate_non_flag(name, "分支名")?;
         if create {
             self.run_logged(&["switch", "-c", name])
         } else {
@@ -187,6 +188,7 @@ impl GitRepo {
     /// `remote_name` 形如 `origin/feature/login`，本地名取第一个
     /// `/` 之后的部分。无 `/` 时视为本地名直接切换。
     pub fn switch_remote_branch(&self, remote_name: &str) -> Result<CommandOutcome> {
+        crate::git::repo::validate_non_flag(remote_name, "远程分支名")?;
         let local = match remote_name.split_once('/') {
             Some((_, rest)) if !rest.is_empty() => rest,
             _ => return self.switch_branch(remote_name, false),
@@ -204,6 +206,7 @@ impl GitRepo {
 
     /// 删除分支。`force = true` 时用 `-D`（高危，UI 必须二次确认）。
     pub fn delete_branch(&self, name: &str, force: bool) -> Result<CommandOutcome> {
+        crate::git::repo::validate_non_flag(name, "分支名")?;
         self.run_logged(&["branch", if force { "-D" } else { "-d" }, name])
     }
 
@@ -541,5 +544,18 @@ mod tests {
         assert!(out.success);
         assert_eq!(out.stdout, "true");
         assert!(out.command.starts_with("git "));
+    }
+
+    #[test]
+    fn rejects_flag_like_branch_names() {
+        let r = TempRepo::new("branch_flag_inject");
+        r.write("a.txt", "one\n");
+        r.git(&["add", "-A"]);
+        r.git(&["commit", "-m", "init"]);
+        let repo = r.open();
+
+        assert!(repo.switch_branch("--discard-changes", false).is_err());
+        assert!(repo.switch_remote_branch("--track").is_err());
+        assert!(repo.delete_branch("-D", false).is_err());
     }
 }

@@ -109,6 +109,25 @@ pub(crate) fn inject_noninteractive_env(cmd: &mut Command) {
     }
 }
 
+/// 校验传入 `git` 的引用/远端/提交标识符参数：拒绝空串和以 `-` 开头的标志位，
+/// 防止用户输入或上层拼接触发 git 选项注入（如 `--exec=...`、`--upload-pack=...`）。
+pub(crate) fn validate_non_flag(arg: &str, label: &str) -> Result<()> {
+    let trimmed = arg.trim();
+    if trimmed.is_empty() {
+        return Err(GitError::CommandFailed {
+            code: None,
+            stderr: format!("{label}不能为空"),
+        });
+    }
+    if trimmed.starts_with('-') {
+        return Err(GitError::CommandFailed {
+            code: None,
+            stderr: format!("非法的{label} `{arg}`：不能以 `-` 开头"),
+        });
+    }
+    Ok(())
+}
+
 /// 系统 git CLI 的门面。
 ///
 /// 选择封装 CLI 而不是内嵌 libgit2，是为了天然继承用户本机的 SSH Agent、

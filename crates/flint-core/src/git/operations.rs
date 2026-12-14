@@ -74,12 +74,7 @@ impl GitRepo {
     ///
     /// 冲突时返回 `Ok(success: false)`，仓库停在 `MERGE_HEAD` 状态。
     pub fn merge_branch(&self, target: &str) -> Result<CommandOutcome> {
-        if target.trim().is_empty() {
-            return Err(GitError::CommandFailed {
-                code: None,
-                stderr: "merge 需要指定目标分支".to_string(),
-            });
-        }
+        crate::git::repo::validate_non_flag(target, "merge 目标分支")?;
         self.run_logged(&["merge", "--no-edit", target])
     }
 
@@ -90,12 +85,7 @@ impl GitRepo {
     /// 冲突时返回 `Ok(success: false)`，仓库停在 `rebase-merge/` 或
     /// `rebase-apply/` 状态。
     pub fn rebase(&self, onto: &str) -> Result<CommandOutcome> {
-        if onto.trim().is_empty() {
-            return Err(GitError::CommandFailed {
-                code: None,
-                stderr: "rebase 需要指定目标分支".to_string(),
-            });
-        }
+        crate::git::repo::validate_non_flag(onto, "rebase 目标分支")?;
         self.run_logged(&["rebase", onto])
     }
 
@@ -105,12 +95,7 @@ impl GitRepo {
     ///
     /// `--no-edit` 复用原提交信息，不拉起编辑器。
     pub fn cherry_pick(&self, oid: &str) -> Result<CommandOutcome> {
-        if oid.trim().is_empty() {
-            return Err(GitError::CommandFailed {
-                code: None,
-                stderr: "cherry-pick 需要指定提交".to_string(),
-            });
-        }
+        crate::git::repo::validate_non_flag(oid, "cherry-pick 提交")?;
         self.run_logged(&["cherry-pick", "--no-edit", oid])
     }
 
@@ -130,12 +115,7 @@ impl GitRepo {
     /// 统一传 `-m 1` 也保证了**行为可预期** —— 不依赖 git 的内部推断规则，
     /// 用户拿到的永远是「撤销这个合并带进来的改动」（第一父提交视角）。
     pub fn revert_commit(&self, oid: &str, is_merge: bool) -> Result<CommandOutcome> {
-        if oid.trim().is_empty() {
-            return Err(GitError::CommandFailed {
-                code: None,
-                stderr: "revert 需要指定提交".to_string(),
-            });
-        }
+        crate::git::repo::validate_non_flag(oid, "revert 提交")?;
         if is_merge {
             self.run_logged(&["revert", "--no-edit", "-m", "1", oid])
         } else {
@@ -151,12 +131,7 @@ impl GitRepo {
     /// [`ResetMode::is_destructive`] 让 UI 能据此弹二次确认 —— 把「是否危险」
     /// 这件事留在类型上，比让每个调用点自己判断字符串更可靠。
     pub fn reset_to_commit(&self, oid: &str, mode: ResetMode) -> Result<CommandOutcome> {
-        if oid.trim().is_empty() {
-            return Err(GitError::CommandFailed {
-                code: None,
-                stderr: "reset 需要指定提交".to_string(),
-            });
-        }
+        crate::git::repo::validate_non_flag(oid, "reset 提交")?;
         self.run_logged(&["reset", mode.as_arg(), oid])
     }
 
