@@ -890,3 +890,38 @@ macOS 真机 `phys_footprint` 实测在 90–139 MB 区间
 量级的堆收益。macOS 收益待真机同口径复测
 （`footprint -p`，10 Tab 稳态与真实仓库各一轮），
 复测前不宣称 Mac 内存达标，50 MB 门禁不自行变更。
+
+## 十五、AI HTTP 与钥匙串选型实测（2026-12-14）
+
+里程碑 0 探针（独立 scratch crate，release：fat LTO、
+`codegen-units=1`、`strip`、`panic="abort"`，xz `-9e`）：
+
+| 组合 | 二进制 xz | 相对空程序增量 |
+| :--- | ---: | ---: |
+| 空程序基线 | 124,036 B | — |
+| ureq 3.6（`rustls-no-provider` + `rustls-webpki-roots`）+ rustls ring | 819,080 B | 约 695 KiB |
+| 上行 + keyring 4.2（聚合 crate，含全部平台后端） | 1,347,880 B | 约 1.22 MiB |
+| ureq + `platform-verifier`（系统信任根）+ HTTP/TLS 栈 `opt-level="z"` | 694,976 B | 约 571 KiB |
+
+定版：
+
+- HTTP 用 ureq 同步阻塞客户端（关默认特性），加密 provider
+  显式装 ring，不引入 aws-lc-rs；信任根用
+  `platform-verifier` 走系统信任库，不内嵌 Mozilla 根证书表。
+  HTTP/TLS 栈（ureq、ureq-proto、rustls、rustls-webpki、ring）
+  在 release profile 单独设 `opt-level="z"`：该栈不在渲染
+  热路径，探针 xz 由 819,080 B 降至 694,976 B。
+- 钥匙串不用 keyring 聚合 crate（增量约 0.53 MiB 且带入
+  162 包依赖树），改平台原生最小实现且零新增包：macOS 用
+  已在依赖树中的 `security-framework`，Linux 用已随平台层
+  在树中的 `oo7`（Secret Service，async-std 后端）。
+  语义不变：优先系统钥匙串，不可用时降级 0600 权限文件
+  并在界面明示、可一键清除；`settings.json` 只存档案
+  元数据与 key 引用，不落明文。
+
+仓内实测（Linux x86_64，release 二进制 54,100,192 B）：
+二进制 xz `-9e` 11,395,220 B（10.87 MiB）；按第十三节
+整包与二进制 xz 的差值（13,292 B）估算
+`FlintEdit-0.1.0-linux-x86_64.tar.xz` 约 11,408,512 B
+（10.88 MiB）≤ 11 MiB ✅，余量约 126 KiB。macOS `.dmg`
+待真机打包确认，确认前不判定通过；门禁不放宽。
