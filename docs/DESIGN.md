@@ -160,7 +160,10 @@ Markdown 标题按编辑器字号等比偏移；Diff/合并行高为编辑器
 - **按钮**：`RADIUS_MD`，统一走 `FlintButton` 原语。Primary 为
   `accent` 实底白字（悬停 `accent_hover`）；Secondary 为
   `surface_hover` 灰底 + `border_strong` 描边（悬停
-  `surface_active`）；Ghost 无边框悬停现 `surface_hover`；
+  `surface_active`）；Ghost 无边框悬停现 `surface_hover`，
+  顶栏 / 面板头弱化档用 `muted(true)`（静止 `text_secondary`、
+  悬停提亮到 `text`），调用方不在 `render` 后重复链
+  `.hover(...)`；
   Danger 见 §4。对话框按钮用 Md 尺寸（28px 高、最小宽 76px、
   半粗），禁用态统一灰底 + `text_muted`。
 - **确认对话框**：440px 宽、20px 内边距、12px 纵向间距；

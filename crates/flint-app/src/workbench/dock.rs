@@ -3710,10 +3710,9 @@ impl Render for Workbench {
                     .icon(icon_name)
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)
+                    .muted(true)
                     .render(&colors)
                     .id(id)
-                    .text_color(colors.text_secondary)
-                    .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.run_sync(action, cx);
                     }))
@@ -3795,10 +3794,9 @@ impl Render for Workbench {
                         FlintButton::new("标签")
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Sm)
+                            .muted(true)
                             .render(&colors)
                             .id("tag-entry")
-                            .text_color(colors.text_secondary)
-                            .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.tag_target_oid = None;
                                 this.open_tag_dialog(window, cx);
@@ -3829,10 +3827,9 @@ impl Render for Workbench {
                     FlintButton::icon_only(FlintIconName::Search)
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Md)
+                        .muted(true)
                         .render(&colors)
                         .id("top-search")
-                        .text_color(colors.text_secondary)
-                        .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_find_in_files(window, cx);
                         })),
@@ -3841,10 +3838,9 @@ impl Render for Workbench {
                     FlintButton::icon_only(FlintIconName::Settings)
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Md)
+                        .muted(true)
                         .render(&colors)
                         .id("top-settings")
-                        .text_color(colors.text_secondary)
-                        .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_settings(window, cx);
                         })),

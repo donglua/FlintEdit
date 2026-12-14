@@ -95,6 +95,7 @@ pub struct FlintButton {
     icon: Option<FlintIconName>,
     disabled: bool,
     active: bool,
+    muted: bool,
 }
 
 impl FlintButton {
@@ -107,6 +108,7 @@ impl FlintButton {
             icon: None,
             disabled: false,
             active: false,
+            muted: false,
         }
     }
 
@@ -145,6 +147,15 @@ impl FlintButton {
         self
     }
 
+    /// 弱化档（顶栏 / 面板头 Ghost 动作）：静止 `text_secondary`，
+    /// 悬停 `surface_hover` 底 + `text`。悬停样式由原语统一设置，
+    /// 调用方不得在 `render` 后再链 `.hover(...)`（GPUI 同一元素
+    /// 只允许设置一次悬停样式，重复设置在 debug 构建下 panic）。
+    pub fn muted(mut self, muted: bool) -> Self {
+        self.muted = muted;
+        self
+    }
+
     /// 渲染为 `Div`（调用方链式挂 `.on_click(...)`）。
     pub fn render(self, palette: &FlintEditColors) -> Div {
         let style = style_for(self.variant, palette);
@@ -171,8 +182,16 @@ impl FlintButton {
             palette.text_muted
         } else if self.active && matches!(self.variant, ButtonVariant::Ghost | ButtonVariant::Secondary) {
             palette.text
+        } else if self.muted {
+            palette.text_secondary
         } else {
             style.text
+        };
+        // 弱化档悬停时文字提亮到正文色，其余档位悬停不换字色。
+        let hover_text_color = if self.muted && !self.active {
+            palette.text
+        } else {
+            text_color
         };
         button = button.text_color(text_color);
         match self.size {
@@ -210,7 +229,7 @@ impl FlintButton {
                 style.hover_bg
             };
             if let Some(hover_bg) = hover_bg {
-                button = button.hover(move |s| s.bg(hover_bg).text_color(text_color));
+                button = button.hover(move |s| s.bg(hover_bg).text_color(hover_text_color));
             }
         }
         if let Some(name) = self.icon {
@@ -268,6 +287,12 @@ mod tests {
         let _ = FlintButton::new("已禁用")
             .variant(ButtonVariant::Ghost)
             .disabled(true)
+            .render(&palette);
+        // 弱化档：静止次级文字、悬停提亮，悬停样式只由原语设置一次。
+        let _ = FlintButton::icon_only(FlintIconName::Search)
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Md)
+            .muted(true)
             .render(&palette);
         let _ = FlintButton::new("分段")
             .variant(ButtonVariant::Ghost)

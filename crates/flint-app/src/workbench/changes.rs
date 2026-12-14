@@ -625,10 +625,9 @@ impl Render for ChangesPanel {
                     })
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Xs)
+                    .muted(true)
                     .render(&colors)
                     .id("changes-mode-toggle")
-                    .text_color(colors.text_secondary)
-                    .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_mode(cx);
                     })),
@@ -645,10 +644,9 @@ impl Render for ChangesPanel {
                             .icon(FlintIconName::RefreshCw)
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
+                            .muted(true)
                             .render(&colors)
                             .id("changes-fetch")
-                            .text_color(colors.text_secondary)
-                            .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Fetch))),
                     )
                     .child(
@@ -656,10 +654,9 @@ impl Render for ChangesPanel {
                             .icon(FlintIconName::ArrowDownToLine)
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
+                            .muted(true)
                             .render(&colors)
                             .id("changes-pull")
-                            .text_color(colors.text_secondary)
-                            .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Pull))),
                     )
                     .child(
@@ -667,10 +664,9 @@ impl Render for ChangesPanel {
                             .icon(FlintIconName::ArrowUpFromLine)
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
+                            .muted(true)
                             .render(&colors)
                             .id("changes-push")
-                            .text_color(colors.text_secondary)
-                            .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Push))),
                     ),
             );
@@ -805,13 +801,12 @@ impl Render for ChangesPanel {
                     })
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Xs)
+                    .muted(true)
                     .render(&colors)
                     .id(ElementId::Name(SharedString::from(format!(
                         "chg-all-{}",
                         side.label()
                     ))))
-                    .text_color(colors.text_secondary)
-                    .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                     .on_click(cx.listener(move |_, _, _, cx| match side {
                         ChangeSide::Unstaged => {
                             cx.emit(ChangesEvent::StagePaths(all_paths.clone()))
@@ -1014,10 +1009,9 @@ impl Render for ChangesPanel {
                 FlintButton::new(*short)
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Xs)
+                    .muted(true)
                     .render(&colors)
                     .id(ElementId::Name(SharedString::from(format!("cc-{short}"))))
-                    .text_color(colors.text_secondary)
-                    .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let next = apply_prefix(&this.message, &p);
                         this.set_message(&next, window, cx);
