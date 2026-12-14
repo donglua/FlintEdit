@@ -84,6 +84,7 @@ pub fn summary_line(outcome: &flint_core::CommandOutcome) -> String {
 impl Render for BottomBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
+        let mono = theme::mono_font_family(cx);
         let entries = self.log.entries();
 
         let mut list = div()
@@ -139,6 +140,7 @@ impl Render for BottomBar {
                     .bg(bg)
                     .child(
                         div()
+                            .font_family(mono)
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(color)
                             .child(SharedString::from(summary_line(outcome))),
@@ -148,6 +150,7 @@ impl Render for BottomBar {
                 if failed && !outcome.stderr.is_empty() {
                     row = row.child(
                         div()
+                            .font_family(mono)
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.danger)
                             .child(SharedString::from(outcome.stderr.clone())),

@@ -2709,10 +2709,12 @@ impl Render for TabHost {
                                     super::image_view::format_byte_size(card.byte_len)
                                 )),
                         );
+                    let mono = theme::mono_font_family(cx);
                     let mut hex = div()
                         .flex()
                         .flex_col()
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .font_family(mono)
+                        .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                         .text_color(colors.text_muted);
                     for line in &card.hex_lines {
                         hex = hex.child(div().child(line.clone()));
@@ -2800,6 +2802,7 @@ impl Render for TabHost {
                                     cx.processor(
                                         |this, range: std::ops::Range<usize>, _window, cx| {
                                             let colors = theme::colors(cx);
+                                            let mono = theme::mono_font_family(cx);
                                             let metas = blame_row_metas(&this.blame_lines);
                                             let mut out = Vec::with_capacity(range.len());
                                             for idx in range {
@@ -2837,6 +2840,7 @@ impl Render for TabHost {
                                                         .h(px(crate::ui_kit::theme::editor_line_height()))
                                                         .overflow_hidden()
                                                         .bg(bg)
+                                                        .font_family(mono)
                                                         .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                                                         .text_color(if meta.is_local {
                                                             colors.text

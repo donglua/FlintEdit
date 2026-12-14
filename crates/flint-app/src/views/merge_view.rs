@@ -889,12 +889,14 @@ fn render_merge_row(
             } else {
                 colors.text_muted
             };
+            let mono = theme::mono_font_family(cx);
             let cell = |content: Option<String>, fg: Hsla, bg_override: Option<Hsla>| -> Div {
                 let mut c = div()
                     .flex_1()
                     .min_w_0()
                     .px_1()
                     .overflow_hidden()
+                    .font_family(mono)
                     .text_size(px(crate::ui_kit::theme::editor_font_size()))
                     .text_color(fg)
                     .bg(bg_override.unwrap_or(bg));

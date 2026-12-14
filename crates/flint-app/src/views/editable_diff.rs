@@ -1901,6 +1901,7 @@ fn render_hunk_header(
     colors: &theme::FlintEditColors,
     cx: &mut Context<EditableDiff>,
 ) -> AnyElement {
+    let mono = theme::mono_font_family(cx);
     // Phase 3：直接读 `DiffHunk` 的真实起止行（`@@ -a,b +c,d @@`）；
     // `file_diff` 为空时（单测 / 历史预览）退回序号版，不丢信息。
     let label = match this
@@ -2022,6 +2023,7 @@ fn render_hunk_header(
         })
         .child(
             div()
+                .font_family(mono)
                 .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                 .text_color(colors.text_muted)
                 .child(SharedString::from(label)),
@@ -2029,6 +2031,7 @@ fn render_hunk_header(
     if let Some(range) = range_text {
         header = header.child(
             div()
+                .font_family(mono)
                 .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                 .text_color(colors.text_muted)
                 .child(SharedString::from(range)),
@@ -2037,15 +2040,35 @@ fn render_hunk_header(
     header.child(actions).into_any_element()
 }
 
+fn render_diff_lineno(
+    lineno: impl Into<SharedString>,
+    full_height: bool,
+    colors: &theme::FlintEditColors,
+    mono: &'static str,
+) -> Div {
+    div()
+        .w(px(40.))
+        .when(full_height, |d| d.h_full())
+        .px_1()
+        .bg(colors.gutter_bg)
+        .font_family(mono)
+        .text_size(px(crate::ui_kit::theme::editor_font_size()))
+        .text_color(colors.gutter_text)
+        .text_right()
+        .child(lineno.into())
+}
+
 fn render_inline_text(
     content: &str,
     spans: &[InlineSpan],
     inline_bg: Hsla,
     text_color: Hsla,
+    mono: &'static str,
 ) -> Div {
     let mut row = div().flex().flex_row().flex_1().overflow_hidden();
     for (slice, highlighted) in highlight_slices(content, spans) {
         let mut seg = div()
+            .font_family(mono)
             .text_size(px(crate::ui_kit::theme::editor_font_size()))
             .text_color(text_color)
             .child(SharedString::from(slice));
@@ -2103,6 +2126,7 @@ fn render_side_by_side_row(
         );
     }
 
+    let mono = theme::mono_font_family(cx);
     let selectable = row.is_selectable()
         && !this.read_only
         && this.scope != crate::state::DiffScope::Uncommitted;
@@ -2151,6 +2175,7 @@ fn render_side_by_side_row(
             &c.highlights,
             colors.diff_del_inline_bg,
             colors.text,
+            mono,
         )
         .into_any_element(),
         None => {
@@ -2172,6 +2197,7 @@ fn render_side_by_side_row(
             &c.highlights,
             colors.diff_add_inline_bg,
             colors.text,
+            mono,
         )
         .into_any_element(),
         None => {
@@ -2217,16 +2243,7 @@ fn render_side_by_side_row(
                     },
                     cx,
                 ))
-                .child(
-                    div()
-                        .w(px(40.))
-                        .h_full()
-                        .px_1()
-                        .bg(colors.gutter_bg)
-                        .text_size(px(crate::ui_kit::theme::editor_font_size()))
-                        .text_color(colors.gutter_text)
-                        .child(SharedString::from(left_no)),
-                )
+                .child(render_diff_lineno(left_no, true, colors, mono))
                 .child(left_content),
         )
         .child(
@@ -2250,16 +2267,7 @@ fn render_side_by_side_row(
                     },
                     cx,
                 ))
-                .child(
-                    div()
-                        .w(px(40.))
-                        .h_full()
-                        .px_1()
-                        .bg(colors.gutter_bg)
-                        .text_size(px(crate::ui_kit::theme::editor_font_size()))
-                        .text_color(colors.gutter_text)
-                        .child(SharedString::from(right_no)),
-                )
+                .child(render_diff_lineno(right_no, true, colors, mono))
                 .child(right_content),
         )
         .into_any_element()
@@ -2272,6 +2280,7 @@ fn render_unified_row(
     colors: &theme::FlintEditColors,
     cx: &mut Context<EditableDiff>,
 ) -> AnyElement {
+    let mono = theme::mono_font_family(cx);
     let source_row = urow.source_row;
     match &urow.kind {
         UnifiedRowKind::HunkHeader { header_context } => render_hunk_header(
@@ -2295,27 +2304,12 @@ fn render_unified_row(
             .items_center()
             .bg(colors.editor_bg)
             .child(div().w(px(18.)))
-            .child(
-                div()
-                    .w(px(40.))
-                    .px_1()
-                    .bg(colors.gutter_bg)
-                    .text_size(px(crate::ui_kit::theme::editor_font_size()))
-                    .text_color(colors.gutter_text)
-                    .child(SharedString::from(old_no.to_string())),
-            )
-            .child(
-                div()
-                    .w(px(40.))
-                    .px_1()
-                    .bg(colors.gutter_bg)
-                    .text_size(px(crate::ui_kit::theme::editor_font_size()))
-                    .text_color(colors.gutter_text)
-                    .child(SharedString::from(new_no.to_string())),
-            )
+            .child(render_diff_lineno(old_no.to_string(), false, colors, mono))
+            .child(render_diff_lineno(new_no.to_string(), false, colors, mono))
             .child(
                 div()
                     .w(px(16.))
+                    .font_family(mono)
                     .text_size(px(crate::ui_kit::theme::editor_font_size()))
                     .text_color(colors.text_muted)
                     .child(" "),
@@ -2324,6 +2318,7 @@ fn render_unified_row(
                 div()
                     .flex_1()
                     .overflow_hidden()
+                    .font_family(mono)
                     .text_size(px(crate::ui_kit::theme::editor_font_size()))
                     .text_color(colors.text)
                     .child(SharedString::from(content.clone())),
@@ -2359,19 +2354,12 @@ fn render_unified_row(
                     },
                     cx,
                 ))
-                .child(
-                    div()
-                        .w(px(40.))
-                        .px_1()
-                        .bg(colors.gutter_bg)
-                        .text_size(px(crate::ui_kit::theme::editor_font_size()))
-                        .text_color(colors.gutter_text)
-                        .child(SharedString::from(old_no.to_string())),
-                )
+                .child(render_diff_lineno(old_no.to_string(), false, colors, mono))
                 .child(div().w(px(40.)).bg(colors.gutter_bg))
                 .child(
                     div()
                         .w(px(16.))
+                        .font_family(mono)
                         .text_size(px(crate::ui_kit::theme::editor_font_size()))
                         .text_color(colors.status_deleted)
                         .child("-"),
@@ -2381,6 +2369,7 @@ fn render_unified_row(
                     spans,
                     colors.diff_del_inline_bg,
                     colors.text,
+                    mono,
                 ))
                 .into_any_element()
         }
@@ -2415,18 +2404,11 @@ fn render_unified_row(
                     cx,
                 ))
                 .child(div().w(px(40.)).bg(colors.gutter_bg))
-                .child(
-                    div()
-                        .w(px(40.))
-                        .px_1()
-                        .bg(colors.gutter_bg)
-                        .text_size(px(crate::ui_kit::theme::editor_font_size()))
-                        .text_color(colors.gutter_text)
-                        .child(SharedString::from(new_no.to_string())),
-                )
+                .child(render_diff_lineno(new_no.to_string(), false, colors, mono))
                 .child(
                     div()
                         .w(px(16.))
+                        .font_family(mono)
                         .text_size(px(crate::ui_kit::theme::editor_font_size()))
                         .text_color(colors.status_added)
                         .child("+"),
@@ -2436,6 +2418,7 @@ fn render_unified_row(
                     spans,
                     colors.diff_add_inline_bg,
                     colors.text,
+                    mono,
                 ))
                 .into_any_element()
         }

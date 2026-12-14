@@ -425,6 +425,7 @@ impl Render for FindInFilesPanel {
             .text_color(colors.text_muted)
             .child(SharedString::from(summary));
 
+        let mono = theme::mono_font_family(cx);
         let mut list = div()
             .id("fif-list")
             .flex()
@@ -450,6 +451,7 @@ impl Render for FindInFilesPanel {
                     .cursor_pointer()
                     .bg(bg)
                     .hover(|s| s.bg(colors.surface_hover))
+                    .font_family(mono)
                     .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                     .text_color(if is_active {
                         colors.text

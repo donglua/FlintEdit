@@ -967,6 +967,8 @@ fn render_graph_row(
         )
         .child(
             div()
+                .flex_shrink_0()
+                .font_family(theme::mono_font_family(cx))
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
                 .child(SharedString::from(row.short_oid.clone())),
