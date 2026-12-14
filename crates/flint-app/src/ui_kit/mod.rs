@@ -31,9 +31,10 @@ pub mod prelude {
         App, AppContext as _, Bounds, BoxShadow, ClickEvent, Context, Div, ElementId, Entity,
         EntityId, EventEmitter, ExternalPaths, FocusHandle, Focusable, Hsla, Image, ImageFormat,
         InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, Menu, MenuItem,
-        MouseButton, MouseDownEvent, ParentElement as _, PathPromptOptions, Pixels, Point, Render,
-        RenderOnce, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-        Subscription, SystemMenuType, Task, WeakEntity, Window, WindowAppearance, WindowOptions,
+        MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+        PathPromptOptions, Pixels, Point, Render, RenderOnce, SharedString, Stateful,
+        StatefulInteractiveElement as _, Styled as _, Subscription, SystemMenuType, Task,
+        WeakEntity, Window, WindowAppearance, WindowOptions,
     };
 
     // Canvas 与路径绘制。目前只有 Commit 拓扑图（`views/git_graph.rs`）用到，
@@ -101,10 +102,12 @@ pub mod prelude {
 
     // 图标与原语（Phase 1）：业务代码经这里消费，不直接 `use gpui_kit`。
     pub use crate::ui_kit::components::{
-        button_style_for, card_section_title, checkbox, checkbox_box, empty_state, group_card,
-        group_card_style, attach_tooltip, nav_item, nav_item_style, overlay_backdrop, overlay_card, panel_header,
-        pill, tooltip_label, ButtonSize, ButtonStyle, ButtonVariant, FlintButton, GroupCardStyle, NavItemStyle,
-        OverlayFocus, PillTone, SplitDirection, SplitPane,
+        attach_tooltip, button_style_for, card_section_title, checkbox, checkbox_box,
+        clamp_ratio_range, empty_state, group_card, group_card_style, nav_item, nav_item_style,
+        overlay_backdrop, overlay_card, panel_header, pill, ratio_at_pointer, split_divider,
+        tooltip_label, ButtonSize, ButtonStyle, ButtonVariant, FlintButton, GroupCardStyle,
+        NavItemStyle, OverlayFocus, PillTone, SplitDirection, SplitGeometry, SplitPane,
+        SPLIT_DIVIDER_HIT_PX,
     };
     pub use crate::ui_kit::icons::{icon, AppAssets, FlintIconName, FlintIcons};
     // 条件链式构造扩展（本文件自己实现的，见下方 `FluentView`）。

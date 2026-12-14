@@ -27,5 +27,8 @@ pub use empty_state::empty_state;
 pub use overlay::{overlay_backdrop, overlay_card, OverlayFocus};
 pub use panel_header::{panel_header, PANEL_HEADER_HEIGHT};
 pub use pill::{pill, pill_style, PillTone};
+pub use split_pane::{
+    clamp_ratio, clamp_ratio_range, ratio_at_pointer, split_divider, SplitDirection, SplitGeometry,
+    SplitPane, SPLIT_DIVIDER_HIT_PX, SPLIT_RATIO_MAX, SPLIT_RATIO_MIN,
+};
 pub use tooltip::{attach_tooltip, tooltip_label, TOOLTIP_DELAY};
-pub use split_pane::{clamp_ratio, SplitDirection, SplitPane, SPLIT_RATIO_MAX, SPLIT_RATIO_MIN};

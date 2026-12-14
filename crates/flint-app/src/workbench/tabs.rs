@@ -27,6 +27,11 @@ use crate::ui_kit::theme;
 /// 高度统一为 40px，不再按视图类型各画各的。
 pub const TAB_BAR_HEIGHT_PX: f32 = 40.0;
 
+/// Markdown 分屏源码列占比的拖拽钳制区间：任一侧不得窄到
+/// 无法阅读（源码行与预览段落都需要最小行宽）。
+pub const MD_SPLIT_RATIO_MIN: f32 = 0.15;
+pub const MD_SPLIT_RATIO_MAX: f32 = 0.85;
+
 /// 同时保留的编辑器实体上限。
 ///
 /// 一个实体持有一份 rope、一套高亮器（编译后的 query 与语法树）
@@ -379,6 +384,13 @@ pub struct TabHost {
     /// 重启后回到 Source 与其它编辑器一致；按路径记则切换 Tab
     /// 再回来仍保持各自的模式。
     md_modes: HashMap<String, super::markdown_preview::MdMode>,
+    /// Markdown 分屏源码列占比（拖拽分隔条调整；视图状态，
+    /// 与 `md_modes` 同理不进会话快照，重启回 0.5）。
+    md_split_ratio: f32,
+    /// Markdown 分屏分隔条是否正在拖拽。
+    md_split_dragging: bool,
+    /// Markdown 分屏容器的几何（拖拽换算比例用，见 `SplitGeometry`）。
+    md_split_geometry: SplitGeometry,
     /// Markdown 预览列的滚动句柄（切换模式不丢位置）。
     md_scroll: ScrollHandle,
     /// TabBar 横向滚动句柄：Tab 多到溢出时横向滚动而不是硬截断。
@@ -544,6 +556,9 @@ impl TabHost {
             showing_diff: false,
             diff_open: false,
             md_modes: HashMap::new(),
+            md_split_ratio: 0.5,
+            md_split_dragging: false,
+            md_split_geometry: SplitGeometry::new(),
             md_scroll: ScrollHandle::new(),
             tab_scroll: ScrollHandle::new(),
             last_active_key: None,
@@ -3923,22 +3938,82 @@ impl Render for TabHost {
                                 .child(preview)
                                 .into_any_element()
                         } else {
+                            // 分屏：源码列按 `md_split_ratio` 占宽，预览列
+                            // 吃剩余；分隔条可拖拽。拖拽的 move/up 挂在
+                            // 容器上而不是 5px 热区上——指针拖出热区后
+                            // 热区就收不到 move，分隔条会跟丢。
+                            let geometry = self.md_split_geometry.clone();
                             div()
                                 .flex()
                                 .flex_row()
                                 .flex_1()
                                 .min_h_0()
                                 .w_full()
+                                .when(self.md_split_dragging, |d| d.cursor_ew_resize())
+                                .on_children_prepainted(move |bounds, _, _| {
+                                    geometry.store_children(&bounds);
+                                })
+                                .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                                    if !this.md_split_dragging {
+                                        return;
+                                    }
+                                    // 左键已松开但 up 落在容器外：结束拖拽，
+                                    // 否则下一次普通移动会继续改比例。
+                                    if ev.pressed_button != Some(MouseButton::Left) {
+                                        this.md_split_dragging = false;
+                                        cx.notify();
+                                        return;
+                                    }
+                                    let Some((left, width)) = this.md_split_geometry.load() else {
+                                        return;
+                                    };
+                                    if let Some(ratio) = ratio_at_pointer(
+                                        f32::from(ev.position.x),
+                                        left,
+                                        width,
+                                        MD_SPLIT_RATIO_MIN,
+                                        MD_SPLIT_RATIO_MAX,
+                                    ) {
+                                        if (ratio - this.md_split_ratio).abs() > f32::EPSILON {
+                                            this.md_split_ratio = ratio;
+                                            cx.notify();
+                                        }
+                                    }
+                                }))
+                                .on_mouse_up(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                                        if this.md_split_dragging {
+                                            this.md_split_dragging = false;
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
                                 .child(
                                     div()
                                         .flex()
                                         .flex_row()
-                                        .flex_1()
+                                        .w(relative(self.md_split_ratio))
                                         .min_w_0()
                                         .min_h_0()
+                                        .flex_shrink_0()
                                         .child(source_el),
                                 )
-                                .child(div().w(px(1.)).flex_shrink_0().bg(colors.border))
+                                .child(
+                                    split_divider(
+                                        "md-split-divider",
+                                        &colors,
+                                        self.md_split_dragging,
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            this.md_split_dragging = true;
+                                            cx.notify();
+                                        }),
+                                    ),
+                                )
                                 .child(preview)
                                 .into_any_element()
                         }

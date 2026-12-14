@@ -48,6 +48,63 @@ pub const NODE_RADIUS: f32 = 3.6;
 /// 泳道栏最大宽度（超过就裁掉，避免挤占提交标题）。
 pub const LANE_AREA_MAX_WIDTH: f32 = 160.0;
 
+/// 三栏（提交列表 / 变更文件 / Diff 预览）的默认占比与拖拽下限。
+/// 用比例而不是固定像素：窗口缩放时三栏等比伸缩，不会出现某一栏
+/// 被挤到 0 或溢出容器。文件栏默认 0.24，在常见中心区宽度下
+/// 约等于原固定 300px。
+pub const GRAPH_LIST_RATIO_DEFAULT: f32 = 0.42;
+pub const GRAPH_FILES_RATIO_DEFAULT: f32 = 0.24;
+pub const GRAPH_LIST_RATIO_MIN: f32 = 0.18;
+pub const GRAPH_FILES_RATIO_MIN: f32 = 0.12;
+pub const GRAPH_DIFF_RATIO_MIN: f32 = 0.18;
+
+/// 拖拽「列表 | 文件」分隔条后的 `(列表占比, 文件占比)`。
+///
+/// Diff 已展开时文件栏宽度保持不变、Diff 吸收增减；未展开时
+/// 右边缘固定，拖动直接改文件栏宽度。两种情况下都给 Diff
+/// 预留 [`GRAPH_DIFF_RATIO_MIN`]，之后展开 Diff 不会把任一栏
+/// 压到下限以下。`pointer_ratio` 为指针在容器内的比例位置。
+pub fn graph_drag_list_ratio(pointer_ratio: f32, files_ratio: f32, diff_shown: bool) -> (f32, f32) {
+    if diff_shown {
+        let list = clamp_ratio_range(
+            pointer_ratio,
+            GRAPH_LIST_RATIO_MIN,
+            1.0 - files_ratio - GRAPH_DIFF_RATIO_MIN,
+        );
+        (list, files_ratio)
+    } else {
+        let files = clamp_ratio_range(
+            1.0 - pointer_ratio,
+            GRAPH_FILES_RATIO_MIN,
+            1.0 - GRAPH_LIST_RATIO_MIN - GRAPH_DIFF_RATIO_MIN,
+        );
+        let list = clamp_ratio_range(
+            pointer_ratio,
+            GRAPH_LIST_RATIO_MIN,
+            1.0 - files - GRAPH_DIFF_RATIO_MIN,
+        );
+        (list, files)
+    }
+}
+
+/// 拖拽「文件 | Diff」分隔条后的文件栏占比（列表不变，Diff 吸收）。
+pub fn graph_drag_files_ratio(pointer_ratio: f32, list_ratio: f32) -> f32 {
+    clamp_ratio_range(
+        pointer_ratio - list_ratio,
+        GRAPH_FILES_RATIO_MIN,
+        1.0 - list_ratio - GRAPH_DIFF_RATIO_MIN,
+    )
+}
+
+/// 正在拖拽的分隔条。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GraphSplitDrag {
+    /// 提交列表与变更文件之间。
+    ListFiles,
+    /// 变更文件与 Diff 预览之间。
+    FilesDiff,
+}
+
 /// 计算某条泳道的中心 x 坐标。
 ///
 /// 单点公式，节点与连线端点共用，因此「节点」与「线」在水平方向上
@@ -133,6 +190,14 @@ pub struct GitGraphView {
     pub branch_filter: Option<String>,
     /// 选中提交的完整详情（作者/日期/完整信息）。
     pub commit_detail: Option<CommitDetail>,
+    /// 提交列表栏占比（拖拽分隔条调整，视图状态不持久化）。
+    list_ratio: f32,
+    /// 变更文件栏占比（同上）。
+    files_ratio: f32,
+    /// 正在拖拽的分隔条。
+    split_drag: Option<GraphSplitDrag>,
+    /// 三栏容器的几何（拖拽换算比例用）。
+    split_geometry: SplitGeometry,
 }
 
 impl GitGraphView {
@@ -160,11 +225,20 @@ impl GitGraphView {
             branches: Vec::new(),
             branch_filter: None,
             commit_detail: None,
+            list_ratio: GRAPH_LIST_RATIO_DEFAULT,
+            files_ratio: GRAPH_FILES_RATIO_DEFAULT,
+            split_drag: None,
+            split_geometry: SplitGeometry::new(),
         }
     }
 
     pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search commits / authors / branches…", "搜索提交 / 作者 / 分支…")));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr(
+                "Search commits / authors / branches…",
+                "搜索提交 / 作者 / 分支…",
+            ))
+        });
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 let q = state.read(cx).value().to_string();
@@ -485,11 +559,11 @@ impl Render for GitGraphView {
             .id("git-graph-commit-details")
             .flex()
             .flex_col()
-            .w(px(300.))
+            .w(relative(self.files_ratio))
+            .flex_shrink_0()
+            .min_w_0()
             .h_full()
             .min_h_0()
-            .border_l_1()
-            .border_color(colors.border)
             .overflow_y_scroll();
         files = files.child(
             div()
@@ -689,43 +763,126 @@ impl Render for GitGraphView {
             );
         }
 
+        // 三栏：提交列表 | 变更文件 | Diff 预览（选中文件后出现）。
+        // 两条分隔条均可拖拽，比例见 `graph_drag_*_ratio`；拖拽的
+        // move/up 挂在容器上，指针拖出 5px 热区也不会跟丢。
+        let diff_shown = self.selected_file.is_some();
+        let geometry = self.split_geometry.clone();
+        let list_column = div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .when(diff_shown, |d| {
+                d.w(relative(self.list_ratio)).flex_shrink_0()
+            })
+            .when(!diff_shown, |d| d.flex_1())
+            .child(div().flex_1().min_h_0().child(list))
+            .children(show_more.then(|| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .py_1()
+                    .border_t_1()
+                    .border_color(colors.border_hairline)
+                    .child(
+                        FlintButton::new(tr("Load More", "加载更多"))
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .render(&colors)
+                            .id("git-graph-more")
+                            .text_color(colors.accent_text)
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.emit(GitGraphEvent::LoadMore);
+                            })),
+                    )
+            }));
         root.child(
             div()
                 .flex()
                 .flex_row()
                 .flex_1()
                 .min_h_0()
+                .when(self.split_drag.is_some(), |d| d.cursor_ew_resize())
+                .on_children_prepainted(move |bounds, _, _| {
+                    geometry.store_children(&bounds);
+                })
+                .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                    let Some(drag) = this.split_drag else {
+                        return;
+                    };
+                    if ev.pressed_button != Some(MouseButton::Left) {
+                        this.split_drag = None;
+                        cx.notify();
+                        return;
+                    }
+                    let Some((left, width)) = this.split_geometry.load() else {
+                        return;
+                    };
+                    // 先换算未钳制的指针比例，各栏下限由纯函数统一钳制。
+                    let Some(pointer) =
+                        ratio_at_pointer(f32::from(ev.position.x), left, width, 0.0, 1.0)
+                    else {
+                        return;
+                    };
+                    match drag {
+                        GraphSplitDrag::ListFiles => {
+                            let (list, files) = graph_drag_list_ratio(
+                                pointer,
+                                this.files_ratio,
+                                this.selected_file.is_some(),
+                            );
+                            this.list_ratio = list;
+                            this.files_ratio = files;
+                        }
+                        GraphSplitDrag::FilesDiff => {
+                            this.files_ratio = graph_drag_files_ratio(pointer, this.list_ratio);
+                        }
+                    }
+                    cx.notify();
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        if this.split_drag.take().is_some() {
+                            cx.notify();
+                        }
+                    }),
+                )
+                .child(list_column)
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().flex_1().min_h_0().child(list))
-                        .children(show_more.then(|| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .py_1()
-                                .border_t_1()
-                                .border_color(colors.border_hairline)
-                                .child(
-                                    FlintButton::new(tr("Load More", "加载更多"))
-                                        .variant(ButtonVariant::Ghost)
-                                        .size(ButtonSize::Sm)
-                                        .render(&colors)
-                                        .id("git-graph-more")
-                                        .text_color(colors.accent_text)
-                                        .on_click(cx.listener(|_, _, _, cx| {
-                                            cx.emit(GitGraphEvent::LoadMore);
-                                        })),
-                                )
-                        })),
+                    split_divider(
+                        "graph-split-list-files",
+                        &colors,
+                        self.split_drag == Some(GraphSplitDrag::ListFiles),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.split_drag = Some(GraphSplitDrag::ListFiles);
+                            cx.notify();
+                        }),
+                    ),
                 )
                 .child(files)
-                .when(self.selected_file.is_some(), |d| {
-                    d.child(div().flex_1().min_w_0().child(self.diff_view.clone()))
+                .when(diff_shown, |d| {
+                    d.child(
+                        split_divider(
+                            "graph-split-files-diff",
+                            &colors,
+                            self.split_drag == Some(GraphSplitDrag::FilesDiff),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.split_drag = Some(GraphSplitDrag::FilesDiff);
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(div().flex_1().min_w_0().child(self.diff_view.clone()))
                 }),
         )
     }
@@ -1293,6 +1450,31 @@ mod tests {
         assert_eq!(next_selection_index(Some(4), 1, 5), 4);
         assert_eq!(next_selection_index(Some(2), 1, 5), 3);
         assert_eq!(next_selection_index(Some(2), -1, 5), 1);
+    }
+
+    #[test]
+    fn graph_split_drag_keeps_column_minimums() {
+        // Diff 展开：拖列表分隔条只改列表，文件栏不变，Diff 保底。
+        let (list, files) = graph_drag_list_ratio(0.55, 0.24, true);
+        assert_eq!((list, files), (0.55, 0.24));
+        let (list, _) = graph_drag_list_ratio(0.99, 0.24, true);
+        assert!((list - (1.0 - 0.24 - GRAPH_DIFF_RATIO_MIN)).abs() < 1e-6);
+        let (list, _) = graph_drag_list_ratio(0.0, 0.24, true);
+        assert_eq!(list, GRAPH_LIST_RATIO_MIN);
+
+        // Diff 未展开：右边缘固定，拖动改文件栏宽度；
+        // 且始终给 Diff 预留展开空间。
+        let (list, files) = graph_drag_list_ratio(0.6, 0.24, false);
+        assert!((files - 0.4).abs() < 1e-6);
+        assert!(list + files <= 1.0 - GRAPH_DIFF_RATIO_MIN + 1e-6);
+        let (_, files) = graph_drag_list_ratio(0.99, 0.24, false);
+        assert_eq!(files, GRAPH_FILES_RATIO_MIN);
+
+        // 文件 | Diff 分隔条：列表不变，文件栏钳制在两端下限内。
+        assert!((graph_drag_files_ratio(0.66, 0.42) - 0.24).abs() < 1e-6);
+        assert_eq!(graph_drag_files_ratio(0.0, 0.42), GRAPH_FILES_RATIO_MIN);
+        let files = graph_drag_files_ratio(0.99, 0.42);
+        assert!((files - (1.0 - 0.42 - GRAPH_DIFF_RATIO_MIN)).abs() < 1e-6);
     }
 
     #[test]

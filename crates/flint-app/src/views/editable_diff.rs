@@ -865,6 +865,13 @@ pub struct EditableDiff {
     edit_has_bom: bool,
     /// 虚拟列表滚动句柄，供 F7 / Shift+F7 精确跳转。
     pub scroll_handle: UniformListScrollHandle,
+    /// 并排模式左列占比（拖拽分隔条调整，视图状态不持久化；
+    /// 二进制对比左右栏共用同一比例）。
+    split_ratio: f32,
+    /// 分隔条是否正在拖拽。
+    split_dragging: bool,
+    /// Diff 列表容器的几何（拖拽换算比例用）。
+    split_geometry: SplitGeometry,
     /// 标尺的几何信息（窗口坐标系下的 top 与高度），供点击换算。
     ///
     /// 为什么不用普通字段：这两个值只在 canvas 的 **prepaint** 回调里才知道，
@@ -900,6 +907,9 @@ impl EditableDiff {
             edit_line_ending: LineEnding::Lf,
             edit_has_bom: false,
             scroll_handle: UniformListScrollHandle::new(),
+            split_ratio: 0.5,
+            split_dragging: false,
+            split_geometry: SplitGeometry::new(),
             ruler_geometry: None,
         }
     }
@@ -1159,29 +1169,112 @@ impl Default for EditableDiff {
     }
 }
 
-/// 二进制对比主体：左右两栏（旧 / 新）。
+/// 并排 Diff 左列占比的拖拽钳制区间：任一侧不得窄到
+/// 行号 + 复选框都放不下。
+pub const DIFF_SPLIT_RATIO_MIN: f32 = 0.15;
+pub const DIFF_SPLIT_RATIO_MAX: f32 = 0.85;
+
+/// 给分隔容器挂拖拽的 move/up 与几何记录。
+///
+/// move/up 挂容器而不是 5px 热区：指针拖出热区后热区收不到
+/// move，分隔条会跟丢。`first_child_only` 用于覆盖式分隔条
+/// （几何取被覆盖的列表本身）；流式分隔条取全部子元素跨度。
+fn split_container_handlers(
+    el: Div,
+    geometry: SplitGeometry,
+    first_child_only: bool,
+    cx: &mut Context<EditableDiff>,
+) -> Div {
+    let prepaint_geometry = geometry.clone();
+    el.on_children_prepainted(move |bounds, _, _| {
+        if first_child_only {
+            if let Some(first) = bounds.first() {
+                prepaint_geometry.store_bounds(*first);
+            }
+        } else {
+            prepaint_geometry.store_children(&bounds);
+        }
+    })
+    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+        if !this.split_dragging {
+            return;
+        }
+        if ev.pressed_button != Some(MouseButton::Left) {
+            this.split_dragging = false;
+            cx.notify();
+            return;
+        }
+        let Some((left, width)) = this.split_geometry.load() else {
+            return;
+        };
+        if let Some(ratio) = ratio_at_pointer(
+            f32::from(ev.position.x),
+            left,
+            width,
+            DIFF_SPLIT_RATIO_MIN,
+            DIFF_SPLIT_RATIO_MAX,
+        ) {
+            if (ratio - this.split_ratio).abs() > f32::EPSILON {
+                this.split_ratio = ratio;
+                cx.notify();
+            }
+        }
+    }))
+    .on_mouse_up(
+        MouseButton::Left,
+        cx.listener(|this, _: &MouseUpEvent, _, cx| {
+            if this.split_dragging {
+                this.split_dragging = false;
+                cx.notify();
+            }
+        }),
+    )
+}
+
+/// 二进制对比主体：左右两栏（旧 / 新），分隔条可拖拽，
+/// 与并排 Diff 共用 `split_ratio`。
 fn render_binary_compare(
+    this: &EditableDiff,
     compare: &BinaryCompare,
     colors: &crate::ui_kit::theme::FlintEditColors,
+    cx: &mut Context<EditableDiff>,
 ) -> AnyElement {
-    div()
+    let container = div()
         .flex()
         .flex_row()
         .flex_1()
         .min_h_0()
         .w_full()
-        .child(render_binary_side(
-            tr("Old Version", "旧版本"),
-            compare.old.as_ref(),
-            colors,
-        ))
-        .child(div().w(px(1.)).h_full().bg(colors.border))
+        .when(this.split_dragging, |d| d.cursor_ew_resize())
+        .child(
+            div()
+                .flex()
+                .w(relative(this.split_ratio))
+                .flex_shrink_0()
+                .min_w_0()
+                .min_h_0()
+                .child(render_binary_side(
+                    tr("Old Version", "旧版本"),
+                    compare.old.as_ref(),
+                    colors,
+                )),
+        )
+        .child(
+            split_divider("diff-binary-split-divider", colors, this.split_dragging).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.split_dragging = true;
+                    cx.notify();
+                }),
+            ),
+        )
         .child(render_binary_side(
             tr("New Version", "新版本"),
             compare.new.as_ref(),
             colors,
-        ))
-        .into_any_element()
+        ));
+    split_container_handlers(container, this.split_geometry.clone(), false, cx).into_any_element()
 }
 
 /// 由图片字节派生稳定的资产 ID：同一份字节跨渲染得到同一 ID，
@@ -1326,7 +1419,7 @@ impl Render for EditableDiff {
                     .size_full()
                     .bg(colors.editor_bg)
                     .child(render_diff_toolbar(self, &colors, cx))
-                    .child(render_binary_compare(&compare, &colors));
+                    .child(render_binary_compare(self, &compare, &colors, cx));
             }
         }
 
@@ -1409,6 +1502,40 @@ impl Render for EditableDiff {
                 .track_scroll(&self.scroll_handle)
                 .size_full(),
             )
+        };
+
+        // 并排模式的列分隔条：行是虚拟列表逐行画的左右两半，
+        // 没有真实的列容器可插分隔条，因此以绝对定位覆盖在列表上
+        // （左边缘 = 左列占比），拖拽改 `split_ratio` 后每行按新
+        // 比例重排。Unified 模式无左右列，不画。
+        let diff_list = if self.mode == DiffMode::SideBySide && !self.rows.is_empty() {
+            let wrapper = div()
+                .relative()
+                .flex()
+                .flex_row()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .when(self.split_dragging, |d| d.cursor_ew_resize())
+                .child(diff_list)
+                .child(
+                    split_divider("diff-split-divider", &colors, self.split_dragging)
+                        .absolute()
+                        .left(relative(self.split_ratio))
+                        .ml(px(-2.))
+                        .top_0()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.split_dragging = true;
+                                cx.notify();
+                            }),
+                        ),
+                );
+            split_container_handlers(wrapper, self.split_geometry.clone(), true, cx)
+        } else {
+            diff_list
         };
 
         // 概览标尺（决策 #17/#43）：自建 8px Canvas，不动 `gpui-base` 的
@@ -2192,7 +2319,9 @@ fn render_side_by_side_row(
         .items_center()
         .child(
             div()
-                .flex_1()
+                .w(relative(this.split_ratio))
+                .flex_shrink_0()
+                .min_w_0()
                 .h_full()
                 .flex()
                 .flex_row()
