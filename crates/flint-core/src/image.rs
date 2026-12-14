@@ -182,7 +182,11 @@ fn probe_svg(bytes: &[u8]) -> Option<ImageInfo> {
             rest = &r[r.find("?>")? + 2..];
         } else if let Some(r) = rest.strip_prefix("<!--") {
             rest = &r[r.find("-->")? + 3..];
-        } else if rest.len() >= 9 && rest[..9].eq_ignore_ascii_case("<!doctype") {
+        } else if rest
+            .as_bytes()
+            .get(..9)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"<!doctype"))
+        {
             rest = &rest[rest.find('>')? + 1..];
         } else {
             break;
@@ -346,5 +350,7 @@ mod tests {
         assert!(probe_image(b"<html><body>x</body></html>").is_none());
         assert!(probe_image(b"<svgfoo></svgfoo>").is_none());
         assert!(probe_image(&[]).is_none());
+        // Byte index 9 falls inside a 3-byte UTF-8 char ("中文中文" = 12 bytes).
+        assert!(probe_image("中文中文中文".as_bytes()).is_none());
     }
 }

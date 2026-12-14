@@ -108,10 +108,10 @@ pub fn parse_unified_diff(raw: &str) -> Vec<FileDiff> {
             };
             let mut malformed = false;
             if let Some(hunk) = current_hunk.as_mut() {
-                let body = &line[1..];
                 let index_in_hunk = hunk.lines.len();
                 match first {
                     b' ' => {
+                        let body = &line[1..];
                         hunk.lines.push(DiffLine {
                             index_in_hunk,
                             kind: DiffLineKind::Context,
@@ -126,6 +126,7 @@ pub fn parse_unified_diff(raw: &str) -> Vec<FileDiff> {
                         new_remaining = new_remaining.saturating_sub(1);
                     }
                     b'-' => {
+                        let body = &line[1..];
                         hunk.lines.push(DiffLine {
                             index_in_hunk,
                             kind: DiffLineKind::Delete,
@@ -138,6 +139,7 @@ pub fn parse_unified_diff(raw: &str) -> Vec<FileDiff> {
                         old_remaining = old_remaining.saturating_sub(1);
                     }
                     b'+' => {
+                        let body = &line[1..];
                         hunk.lines.push(DiffLine {
                             index_in_hunk,
                             kind: DiffLineKind::Add,
@@ -194,7 +196,7 @@ pub fn parse_unified_diff(raw: &str) -> Vec<FileDiff> {
                     new_start: ns,
                     new_count: nc,
                     header_context: ctx,
-                    lines: Vec::with_capacity(oc + nc),
+                    lines: Vec::with_capacity(oc.saturating_add(nc).min(1024)),
                 });
             }
             continue;
@@ -420,6 +422,27 @@ diff --git a/ok.txt b/ok.txt
         let files = parse_unified_diff(raw);
         assert_eq!(files.len(), 2);
         assert_eq!(files[1].new_path, "ok.txt");
+        assert_eq!(files[1].stats(), (1, 1));
+    }
+
+    #[test]
+    fn malformed_multibyte_hunk_line_and_huge_counts_do_not_panic_or_oom() {
+        let raw = "\
+diff --git a/utf8.txt b/utf8.txt
+--- a/utf8.txt
++++ b/utf8.txt
+@@ -1,999999999 +1,999999999 @@
+中文恶意前缀行
+diff --git a/next.txt b/next.txt
+--- a/next.txt
++++ b/next.txt
+@@ -1 +1 @@
+-a
++b
+";
+        let files = parse_unified_diff(raw);
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[1].new_path, "next.txt");
         assert_eq!(files[1].stats(), (1, 1));
     }
 }
