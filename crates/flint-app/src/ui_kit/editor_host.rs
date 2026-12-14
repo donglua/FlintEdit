@@ -51,10 +51,17 @@ impl OpenPolicy {
 /// 能上色但没有定义索引，F12 在那些文件里会如实报「未找到定义」。
 pub fn language_for_path(path: &str) -> Option<&'static str> {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    // 无扩展名的构建文件按文件名判定。
+    match name {
+        "Makefile" | "makefile" | "GNUmakefile" => return Some("make"),
+        "CMakeLists.txt" => return Some("cmake"),
+        "Dockerfile" => return Some("bash"),
+        _ => {}
+    }
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
     let lang = match ext.as_str() {
         "rs" => "rust",
-        "ts" | "mts" | "cts" | "ets" => "typescript",
+        "ts" | "mts" | "cts" | "ets" | "arkts" => "typescript",
         "tsx" => "tsx",
         "js" | "mjs" | "cjs" | "jsx" => "javascript",
         // `gpui-component 0.13.0` 的 `tree-sitter` feature 本身就依赖
@@ -91,15 +98,33 @@ pub fn language_for_path(path: &str) -> Option<&'static str> {
         // 注释/注解），映射到 java 降级；闭包等 Groovy 专有构造不上色
         // 或按 Java 规则近似，不硬造解析器。
         "groovy" | "gradle" | "gvy" | "gy" | "gsh" => "java",
-        // kotlin 专用 grammar 在可选 feature 后（实测 +5.54 MB，超门禁
-        // 13 倍）。开启时用 kotlin 语法；默认关闭时映射到 java 降级
-        // （字符串/注释/注解/类型名可上色，fun/val 等关键字不识别），
-        // 而不是映射一个没编译进来的 "kotlin" 语法名——后者会拿到空
-        // 语法表，表现为「能打开但永远不高亮」，更难排查。
-        #[cfg(feature = "kotlin-highlight")]
+        // kotlin 专用 grammar 默认启用（门禁放宽后，见 Cargo.toml）。
         "kt" | "kts" | "ktm" => "kotlin",
-        #[cfg(not(feature = "kotlin-highlight"))]
-        "kt" | "kts" | "ktm" => "java",
+        // ---- 语言覆盖扩充：组件库既有 grammar 全量启用（仅高亮）----
+        "proto" => "proto",
+        "lua" => "lua",
+        "zig" => "zig",
+        // 大表 grammar 不默认启用（见 Cargo.toml），近似降级：
+        // csharp/scala 与 Java 同为 C 系；ruby 与 Python 同为脚本系；
+        // php 模板以 HTML 为主；sql/elixir 无近似语法，走纯文本。
+        "cs" | "csx" | "scala" | "sc" | "sbt" => "java",
+        "rb" | "rake" | "gemspec" => "python",
+        "php" => "html",
+        "graphql" | "gql" => "graphql",
+        "astro" => "astro",
+        "svelte" => "svelte",
+        "ejs" => "ejs",
+        "erb" => "erb",
+        "cmake" => "cmake",
+        "mk" => "make",
+        "diff" | "patch" => "diff",
+        // 无专用 grammar 的合理降级：vue 单文件组件以模板为主走 html；
+        // dart 语法与 Java 同为 C 系（类/方法/字符串/注释/注解），
+        // 映射 java 近似上色，专有构造不上色，优于纯文本。
+        "vue" => "html",
+        "dart" => "java",
+        // 配置类文本走 toml 近似（键值/节/注释可上色）。
+        "ini" | "conf" | "properties" | "env" => "toml",
         // 无专用语法时的合理回退：纯文本比乱高亮好。
         // dart 暂缓（决策 #9）：gpui-kit 0.13 无对应 feature，不在此映射，
         // 落进 `None` 走纯文本而不是标一个不存在的语法名。
@@ -212,18 +237,9 @@ mod tests {
     fn second_batch_languages_are_highlighted() {
         assert_eq!(language_for_path("Main.java"), Some("java"));
         assert_eq!(language_for_path("App.swift"), Some("swift"));
-        // kotlin 专用 grammar 在可选 feature 后（实测 +5.54 MB）：开启时
-        // 用 kotlin 语法，默认关闭时映射到 java 降级上色。
-        #[cfg(feature = "kotlin-highlight")]
-        {
-            assert_eq!(language_for_path("Main.kt"), Some("kotlin"));
-            assert_eq!(language_for_path("build.gradle.kts"), Some("kotlin"));
-        }
-        #[cfg(not(feature = "kotlin-highlight"))]
-        {
-            assert_eq!(language_for_path("Main.kt"), Some("java"));
-            assert_eq!(language_for_path("build.gradle.kts"), Some("java"));
-        }
+        // kotlin 专用 grammar 默认启用。
+        assert_eq!(language_for_path("Main.kt"), Some("kotlin"));
+        assert_eq!(language_for_path("build.gradle.kts"), Some("kotlin"));
     }
 
     /// 常用语言补齐：go / c / cpp / html / css 用专用 grammar；
@@ -253,12 +269,41 @@ mod tests {
         assert_eq!(language_for_path("Page.ets"), Some("typescript"));
     }
 
-    /// dart 暂缓（决策 #9）：gpui-kit 0.13 没有对应 feature，
-    /// 映射出一个不存在的语法名会让 `EditorState` 拿到空语法表。
-    /// 必须如实返回 `None` 走纯文本。
+    /// dart 无专用 grammar（决策 #9）：映射 java 近似上色。
     #[test]
-    fn dart_stays_plain_text_until_gpui_kit_ships_a_grammar() {
-        assert_eq!(language_for_path("main.dart"), None);
+    fn dart_falls_back_to_java_until_a_dedicated_grammar_exists() {
+        assert_eq!(language_for_path("main.dart"), Some("java"));
+    }
+
+    #[test]
+    fn expanded_languages_are_highlighted() {
+        for (path, lang) in [
+            ("Main.kt", "kotlin"),
+            ("build.gradle.kts", "kotlin"),
+            ("msg.proto", "proto"),
+            ("Program.cs", "java"),
+            ("init.lua", "lua"),
+            ("app.rb", "python"),
+            ("index.php", "html"),
+            ("Main.scala", "java"),
+            ("main.zig", "zig"),
+            ("schema.graphql", "graphql"),
+            ("Page.astro", "astro"),
+            ("App.svelte", "svelte"),
+            ("view.ejs", "ejs"),
+            ("view.erb", "erb"),
+            ("x.cmake", "cmake"),
+            ("rules.mk", "make"),
+            ("fix.patch", "diff"),
+            ("App.vue", "html"),
+            ("Page.arkts", "typescript"),
+            ("app.ini", "toml"),
+            ("Makefile", "make"),
+            ("CMakeLists.txt", "cmake"),
+            ("Dockerfile", "bash"),
+        ] {
+            assert_eq!(language_for_path(path), Some(lang), "{path}");
+        }
     }
 
     /// 「高亮」与「符号」是两张独立的表，覆盖范围刻意不同（决策 #7 / #8）。

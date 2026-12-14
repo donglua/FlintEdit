@@ -44,15 +44,15 @@ lsp-types = "0.97"
 # - 第二批（决策 #8）：java / swift / kotlin。java 与 swift 带 `tags.scm`
 #   （符号索引侧已在 `flint-core` 对应 feature 中开启）。
 #
-# **kotlin 实测超出门禁，已移入可选 feature `kotlin-highlight`**（决策 #56）。
-# 逐 grammar 量 release 二进制增量（详见 docs/BENCHMARKS.md 第九节）：
-#   python+yaml+bash+markdown 合计 +9.10 MB
-#   swift                     +0.02 MB
-#   kotlin                    **+5.54 MB**  <- 单 grammar 超 400 KB 门禁 13 倍
-# kotlin 只做高亮（无 tags.scm）、不带来跳转能力，为它付 5.5 MB 不划算。
-# 需要时用 `--features kotlin-highlight` 打开。
-# - `dart` 暂缓（决策 #9）：gpui-kit 0.13.0 **没有** `tree-sitter-dart`
-#   feature，且上游 grammar 与本套 ABI 未验证，不能凭想象写进这里。
+# kotlin 曾因包体积门禁移入可选 feature（决策 #56，单 grammar
+# release 二进制 +5.54 MB）；门禁放宽到 15 MiB 后默认启用，
+# 与组件库其余小体积 grammar（astro/cmake/diff/ejs/erb/graphql/
+# jsdoc/lua/make/markdown-inline/proto/svelte/zig）一并开启。
+# sql/csharp/scala/php/ruby/elixir 的 grammar 表过大（单表
+# 1.6–14 MB），不默认启用，走近似降级映射（editor_host）。
+# 实测包体积见 docs/BENCHMARKS.md。
+# - `dart` 无专用 grammar（决策 #9）：gpui-kit 0.13.0 没有
+#   `tree-sitter-dart` feature，映射到 java 近似上色（editor_host）。
 #
 # feature 名已核对 `~/.cargo/registry/src/*/gpui-kit-0.13.0/Cargo.toml` 的
 # `[features]` 段，7 个全部存在。
@@ -84,6 +84,20 @@ features = [
     # 第二批（决策 #8）
     "tree-sitter-java",
     "tree-sitter-swift",
+    "tree-sitter-astro",
+    "tree-sitter-cmake",
+    "tree-sitter-diff",
+    "tree-sitter-ejs",
+    "tree-sitter-erb",
+    "tree-sitter-graphql",
+    "tree-sitter-jsdoc",
+    "tree-sitter-kotlin",
+    "tree-sitter-lua",
+    "tree-sitter-make",
+    "tree-sitter-markdown-inline",
+    "tree-sitter-proto",
+    "tree-sitter-svelte",
+    "tree-sitter-zig",
 ]
 
 # AI 配置（里程碑 0 选型实测，见 docs/BENCHMARKS.md）：
@@ -110,10 +124,8 @@ features = ["ring", "std", "tls12"]
 # 它替换整条 GPUI 实现，application imports 不变（见 gpui-kit README）。
 [features]
 gpui-fast = ["gpui-kit/gpui-fast"]
-# Kotlin 高亮是可选的：单一 grammar 实测 +5.54 MB，超出门禁 13 倍，
-# 而它只提供高亮、不提供符号跳转（`tree-sitter-kotlin-sg 0.4.0` 无 tags.scm）。
-# 默认关闭以守住包体；需要 Kotlin 上色时显式开启。
-kotlin-highlight = ["gpui-kit/tree-sitter-kotlin"]
+# Kotlin 高亮已默认启用；保留此 feature 名作兼容别名（无实际开关作用）。
+kotlin-highlight = []
 
 # 默认后端仍是 `gpui-pre`（无 `default` 特性 = 不启用 `gpui-fast`）。
 #
