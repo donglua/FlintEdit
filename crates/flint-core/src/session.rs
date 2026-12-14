@@ -208,12 +208,17 @@ impl SessionStore {
 ///
 /// 用简单的 FNV-1a 而不是引入 sha2 依赖：这里只需要「同一路径得到同一目录名、
 /// 不同路径极少碰撞」，不需要密码学强度。目录名同时保留路径尾部便于人工排查。
-fn repo_dir_name(repo_path: &str) -> String {
+fn fnv1a64(s: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in repo_path.as_bytes() {
+    for b in s.as_bytes() {
         hash ^= *b as u64;
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
+    hash
+}
+
+fn repo_dir_name(repo_path: &str) -> String {
+    let hash = fnv1a64(repo_path);
     let tail: String = repo_path
         .trim_end_matches(['/', '\\'])
         .rsplit(['/', '\\'])
@@ -230,8 +235,10 @@ fn repo_dir_name(repo_path: &str) -> String {
     }
 }
 
-/// 缓冲区 ID 只保留安全字符，避免路径穿越。
+/// 缓冲区 ID 只保留安全字符并附带原始 ID 的 FNV-1a 哈希后缀，
+/// 既避免路径穿越，又防止斜杠或等长非 ASCII 文件名映射碰撞。
 fn sanitize_buffer_id(id: &str) -> String {
+    let hash = fnv1a64(id);
     let cleaned: String = id
         .chars()
         .map(|c| {
@@ -241,25 +248,28 @@ fn sanitize_buffer_id(id: &str) -> String {
                 '_'
             }
         })
+        .take(64)
         .collect();
     if cleaned.is_empty() {
-        "buffer".to_string()
+        format!("buffer-{hash:016x}")
     } else {
-        cleaned
+        format!("{cleaned}-{hash:016x}")
     }
 }
 
-/// 原子写入：写 `.tmp` → sync → rename。
+/// 原子写入：写唯一 `.tmp` → sync → rename。
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    static ATOMIC_TMP_COUNTER: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension(format!(
-        "{}.tmp",
-        path.extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("dat")
-    ));
+    let stem = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    let seq = ATOMIC_TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(".{stem}.{}.{seq}.tmp", std::process::id()));
 
     {
         let mut file = fs::File::create(&tmp)?;
@@ -470,8 +480,46 @@ mod tests {
 
     #[test]
     fn buffer_id_is_sanitized() {
-        assert_eq!(sanitize_buffer_id("../../etc/passwd"), ".._.._etc_passwd");
-        assert_eq!(sanitize_buffer_id(""), "buffer");
+        let sanitized = sanitize_buffer_id("../../etc/passwd");
+        assert!(sanitized.starts_with(".._.._etc_passwd-"));
+        assert!(!sanitized.contains('/'));
+        assert!(sanitize_buffer_id("").starts_with("buffer-"));
+        assert_ne!(
+            sanitize_buffer_id("src/a/b.rs"),
+            sanitize_buffer_id("src/a_b.rs")
+        );
+        assert_ne!(
+            sanitize_buffer_id("文档/说明.md"),
+            sanitize_buffer_id("图片/测试.md")
+        );
+    }
+
+    #[test]
+    fn equal_length_non_ascii_and_slash_drafts_do_not_collide() {
+        let dir = TempDir::new("draft_collision");
+        let store = SessionStore::new(&dir.path);
+
+        store.save_draft("/repo/a", "文档/说明.md", "doc content").unwrap();
+        store.save_draft("/repo/a", "图片/测试.md", "img content").unwrap();
+        store.save_draft("/repo/a", "src/a/b.rs", "slash").unwrap();
+        store.save_draft("/repo/a", "src/a_b.rs", "underscore").unwrap();
+
+        assert_eq!(
+            store.load_draft("/repo/a", "文档/说明.md").as_deref(),
+            Some("doc content")
+        );
+        assert_eq!(
+            store.load_draft("/repo/a", "图片/测试.md").as_deref(),
+            Some("img content")
+        );
+        assert_eq!(
+            store.load_draft("/repo/a", "src/a/b.rs").as_deref(),
+            Some("slash")
+        );
+        assert_eq!(
+            store.load_draft("/repo/a", "src/a_b.rs").as_deref(),
+            Some("underscore")
+        );
     }
 
     /// 旧版 `state.json` 没有 `recent_files`，必须能读成空列表而不是整份损坏。
