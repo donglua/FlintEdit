@@ -9,6 +9,7 @@
 
 pub mod button;
 pub mod checkbox;
+pub mod empty_state;
 pub mod overlay;
 pub mod panel_header;
 pub mod pill;
@@ -16,6 +17,7 @@ pub mod split_pane;
 
 pub use button::{style_for as button_style_for, ButtonSize, ButtonStyle, ButtonVariant, FlintButton};
 pub use checkbox::{checkbox, checkbox_box, checkbox_box_style, CHECKBOX_SIZE};
+pub use empty_state::empty_state;
 pub use overlay::{overlay_backdrop, overlay_card, OverlayFocus};
 pub use panel_header::{panel_header, PANEL_HEADER_HEIGHT};
 pub use pill::{pill, pill_style, PillTone};

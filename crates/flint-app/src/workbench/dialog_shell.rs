@@ -91,20 +91,20 @@ pub fn header(title: impl Into<SharedString>, hint: impl Into<SharedString>, cx:
 
 /// 一行可点击的列表项。
 ///
-/// `active` 控制背景与文字色；命中区域覆盖整行。
+/// 遵循 `docs/DESIGN.md §8`：左右内缩 4px、`RADIUS_MD` 圆角、透明静息底
+/// （不把较暗的 `editor_bg` 铺成条带破坏 `surface_overlay` 层次），选中用
+/// `selection_bg`，悬停 `surface_hover`。
 pub fn list_row(id: impl Into<SharedString>, active: bool, cx: &App) -> Stateful<Div> {
     let colors = theme::colors(cx);
     div()
         .id(ElementId::Name(id.into()))
+        .mx_1()
         .px_2()
-        .py_1()
+        .py_1p5()
+        .rounded(px(theme::RADIUS_MD))
         .cursor_pointer()
-        .bg(if active {
-            colors.selection_bg
-        } else {
-            colors.editor_bg
-        })
-        .hover(|s| s.bg(colors.surface_hover))
+        .when(active, |d| d.bg(colors.selection_bg))
+        .when(!active, |d| d.hover(|s| s.bg(colors.surface_hover)))
         .text_size(px(crate::ui_kit::theme::ui_font_size()))
 }
 

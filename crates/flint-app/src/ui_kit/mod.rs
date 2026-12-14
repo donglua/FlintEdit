@@ -96,9 +96,9 @@ pub mod prelude {
 
     // 图标与原语（Phase 1）：业务代码经这里消费，不直接 `use gpui_kit`。
     pub use crate::ui_kit::components::{
-        button_style_for, checkbox, checkbox_box, overlay_backdrop, overlay_card, panel_header,
-        pill, ButtonSize, ButtonStyle, ButtonVariant, FlintButton, OverlayFocus, PillTone,
-        SplitDirection, SplitPane,
+        button_style_for, checkbox, checkbox_box, empty_state, overlay_backdrop, overlay_card,
+        panel_header, pill, ButtonSize, ButtonStyle, ButtonVariant, FlintButton, OverlayFocus,
+        PillTone, SplitDirection, SplitPane,
     };
     pub use crate::ui_kit::icons::{icon, AppAssets, FlintIconName, FlintIcons};
     // 条件链式构造扩展（本文件自己实现的，见下方 `FluentView`）。

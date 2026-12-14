@@ -31,6 +31,7 @@ pub fn panel_header(
     div()
         .h(px(PANEL_HEADER_HEIGHT))
         .flex()
+        .flex_shrink_0()
         .items_center()
         .justify_between()
         .px_3()
@@ -40,6 +41,7 @@ pub fn panel_header(
         .child(
             div()
                 .text_size(px(crate::ui_kit::theme::TEXT_SM))
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(palette.text)
                 .child(title.into()),
         )

@@ -35,7 +35,9 @@ pub enum ButtonVariant {
 /// 按钮尺寸。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ButtonSize {
-    /// 紧凑（行内操作、弹窗按钮）。
+    /// 超紧凑（行内操作、Hunk 工具栏、分组动作）。
+    Xs,
+    /// 紧凑（工具栏按钮、弹窗列表操作）。
     #[default]
     Sm,
     /// 常规（对话框主按钮）。
@@ -92,6 +94,7 @@ pub struct FlintButton {
     size: ButtonSize,
     icon: Option<FlintIconName>,
     disabled: bool,
+    active: bool,
 }
 
 impl FlintButton {
@@ -103,7 +106,13 @@ impl FlintButton {
             size: ButtonSize::default(),
             icon: None,
             disabled: false,
+            active: false,
         }
+    }
+
+    /// 纯图标按钮（无文案）。
+    pub fn icon_only(name: FlintIconName) -> Self {
+        Self::new("").icon(name)
     }
 
     /// 变体（默认 `Primary`）。
@@ -130,18 +139,28 @@ impl FlintButton {
         self
     }
 
+    /// 切换型按钮的激活态：`selection_bg` 底 + `text` 正文色。
+    pub fn active(mut self, active: bool) -> Self {
+        self.active = active;
+        self
+    }
+
     /// 渲染为 `Div`（调用方链式挂 `.on_click(...)`）。
     pub fn render(self, palette: &FlintEditColors) -> Div {
         let style = style_for(self.variant, palette);
+        let icon_only = self.label.is_empty();
         let mut button = div()
             .flex()
             .items_center()
             .justify_center()
             .gap_1()
+            .flex_shrink_0()
             .rounded(px(crate::ui_kit::theme::RADIUS_MD));
         // 禁用态统一灰底，不保留主/危险实底，避免「看起来能点」。
         if self.disabled {
             button = button.bg(palette.surface_hover);
+        } else if self.active && matches!(self.variant, ButtonVariant::Ghost | ButtonVariant::Secondary) {
+            button = button.bg(palette.selection_bg);
         } else if let Some(bg) = style.bg {
             button = button.bg(bg);
         }
@@ -150,38 +169,57 @@ impl FlintButton {
         }
         let text_color = if self.disabled {
             palette.text_muted
+        } else if self.active && matches!(self.variant, ButtonVariant::Ghost | ButtonVariant::Secondary) {
+            palette.text
         } else {
             style.text
         };
         button = button.text_color(text_color);
         match self.size {
+            ButtonSize::Xs => {
+                button = button
+                    .h(px(20.))
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()));
+                button = if icon_only { button.w(px(22.)) } else { button.px_2() };
+            }
             ButtonSize::Sm => {
                 button = button
                     .h(px(24.))
-                    .px_3()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()));
+                button = if icon_only { button.w(px(26.)) } else { button.px_2p5() };
             }
             // 对话框按钮：28px 高、最小宽 76px（短标签也不显局促），
             // 半粗字重标出默认/危险动作，与 macOS 告警框一致。
             ButtonSize::Md => {
                 button = button
                     .h(px(28.))
-                    .min_w(px(76.))
-                    .px_4()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(crate::ui_kit::theme::ui_font_size()));
+                button = if icon_only {
+                    button.w(px(28.))
+                } else {
+                    button.min_w(px(76.)).px_4()
+                };
             }
         }
         if !self.disabled {
             button = button.cursor_pointer();
-            if let Some(hover_bg) = style.hover_bg {
-                button = button.hover(move |s| s.bg(hover_bg));
+            let hover_bg = if self.active && matches!(self.variant, ButtonVariant::Ghost | ButtonVariant::Secondary) {
+                Some(palette.surface_active)
+            } else {
+                style.hover_bg
+            };
+            if let Some(hover_bg) = hover_bg {
+                button = button.hover(move |s| s.bg(hover_bg).text_color(text_color));
             }
         }
         if let Some(name) = self.icon {
             button = button.child(icon(name));
         }
-        button.child(self.label)
+        if !icon_only {
+            button = button.child(self.label);
+        }
+        button
     }
 }
 
@@ -230,6 +268,15 @@ mod tests {
         let _ = FlintButton::new("已禁用")
             .variant(ButtonVariant::Ghost)
             .disabled(true)
+            .render(&palette);
+        let _ = FlintButton::new("分段")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Xs)
+            .active(true)
+            .render(&palette);
+        let _ = FlintButton::icon_only(FlintIconName::Search)
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Md)
             .render(&palette);
     }
 }
