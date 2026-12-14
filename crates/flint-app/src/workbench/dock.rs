@@ -754,12 +754,13 @@ impl Workbench {
                         // 三个提交入口（快捷键 / 菜单 / 面板按钮）最终都会汇到这条
                         // `ChangesEvent::Commit`，所以这里是唯一的收口点。
                         let blocked = store_entity.read(cx).ensure_commit_allowed(amend).err();
-                        if let Some(blocked) = blocked {
-                            // 不进写队列：立刻反馈，且不留一个注定失败的 git 子进程。
+                        if let Some(_blocked) = blocked {
+                            // 不进写队列，也不留一个注定失败的 git 子进程。
+                            // 理由已常驻显示在 Commit 面板内（与守卫同文案），
+                            // 这里只把面板带到前台并聚焦，不再发 Toast 复述。
                             // 输入框内容保持原样，用户处理完冲突后可以直接再提交。
-                            store_entity.update(cx, |_, cx| {
-                                cx.emit(RepoEvent::Toast(blocked.message().to_string()));
-                            });
+                            this.select_nav_item(NavRailItem::Changes, window, cx);
+                            this.focus_changes_input(window, cx);
                             return;
                         }
 
@@ -1634,8 +1635,9 @@ impl Workbench {
     }
 
     /// 触发 Commit 快捷键（`Cmd/Ctrl+K` / `Cmd/Ctrl+Alt+K`）：
-    /// - 遵循 JetBrains 习惯：若当前未打开 Changes/Commit 面板，先展开并聚焦提交输入框；
-    /// - 已在 Changes 面板时直接尝试提交；条件未齐则聚焦输入框并明确提示原因，不静默吞掉。
+    /// - 若当前未打开 Changes/Commit 面板，先展开并聚焦提交输入框；
+    /// - 已在 Changes 面板时直接尝试提交；条件未齐则聚焦输入框，
+    ///   阻止原因常驻显示在面板内，不再发 Toast 复述同一句。
     fn handle_commit_shortcut(
         &mut self,
         push_after: bool,
@@ -1658,12 +1660,8 @@ impl Workbench {
         let blocked_reason = self
             .changes_panel
             .update(cx, |panel, cx| panel.try_commit(push_after, cx));
-        if let Some(reason) = blocked_reason {
+        if blocked_reason.is_some() {
             self.focus_changes_input(window, cx);
-            self.status_bar.update(cx, |sb, cx| {
-                sb.set_toast(reason.to_string(), cx);
-                cx.notify();
-            });
         }
         cx.notify();
     }

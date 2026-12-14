@@ -264,10 +264,7 @@ pub fn commit_blocked_reason(
     commit_all: bool,
 ) -> Option<&'static str> {
     if has_conflicts {
-        return Some(tr(
-            "Unresolved conflicts; resolve them before committing",
-            "存在未解决的冲突，先解决再提交",
-        ));
+        return Some(CommitBlocked::UnmergedConflicts.message());
     }
     if message.trim().is_empty() {
         return Some(tr("Commit message is empty", "提交信息不能为空"));
@@ -298,13 +295,7 @@ pub fn commit_panel_state(
         _ => {}
     }
     if has_conflicts {
-        return (
-            false,
-            Some(tr(
-                "Unresolved conflicts; resolve them before committing",
-                "存在未解决的冲突，先解决再提交",
-            )),
-        );
+        return (false, Some(CommitBlocked::UnmergedConflicts.message()));
     }
     if amend {
         return (true, None);
@@ -391,12 +382,15 @@ pub fn ai_generate_blocked_reason(has_staged: bool, has_profile: bool) -> Option
     }
 }
 
-/// 状态行去重：与常驻禁用理由同文案时不重复渲染。
-pub fn visible_ai_status<'a>(
+/// 状态行去重：与任一常驻提示同文案时不重复渲染。
+///
+/// 同一阻止原因只在一处显示：常驻提示（Commit 禁用理由、
+/// AI 禁用理由）是唯一展示位，状态行与 Toast 不再复述。
+pub fn visible_status<'a>(
     status: Option<&'a str>,
-    blocked: Option<&str>,
+    residents: &[Option<&str>],
 ) -> Option<&'a str> {
-    status.filter(|s| Some(*s) != blocked)
+    status.filter(|s| !residents.contains(&Some(*s)))
 }
 
 /// 清理模型输出：去掉整体代码块围栏与首尾空白，保留正文原样。
@@ -481,8 +475,6 @@ pub struct ChangesPanel {
     /// 提交信息历史弹出层是否打开。
     pub history_open: bool,
     pub commit_all: bool,
-    /// 最近一次操作的错误提示。
-    pub error: Option<String>,
     /// AI 生成世代号：取消 / 用户编辑 / 新一轮生成都会递增，
     /// 过期流式结果一律作废，不覆盖用户编辑。
     ai_generation: u64,
@@ -493,7 +485,7 @@ pub struct ChangesPanel {
     /// 最近一次由流式填入的文本（区分程序填入与用户编辑）。
     ai_last_applied: String,
     ai_applying: bool,
-    /// AI 状态行（生成中 / 完成 / 失败原因），与提交错误分开。
+    /// AI 状态行（生成中 / 完成 / 失败原因）。
     ai_status: Option<String>,
     ai_status_is_error: bool,
     /// 临时切换的档案 id（None = 用默认档案，不落盘）。
@@ -519,7 +511,6 @@ impl ChangesPanel {
             pre_amend_draft: None,
             history_open: false,
             commit_all: false,
-            error: None,
             ai_generation: 0,
             ai_generating: false,
             ai_cancel: None,
@@ -576,17 +567,14 @@ impl ChangesPanel {
                     this.ai_status_is_error = false;
                 }
                 this.message = text.clone();
-                this.error = None;
                 cx.emit(ChangesEvent::MessageDraftChanged(text));
                 cx.notify();
             }
             InputEvent::PressEnter {
                 secondary: true, ..
             } => {
-                if let Some(reason) = this.try_commit(false, cx) {
-                    this.error = Some(reason.to_string());
-                    cx.notify();
-                }
+                // 被阻止时理由已常驻显示在面板内，不再另贴一份。
+                let _ = this.try_commit(false, cx);
             }
             _ => {}
         })
@@ -988,8 +976,9 @@ impl ChangesPanel {
         self.message_input.clone()
     }
 
-    /// 尝试提交：可提交或由下游统一拦阻时发出 `ChangesEvent::Commit` 并返回 `None`；
-    /// 缺少提交信息 / 未暂存变更等情况返回阻止原因，避免快捷键无任何反馈。
+    /// 尝试提交：可提交时发出 `ChangesEvent::Commit` 并返回 `None`；
+    /// 被阻止时返回原因。原因的唯一展示位是面板内常驻提示，
+    /// 调用方只需据此聚焦输入框，不再另发 Toast 或错误行复述。
     pub fn try_commit(&mut self, push_after: bool, cx: &mut Context<Self>) -> Option<&'static str> {
         // 生成中不提交半截草稿；等生成完成或取消后再提交。
         if self.ai_generating {
@@ -1016,15 +1005,11 @@ impl ChangesPanel {
                 store.ensure_commit_allowed(self.amend).err(),
             )
         };
-        if let Some(_reason) = blocked {
-            self.error = None;
-            cx.emit(ChangesEvent::Commit {
-                message: self.message.clone(),
-                amend: self.amend,
-                all: self.commit_all,
-                push_after,
-            });
-            return None;
+        if let Some(blocked) = blocked {
+            // 与面板常驻提示同一文案（commit_panel_state 同源），
+            // 不再把注定被拦的提交发给下游换一条 Toast。
+            cx.notify();
+            return Some(blocked.message());
         }
         let (can, reason) = commit_panel_state(
             &self.message,
@@ -1035,7 +1020,6 @@ impl ChangesPanel {
             in_progress_op,
         );
         if can {
-            self.error = None;
             cx.emit(ChangesEvent::Commit {
                 message: self.message.clone(),
                 amend: self.amend,
@@ -1045,7 +1029,6 @@ impl ChangesPanel {
             None
         } else {
             let msg = reason.unwrap_or(tr("Cannot commit yet", "当前无法提交"));
-            self.error = Some(msg.to_string());
             cx.notify();
             Some(msg)
         }
@@ -1794,7 +1777,8 @@ impl Render for ChangesPanel {
             }
         }
         if let Some(status) =
-            visible_ai_status(self.ai_status.as_deref(), ai_blocked).map(str::to_string)
+            visible_status(self.ai_status.as_deref(), &[ai_blocked, reason])
+                .map(str::to_string)
         {
             commit_panel = commit_panel.child(
                 div()
@@ -1817,15 +1801,6 @@ impl Render for ChangesPanel {
             );
         } else {
             let _ = window;
-        }
-
-        if let Some(err) = self.error.clone() {
-            commit_panel = commit_panel.child(
-                div()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.danger)
-                    .child(SharedString::from(err)),
-            );
         }
 
         if let Some(reason) = reason {
@@ -2087,7 +2062,7 @@ mod tests {
         assert!(!can_commit("fix: x", true, true, true));
         assert_eq!(
             commit_blocked_reason("fix: x", true, true, true),
-            Some("Unresolved conflicts; resolve them before committing")
+            Some(CommitBlocked::UnmergedConflicts.message())
         );
     }
 
@@ -2096,7 +2071,7 @@ mod tests {
         // 同时有冲突和空消息时，先说冲突——那是用户必须先去处理的事。
         assert_eq!(
             commit_blocked_reason("", false, true, false),
-            Some("Unresolved conflicts; resolve them before committing")
+            Some(CommitBlocked::UnmergedConflicts.message())
         );
     }
 
@@ -2268,12 +2243,29 @@ mod tests {
     }
 
     #[test]
-    fn visible_ai_status_dedupes_blocked_reason() {
-        let blocked = ai_generate_blocked_reason(false, true);
-        assert_eq!(visible_ai_status(blocked, blocked), None);
-        assert_eq!(visible_ai_status(Some("done"), blocked), Some("done"));
-        assert_eq!(visible_ai_status(None, blocked), None);
-        assert_eq!(visible_ai_status(Some("done"), None), Some("done"));
+    fn visible_status_dedupes_resident_reasons() {
+        let ai_blocked = ai_generate_blocked_reason(false, true);
+        let commit_reason = commit_blocked_reason("", true, false, false);
+        // 与任一常驻提示同文案都不再渲染第二份。
+        assert_eq!(visible_status(ai_blocked, &[ai_blocked, commit_reason]), None);
+        assert_eq!(
+            visible_status(commit_reason, &[ai_blocked, commit_reason]),
+            None
+        );
+        assert_eq!(
+            visible_status(Some("done"), &[ai_blocked, commit_reason]),
+            Some("done")
+        );
+        assert_eq!(visible_status(None, &[ai_blocked, commit_reason]), None);
+        assert_eq!(visible_status(Some("done"), &[None, None]), Some("done"));
+    }
+
+    #[test]
+    fn commit_panel_state_conflict_reason_matches_guard_message() {
+        // 面板常驻提示与提交守卫必须同文案，去重才成立。
+        let (can, reason) = commit_panel_state("msg", true, true, false, false, None);
+        assert!(!can);
+        assert_eq!(reason, Some(CommitBlocked::UnmergedConflicts.message()));
     }
 
     #[test]
