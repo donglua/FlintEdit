@@ -63,6 +63,37 @@ pub const fn undo_discard_shortcut_hint() -> &'static str {
     }
 }
 
+/// Tooltip / 菜单标注用的完整快捷键文案：主修饰键 + 可选
+/// Shift / Alt + 键名。macOS 用符号连写（`⌘⇧F`），其它平台用
+/// `Ctrl+Shift+F` 拼法，与 `main.rs::bind_keys` 的实际绑定对应；
+/// 调用方只给修饰键组合与键名，不自己拼平台字符串。
+pub fn shortcut_label(shift: bool, alt: bool, key: &str) -> String {
+    match PrimaryModifier::current() {
+        PrimaryModifier::Meta => {
+            let mut out = String::from("⌘");
+            if alt {
+                out.push('⌥');
+            }
+            if shift {
+                out.push('⇧');
+            }
+            out.push_str(key);
+            out
+        }
+        PrimaryModifier::Control => {
+            let mut out = String::from("Ctrl+");
+            if alt {
+                out.push_str("Alt+");
+            }
+            if shift {
+                out.push_str("Shift+");
+            }
+            out.push_str(key);
+            out
+        }
+    }
+}
+
 /// 当前平台的等宽字体候选表，按优先级排列。
 ///
 /// 每一档都是该平台**默认安装**的等宽族：macOS 的 SF Mono / Menlo、Windows 的
@@ -268,6 +299,17 @@ mod tests {
         assert_eq!(normalize_repo_path("a/../../x"), None);
         assert_eq!(normalize_repo_path(""), None);
         assert_eq!(normalize_repo_path("."), None);
+    }
+
+    #[test]
+    fn shortcut_label_matches_platform() {
+        if cfg!(target_os = "macos") {
+            assert_eq!(shortcut_label(false, false, "K"), "⌘K");
+            assert_eq!(shortcut_label(true, true, "F"), "⌘⌥⇧F");
+        } else {
+            assert_eq!(shortcut_label(false, false, "K"), "Ctrl+K");
+            assert_eq!(shortcut_label(true, true, "F"), "Ctrl+Alt+Shift+F");
+        }
     }
 
     #[test]

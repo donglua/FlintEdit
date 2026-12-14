@@ -1670,6 +1670,14 @@ impl Render for ChangesPanel {
                 .variant(ButtonVariant::Secondary)
                 .size(ButtonSize::Xs)
                 .disabled(ai_blocked.is_some())
+                .tooltip(match ai_blocked {
+                    Some(reason) => reason.to_string(),
+                    None => tr(
+                        "Generate commit message from staged diff",
+                        "根据已暂存的 Diff 生成提交信息",
+                    )
+                    .to_string(),
+                })
                 .render(&colors)
                 .id("ai-generate-button")
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -1803,14 +1811,9 @@ impl Render for ChangesPanel {
             let _ = window;
         }
 
-        if let Some(reason) = reason {
-            commit_panel = commit_panel.child(
-                div()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.text_muted)
-                    .child(SharedString::from(reason)),
-            );
-        }
+        // 禁用理由不再常驻一行：挂在 Commit / Commit & Push 的
+        // Tooltip 上（见下方按钮构造），悬停即可见，面板高度不随
+        // 理由出现/消失跳动。
 
         // Amend 时不提供 Commit & Push：改写已推送历史需要
         // force-with-lease，应走带预览的 PushDialog 显式确认。
@@ -1819,6 +1822,13 @@ impl Render for ChangesPanel {
                 .variant(ButtonVariant::Secondary)
                 .size(ButtonSize::Sm)
                 .disabled(!can)
+                .tooltip(match reason {
+                    Some(reason) => reason.to_string(),
+                    None => tooltip_label(
+                        tr("Commit and push", "提交并推送"),
+                        Some(&crate::platform::shortcut_label(false, true, "K")),
+                    ),
+                })
                 .render(&colors)
                 .id("commit-and-push-button")
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1837,6 +1847,17 @@ impl Render for ChangesPanel {
                         .variant(ButtonVariant::Primary)
                         .size(ButtonSize::Sm)
                         .disabled(!can)
+                        .tooltip(match reason {
+                            Some(reason) => reason.to_string(),
+                            None => tooltip_label(
+                                if self.amend {
+                                    tr("Amend last commit", "Amend 上次提交")
+                                } else {
+                                    tr("Commit staged changes", "提交已暂存的改动")
+                                },
+                                Some(&crate::platform::shortcut_label(false, false, "K")),
+                            ),
+                        })
                         .render(&colors)
                         .id("commit-button")
                         .on_click(cx.listener(|this, _, _, cx| {

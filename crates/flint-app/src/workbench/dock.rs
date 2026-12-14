@@ -3511,10 +3511,12 @@ impl Workbench {
         } else {
             colors.text_muted
         };
-        div()
-            .id(ElementId::Name(SharedString::from(format!(
+        attach_tooltip(
+            div().id(ElementId::Name(SharedString::from(format!(
                 "nav-rail-{item:?}"
-            ))))
+            )))),
+            tooltip_label(item.label(), Some(&item.shortcut())),
+        )
             .relative()
             .flex()
             .flex_col()
@@ -3885,6 +3887,7 @@ impl Render for Workbench {
                     FlintButton::icon_only(FlintIconName::X)
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Sm)
+                        .tooltip(i18n::tr("Dismiss", "关闭"))
                         .render(&colors)
                         .id("dismiss-init-banner")
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -3935,6 +3938,16 @@ impl Render for Workbench {
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)
                     .muted(true)
+                    .tooltip(tooltip_label(
+                        text,
+                        Some(&match action {
+                            SyncAction::Fetch => {
+                                crate::platform::shortcut_label(true, true, "F")
+                            }
+                            SyncAction::Pull => crate::platform::shortcut_label(false, false, "T"),
+                            SyncAction::Push => crate::platform::shortcut_label(true, false, "K"),
+                        }),
+                    ))
                     .render(&colors)
                     .id(id)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -3959,8 +3972,10 @@ impl Render for Workbench {
                 .border_b_1()
                 .border_color(colors.border)
                 .child(
-                    div()
-                        .id("project-switcher")
+                    attach_tooltip(
+                        div().id("project-switcher"),
+                        i18n::tr("Open or switch project", "打开或切换项目"),
+                    )
                         .flex()
                         .flex_row()
                         .items_center()
@@ -3991,8 +4006,13 @@ impl Render for Workbench {
                 )
                 .when_some(branch_pill, |bar, label| {
                     bar.child(
-                        div()
-                            .id("branch-pill")
+                        attach_tooltip(
+                            div().id("branch-pill"),
+                            tooltip_label(
+                                i18n::tr("Switch branch", "切换分支"),
+                                Some(&crate::platform::shortcut_label(false, false, "B")),
+                            ),
+                        )
                             .flex()
                             .flex_row()
                             .items_center()
@@ -4019,6 +4039,7 @@ impl Render for Workbench {
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Sm)
                             .muted(true)
+                            .tooltip(i18n::tr("Tags", "标签"))
                             .render(&colors)
                             .id("tag-entry")
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -4052,6 +4073,10 @@ impl Render for Workbench {
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Md)
                         .muted(true)
+                        .tooltip(tooltip_label(
+                            i18n::tr("Find in Files", "在文件中查找"),
+                            Some(&crate::platform::shortcut_label(true, false, "F")),
+                        ))
                         .render(&colors)
                         .id("top-search")
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -4063,6 +4088,10 @@ impl Render for Workbench {
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Md)
                         .muted(true)
+                        .tooltip(tooltip_label(
+                            i18n::tr("Settings", "设置"),
+                            Some(&crate::platform::shortcut_label(false, false, ",")),
+                        ))
                         .render(&colors)
                         .id("top-settings")
                         .on_click(cx.listener(|this, _, window, cx| {

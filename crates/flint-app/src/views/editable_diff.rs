@@ -1760,6 +1760,7 @@ fn render_diff_toolbar(
             FlintButton::icon_only(FlintIconName::ChevronUp)
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Xs)
+                .tooltip(tr("Previous change", "上一个变更"))
                 .render(colors)
                 .id("diff-prev-hunk")
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1771,6 +1772,7 @@ fn render_diff_toolbar(
             FlintButton::icon_only(FlintIconName::ChevronDown)
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Xs)
+                .tooltip(tr("Next change", "下一个变更"))
                 .render(colors)
                 .id("diff-next-hunk")
                 .on_click(cx.listener(|this, _, _, cx| {

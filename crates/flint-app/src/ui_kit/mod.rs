@@ -30,7 +30,7 @@ pub mod prelude {
         AnimationExt as _, AnyElement, AnyView, SpringAnimation, SpringConfig,
         App, AppContext as _, Bounds, BoxShadow, ClickEvent, Context, Div, ElementId, Entity,
         EntityId, EventEmitter, ExternalPaths, FocusHandle, Focusable, Hsla, Image, ImageFormat,
-        InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, Menu, MenuItem,
+        InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, Menu, MenuItem,
         MouseButton, MouseDownEvent, ParentElement as _, PathPromptOptions, Pixels, Point, Render,
         RenderOnce, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
         Subscription, SystemMenuType, Task, WeakEntity, Window, WindowAppearance, WindowOptions,
@@ -72,6 +72,9 @@ pub mod prelude {
         RopeExt as _, Search, SelectAll, Textarea, TextareaState, Undo,
     };
     pub use gpui_kit::component::label::Label;
+    // Tooltip 气泡视图：只由 `components::tooltip` 构造，业务代码经
+    // `attach_tooltip` / `FlintButton::tooltip` 挂载，不直接用本类型。
+    pub use gpui_kit::component::tooltip::Tooltip;
     // 右键菜单：GitGraph 提交行需要它（checkout / cherry-pick / revert /
     // tag / reset）。用库提供的能力而不是自建浮层 —— 定位、点击外部关闭、
     // 键盘导航（Shift+F10）都已实现好，自己写一遍只会漏掉其中几项。
@@ -97,8 +100,8 @@ pub mod prelude {
     // 图标与原语（Phase 1）：业务代码经这里消费，不直接 `use gpui_kit`。
     pub use crate::ui_kit::components::{
         button_style_for, card_section_title, checkbox, checkbox_box, empty_state, group_card,
-        group_card_style, nav_item, nav_item_style, overlay_backdrop, overlay_card, panel_header,
-        pill, ButtonSize, ButtonStyle, ButtonVariant, FlintButton, GroupCardStyle, NavItemStyle,
+        group_card_style, attach_tooltip, nav_item, nav_item_style, overlay_backdrop, overlay_card, panel_header,
+        pill, tooltip_label, ButtonSize, ButtonStyle, ButtonVariant, FlintButton, GroupCardStyle, NavItemStyle,
         OverlayFocus, PillTone, SplitDirection, SplitPane,
     };
     pub use crate::ui_kit::icons::{icon, AppAssets, FlintIconName, FlintIcons};

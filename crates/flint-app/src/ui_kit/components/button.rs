@@ -14,6 +14,7 @@
 //! - `Danger`：危险操作（删除 / 丢弃），实底 `danger_bg` + 白字
 //!   （专用实底色配白字过 AA；`danger` 文字色本身不作实底）。
 
+use crate::ui_kit::components::tooltip::attach_tooltip;
 use crate::ui_kit::icons::{icon, FlintIconName};
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme::FlintEditColors;
@@ -96,6 +97,7 @@ pub struct FlintButton {
     disabled: bool,
     active: bool,
     muted: bool,
+    tooltip: Option<SharedString>,
 }
 
 impl FlintButton {
@@ -109,6 +111,7 @@ impl FlintButton {
             disabled: false,
             active: false,
             muted: false,
+            tooltip: None,
         }
     }
 
@@ -153,6 +156,14 @@ impl FlintButton {
     /// 只允许设置一次悬停样式，重复设置在 debug 构建下 panic）。
     pub fn muted(mut self, muted: bool) -> Self {
         self.muted = muted;
+        self
+    }
+
+    /// 悬停提示文案。纯图标按钮必须给（无文案可读时这是唯一的
+    /// 功能说明）；禁用态按钮给禁用理由，悬停即可见，不必在界面
+    /// 上常驻解释行。文案拼装（带快捷键）见 `tooltip_label`。
+    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
         self
     }
 
@@ -238,6 +249,9 @@ impl FlintButton {
         if !icon_only {
             button = button.child(self.label);
         }
+        if let Some(text) = self.tooltip {
+            button = attach_tooltip(button, text);
+        }
         button
     }
 }
@@ -302,6 +316,15 @@ mod tests {
         let _ = FlintButton::icon_only(FlintIconName::Search)
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Md)
+            .render(&palette);
+        // 带 Tooltip 的图标按钮与禁用按钮同样纯构造。
+        let _ = FlintButton::icon_only(FlintIconName::Search)
+            .variant(ButtonVariant::Ghost)
+            .tooltip("Find in Files  Ctrl+Shift+F")
+            .render(&palette);
+        let _ = FlintButton::new("Commit")
+            .disabled(true)
+            .tooltip("No staged changes")
             .render(&palette);
     }
 }

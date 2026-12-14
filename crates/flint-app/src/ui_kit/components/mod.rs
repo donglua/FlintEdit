@@ -15,6 +15,7 @@ pub mod overlay;
 pub mod panel_header;
 pub mod pill;
 pub mod split_pane;
+pub mod tooltip;
 
 pub use button::{style_for as button_style_for, ButtonSize, ButtonStyle, ButtonVariant, FlintButton};
 pub use card::{
@@ -26,4 +27,5 @@ pub use empty_state::empty_state;
 pub use overlay::{overlay_backdrop, overlay_card, OverlayFocus};
 pub use panel_header::{panel_header, PANEL_HEADER_HEIGHT};
 pub use pill::{pill, pill_style, PillTone};
+pub use tooltip::{attach_tooltip, tooltip_label, TOOLTIP_DELAY};
 pub use split_pane::{clamp_ratio, SplitDirection, SplitPane, SPLIT_RATIO_MAX, SPLIT_RATIO_MIN};
