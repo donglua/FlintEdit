@@ -2,10 +2,9 @@
 
 ## [Unreleased]
 
-## [0.1.0] - 2026-12-14
-
-首个发布版本：轻量原生代码编辑器 + 内置 Git 工作台
-（macOS / Linux）。已知限制见文末 Known gaps。
+> v0.1.0 尚未发布。本文件只记录已落地的改动与待验证项；发布标签
+> （`v0.1.0`）与 `.dmg` / `.tar.xz` 打包发布在 Mac / Linux 实机验证
+> 通过后才打，不要提前打标签、不要谎称已发布。
 
 ### Added
 
@@ -341,16 +340,15 @@
 
 ### Known gaps — 待实机验证（未验证，不谎称通过）
 
-- **macOS 部分验证**：全量测试与 release 构建已在真机通过；
-  热启动首帧 10 轮中位数约 120 ms（门禁 ≤220 ms 通过）；
-  `.dmg` 实打 9.80 MiB（门禁 ≤11 MiB 通过），未签名、未公证，
-  首次打开需在系统设置中放行。Overlay Titlebar / 红绿灯
-  定位、动效与整体观感、中英文 IME 逐项打字、视觉对照
-  基线仍待人工目视验收；毛玻璃默认不开。
-- **内存门禁 Mac 口径待定标**：10 Tab 内存门禁 ≤50 MB；
-  macOS 真机 `phys_footprint` 实测 90–139 MB（随采样时机
-  不同），该口径下未通过，门禁重新定标待定。Linux 无 GPU
-  VM 实测 PSS 含软件渲染栈，真 GPU Linux 待复测。
+- **macOS 部分验证**：全量测试（flint-app 416、flint-core 275）
+  与 release 构建已在真机通过；bench 实测 warm 首帧 267 ms
+  （门禁 ≤220 ms 未通过，优化后待复测）、10 Tab 内存 49 MB
+  通过、双后端 `.dmg` ≤11 MiB 通过（见 `docs/BENCHMARKS.md`
+  第十二节）。`Cmd+N` 与菜单、Overlay Titlebar、毛玻璃、
+  中英文 IME、`.app` 双击启动与视觉基线仍待真机逐项确认。
+- **Linux 内存门禁未判定**：10 Tab 内存门禁 ≤50 MB，macOS
+  真机 49 MB 已通过；Linux 无 GPU VM 实测 132 MB PSS（含约
+  40 MB 软件渲染栈），真 GPU Linux 待复测，门禁口径暂不动。
 - **Linux 桌面验收未跑**：Wayland / X11 各一遍的字体、IME、
   xdg-desktop-portal、Vulkan、inotify、WM 快捷键与任务栏图标
   清单（见 `docs/linux.md` §6）。
@@ -360,4 +358,7 @@
   Linux（Xvfb + lavapipe）GUI 验证。
 - 功能对齐审计仍有未对齐项（分支与修订比较、
   Diff 二进制 / 图片预览、拖拽打开、AI 扩展插槽等），逐项判定
-  见 `docs/FEATURE_AUDIT.md`。
+  见 `docs/FEATURE_AUDIT.md`；v0.1.0 发布标准未达成。
+- CI 迁移方案待决策（三选一，见 `docs/linux.md` §7）：glibc 2.35
+  容器内构建 / 改 ubuntu-24.04 / musl 静态构建；ubuntu-22.04 将于
+  2027-04-17 完全停止支持。

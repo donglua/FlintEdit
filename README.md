@@ -60,7 +60,7 @@ FlintEdit/
 ## 验证状态（Linux 与 macOS 分开）
 
 功能对齐审计与修复批次 1–4 的逐项判定见 [docs/FEATURE_AUDIT.md](docs/FEATURE_AUDIT.md)。
-**v0.1.0 已发布**（2026-12-14，标签 `v0.1.0`）。已知限制：内存门禁 Mac 口径待定标、macOS 产物未签名未公证、视觉验收待人工目视（见 CHANGELOG Known gaps）。
+**v0.1.0 尚未发布**，未打标签。
 
 ### Linux（已验证 / 未验证）
 
@@ -75,12 +75,11 @@ FlintEdit/
 - [ ] 字体 / IME / xdg-desktop-portal / Vulkan / inotify / WM 快捷键验收（Wayland 与 X11 各一遍，清单见 [docs/linux.md](docs/linux.md) §6）
 - [ ] 任务栏图标实机显示（Wayland / X11 桌面环境）
 
-### macOS（部分已实机验证）
+### macOS（全部待实机验证）
 
-- [x] `cargo test` 全绿、`flint` 可编译运行（`flint <file>` / `flint <dir>` / 无参数恢复窗口，真机通过）
+- [ ] `cargo test` 全绿、`flint` 可编译运行（`flint <file>` / `flint <dir>` / 无参数恢复窗口）
 - [ ] `Cmd+N` 新建窗口与文件菜单「新建窗口」（代码分支已实现，未在 Mac 上验证）
-- [x] 热启动首帧 10 轮中位数约 120 ms ≤ 220 ms、Release `.dmg` 实打 9.80 MiB ≤ 11 MiB（真机实测）
-- [ ] 10 Tab 内存 ≤ 50 MB：macOS `phys_footprint` 实测 90–139 MB，该口径下未通过，门禁重新定标待定
+- [ ] 热启动 ≤ 220 ms、10 Tab 内存 ≤ 50 MB、Release `.dmg` ≤ 11 MiB（执行 `bash scripts/bench_gpui.sh` 实测回填；`packaging/macos/Info.plist` 与 `scripts/package_macos.sh` 已入仓，打包尚未在 Mac 实机运行验证）
 - macOS 打包：`bash scripts/package_macos.sh`（仓库快照推送不保留脚本可执行位，统一用 `bash` 运行）组装 `FlintEdit.app` 并产出 `release-assets/FlintEdit-<ver>-macos-<arch>.dmg`，脚本按 ≤ 11 MiB 门禁判定；产物未签名、未公证
 - [ ] 实机探针：Overlay Titlebar（`appears_transparent` + 红绿灯定位）与毛玻璃（`Blurred`）稳定性；毛玻璃默认不开
 - [ ] 中英文 IME 人工验收
