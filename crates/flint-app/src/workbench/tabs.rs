@@ -1410,6 +1410,21 @@ impl TabHost {
         }
     }
 
+    /// 按方向（`+1` 下一个 / `-1` 上一个）在 Diff 与已打开文件 Tab 间循环切换。
+    pub fn step_tab(&mut self, delta: isize, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        match next_tab_target(
+            self.is_diff_open(),
+            self.showing_diff,
+            self.tabs.active,
+            self.tabs.tabs.len(),
+            delta,
+        ) {
+            Some(TabStepTarget::Diff) => self.show_diff(cx),
+            Some(TabStepTarget::File(index)) => self.activate(index, window, cx),
+            None => {}
+        }
+    }
+
     /// 文件 / 目录重命名后，让已打开 Tab 的路径跟随新位置。
     ///
     /// 目录重命名影响其下全部 Tab（按段边界前缀映射，见
@@ -2049,6 +2064,44 @@ fn reconcile_pending_after_close(
         Some(active_index)
     } else {
         adjusted
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabStepTarget {
+    Diff,
+    File(usize),
+}
+
+pub fn next_tab_target(
+    has_diff: bool,
+    showing_diff: bool,
+    active: usize,
+    tab_count: usize,
+    delta: isize,
+) -> Option<TabStepTarget> {
+    let total = tab_count + usize::from(has_diff);
+    if total == 0 || delta == 0 {
+        return None;
+    }
+    let current = if has_diff {
+        if showing_diff {
+            0
+        } else {
+            active.min(tab_count.saturating_sub(1)) + 1
+        }
+    } else {
+        active.min(tab_count.saturating_sub(1))
+    };
+    let next = (current as isize + delta).rem_euclid(total as isize) as usize;
+    if has_diff {
+        if next == 0 {
+            Some(TabStepTarget::Diff)
+        } else {
+            Some(TabStepTarget::File(next - 1))
+        }
+    } else {
+        Some(TabStepTarget::File(next))
     }
 }
 
@@ -3377,5 +3430,30 @@ mod tests {
         assert!(can_convert_encoding(false, false, true, false).is_err());
         assert!(can_convert_encoding(false, false, false, true).is_err());
         assert!(can_convert_encoding(false, false, false, false).is_ok());
+    }
+
+    #[test]
+    fn next_tab_target_cycles_across_diff_and_file_tabs() {
+        assert_eq!(next_tab_target(false, false, 0, 0, 1), None);
+        assert_eq!(
+            next_tab_target(false, false, 0, 3, 1),
+            Some(TabStepTarget::File(1))
+        );
+        assert_eq!(
+            next_tab_target(false, false, 0, 3, -1),
+            Some(TabStepTarget::File(2))
+        );
+        assert_eq!(
+            next_tab_target(true, true, 0, 2, 1),
+            Some(TabStepTarget::File(0))
+        );
+        assert_eq!(
+            next_tab_target(true, false, 1, 2, 1),
+            Some(TabStepTarget::Diff)
+        );
+        assert_eq!(
+            next_tab_target(true, true, 0, 2, -1),
+            Some(TabStepTarget::File(1))
+        );
     }
 }

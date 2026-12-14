@@ -802,6 +802,7 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(k(M, "r"), RefreshStatus, None),
         KeyBinding::new(k(M, "enter"), Commit, None),
         KeyBinding::new(k(M, "k"), Commit, None),
+        KeyBinding::new(k(ALT_MOD, "k"), CommitAndPush, None),
         KeyBinding::new(k(ALT_MOD, "m"), ToggleAmend, None),
         // ---- P1（RFC-004）键位调整，见 decisions 文档 §9 ----
         //
@@ -836,6 +837,14 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(k(MS, "d"), ToggleDiffMode, None),
         KeyBinding::new(k(MS, "v"), ToggleMarkdownPreview, None),
         KeyBinding::new(k(M, "j"), ToggleBottomBar, None),
+        KeyBinding::new(k(MS, "f12"), ToggleToolWindows, None),
+        KeyBinding::new(k(M, "="), ZoomInFont, None),
+        KeyBinding::new(k(M, "-"), ZoomOutFont, None),
+        // Tab 循环切换（JetBrains Cmd+Shift+]/[ 及 Ctrl+Tab / Ctrl+Shift+Tab）
+        KeyBinding::new(k(MS, "]"), NextTab, None),
+        KeyBinding::new(k(MS, "["), PrevTab, None),
+        KeyBinding::new("ctrl-tab", NextTab, None),
+        KeyBinding::new("ctrl-shift-tab", PrevTab, None),
         // ---- NavRail（Phase 2，RFC-001 §4.3）----
         //
         // Files ⌘1、Changes ⌘0、Stash ⌘2 在顶部，Git Log ⌘9 与 Settings ⌘,
@@ -985,10 +994,16 @@ mod key_binding_tests {
             ("s", "flint::SaveFile"),
             ("w", "flint::CloseTab"),
             ("k", "flint::Commit"),
+            ("alt-k", "flint::CommitAndPush"),
             ("t", "flint::Pull"),
             ("shift-k", "flint::OpenPushDialog"),
             ("shift-m", "flint::OpenMergeResolver"),
             ("alt-m", "flint::ToggleAmend"),
+            ("shift-f12", "flint::ToggleToolWindows"),
+            ("=", "flint::ZoomInFont"),
+            ("-", "flint::ZoomOutFont"),
+            ("shift-]", "flint::NextTab"),
+            ("shift-[", "flint::PrevTab"),
             (",", "flint::OpenSettings"),
         ] {
             let expected = format!("{primary}-{key}");

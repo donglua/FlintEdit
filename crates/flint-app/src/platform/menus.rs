@@ -243,6 +243,24 @@ pub mod app_actions {
             ShowAllApps,
             /// 关于 FlintEdit。
             ShowAbout,
+            /// 提交并推送（Cmd+Alt+K）。
+            CommitAndPush,
+            /// 隐藏 / 恢复工具栏面板（Cmd+Shift+F12）。
+            ToggleToolWindows,
+        ]
+    );
+
+    gpui_kit::actions!(
+        flint,
+        [
+            /// 切换到下一个 Tab。
+            NextTab,
+            /// 切换到上一个 Tab。
+            PrevTab,
+            /// 放大编辑器字号（Cmd+=）。
+            ZoomInFont,
+            /// 缩小编辑器字号（Cmd+-）。
+            ZoomOutFont,
         ]
     );
 }
@@ -315,6 +333,7 @@ pub fn install(cx: &mut App) {
         MenuItem::action("撤销回滚", UndoDiscard),
         MenuItem::separator(),
         MenuItem::action("提交", Commit),
+        MenuItem::action("提交并推送", CommitAndPush),
         MenuItem::action("切换 Amend", ToggleAmend),
         MenuItem::separator(),
         MenuItem::action("Fetch", Fetch),
@@ -341,6 +360,10 @@ pub fn install(cx: &mut App) {
         MenuItem::action("切换并排/统一视图", ToggleDiffMode),
         MenuItem::action("Markdown 预览切换", ToggleMarkdownPreview),
         MenuItem::action("显示/隐藏 Git 日志", ToggleBottomBar),
+        MenuItem::action("隐藏/恢复全部工具栏", ToggleToolWindows),
+        MenuItem::separator(),
+        MenuItem::action("放大编辑器字号", ZoomInFont),
+        MenuItem::action("缩小编辑器字号", ZoomOutFont),
         MenuItem::separator(),
         MenuItem::action("提交拓扑图", OpenGitGraph),
         MenuItem::action("文件历史", OpenFileHistory),
@@ -359,6 +382,8 @@ pub fn install(cx: &mut App) {
         MenuItem::action("切换全屏", ToggleFullscreen),
         MenuItem::separator(),
         MenuItem::action("循环切换窗口", CycleWindows),
+        MenuItem::action("下一个 Tab", NextTab),
+        MenuItem::action("上一个 Tab", PrevTab),
         MenuItem::action("新建窗口", NewWindow),
     ]);
 

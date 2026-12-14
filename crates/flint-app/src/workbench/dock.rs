@@ -167,6 +167,8 @@ pub struct Workbench {
     pub workspace_mode: WorkspaceMode,
     /// NavRail 当前高亮项。
     nav_rail_active: NavRailItem,
+    /// 左栏当前是否展开（`ToggleToolWindows` 可整体收起与恢复）。
+    left_open: bool,
     /// 左栏当前实际挂载的面板（单面板组，见 `show_left_panel`）。
     left_shown: NavRailItem,
     /// 中心当前实际挂载的面板（单面板组，见 `show_center_panel`）。
@@ -308,6 +310,7 @@ impl Workbench {
             appearance_subscription: None,
             workspace_mode: WorkspaceMode::Directory,
             nav_rail_active: NavRailItem::Files,
+            left_open: true,
             left_shown: NavRailItem::Files,
             center_shown: CenterKind::Editor,
             last_diff_gen: 0,
@@ -1531,9 +1534,11 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !needs_rebuild(self.left_shown, item, force) {
+        let reopen = !self.left_open;
+        if !needs_rebuild(self.left_shown, item, force || reopen) {
             return;
         }
+        self.left_open = true;
         self.left_shown = item;
         self.dock_area.update(cx, |area, cx| {
             area.set_dock(
@@ -1544,7 +1549,61 @@ impl Workbench {
                 window,
                 cx,
             );
+            if reopen {
+                area.set_dock_size(DockPlacement::Left, LEFT_DOCK_WIDTH, window, cx);
+            }
         });
+    }
+
+    /// 隐藏或恢复全部工具栏（左栏 + 底栏，对应 JetBrains `Cmd/Ctrl+Shift+F12`）。
+    pub fn toggle_tool_windows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.left_open || self.bottom_open {
+            if self.left_open {
+                self.dock_area.update(cx, |area, cx| {
+                    area.remove_dock(DockPlacement::Left, window, cx);
+                });
+                self.left_open = false;
+            }
+            self.close_bottom_drawer(window, cx);
+            cx.notify();
+            return;
+        }
+        match self.left_shown {
+            NavRailItem::Changes if self.effective_mode(cx).is_git() => {
+                let panel = self.changes_panel.clone();
+                self.show_left_panel(NavRailItem::Changes, panel, true, window, cx);
+            }
+            NavRailItem::Stash if self.effective_mode(cx).is_git() => {
+                let stash = self.ensure_stash_panel(window, cx);
+                self.show_left_panel(NavRailItem::Stash, stash, true, window, cx);
+            }
+            _ => {
+                let panel = self.left_panel.clone();
+                self.show_left_panel(NavRailItem::Files, panel, true, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// 步进调整编辑器字号（并持久到设置，保证 Settings 面板同步）。
+    fn step_editor_font(&mut self, delta: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let mut settings = AppSettings::load();
+        let next = (settings.mono_font_size_px + delta).clamp(
+            crate::workbench::settings::MONO_FONT_SIZE_MIN,
+            crate::workbench::settings::MONO_FONT_SIZE_MAX,
+        );
+        if (next - settings.mono_font_size_px).abs() < f32::EPSILON {
+            return;
+        }
+        settings.mono_font_size_px = next;
+        let _ = settings.save();
+        theme::set_font_sizes(settings.font_size_px, settings.mono_font_size_px);
+        theme::apply_preference(cx, self.theme_preference, theme::system_dark(window));
+        self.status_bar.update(cx, |sb, cx| {
+            sb.set_toast(format!("编辑器字号：{}px", next as i32), cx);
+            cx.notify();
+        });
+        cx.notify();
     }
 
     /// 把中心切换为指定面板（单面板组整体替换）。
@@ -4015,6 +4074,11 @@ impl Render for Workbench {
                     panel.try_commit(false, cx);
                 });
             }))
+            .on_action(cx.listener(|this, _: &CommitAndPush, _window, cx| {
+                this.changes_panel.update(cx, |panel, cx| {
+                    panel.try_commit(true, cx);
+                });
+            }))
             .on_action(cx.listener(|this, _: &ToggleAmend, window, cx| {
                 this.changes_panel.update(cx, |panel, cx| {
                     panel.toggle_amend(window, cx);
@@ -4191,6 +4255,25 @@ impl Render for Workbench {
             }))
             .on_action(cx.listener(|this, _: &ToggleBottomBar, window, cx| {
                 this.toggle_bottom(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleToolWindows, window, cx| {
+                this.toggle_tool_windows(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| {
+                this.show_editor(window, cx);
+                this.tab_host
+                    .update(cx, |host, cx| host.step_tab(1, Some(window), cx));
+            }))
+            .on_action(cx.listener(|this, _: &PrevTab, window, cx| {
+                this.show_editor(window, cx);
+                this.tab_host
+                    .update(cx, |host, cx| host.step_tab(-1, Some(window), cx));
+            }))
+            .on_action(cx.listener(|this, _: &ZoomInFont, window, cx| {
+                this.step_editor_font(1.0, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOutFont, window, cx| {
+                this.step_editor_font(-1.0, window, cx);
             }))
             // ---- NavRail 快捷键（Phase 2，RFC-001 §4.3）----
             //
