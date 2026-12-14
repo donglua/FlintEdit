@@ -337,13 +337,15 @@ pub fn flatten_merge_regions(regions: &[MergeRegion]) -> Vec<MergeRow> {
             resolved: region.resolution.is_resolved() || !is_conflict,
         });
 
+        // Result 栏：已解决时逐行给出最终内容；未解决时整段留白。
+        let result_lines: Option<Vec<String>> = region.resolved_lines();
+        let result_len = result_lines.as_ref().map_or(0, Vec::len);
         let span = region
             .ours
             .len()
             .max(region.theirs.len())
-            .max(region.base.len());
-        // Result 栏：已解决时逐行给出最终内容；未解决时整段留白。
-        let result_lines: Option<Vec<String>> = region.resolved_lines();
+            .max(region.base.len())
+            .max(result_len);
 
         for line in 0..span {
             rows.push(MergeRow::Content {
@@ -767,7 +769,7 @@ fn render_merge_row(
                 .items_center()
                 .justify_between()
                 .w_full()
-                .h(px(22.))
+                .h(px(crate::ui_kit::theme::editor_line_height().max(24.0)))
                 .px_2()
                 .bg(region_bg(kind, resolved, colors))
                 .border_t_1()
@@ -910,7 +912,7 @@ fn render_merge_row(
                 .flex()
                 .flex_row()
                 .w_full()
-                .h(px(crate::ui_kit::theme::editor_line_height()))
+                .h(px(crate::ui_kit::theme::editor_line_height().max(24.0)))
                 .child(cell(ours, colors.text, None))
                 .child(
                     div()
@@ -1192,5 +1194,27 @@ mod tests {
         view.fail_saving("写入失败".to_string());
         assert!(!view.saving);
         assert_eq!(view.error.as_deref(), Some("写入失败"));
+    }
+
+    #[test]
+    fn accept_both_preserves_all_resolved_result_lines_without_truncation() {
+        let mut view = MergeView::new();
+        view.load(MergeFile {
+            path: "f.rs".into(),
+            is_binary: false,
+            regions: vec![conflict(&["o1", "o2"], &["t1", "t2", "t3"])],
+        });
+        assert!(
+            view.apply_region_resolution(0, ConflictResolution::AcceptBoth { ours_first: true })
+        );
+        let result_rows: Vec<String> = view
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                MergeRow::Content { result: Some(s), .. } => Some(s.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(result_rows, vec!["o1", "o2", "t1", "t2", "t3"]);
     }
 }
