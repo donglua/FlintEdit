@@ -13,6 +13,10 @@
 //! `~/.local/share/flintedit`）。文件缺失、损坏或字段非法时整份
 //! 回落到默认值，绝不 panic——设置文件坏了不能导致应用起不来。
 //!
+//! 模态窗为左分类导航 + 右卡片分组形态（外观：主题与字号；
+//! Git：Pull 策略），卡片与导航样式走 `ui_kit` 的 `group_card`
+//! / `nav_item` 原语，规范见 `docs/DESIGN.md` §8。
+//!
 //! 模态窗用已有的 `OverlayCard`（`BoxShadow` 投影）与 BranchPopover
 //! 同一套焦点往返写法：打开时记住焦点，关闭时还回去。改动即保存、
 //! 即生效：主题变更发 `SettingsEvent::ThemeChanged`，由 `Workbench`
@@ -29,7 +33,13 @@ use flint_core::git::push::PullStrategy;
 use crate::ui_kit::app_data_dir;
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme::{self, ThemePreference};
-use crate::workbench::dialog_shell as shell;
+
+/// 设置模态宽度（px）：左分类导航 + 右卡片分组需要比列表型
+/// 弹窗（`dialog_shell::DIALOG_WIDTH` 560px）更宽，见
+/// `docs/DESIGN.md` §8。
+pub const SETTINGS_WIDTH: f32 = 720.0;
+/// 设置模态左栏分类导航宽度（px）。
+pub const SETTINGS_NAV_WIDTH: f32 = 180.0;
 
 /// 界面字号范围（px）：小于 11 读着费劲，大于 18 会撑坏 40px TabBar 与面板头。
 pub const UI_FONT_SIZE_MIN: f32 = 11.0;
@@ -140,10 +150,20 @@ impl EventEmitter<SettingsEvent> for SettingsModal {}
 ///
 /// 把焦点移进卡片；关闭（Esc / 回车 / 关闭按钮 / 点击遮罩）时经
 /// `hide_and_restore` 把焦点还回去。改动即保存、即生效，与面板时代一致。
+/// 设置分类（左栏导航）：外观（主题 + 字号）与 Git（Pull 策略）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsCategory {
+    #[default]
+    Appearance,
+    Git,
+}
+
 pub struct SettingsModal {
     pub open: bool,
     pub focus: Option<FocusHandle>,
     settings: AppSettings,
+    /// 当前选中的分类（跨开关保留，回到上次看的页）。
+    category: SettingsCategory,
     /// 打开前焦点的往返状态机（与 BranchPopover 同一套写法）。
     overlay_focus: OverlayFocus,
 }
@@ -154,6 +174,7 @@ impl SettingsModal {
             open: false,
             focus: None,
             settings: AppSettings::default(),
+            category: SettingsCategory::default(),
             overlay_focus: OverlayFocus::new(),
         }
     }
@@ -218,15 +239,17 @@ impl SettingsModal {
             .items_center()
             .gap_2()
             .px_2()
-            .py_1()
+            .py_1p5()
+            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
             .cursor_pointer()
             .text_size(px(crate::ui_kit::theme::ui_font_size()))
             .text_color(if selected {
                 colors.text
             } else {
-                colors.text_muted
+                colors.text_secondary
             })
-            .hover(|s| s.bg(colors.surface_hover))
+            .when(selected, |d| d.bg(colors.surface_active))
+            .when(!selected, |d| d.hover(|s| s.bg(colors.surface_hover)))
             .child(
                 div()
                     .w(px(6.))
@@ -267,15 +290,17 @@ impl SettingsModal {
             .items_center()
             .gap_2()
             .px_2()
-            .py_1()
+            .py_1p5()
+            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
             .cursor_pointer()
             .text_size(px(crate::ui_kit::theme::ui_font_size()))
             .text_color(if selected {
                 colors.text
             } else {
-                colors.text_muted
+                colors.text_secondary
             })
-            .hover(|s| s.bg(colors.surface_hover))
+            .when(selected, |d| d.bg(colors.surface_active))
+            .when(!selected, |d| d.hover(|s| s.bg(colors.surface_hover)))
             .child(
                 div()
                     .w(px(6.))
@@ -311,7 +336,7 @@ impl SettingsModal {
             .items_center()
             .justify_between()
             .px_2()
-            .py_1()
+            .py_1p5()
             .text_size(px(crate::ui_kit::theme::ui_font_size()))
             .text_color(colors.text)
             .child(SharedString::from(label.to_string()))
@@ -328,10 +353,10 @@ impl SettingsModal {
                                 if is_mono { "mono" } else { "ui" }
                             ))))
                             .px_2()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                             .cursor_pointer()
-                            .bg(colors.surface_hover)
-                            .text_color(colors.text_muted)
+                            .bg(colors.surface_active)
+                            .text_color(colors.text)
                             .child("−")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.step_font_size(is_mono, -1.0, cx);
@@ -353,10 +378,10 @@ impl SettingsModal {
                                 if is_mono { "mono" } else { "ui" }
                             ))))
                             .px_2()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                             .cursor_pointer()
-                            .bg(colors.surface_hover)
-                            .text_color(colors.text_muted)
+                            .bg(colors.surface_active)
+                            .text_color(colors.text)
                             .child("+")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.step_font_size(is_mono, 1.0, cx);
@@ -382,15 +407,31 @@ impl SettingsModal {
         cx.notify();
     }
 
-    /// 小节标题（12px 次要文字，全大写不是必须的，这里只做视觉分区）。
-    fn section_title(label: &str, colors: &theme::FlintEditColors) -> Div {
-        div()
-            .px_2()
-            .pt_2()
-            .pb_1()
-            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-            .text_color(colors.text_muted)
-            .child(SharedString::from(label.to_string()))
+    /// 卡片内行分隔线：发丝线、左右内缩与行内边距对齐。
+    fn row_divider(colors: &theme::FlintEditColors) -> Div {
+        div().mx_2().h(px(1.)).bg(colors.border_hairline)
+    }
+
+    /// 左栏分类导航项（样式走 `nav_item` 原语，点击切分类）。
+    fn category_nav_item(
+        &self,
+        category: SettingsCategory,
+        label: &'static str,
+        colors: &theme::FlintEditColors,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        nav_item(label, self.category == category, colors)
+            .id(ElementId::Name(SharedString::from(format!(
+                "settings-nav-{}",
+                match category {
+                    SettingsCategory::Appearance => "appearance",
+                    SettingsCategory::Git => "git",
+                }
+            ))))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.category = category;
+                cx.notify();
+            }))
     }
 }
 
@@ -415,11 +456,10 @@ impl Render for SettingsModal {
             .flex_row()
             .items_center()
             .justify_between()
-            .px_2()
-            .py_1()
             .child(
                 div()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                    .text_size(px(crate::ui_kit::theme::TEXT_MD))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colors.text)
                     .child("设置"),
             )
@@ -440,7 +480,7 @@ impl Render for SettingsModal {
                             .id("settings-modal-close")
                             .px_1()
                             .py_0p5()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                             .cursor_pointer()
                             .text_color(colors.text_muted)
                             .hover(|s| s.bg(colors.surface_hover))
@@ -452,25 +492,95 @@ impl Render for SettingsModal {
                     ),
             );
 
+        // 左分类导航 + 右卡片分组（`docs/DESIGN.md` §8）：导航
+        // 样式走 `nav_item` 原语，右栏每小节一张 `group_card`。
+        let nav = div()
+            .w(px(SETTINGS_NAV_WIDTH))
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap_1()
+            .child(self.category_nav_item(SettingsCategory::Appearance, "外观", &colors, cx))
+            .child(self.category_nav_item(SettingsCategory::Git, "Git", &colors, cx));
+
+        let content = match self.category {
+            SettingsCategory::Appearance => div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .gap_4()
+                .child(group_card(
+                    vec![
+                        card_section_title("主题", &colors).into_any_element(),
+                        self.theme_row(ThemePreference::System, "跟随系统", &colors, cx)
+                            .into_any_element(),
+                        Self::row_divider(&colors).into_any_element(),
+                        self.theme_row(ThemePreference::Dark, "深色", &colors, cx)
+                            .into_any_element(),
+                        Self::row_divider(&colors).into_any_element(),
+                        self.theme_row(ThemePreference::Light, "浅色", &colors, cx)
+                            .into_any_element(),
+                    ],
+                    &colors,
+                ))
+                .child(group_card(
+                    vec![
+                        card_section_title("字号", &colors).into_any_element(),
+                        self.font_stepper("界面字号", settings.font_size_px, false, &colors, cx)
+                            .into_any_element(),
+                        Self::row_divider(&colors).into_any_element(),
+                        self.font_stepper(
+                            "编辑器字号",
+                            settings.mono_font_size_px,
+                            true,
+                            &colors,
+                            cx,
+                        )
+                        .into_any_element(),
+                    ],
+                    &colors,
+                )),
+            SettingsCategory::Git => div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .gap_4()
+                .child(group_card(
+                    vec![
+                        card_section_title("Pull 策略", &colors).into_any_element(),
+                        self.pull_strategy_row(PullStrategy::Merge, "合并（Merge）", &colors, cx)
+                            .into_any_element(),
+                        Self::row_divider(&colors).into_any_element(),
+                        self.pull_strategy_row(PullStrategy::Rebase, "变基（Rebase）", &colors, cx)
+                            .into_any_element(),
+                        div()
+                            .px_2()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .child("本地与远程分叉时 Pull 的整合方式；可快进时不受此设置影响。")
+                            .into_any_element(),
+                    ],
+                    &colors,
+                )),
+        };
+
+        // 主体最小高度按外观页两张卡片定，切换分类时卡片不跳高。
+        let body = div()
+            .flex()
+            .flex_row()
+            .gap_5()
+            .min_h(px(320.))
+            .child(nav)
+            .child(content);
+
         let mut card = overlay_card(vec![header.into_any_element()], &colors)
             .id("settings-modal-card")
-            .w(px(shell::DIALOG_WIDTH))
-            .p_3()
-            .gap_2()
-            .child(Self::section_title("主题", &colors))
-            .child(self.theme_row(ThemePreference::System, "跟随系统", &colors, cx))
-            .child(self.theme_row(ThemePreference::Dark, "深色", &colors, cx))
-            .child(self.theme_row(ThemePreference::Light, "浅色", &colors, cx))
-            .child(Self::section_title("Pull 策略", &colors))
-            .child(self.pull_strategy_row(PullStrategy::Merge, "合并（Merge）", &colors, cx))
-            .child(self.pull_strategy_row(PullStrategy::Rebase, "变基（Rebase）", &colors, cx))
-            .child(Self::section_title("字号", &colors))
-            .child(self.font_stepper("界面字号", settings.font_size_px, false, &colors, cx))
-            .child(self.font_stepper("编辑器字号", settings.mono_font_size_px, true, &colors, cx))
+            .w(px(SETTINGS_WIDTH))
+            .p_5()
+            .gap_4()
+            .child(body)
             .child(
                 div()
-                    .px_2()
-                    .py_2()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
                     .child(SharedString::from(format!(
@@ -596,6 +706,14 @@ mod tests {
             Some("settings.json")
         );
         assert!(path.starts_with(app_data_dir()), "设置应在应用数据目录下");
+    }
+
+    #[test]
+    fn settings_modal_defaults_to_appearance_category() {
+        let modal = SettingsModal::new();
+        assert_eq!(modal.category, SettingsCategory::Appearance);
+        // 左导航 + 右卡片的宽度关系：导航占小头，内容区为其两倍以上。
+        assert!(SETTINGS_NAV_WIDTH * 2.0 < SETTINGS_WIDTH);
     }
 
     #[test]
