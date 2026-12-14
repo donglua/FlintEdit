@@ -344,6 +344,7 @@ fn render_tree_row(
             .items_center()
             .justify_center()
             .text_color(colors.text_muted)
+            .opacity(0.75)
             .child(if is_dir {
                 if row.expanded {
                     icon(FlintIconName::ChevronDown).into_any_element()
@@ -407,17 +408,27 @@ fn render_tree_row(
         }
     });
 
+    let is_hidden = row.label.starts_with('.');
+    let label_color = if selected {
+        colors.text
+    } else if is_hidden {
+        colors.text_muted
+    } else if is_dir {
+        colors.text_secondary
+    } else {
+        colors.text
+    };
     line.child(
         div()
             .flex_1()
             .overflow_hidden()
             .text_size(px(crate::ui_kit::theme::ui_font_size()))
-            .font_weight(if is_dir {
-                FontWeight::SEMIBOLD
+            .font_weight(if is_dir && !is_hidden {
+                FontWeight::MEDIUM
             } else {
                 FontWeight::NORMAL
             })
-            .text_color(colors.text)
+            .text_color(label_color)
             .child(SharedString::from(row.label.clone())),
     )
     .child(
