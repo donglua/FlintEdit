@@ -51,20 +51,23 @@ impl BlameLine {
 /// \t<the line content>
 /// ```
 ///
-/// 判定「新记录开始」用「行首是 40 位十六进制 oid」而不是「遇到 `author `」：
-/// 文件内容行（以 `\t` 开头）里可能出现任意文本，但绝不会以 40 位 hex + 空格开头。
+/// 判定「新记录开始」用「行首是完整 oid」而不是「遇到 `author `」：
+/// 文件内容行（以 `\t` 开头）里可能出现任意文本，但绝不会以完整
+/// oid + 空格开头。oid 长度随仓库对象格式：SHA-1 为 40 位，
+/// SHA-256 为 64 位，两种都必须认——只认 40 位时 SHA-256 仓库的
+/// blame 输出会被整份跳过，表现为「没有任何 blame 数据」。
 pub fn parse_blame_porcelain(raw: &str) -> Vec<BlameLine> {
     /// 判定是否为 porcelain 记录头。
     ///
-    /// 真正的记录头是 40 位小写 hex（`--line-porcelain` 下偶见 `^` 前缀的
-    /// boundary 标记，这里一并容错）。
+    /// 真正的记录头是 40 位（SHA-1）或 64 位（SHA-256）小写 hex
+    ///（`--line-porcelain` 下偶见 `^` 前缀的 boundary 标记，这里一并容错）。
     fn is_record_header(line: &str) -> bool {
         let body = line.strip_prefix('^').unwrap_or(line);
         let mut parts = body.split(' ');
         let Some(oid) = parts.next() else {
             return false;
         };
-        oid.len() == 40 && oid.bytes().all(|b| b.is_ascii_hexdigit())
+        matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit())
     }
 
     let mut out: Vec<BlameLine> = Vec::new();
@@ -227,6 +230,33 @@ filename f.rs
         assert!(lines[0].is_local());
     }
 
+    /// SHA-256 仓库的 oid 是 64 位，记录头必须同样被识别；
+    /// 全零的未提交标记也是 64 位。
+    #[test]
+    fn parses_sha256_oid_records() {
+        let oid = "a".repeat(64);
+        let zeros = "0".repeat(64);
+        let sample = format!(
+            "{oid} 1 1 1\nauthor Alice\nauthor-time 1700000100\nsummary first\nfilename f.rs\n\tline one\n{zeros} 2 2 1\nauthor Not Committed Yet\nauthor-time 1700000200\nsummary Version of f.rs from f.rs\nfilename f.rs\n\tline two\n"
+        );
+        let lines = parse_blame_porcelain(&sample);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].oid, oid);
+        assert_eq!(lines[0].short_oid, "aaaaaaa");
+        assert_eq!(lines[0].author, "Alice");
+        assert!(lines[1].is_local());
+    }
+
+    /// 长度既不是 40 也不是 64 的 hex 串不是记录头（内容行伪装）。
+    #[test]
+    fn rejects_non_oid_length_hex_headers() {
+        let sample = format!(
+            "{} 1 1 1\nauthor Mallory\nsummary fake\n",
+            "b".repeat(41)
+        );
+        assert!(parse_blame_porcelain(&sample).is_empty());
+    }
+
     #[test]
     fn empty_output_yields_no_lines() {
         assert!(parse_blame_porcelain("").is_empty());
@@ -315,6 +345,41 @@ filename f.rs
         assert_eq!(lines[0].short_oid.len(), 7);
         assert!(lines[0].timestamp > 0, "时间戳应被解析出来");
         assert_eq!(lines[0].author, "T");
+    }
+
+    /// 真实 SHA-256 仓库：64 位 oid 的 blame 必须能解析。
+    /// 本机 git 不支持 `--object-format=sha256` 时跳过（解析层
+    /// 已由 `parses_sha256_oid_records` 覆盖）。
+    #[test]
+    fn blame_real_sha256_repository() {
+        let dir = std::env::temp_dir().join(format!(
+            "flint_blame_sha256_{}_{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let init = Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["init", "-b", "main", "--object-format=sha256"])
+            .output()
+            .expect("spawn git");
+        if !init.status.success() {
+            let _ = fs::remove_dir_all(&dir);
+            return;
+        }
+        let r = TempRepo { dir };
+        r.git(&["config", "user.email", "t@flint.invalid"]);
+        r.git(&["config", "user.name", "T"]);
+        r.git(&["config", "commit.gpgsign", "false"]);
+        r.write("f.rs", "line1\n");
+        r.commit_all("first");
+        let repo = GitRepo::open(&r.dir).unwrap();
+        let lines = repo.blame_file("f.rs").unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].oid.len(), 64);
+        assert_eq!(lines[0].summary, "first");
     }
 
     /// 含中文与空格的文件路径必须能跑通。
