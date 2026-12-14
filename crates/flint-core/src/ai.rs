@@ -898,11 +898,41 @@ fn split_diff_sections(diff: &str) -> Vec<String> {
 }
 
 fn strip_binary_section(section: &str) -> String {
+    let header = section.lines().next().unwrap_or("");
     if section.contains("\nBinary files ") || section.contains("\nGIT binary patch") {
-        let header = section.lines().next().unwrap_or("").to_string();
         return format!("{header}\n[二进制文件，仅列文件名]\n");
     }
+    if is_generated_section(header) {
+        return format!("{header}\n[生成文件，仅列文件名]\n");
+    }
     section.to_string()
+}
+
+/// 生成文件判定（按 `diff --git` 头的新路径）：锁文件与压缩产物
+/// 的 diff 体积大且无语义信息，只列文件名。判定保守：只认已知
+/// 锁文件名、`.min.js` / `.min.css` 与 `.generated.` 标记，
+/// 普通源码不误伤。
+fn is_generated_section(header: &str) -> bool {
+    let Some(rest) = header.strip_prefix("diff --git ") else {
+        return false;
+    };
+    let path = rest.rsplit(" b/").next().unwrap_or(rest);
+    let base = path.rsplit('/').next().unwrap_or(path);
+    matches!(
+        base,
+        "Cargo.lock"
+            | "package-lock.json"
+            | "yarn.lock"
+            | "pnpm-lock.yaml"
+            | "bun.lockb"
+            | "Gemfile.lock"
+            | "composer.lock"
+            | "poetry.lock"
+            | "go.sum"
+            | "flake.lock"
+    ) || base.ends_with(".min.js")
+        || base.ends_with(".min.css")
+        || base.contains(".generated.")
 }
 
 /// Auto 语言推断：最近标题含 CJK 字符则中文，否则英文。
@@ -1144,6 +1174,12 @@ mod tests {
         let full = truncate_diff(diff, 10_000);
         assert!(!full.truncated);
         assert!(full.text.contains("二进制文件"));
+        let generated = truncate_diff(
+            "diff --git a/Cargo.lock b/Cargo.lock\n+name = \"x\"\n",
+            10_000,
+        );
+        assert!(generated.text.contains("生成文件"));
+        assert!(!generated.text.contains("name ="), "生成文件只列文件名");
         let small = truncate_diff(diff, 60);
         assert!(small.truncated);
         assert!(small.text.contains("已截断"));

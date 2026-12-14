@@ -133,6 +133,22 @@ pub(crate) fn validate_non_flag(arg: &str, label: &str) -> Result<()> {
     Ok(())
 }
 
+/// 暂存区（index vs HEAD）全量 Diff：原始 unified 文本与解析结果同源。
+///
+/// 原始文本供按文件截断后拼提示等文本消费方使用；`files` 供结构化
+/// 消费方使用。两者来自同一次 `git diff --cached`，口径恒一致。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedDiff {
+    pub raw: String,
+    pub files: Vec<FileDiff>,
+}
+
+impl StagedDiff {
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+}
+
 /// 系统 git CLI 的门面。
 ///
 /// 选择封装 CLI 而不是内嵌 libgit2，是为了天然继承用户本机的 SSH Agent、
@@ -444,6 +460,25 @@ impl GitRepo {
         Ok(parse_unified_diff(&raw).into_iter().next())
     }
 
+    /// 读取暂存区全量 Diff（`git diff --cached`，index vs HEAD）。
+    ///
+    /// 这是「将要提交的内容」的唯一口径：未暂存改动与未跟踪文件
+    /// 不入选，调用方不得以工作区 diff 冒充。`--find-renames`
+    /// 使重命名以 rename 头呈现而非删除+新增；空仓库无 HEAD 时
+    /// git 以空树为基准，暂存的新文件全部呈现为新增。
+    pub fn staged_diff(&self) -> Result<StagedDiff> {
+        let raw = self.run_string(&[
+            "diff",
+            "--cached",
+            "--no-color",
+            "--no-ext-diff",
+            "--find-renames",
+            "--unified=3",
+        ])?;
+        let files = parse_unified_diff(&raw);
+        Ok(StagedDiff { raw, files })
+    }
+
     /// 读取 Index（`:0:<path>`）中的原始内容。未进入 Index 时返回 `Ok(None)`。
     ///
     /// 与 [`crate::git::merge::GitRepo::merge_file`] 的 `read_stage` 是同一类
@@ -510,8 +545,7 @@ impl GitRepo {
         rel_path: &str,
         edited_text: &str,
     ) -> Result<Option<FileDiff>> {
-        static MEMDIFF_SEQ: std::sync::atomic::AtomicU64 =
-            std::sync::atomic::AtomicU64::new(0);
+        static MEMDIFF_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         struct TempDirGuard(PathBuf);
         impl Drop for TempDirGuard {
             fn drop(&mut self) {
@@ -1061,6 +1095,71 @@ mod tests {
             gr.diff_file("a.txt", false, 3).unwrap().unwrap().stats(),
             (1, 0)
         );
+    }
+
+    #[test]
+    fn staged_diff_only_includes_staged_changes() {
+        let repo = TempRepo::new("staged-only");
+        repo.write("a.txt", "one\n");
+        repo.write("b.txt", "bee\n");
+        repo.commit_all("init");
+        // a 暂存后又改工作区；b 只改工作区；c 未跟踪。
+        repo.write("a.txt", "one staged\n");
+        let gr = GitRepo::open(repo.path()).unwrap();
+        gr.stage_file("a.txt").unwrap();
+        repo.write("a.txt", "one staged plus unstaged\n");
+        repo.write("b.txt", "bee unstaged\n");
+        repo.write("c.txt", "untracked\n");
+
+        let staged = gr.staged_diff().unwrap();
+        assert_eq!(staged.files.len(), 1, "只有 a.txt 的暂存版本入选");
+        assert_eq!(staged.files[0].new_path, "a.txt");
+        assert!(staged.raw.contains("+one staged\n"));
+        assert!(!staged.raw.contains("plus unstaged"), "未暂存部分不得混入");
+        assert!(!staged.raw.contains("b.txt"));
+        assert!(!staged.raw.contains("c.txt"), "未跟踪文件不入选");
+    }
+
+    #[test]
+    fn staged_diff_reports_rename_and_binary() {
+        let repo = TempRepo::new("staged-rename-binary");
+        repo.write("old_name.txt", "line1\nline2\nline3\nline4\n");
+        repo.write("logo.bin", "placeholder\n");
+        repo.commit_all("init");
+        repo.git(&["mv", "old_name.txt", "new_name.txt"]);
+        // 二进制内容（含 NUL）暂存后应以 Binary files 头呈现。
+        fs::write(repo.path().join("logo.bin"), [0u8, 1, 2, 0, 3, 4]).unwrap();
+        let gr = GitRepo::open(repo.path()).unwrap();
+        gr.stage_file("logo.bin").unwrap();
+
+        let staged = gr.staged_diff().unwrap();
+        let renamed = staged
+            .files
+            .iter()
+            .find(|f| f.new_path == "new_name.txt")
+            .expect("重命名应以新路径入选");
+        assert_eq!(renamed.old_path, "old_name.txt");
+        assert!(staged.raw.contains("rename from old_name.txt"));
+        assert!(staged.raw.contains("rename to new_name.txt"));
+        let binary = staged
+            .files
+            .iter()
+            .find(|f| f.new_path == "logo.bin")
+            .expect("二进制文件应入选");
+        assert!(binary.is_binary);
+    }
+
+    #[test]
+    fn staged_diff_empty_without_staged_changes() {
+        let repo = TempRepo::new("staged-empty");
+        repo.write("a.txt", "one\n");
+        repo.commit_all("init");
+        repo.write("a.txt", "one unstaged\n");
+        repo.write("new.txt", "untracked\n");
+        let gr = GitRepo::open(repo.path()).unwrap();
+        let staged = gr.staged_diff().unwrap();
+        assert!(staged.is_empty());
+        assert!(staged.raw.trim().is_empty());
     }
 
     /// 核心能力验收：跨 Hunk 只暂存一行，再精准撤出该行。
@@ -2003,7 +2102,9 @@ mod tests {
             diff.raw_headers
         );
         assert!(
-            diff.raw_headers.iter().all(|h| !h.contains("flint_memdiff_")),
+            diff.raw_headers
+                .iter()
+                .all(|h| !h.contains("flint_memdiff_")),
             "raw_headers 不得残留临时文件路径: {:?}",
             diff.raw_headers
         );

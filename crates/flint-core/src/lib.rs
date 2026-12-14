@@ -73,6 +73,7 @@ pub use git::{
     RemoteInfo,
     RepoStatus,
     ResetMode,
+    StagedDiff,
     StashEntry,
     TagInfo,
 };
