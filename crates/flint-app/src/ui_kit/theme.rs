@@ -1005,6 +1005,15 @@ pub fn install(cx: &mut App) {
 ///（Dark `rgba(0,0,0,0.36)`、Light `rgba(35,42,52,0.16)`）。
 /// 模糊取 CSS `shadow-lg`（24px）的一半：GPUI 的 `blur_radius` 是高斯
 /// σ，CSS 的 blur 是 2σ，直接照抄会晕开一倍。Mac 实机视觉验收时再微调。
+/// 键盘焦点环：`accent` 色 1.5px 外扩投影。
+///
+/// 用投影而不是边框：边框会挤动内容 1px（无边框按钮聚焦时文字
+/// 跳动），投影不参与布局。只挂在 `focus_visible`（键盘导航）
+/// 样式上，鼠标点击不出现，与平台惯例一致。
+pub fn focus_ring(colors: &FlintEditColors) -> Vec<BoxShadow> {
+    vec![BoxShadow::new(px(0.), px(0.), colors.accent).spread_radius(px(1.5))]
+}
+
 pub fn overlay_shadow(colors: &FlintEditColors) -> Vec<BoxShadow> {
     let mut contact = colors.shadow;
     contact.a *= 0.55;

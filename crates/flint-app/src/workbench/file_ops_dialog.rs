@@ -425,7 +425,7 @@ impl FileOpsDialog {
 }
 
 impl Render for FileOpsDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
         let Some(mode) = self.mode.clone() else {
             return div().into_any_element();
@@ -489,7 +489,7 @@ impl Render for FileOpsDialog {
         }));
 
         let cancel =
-            shell::dialog_button("file-ops-cancel", tr("Cancel", "取消"), ButtonVariant::Secondary, cx)
+            shell::dialog_button("file-ops-cancel", tr("Cancel", "取消"), ButtonVariant::Secondary, window, cx)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.hide_and_restore(window, cx);
                 cx.emit(FileOpsEvent::Dismiss);
@@ -507,7 +507,7 @@ impl Render for FileOpsDialog {
             } else {
                 ButtonVariant::Primary
             },
-            cx,
+            window, cx,
         )
         .on_click(cx.listener(|this, _, window, cx| {
             let event = this.confirm();

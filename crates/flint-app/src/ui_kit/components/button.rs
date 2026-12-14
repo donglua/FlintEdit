@@ -56,6 +56,9 @@ pub struct ButtonStyle {
     pub border: Option<Hsla>,
     /// 悬停底色；`None` = 悬停不变。
     pub hover_bg: Option<Hsla>,
+    /// 按下底色；`None` = 按下不变。比悬停再深一阶（或回到实底），
+    /// 让「正在按」与「只是悬停」可区分。
+    pub pressed_bg: Option<Hsla>,
 }
 
 /// 变体 → 样式的纯函数：主题一改，只改这里，所有按钮同步。
@@ -66,24 +69,30 @@ pub fn style_for(variant: ButtonVariant, palette: &FlintEditColors) -> ButtonSty
             text: palette.accent_fg,
             border: None,
             hover_bg: Some(palette.accent_hover),
+            // 实底按钮按下回到实底色：悬停已加深，按下再深会与
+            // 禁用灰底混淆，回落一阶反而有「压下去」的感觉。
+            pressed_bg: Some(palette.accent),
         },
         ButtonVariant::Secondary => ButtonStyle {
             bg: Some(palette.surface_hover),
             text: palette.text,
             border: Some(palette.border_strong),
             hover_bg: Some(palette.surface_active),
+            pressed_bg: Some(palette.surface_active),
         },
         ButtonVariant::Ghost => ButtonStyle {
             bg: None,
             text: palette.text,
             border: None,
             hover_bg: Some(palette.surface_hover),
+            pressed_bg: Some(palette.surface_active),
         },
         ButtonVariant::Danger => ButtonStyle {
             bg: Some(palette.danger_bg),
             text: palette.accent_fg,
             border: None,
             hover_bg: Some(palette.danger_bg_hover),
+            pressed_bg: Some(palette.danger_bg),
         },
     }
 }
@@ -254,6 +263,41 @@ impl FlintButton {
         }
         button
     }
+
+    /// 渲染为可聚焦的 `Stateful<Div>`：在 [`Self::render`] 之上加
+    /// 按下态与键盘焦点环，并成为 Tab 停靠点（Enter / Space 由
+    /// GPUI 合成键盘点击，调用方的 `on_click` 照常触发）。
+    ///
+    /// 焦点句柄按 `id` 存入窗口 keyed state，跨帧稳定；`id` 必须
+    /// 在同一父级内唯一（与元素 id 同一要求）。禁用态不进 Tab
+    /// 顺序，也不画按下态。需要键盘可达的表面（对话框按钮、
+    /// Commit、顶栏动作）用本方法；列表行内的小按钮仍用
+    /// [`Self::render`]，避免 Tab 顺序被行内动作淹没。
+    pub fn render_stateful(
+        self,
+        id: impl Into<ElementId>,
+        palette: &FlintEditColors,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Stateful<Div> {
+        let disabled = self.disabled;
+        let style = style_for(self.variant, palette);
+        let id = id.into();
+        let mut button = self.render(palette).id(id.clone());
+        if disabled {
+            return button;
+        }
+        if let Some(pressed_bg) = style.pressed_bg {
+            button = button.active(move |s| s.bg(pressed_bg));
+        }
+        let ring = crate::ui_kit::theme::focus_ring(palette);
+        button = button.focus_visible(move |s| s.shadow(ring));
+        let focus = window
+            .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        button.track_focus(&focus).tab_index(0)
+    }
 }
 
 #[cfg(test)]
@@ -272,6 +316,7 @@ mod tests {
         assert_eq!(primary.text, palette.accent_fg);
         assert_eq!(primary.border, None);
         assert_eq!(primary.hover_bg, Some(palette.accent_hover));
+        assert_eq!(primary.pressed_bg, Some(palette.accent));
 
         let secondary = style_for(ButtonVariant::Secondary, &palette);
         assert_eq!(secondary.bg, Some(palette.surface_hover));
@@ -281,6 +326,8 @@ mod tests {
         let ghost = style_for(ButtonVariant::Ghost, &palette);
         assert_eq!(ghost.bg, None);
         assert_eq!(ghost.border, None);
+        assert_eq!(ghost.hover_bg, Some(palette.surface_hover));
+        assert_eq!(ghost.pressed_bg, Some(palette.surface_active));
 
         let danger = style_for(ButtonVariant::Danger, &palette);
         assert_eq!(danger.bg, Some(palette.danger_bg));

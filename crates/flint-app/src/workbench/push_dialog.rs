@@ -344,7 +344,7 @@ impl Default for PushDialog {
 }
 
 impl Render for PushDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
         if !self.open {
             return div().into_any_element();
@@ -619,8 +619,7 @@ impl Render for PushDialog {
             .variant(ButtonVariant::Primary)
             .size(ButtonSize::Md)
             .disabled(!can)
-            .render(&colors)
-            .id("push-confirm-btn")
+            .render_stateful("push-confirm-btn", &colors, window, cx)
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(e) = this.press_push() {
                     cx.emit(e);
@@ -641,7 +640,7 @@ impl Render for PushDialog {
                         "push-refresh-btn",
                         tr("Refresh (F)", "联网刷新 (F)"),
                         ButtonVariant::Ghost,
-                        cx,
+                        window, cx,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         let e = this.press_refresh();

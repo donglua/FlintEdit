@@ -107,24 +107,30 @@ pub fn list_row(id: impl Into<SharedString>, active: bool, cx: &App) -> Stateful
         .cursor_pointer()
         .when(active, |d| d.bg(colors.selection_bg))
         .when(!active, |d| d.hover(|s| s.bg(colors.surface_hover)))
+        // 按下态比悬停深一阶；选中行按下不换色（已是选中底）。
+        .when(!active, |d| d.active(|s| s.bg(colors.surface_active)))
         .text_size(px(crate::ui_kit::theme::ui_font_size()))
 }
 
 /// 对话框按钮：统一走 `FlintButton` 的 Md 尺寸（28px 高、最小宽
 /// 76px、半粗），变体区分主 / 危险 / 次要 / Ghost。调用方链式挂
 /// `.on_click(...)`；按钮顺序按 macOS 习惯：取消在左、默认动作在右。
+///
+/// 可聚焦（Tab 停靠 + 焦点环 + Enter/Space 激活）：对话框是模态
+/// 表面，键盘用户必须能到达确认/取消，焦点陷阱也靠这些停靠点
+/// 在浮层内循环。
 pub fn dialog_button(
     id: &'static str,
     label: &'static str,
     variant: ButtonVariant,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Stateful<Div> {
     let colors = theme::colors(cx);
     FlintButton::new(label)
         .variant(variant)
         .size(ButtonSize::Md)
-        .render(&colors)
-        .id(id)
+        .render_stateful(id, &colors, window, cx)
 }
 
 /// 对话框正文：界面字号、次要文字色、1.45 倍行高。

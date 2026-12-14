@@ -75,6 +75,8 @@ pub mod prelude {
     // Tooltip 气泡视图：只由 `components::tooltip` 构造，业务代码经
     // `attach_tooltip` / `FlintButton::tooltip` 挂载，不直接用本类型。
     pub use gpui_kit::component::tooltip::Tooltip;
+    // 模态焦点陷阱：Tab 在浮层内循环。只在工作台浮层挂载处用。
+    pub use gpui_kit::base::FocusTrapElement as _;
     // 右键菜单：GitGraph 提交行需要它（checkout / cherry-pick / revert /
     // tag / reset）。用库提供的能力而不是自建浮层 —— 定位、点击外部关闭、
     // 键盘导航（Shift+F10）都已实现好，自己写一遍只会漏掉其中几项。

@@ -329,7 +329,7 @@ impl Default for BranchPopover {
 }
 
 impl Render for BranchPopover {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
         if !self.open {
             return div().into_any_element();
@@ -591,7 +591,7 @@ impl Render for BranchPopover {
                                     "branch-confirm-no",
                                     tr("Cancel", "取消"),
                                     ButtonVariant::Secondary,
-                                    cx,
+                                    window, cx,
                                 )
                                 .on_click(cx.listener(
                                     |this, _, window, cx| {
@@ -606,7 +606,7 @@ impl Render for BranchPopover {
                                     "branch-confirm-yes",
                                     tr("Confirm", "确认"),
                                     ButtonVariant::Danger,
-                                    cx,
+                                    window, cx,
                                 )
                                 .on_click(cx.listener(
                                     |this, _, window, cx| {

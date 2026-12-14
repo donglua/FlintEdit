@@ -69,6 +69,22 @@ pub enum WorkbenchEvent {
 
 impl EventEmitter<WorkbenchEvent> for Workbench {}
 
+/// 模态浮层种类。同一时刻只允许一个打开（见
+/// `Workbench::close_overlays_except`）：快捷键在浮层打开时仍可
+/// 触发其它浮层入口，不互斥就会叠出两层遮罩、焦点互相抢夺，
+/// Esc 也只能逐层关。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OverlayKind {
+    QuickOpen,
+    Branch,
+    Tag,
+    Push,
+    RecentFiles,
+    Definition,
+    Settings,
+    FileOps,
+}
+
 /// 顶部栏右侧同步动作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SyncAction {
@@ -1305,6 +1321,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_overlays_except(OverlayKind::Definition, window, cx);
         let picker = self.ensure_definition_picker(window, cx);
         picker.update(cx, |p, cx| {
             // 用 show_and_focus 而不是 show：没有焦点，↑/↓/Enter/Esc 全部
@@ -2105,6 +2122,7 @@ impl Workbench {
 
     /// 打开设置模态窗（NavRail 底部 Settings 图标 / `⌘,` / 菜单“设置…”）。
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlays_except(OverlayKind::Settings, window, cx);
         let modal = self.ensure_settings_modal(window, cx);
         modal.update(cx, |m, cx| {
             m.show_and_focus(window, cx);
@@ -2114,6 +2132,7 @@ impl Workbench {
 
     /// 打开设置模态并直达 AI 区（未配置档案时 AI 生成入口的引导）。
     fn open_ai_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlays_except(OverlayKind::Settings, window, cx);
         let modal = self.ensure_settings_modal(window, cx);
         modal.update(cx, |m, cx| {
             m.show_ai_and_focus(window, cx);
@@ -2123,6 +2142,42 @@ impl Workbench {
 
     /// 取（必要时构造）Quick Open 弹窗。
     ///
+
+    /// 弹窗互斥：打开 `keep` 之前先关掉其它所有模态浮层与小型
+    /// 下拉。每个 `open_*` 入口都必须先调用本方法——互斥靠入口
+    /// 收口，而不是靠渲染时只画一层（状态里留着两个 `open`，
+    /// 关掉上层后下层会突然冒出来）。
+    ///
+    /// 关闭走各自的 `hide_and_restore`（恢复打开前焦点），随后新
+    /// 浮层的 `show_and_focus` 再捕获当前焦点，焦点往返链不断。
+    fn close_overlays_except(
+        &mut self,
+        keep: OverlayKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        macro_rules! close {
+            ($kind:expr, $field:ident) => {
+                if keep != $kind {
+                    if let Some(modal) = self.$field.clone().filter(|m| m.read(cx).open) {
+                        modal.update(cx, |m, cx| {
+                            m.hide_and_restore(window, cx);
+                            cx.notify();
+                        });
+                    }
+                }
+            };
+        }
+        close!(OverlayKind::QuickOpen, quick_open);
+        close!(OverlayKind::Branch, branch_popover);
+        close!(OverlayKind::Tag, tag_dialog);
+        close!(OverlayKind::Push, push_dialog);
+        close!(OverlayKind::RecentFiles, recent_files);
+        close!(OverlayKind::Definition, definition_picker);
+        close!(OverlayKind::Settings, settings_modal);
+        close!(OverlayKind::FileOps, file_ops_dialog);
+        self.close_dropdown_menus(cx);
+    }
 
     /// 全局 Esc：关闭最上层浮层，返回是否已消费。
     ///
@@ -2348,6 +2403,7 @@ impl Workbench {
         // 直接读 `TabHost` 的内存表：它由 `bind_session` 从盘上载入、
         // 由 `record_recent_file` 持续更新，是本次会话的权威顺序。
         // 走磁盘会既慢又可能读到比内存更旧的版本。
+        self.close_overlays_except(OverlayKind::RecentFiles, window, cx);
         let recent = self.tab_host.read(cx).recent_files().to_vec();
         let modal = self.ensure_recent_files(window, cx);
         modal.update(cx, |m, cx| {
@@ -2400,6 +2456,7 @@ impl Workbench {
             );
             return;
         };
+        self.close_overlays_except(OverlayKind::FileOps, window, cx);
         let modal = self.ensure_file_ops_dialog(window, cx);
         modal.update(cx, |d, cx| {
             d.show_create(root, parent, is_dir, window, cx);
@@ -2422,6 +2479,7 @@ impl Workbench {
             );
             return;
         };
+        self.close_overlays_except(OverlayKind::FileOps, window, cx);
         let modal = self.ensure_file_ops_dialog(window, cx);
         modal.update(cx, |d, cx| {
             d.show_rename(root, path, is_dir, window, cx);
@@ -2448,6 +2506,7 @@ impl Workbench {
             return;
         };
         let dirty_open = self.tab_host.read(cx).count_dirty_under(&path, cx);
+        self.close_overlays_except(OverlayKind::FileOps, window, cx);
         let modal = self.ensure_file_ops_dialog(window, cx);
         modal.update(cx, |d, cx| {
             d.show_delete(root, path, is_dir, dirty_open, window, cx);
@@ -2601,6 +2660,7 @@ impl Workbench {
     /// `RepoStore.branches` 后由 `sync_modals` 回填给弹窗 —— 不在打开路径上
     /// 同步等待 git 子进程，否则弹窗出现会有可感知的延迟。
     fn open_branch_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlays_except(OverlayKind::Branch, window, cx);
         let branches = self.repo_store.read(cx).branches.clone();
         let modal = self.ensure_branch_popover(window, cx);
         modal.update(cx, |p, cx| {
@@ -2616,6 +2676,7 @@ impl Workbench {
 
     /// 打开标签弹窗。与分支弹窗同构：先显缓存再异步刷新。
     fn open_tag_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlays_except(OverlayKind::Tag, window, cx);
         let tags = self.repo_store.read(cx).tags.clone();
         let modal = self.ensure_tag_dialog(window, cx);
         modal.update(cx, |d, cx| {
@@ -2635,6 +2696,7 @@ impl Workbench {
     /// 「刷新 (F)」显式触发。打开即 fetch 会在离线或 SSH 需要交互时把弹窗
     /// 挂死两分钟，而用户正是在等它显示要推什么。
     fn open_push_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlays_except(OverlayKind::Push, window, cx);
         let store_entity = self.repo_store.clone();
         store_entity.update(cx, |s, cx| {
             StoreHandle::from_store(s).refresh_remotes(cx);
@@ -3529,6 +3591,7 @@ impl Workbench {
             .cursor_pointer()
             .bg(bg)
             .hover(move |style| style.bg(hover_bg))
+            .active(move |style| style.bg(hover_bg))
             .text_color(fg)
             .child(
                 div()
@@ -3932,6 +3995,7 @@ impl Render for Workbench {
                                icon_name: FlintIconName,
                                text: &'static str,
                                action: SyncAction,
+                               window: &mut Window,
                                cx: &mut Context<Self>| {
                 FlintButton::new(text)
                     .icon(icon_name)
@@ -3948,8 +4012,7 @@ impl Render for Workbench {
                             SyncAction::Push => crate::platform::shortcut_label(true, false, "K"),
                         }),
                     ))
-                    .render(&colors)
-                    .id(id)
+                    .render_stateful(id, &colors, window, cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.run_sync(action, cx);
                     }))
@@ -4040,8 +4103,7 @@ impl Render for Workbench {
                             .size(ButtonSize::Sm)
                             .muted(true)
                             .tooltip(i18n::tr("Tags", "标签"))
-                            .render(&colors)
-                            .id("tag-entry")
+                            .render_stateful("tag-entry", &colors, window, cx)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.tag_target_oid = None;
                                 this.open_tag_dialog(window, cx);
@@ -4077,8 +4139,7 @@ impl Render for Workbench {
                             i18n::tr("Find in Files", "在文件中查找"),
                             Some(&crate::platform::shortcut_label(true, false, "F")),
                         ))
-                        .render(&colors)
-                        .id("top-search")
+                        .render_stateful("top-search", &colors, window, cx)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_find_in_files(window, cx);
                         })),
@@ -4092,8 +4153,7 @@ impl Render for Workbench {
                             i18n::tr("Settings", "设置"),
                             Some(&crate::platform::shortcut_label(false, false, ",")),
                         ))
-                        .render(&colors)
-                        .id("top-settings")
+                        .render_stateful("top-settings", &colors, window, cx)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_settings(window, cx);
                         })),
@@ -4105,6 +4165,7 @@ impl Render for Workbench {
                             FlintIconName::Download,
                             "Fetch",
                             SyncAction::Fetch,
+                            window,
                             cx,
                         ))
                         .child(sync_button(
@@ -4112,6 +4173,7 @@ impl Render for Workbench {
                             FlintIconName::ArrowDownToLine,
                             "Pull",
                             SyncAction::Pull,
+                            window,
                             cx,
                         ))
                         .child(sync_button(
@@ -4119,6 +4181,7 @@ impl Render for Workbench {
                             FlintIconName::ArrowUpFromLine,
                             "Push",
                             SyncAction::Push,
+                            window,
                             cx,
                         ))
                 })
@@ -4191,6 +4254,7 @@ impl Render for Workbench {
                         Vec::new()
                     }
                 };
+                this.close_overlays_except(OverlayKind::QuickOpen, window, cx);
                 let qo = this.ensure_quick_open(window, cx);
                 qo.update(cx, |qo, cx| {
                     qo.show_and_focus(candidates, window, cx);
@@ -4707,7 +4771,19 @@ impl Render for Workbench {
                                     cx.notify();
                                 })),
                         )
-                        .child(motion::pop_in("quick-open-pop", qo)),
+                        .child(
+                            div()
+                                .focus_trap(
+                                    "quick-open-trap",
+                                    &window
+                                        .use_keyed_state("quick-open-trap", cx, |_, cx| {
+                                            cx.focus_handle()
+                                        })
+                                        .read(cx)
+                                        .clone(),
+                                )
+                                .child(motion::pop_in("quick-open-pop", qo)),
+                        ),
                 );
             }
         }
@@ -4750,7 +4826,7 @@ impl Render for Workbench {
         .into_iter()
         .flatten()
         {
-            root = root.child(modal.into_overlay(cx));
+            root = root.child(modal.into_overlay(window, cx));
         }
 
         root
@@ -4800,7 +4876,7 @@ impl Modal {
         }
     }
 
-    fn into_overlay(self, cx: &mut Context<Workbench>) -> AnyElement {
+    fn into_overlay(self, window: &mut Window, cx: &mut Context<Workbench>) -> AnyElement {
         let (id, entity, centered): (&'static str, AnyElement, bool) = match &self {
             Modal::Branch(e) => (
                 "branch-popover-backdrop",
@@ -4843,12 +4919,30 @@ impl Modal {
         } else {
             overlay.items_start().pt(px(64.))
         };
+        // 焦点陷阱：Tab / Shift+Tab 在卡片内循环，不逃到遮罩后的
+        // 编辑器。容器句柄按浮层 id 存 keyed state，跨帧稳定；
+        // 浮层关闭后元素移除，陷阱注册随句柄释放自动失效。
+        let trap_focus = window
+            .use_keyed_state(
+                ElementId::Name(SharedString::from(format!("{id}-trap"))),
+                cx,
+                |_, cx| cx.focus_handle(),
+            )
+            .read(cx)
+            .clone();
         overlay
             .child(backdrop)
-            .child(motion::pop_in(
-                ElementId::Name(SharedString::from(format!("{id}-pop"))),
-                entity,
-            ))
+            .child(
+                div()
+                    .focus_trap(
+                        ElementId::Name(SharedString::from(format!("{id}-trap"))),
+                        &trap_focus,
+                    )
+                    .child(motion::pop_in(
+                        ElementId::Name(SharedString::from(format!("{id}-pop"))),
+                        entity,
+                    )),
+            )
             .into_any_element()
     }
 }

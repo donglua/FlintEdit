@@ -1829,8 +1829,7 @@ impl Render for ChangesPanel {
                         Some(&crate::platform::shortcut_label(false, true, "K")),
                     ),
                 })
-                .render(&colors)
-                .id("commit-and-push-button")
+                .render_stateful("commit-and-push-button", &colors, window, cx)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.try_commit(true, cx);
                 }))
@@ -1858,8 +1857,7 @@ impl Render for ChangesPanel {
                                 Some(&crate::platform::shortcut_label(false, false, "K")),
                             ),
                         })
-                        .render(&colors)
-                        .id("commit-button")
+                        .render_stateful("commit-button", &colors, window, cx)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.try_commit(false, cx);
                         })),
@@ -1908,7 +1906,7 @@ impl Render for ChangesPanel {
                                     "discard-cancel",
                                     tr("Cancel", "取消"),
                                     ButtonVariant::Secondary,
-                                    cx,
+                                    window, cx,
                                 )
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
@@ -1921,7 +1919,7 @@ impl Render for ChangesPanel {
                                     "discard-confirm",
                                     tr("Discard", "确认丢弃"),
                                     ButtonVariant::Danger,
-                                    cx,
+                                    window, cx,
                                 )
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
