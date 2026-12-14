@@ -920,6 +920,7 @@ impl EditableDiff {
         self.selection.clear();
         self.current_row = 0;
         if !same_path {
+            self.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
             self.editing_right = false;
             self.edit_dirty = false;
             self.edit_draft.clear();
@@ -1096,15 +1097,16 @@ impl EditableDiff {
     /// 文件第一个 Hunk 上时快捷键静默失效——而这恰恰是最常见的位置
     /// （刚打开一个只改了几行的文件，第一个 Hunk 就在 `current_row == 0`）。
     ///
-    /// 判「有没有 Hunk」只看行的语义：只有 `Context` / `HunkHeader` 不属于
-    /// 任何可暂存的改动，其余三种（Added / Deleted / Modified）都属于。
+    /// 判「有没有 Hunk」只看行的语义：只有 `Context` 不属于任何 Hunk；
+    /// `HunkHeader`（F7 / Shift+F7 落点）及变更行都属于当前 Hunk。
     pub fn current_hunk_index(&self) -> Option<usize> {
         let row = self.rows.get(self.current_row)?;
         match row.kind {
-            AlignedRowKind::Context | AlignedRowKind::HunkHeader => None,
-            AlignedRowKind::Added | AlignedRowKind::Deleted | AlignedRowKind::Modified => {
-                Some(row.hunk_index)
-            }
+            AlignedRowKind::Context => None,
+            AlignedRowKind::HunkHeader
+            | AlignedRowKind::Added
+            | AlignedRowKind::Deleted
+            | AlignedRowKind::Modified => Some(row.hunk_index),
         }
     }
 
@@ -1118,6 +1120,23 @@ impl EditableDiff {
     }
 
     /// 是否有可暂存/回滚的选择。
+    pub fn is_binary(&self) -> bool {
+        self.file_diff.as_ref().is_some_and(|fd| fd.is_binary)
+    }
+
+    pub fn save_right_edit(&self, cx: &mut Context<Self>) {
+        if !self.editing_right || !self.edit_dirty || self.path.is_empty() {
+            return;
+        }
+        cx.emit(DiffEvent::SaveRightEdit {
+            path: self.path.clone(),
+            content: self.edit_draft.clone(),
+            encoding: self.edit_encoding.clone(),
+            line_ending: self.edit_line_ending,
+            has_bom: self.edit_has_bom,
+        });
+    }
+
     pub fn has_selection(&self) -> bool {
         !self.selection.is_empty()
     }
@@ -1704,16 +1723,7 @@ fn render_diff_toolbar(
                     "已保存".to_string()
                 })
                 .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.edit_dirty || this.path.is_empty() {
-                        return;
-                    }
-                    cx.emit(DiffEvent::SaveRightEdit {
-                        path: this.path.clone(),
-                        content: this.edit_draft.clone(),
-                        encoding: this.edit_encoding.clone(),
-                        line_ending: this.edit_line_ending,
-                        has_bom: this.edit_has_bom,
-                    });
+                    this.save_right_edit(cx);
                 })),
         );
     }
@@ -1748,8 +1758,12 @@ fn render_diff_toolbar(
                     this.jump_hunk(true);
                     cx.notify();
                 })),
-        )
-        .child(
+        );
+
+    if this.editing_right
+        || (!this.read_only && !this.is_binary() && this.scope == crate::state::DiffScope::Unstaged)
+    {
+        right = right.child(
             div()
                 .id("diff-edit-toggle")
                 .px_2()
@@ -1786,8 +1800,10 @@ fn render_diff_toolbar(
                         });
                     }
                 })),
-        )
-        .child(
+        );
+    }
+
+    right = right.child(
             div()
                 .id("diff-mode-toggle")
                 .px_2()
@@ -2327,7 +2343,7 @@ fn render_unified_row(
                 .bg(colors.diff_del_bg)
                 .child(render_checkbox(
                     format!("uni-d-{idx}"),
-                    !this.read_only,
+                    !this.read_only && this.scope != crate::state::DiffScope::Uncommitted,
                     checked,
                     colors,
                     move |view, ev, _, cx| {
@@ -2382,7 +2398,7 @@ fn render_unified_row(
                 .bg(colors.diff_add_bg)
                 .child(render_checkbox(
                     format!("uni-a-{idx}"),
-                    !this.read_only,
+                    !this.read_only && this.scope != crate::state::DiffScope::Uncommitted,
                     checked,
                     colors,
                     move |view, ev, _, cx| {
@@ -2665,9 +2681,9 @@ diff --git a/demo.rs b/demo.rs
             "第 0 个 Hunk 必须返回 Some(0)，否则第一个 Hunk 的快捷键失效"
         );
 
-        // Hunk 头与上下文行不属于任何可暂存改动。
+        // F7 / Shift+F7 落点就在 Hunk 头，因此 Hunk 头同样应返回所属 Hunk 下标。
         diff.current_row = 0;
-        assert_eq!(diff.current_hunk_index(), None, "Hunk 头不该被判为有 Hunk");
+        assert_eq!(diff.current_hunk_index(), Some(0), "Hunk 头应返回所属 Hunk 下标");
     }
 
     #[test]
@@ -2996,9 +3012,11 @@ diff --git a/a.rs b/a.rs
         // 因此第一次 F7 前进到第二个 Hunk。
         assert!(view.jump_hunk(true), "应能跳到第二个 Hunk");
         assert_eq!(view.current_row, 2);
+        assert_eq!(view.current_hunk_index(), Some(1));
         assert!(!view.jump_hunk(true), "只有两个 Hunk，已到末尾");
         assert!(view.jump_hunk(false), "应能往回跳");
         assert_eq!(view.current_row, 0);
+        assert_eq!(view.current_hunk_index(), Some(0));
     }
 
     // ---- 视图模式 ----

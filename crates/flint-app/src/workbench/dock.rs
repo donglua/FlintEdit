@@ -1313,7 +1313,18 @@ impl Workbench {
     ///
     /// 这个方向判断必须在这里做而不是在 `EditableDiff` 里：视图知道
     /// `viewing_staged`，但它不该知道「回滚 index 是危险的」这种产品规则。
+    fn diff_is_active_and_writable(&self, cx: &App) -> bool {
+        if self.center_shown != CenterKind::Editor || !self.tab_host.read(cx).is_showing_diff() {
+            return false;
+        }
+        let d = self.diff_view.read(cx);
+        !d.read_only && !d.is_binary() && d.scope != crate::state::DiffScope::Uncommitted
+    }
+
     fn dispatch_current_hunk(&mut self, cx: &mut Context<Self>, stage: bool) {
+        if !self.diff_is_active_and_writable(cx) {
+            return;
+        }
         let (path, viewing_staged, hunk_index) = {
             let d = self.diff_view.read(cx);
             let Some(hunk) = d.current_hunk_index() else {
@@ -3944,6 +3955,13 @@ impl Render for Workbench {
                 .detach();
             }))
             .on_action(cx.listener(|this, _: &SaveFile, _window, cx| {
+                if this.center_shown == CenterKind::Editor
+                    && this.tab_host.read(cx).is_showing_diff()
+                    && this.diff_view.read(cx).editing_right
+                {
+                    this.diff_view.update(cx, |d, cx| d.save_right_edit(cx));
+                    return;
+                }
                 this.tab_host.update(cx, |host, cx| {
                     host.save_active(cx);
                 });
@@ -4085,6 +4103,9 @@ impl Render for Workbench {
             // 作为不带参数的全局 action 无法得知目标，因此不在此处绑定。
             // 它们由 `views/git_graph.rs` 的右键菜单直接走 StoreHandle。
             .on_action(cx.listener(|this, _: &StageSelectedLines, _window, cx| {
+                if !this.diff_is_active_and_writable(cx) {
+                    return;
+                }
                 let (path, old_lines, new_lines, viewing_staged) = {
                     let d = this.diff_view.read(cx);
                     (
@@ -4107,6 +4128,9 @@ impl Render for Workbench {
                 }
             }))
             .on_action(cx.listener(|this, _: &UnstageSelectedLines, _window, cx| {
+                if !this.diff_is_active_and_writable(cx) {
+                    return;
+                }
                 let (path, old_lines, new_lines, viewing_staged) = {
                     let d = this.diff_view.read(cx);
                     (
@@ -4129,6 +4153,9 @@ impl Render for Workbench {
                 }
             }))
             .on_action(cx.listener(|this, _: &DiscardSelectedLines, _window, cx| {
+                if !this.diff_is_active_and_writable(cx) {
+                    return;
+                }
                 let (path, old_lines, new_lines, viewing_staged) = {
                     let d = this.diff_view.read(cx);
                     (
