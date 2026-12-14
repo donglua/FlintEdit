@@ -12,7 +12,8 @@ use std::time::Duration;
 use flint_core::session::{SessionSnapshot, SessionStore};
 use flint_core::RepoWatcher;
 
-use crate::platform::menus::app_actions::*;
+use crate::i18n;
+use crate::platform::menus::{self, app_actions::*};
 use crate::state::{RepoEvent, RepoStore, StoreHandle};
 use crate::ui_kit::motion;
 use crate::ui_kit::prelude::*;
@@ -272,6 +273,9 @@ impl Workbench {
         // 主题偏好与字号由此生效；`install()` 的默认深色随后由外观订阅纠正。
         let settings = AppSettings::load();
         theme::set_font_sizes(settings.font_size_px, settings.mono_font_size_px);
+        // 界面语言同理：首帧渲染前把持久化语言装进全局，
+        // 面板与菜单文案从第一帧起就是该语言。
+        i18n::set_current(settings.language);
 
         let mut workbench = Self {
             dock_area: dock_area.clone(),
@@ -1847,6 +1851,59 @@ impl Workbench {
         view
     }
 
+    /// 语言切换后通知全部已构造的面板与弹窗重渲染。
+    ///
+    /// 面板是独立实体，根视图 `cx.notify` 不保证子实体重渲染，
+    /// 因此逐个通知；未构造的惰性面板构造时自然按当前语言渲染。
+    fn notify_all_panels(&mut self, cx: &mut Context<Self>) {
+        fn notify<T: 'static>(entity: &Entity<T>, cx: &mut App) {
+            entity.update(cx, |_, cx| cx.notify());
+        }
+        notify(&self.left_panel, cx);
+        notify(&self.changes_panel, cx);
+        notify(&self.bottom_bar, cx);
+        notify(&self.tab_host, cx);
+        notify(&self.diff_view, cx);
+        notify(&self.status_bar, cx);
+        if let Some(entity) = &self.graph_view {
+            notify(entity, cx);
+        }
+        if let Some(entity) = &self.merge_view {
+            notify(entity, cx);
+        }
+        if let Some(entity) = &self.stash_panel {
+            notify(entity, cx);
+        }
+        if let Some(entity) = &self.settings_modal {
+            notify(entity, cx);
+        }
+        if let Some(entity) = &self.quick_open {
+            notify(entity, cx);
+        }
+        if let Some(entity) = &self.branch_popover {
+            notify(entity, cx);
+        }
+        if let Some(entity) = &self.file_ops_dialog {
+            notify(entity, cx);
+        }
+        if let Some(entity) = &self.tag_dialog {
+            notify(entity, cx);
+        }
+        if let Some(entity) = &self.push_dialog {
+            notify(entity, cx);
+        }
+        if let Some(entity) = &self.recent_files {
+            notify(entity, cx);
+        }
+        if let Some(entity) = &self.find_in_files {
+            notify(entity, cx);
+        }
+        if let Some(entity) = &self.definition_picker {
+            notify(entity, cx);
+        }
+        cx.notify();
+    }
+
     /// 取（必要时构造）设置模态窗。
     ///
     /// 与 `ensure_branch_popover` 同一套惰性契约：首次点 Settings（⌘,）
@@ -1886,6 +1943,15 @@ impl Workbench {
                             this.theme_preference,
                             theme::system_dark(window),
                         );
+                    }
+                    SettingsEvent::LanguageChanged(language) => {
+                        // 全局语言已由设置模态窗更新；这里重建原生
+                        // 菜单（macOS）并通知全部已构造面板重渲染，
+                        // 使切换即时生效、无需重启。
+                        i18n::set_current(language);
+                        menus::install(cx);
+                        this.notify_all_panels(cx);
+                        cx.refresh_windows();
                     }
                 }
             },

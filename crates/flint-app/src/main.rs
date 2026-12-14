@@ -31,7 +31,7 @@ use flint_app::state::RepoStore;
 use flint_app::ui_kit::prelude::*;
 use flint_app::ui_kit::{self, app_data_dir};
 use flint_app::window_manager::{WindowEntry, WindowManager};
-use flint_app::workbench::{Workbench, WorkbenchEvent, WorkspaceMode};
+use flint_app::workbench::{AppSettings, Workbench, WorkbenchEvent, WorkspaceMode};
 use flint_core::session::{SessionSnapshot, SessionStore, WindowBoundsSnapshot, WindowsSnapshot};
 use flint_core::RepoWriteQueue;
 
@@ -170,6 +170,10 @@ fn main() {
 
         ui_kit::init(cx);
         startup_trace::mark(stage::UI_KIT_INIT_DONE);
+
+        // 界面语言在开窗与装菜单前装入全局（缺失默认 English）：
+        // 首帧面板文案与原生菜单都按持久化语言渲染。
+        flint_app::i18n::set_current(AppSettings::load().language);
 
         bind_keys(cx);
         startup_trace::mark(stage::KEYS_DONE);

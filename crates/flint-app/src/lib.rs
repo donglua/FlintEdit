@@ -29,6 +29,7 @@
 //! 都要先起一个真实窗口。
 
 pub mod ai;
+pub mod i18n;
 pub mod platform;
 pub mod startup_trace;
 pub mod state;

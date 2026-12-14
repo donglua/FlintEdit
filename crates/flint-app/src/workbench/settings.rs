@@ -1,9 +1,10 @@
 //! 设置模态窗与应用级设置持久化（Phase 4 最初落地为左栏 Dock 面板，
 //! 2026-12-11 改为模态窗交互——见 RFC 附录 E）。
 //!
-//! 设置只有四项，全部是已存在的概念，不发明配置项：
+//! 设置项全部是已存在的概念，不发明配置项：
 //!
 //! - 主题偏好（`ThemePreference`，默认跟随系统，2026-12-11 定稿）；
+//! - 界面语言（`Language`，默认 English，见 `crate::i18n`）；
 //! - 界面字号（`font_size_px`，默认 13px）；
 //! - 编辑器等宽字号（`mono_font_size_px`，默认 13px）；
 //! - Pull 策略（`PullStrategy`，默认 Merge，2026-12-12 定稿）。
@@ -18,7 +19,9 @@
 //! 即生效：主题变更发 `SettingsEvent::ThemeChanged`，由 `Workbench`
 //! 接住后调 `install_with_preference` + 重订阅系统外观；字号变更
 //! 发 `SettingsEvent::FontSizeChanged`，由 `Workbench` 经
-//! `theme::set_font_sizes` + `apply_preference` 重应用主题。
+//! `theme::set_font_sizes` + `apply_preference` 重应用主题；
+//! 语言变更发 `SettingsEvent::LanguageChanged`，由 `Workbench`
+//! 更新全局语言、重建原生菜单并刷新各面板。
 
 use std::path::PathBuf;
 
@@ -28,7 +31,7 @@ use flint_core::ai::{AiProfile, AiSettings, CommitLanguage, KeyEdit, ProviderKin
 use flint_core::git::push::PullStrategy;
 
 use crate::ai::{apply_key_edit, fetch_models, write_atomic_0600, KeyStorageKind, KeyVault};
-
+use crate::i18n::{self, Language};
 use crate::ui_kit::app_data_dir;
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme::{self, ThemePreference};
@@ -71,6 +74,9 @@ pub struct AppSettings {
     /// AI 档案与 Commit 生成选项；只存元数据与钥匙串引用，不落明文 key。
     #[serde(default)]
     pub ai: AiSettings,
+    /// 界面语言；缺失时默认 English（旧版设置文件无此字段）。
+    #[serde(default)]
+    pub language: Language,
 }
 
 impl Default for AppSettings {
@@ -81,6 +87,7 @@ impl Default for AppSettings {
             mono_font_size_px: 13.0,
             pull_strategy: PullStrategy::Merge,
             ai: AiSettings::default(),
+            language: Language::English,
         }
     }
 }
@@ -149,6 +156,8 @@ pub enum SettingsEvent {
     ThemeChanged(ThemePreference),
     /// 字号变更（界面 / 编辑器等宽）。
     FontSizeChanged { ui: f32, mono: f32 },
+    /// 界面语言变更。
+    LanguageChanged(Language),
 }
 
 // Phase 4 漏掉了这个实现（全仓其它发事件的实体都有）：`cx.emit` 与
@@ -253,14 +262,14 @@ impl SettingsModal {
         this.custom_instructions = this.settings.ai.custom_instructions.clone();
         this.focus = Some(cx.focus_handle());
         for (field, placeholder) in [
-            (AiField::Name, "档案名称"),
+            (AiField::Name, i18n::tr("Profile name", "档案名称")),
             (AiField::BaseUrl, "https://api.example.com/v1"),
-            (AiField::Model, "model 名称（可手填）"),
-            (AiField::Key, "API key（留空保持原 key）"),
-            (AiField::Temperature, "可选，如 0.2"),
-            (AiField::MaxTokens, "可选，如 1024"),
-            (AiField::Timeout, "可选，默认 60"),
-            (AiField::CustomInstructions, "项目补充约定（拼入系统提示）"),
+            (AiField::Model, i18n::tr("Model name (editable)", "model 名称（可手填）")),
+            (AiField::Key, i18n::tr("API key (blank keeps current)", "API key（留空保持原 key）")),
+            (AiField::Temperature, i18n::tr("Optional, e.g. 0.2", "可选，如 0.2")),
+            (AiField::MaxTokens, i18n::tr("Optional, e.g. 1024", "可选，如 1024")),
+            (AiField::Timeout, i18n::tr("Optional, default 60", "可选，默认 60")),
+            (AiField::CustomInstructions, i18n::tr("Project conventions (added to system prompt)", "项目补充约定（拼入系统提示）")),
         ] {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
             cx.subscribe(&input, move |this, state, event: &InputEvent, cx| {
@@ -423,6 +432,61 @@ impl SettingsModal {
                 this.settings.theme = pref;
                 let _ = this.settings.save();
                 cx.emit(SettingsEvent::ThemeChanged(pref));
+                cx.notify();
+            }))
+    }
+
+    /// 语言选项行（与主题行同一样式：6px 实心圆点 + 母语名称）。
+    ///
+    /// 点击后先更新全局语言再发事件：本模态窗随后的 `cx.notify`
+    /// 重渲染即按新语言出文案，`Workbench` 接事件后重建菜单并
+    /// 刷新其余面板。
+    fn language_row(
+        &self,
+        language: Language,
+        colors: &theme::FlintEditColors,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let selected = self.settings.language == language;
+        div()
+            .id(ElementId::Name(SharedString::from(format!(
+                "settings-language-{}",
+                language.as_str()
+            ))))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1p5()
+            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+            .cursor_pointer()
+            .text_size(px(crate::ui_kit::theme::ui_font_size()))
+            .text_color(if selected {
+                colors.text
+            } else {
+                colors.text_muted
+            })
+            .when(selected, |d| d.bg(colors.surface_active))
+            .when(!selected, |d| d.hover(|s| s.bg(colors.surface_hover)))
+            .child(
+                div()
+                    .w(px(6.))
+                    .h(px(6.))
+                    .rounded_full()
+                    .flex_shrink_0()
+                    .bg(if selected {
+                        colors.accent
+                    } else {
+                        colors.border
+                    }),
+            )
+            .child(SharedString::from(language.native_name()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.settings.language = language;
+                let _ = this.settings.save();
+                i18n::set_current(language);
+                cx.emit(SettingsEvent::LanguageChanged(language));
                 cx.notify();
             }))
     }
@@ -638,17 +702,17 @@ impl SettingsModal {
         let temperature = parse_opt("temperature", &self.ai_draft.temperature)?
             .map(|t| {
                 t.parse::<f32>()
-                    .map_err(|_| "Temperature 不是合法数字".to_string())
+                    .map_err(|_| i18n::tr("Temperature is not a valid number", "Temperature 不是合法数字").to_string())
             })
             .transpose()?;
         let max_tokens = parse_opt("max_tokens", &self.ai_draft.max_tokens)?
             .map(|t| {
                 t.parse::<u32>()
-                    .map_err(|_| "Max tokens 不是合法整数".to_string())
+                    .map_err(|_| i18n::tr("Max tokens is not a valid integer", "Max tokens 不是合法整数").to_string())
             })
             .transpose()?;
         let timeout_secs = parse_opt("timeout", &self.ai_draft.timeout_secs)?
-            .map(|t| t.parse::<u64>().map_err(|_| "超时不是合法整数".to_string()))
+            .map(|t| t.parse::<u64>().map_err(|_| i18n::tr("Timeout is not a valid integer", "超时不是合法整数").to_string()))
             .transpose()?;
         let id = match self.ai_draft.editing_id.as_deref() {
             Some("") | None => {
@@ -735,12 +799,12 @@ impl SettingsModal {
                         this.plain_fallback_present = KeyVault::new().has_plain_fallback();
                         this.ai_draft.status = Some(match kind {
                             KeyStorageKind::SystemKeychain => {
-                                "已保存，API key 存入系统钥匙串".to_string()
+                                i18n::tr("Saved; API key stored in system keychain", "已保存，API key 存入系统钥匙串").to_string()
                             }
                             KeyStorageKind::PlainFileFallback => {
-                                "已保存；系统钥匙串不可用，API key 以明文存入 0600 文件".to_string()
+                                i18n::tr("Saved; keychain unavailable, API key stored in 0600 plain file", "已保存；系统钥匙串不可用，API key 以明文存入 0600 文件").to_string()
                             }
-                            KeyStorageKind::None => "已保存".to_string(),
+                            KeyStorageKind::None => i18n::tr("Saved", "已保存").to_string(),
                         });
                         // 保存后留在编辑态（id 落盘），key 输入清空 = 保持。
                         this.ai_draft.editing_id = Some(id);
@@ -757,7 +821,7 @@ impl SettingsModal {
                         }
                     }
                     Err(msg) => {
-                        this.ai_draft.status = Some(format!("保存失败：{msg}"));
+                        this.ai_draft.status = Some(if i18n::is_zh() { format!("保存失败：{msg}") } else { format!("Save failed: {msg}") });
                     }
                 }
                 cx.notify();
@@ -818,7 +882,7 @@ impl SettingsModal {
                 p.model = "draft".to_string();
                 p.key_ref = self.ai_draft.key_ref.clone();
                 if p.base_url.is_empty() {
-                    self.ai_draft.status = Some("请先填 Base URL".to_string());
+                    self.ai_draft.status = Some(i18n::tr("Enter a Base URL first", "请先填 Base URL").to_string());
                     cx.notify();
                     return;
                 }
@@ -832,7 +896,7 @@ impl SettingsModal {
         };
         let key_input = self.ai_draft.key_input.trim().to_string();
         self.ai_draft.fetching = true;
-        self.ai_draft.status = Some("正在拉取模型列表…".to_string());
+        self.ai_draft.status = Some(i18n::tr("Fetching model list…", "正在拉取模型列表…").to_string());
         self.ai_generation += 1;
         let generation = self.ai_generation;
         cx.notify();
@@ -859,15 +923,15 @@ impl SettingsModal {
                 match outcome {
                     Ok(models) if !models.is_empty() => {
                         this.ai_draft.status =
-                            Some(format!("拉取到 {} 个模型，点击填入", models.len()));
+                            Some(if i18n::is_zh() { format!("拉取到 {} 个模型，点击填入", models.len()) } else { format!("Fetched {} models; click to fill", models.len()) });
                         this.ai_draft.fetched_models = models;
                     }
                     Ok(_) => {
-                        this.ai_draft.status = Some("端点未返回模型，可手填 Model".to_string());
+                        this.ai_draft.status = Some(i18n::tr("Endpoint returned no models; enter Model manually", "端点未返回模型，可手填 Model").to_string());
                     }
                     Err(e) => {
                         this.ai_draft.status =
-                            Some(format!("拉取失败：{}（可手填 Model）", e.message));
+                            Some(if i18n::is_zh() { format!("拉取失败：{}（可手填 Model）", e.message) } else { format!("Fetch failed: {} (enter Model manually)", e.message) });
                     }
                 }
                 cx.notify();
@@ -922,13 +986,13 @@ impl SettingsModal {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
-        out.push(Self::section_title("AI 模型档案", colors).into_any_element());
+        out.push(Self::section_title(i18n::tr("AI Model Profiles", "AI 模型档案"), colors).into_any_element());
         out.push(
             div()
                 .px_2()
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
-                .child("API key 优先存入系统钥匙串；生成 Commit 时会把暂存 diff 发送到所配置端点。")
+                .child(i18n::tr("API keys prefer the system keychain; generating a commit sends the staged diff to the configured endpoint.", "API key 优先存入系统钥匙串；生成 Commit 时会把暂存 diff 发送到所配置端点。"))
                 .into_any_element(),
         );
         if self.plain_fallback_present {
@@ -941,17 +1005,17 @@ impl SettingsModal {
                 .py_1()
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.warning)
-                .child("存在明文存储的 API key（0600 文件），系统钥匙串恢复后重新保存即可迁移。");
+                .child(i18n::tr("A plain-text API key file (0600) exists; save again once the keychain is back to migrate it.", "存在明文存储的 API key（0600 文件），系统钥匙串恢复后重新保存即可迁移。"));
             warn = warn.child(self.small_button(
                 "ai-clear-plain".into(),
-                "一键清除明文",
+                i18n::tr("Clear plain key", "一键清除明文"),
                 colors,
                 cx,
                 |this, _, cx| {
                     let _ = KeyVault::new().clear_plain_fallback();
                     this.plain_fallback_present = false;
                     this.ai_draft.status =
-                        Some("已清除明文 key 文件；相关档案需重新填 key".to_string());
+                        Some(i18n::tr("Plain key file cleared; re-enter keys for affected profiles", "已清除明文 key 文件；相关档案需重新填 key").to_string());
                     cx.notify();
                 },
             ));
@@ -965,7 +1029,7 @@ impl SettingsModal {
                     .py_1()
                     .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .text_color(colors.text_muted)
-                    .child("尚未配置 AI 档案，从下方预设新建。")
+                    .child(i18n::tr("No AI profile yet; create one from a preset below.", "尚未配置 AI 档案，从下方预设新建。"))
                     .into_any_element(),
             );
         }
@@ -979,7 +1043,7 @@ impl SettingsModal {
             let key_hint = if profile.key_ref.is_some() {
                 "key ••••••••"
             } else {
-                "无 key"
+                i18n::tr("No key", "无 key")
             };
             let row = div()
                 .flex()
@@ -1008,7 +1072,7 @@ impl SettingsModal {
                         .child(SharedString::from(format!(
                             "{}{} · {} · {}",
                             profile.name,
-                            if is_default { "（默认）" } else { "" },
+                            if is_default { i18n::tr(" (default)", "（默认）") } else { "" },
                             profile.model,
                             key_hint
                         )))
@@ -1018,7 +1082,7 @@ impl SettingsModal {
                 )
                 .child(self.small_button(
                     format!("ai-default-{}", profile.id),
-                    "设为默认",
+                    i18n::tr("Set default", "设为默认"),
                     colors,
                     cx,
                     move |this, _, cx| {
@@ -1029,7 +1093,7 @@ impl SettingsModal {
                 ))
                 .child(self.small_button(
                     format!("ai-delete-{}", profile.id),
-                    "删除",
+                    i18n::tr("Delete", "删除"),
                     colors,
                     cx,
                     move |this, _, cx| {
@@ -1051,7 +1115,7 @@ impl SettingsModal {
                 div()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
-                    .child("新建："),
+                    .child(i18n::tr("New:", "新建：")),
             );
         for (i, preset) in PRESETS.iter().enumerate() {
             presets = presets.child(self.small_button(
@@ -1108,7 +1172,7 @@ impl SettingsModal {
             }
             out.push(provider_row.into_any_element());
             out.push(
-                self.ai_field_row("名称", AiField::Name, colors)
+                self.ai_field_row(i18n::tr("Name", "名称"), AiField::Name, colors)
                     .into_any_element(),
             );
             out.push(
@@ -1148,11 +1212,11 @@ impl SettingsModal {
                     .into_any_element(),
             );
             let key_state = if self.ai_draft.clear_key {
-                "保存后清除已存 key".to_string()
+                i18n::tr("Stored key will be cleared on save", "保存后清除已存 key").to_string()
             } else if self.ai_draft.key_ref.is_some() {
-                "已设置（••••••••），留空保持，填新值替换".to_string()
+                i18n::tr("Set (••••••••); blank keeps, new value replaces", "已设置（••••••••），留空保持，填新值替换").to_string()
             } else {
-                "未设置（本地运行时可留空）".to_string()
+                i18n::tr("Not set (may stay blank for local runtimes)", "未设置（本地运行时可留空）").to_string()
             };
             let mut key_row = div()
                 .flex()
@@ -1167,7 +1231,7 @@ impl SettingsModal {
             if self.ai_draft.key_ref.is_some() && !self.ai_draft.clear_key {
                 key_row = key_row.child(self.small_button(
                     "ai-clear-key".into(),
-                    "清除 Key",
+                    i18n::tr("Clear Key", "清除 Key"),
                     colors,
                     cx,
                     |this, _, cx| {
@@ -1187,18 +1251,18 @@ impl SettingsModal {
                     .into_any_element(),
             );
             out.push(
-                self.ai_field_row("超时（秒）", AiField::Timeout, colors)
+                self.ai_field_row(i18n::tr("Timeout (s)", "超时（秒）"), AiField::Timeout, colors)
                     .into_any_element(),
             );
             let fetch_label = if self.ai_draft.fetching {
-                "拉取中…"
+                i18n::tr("Fetching…", "拉取中…")
             } else {
-                "拉取模型"
+                i18n::tr("Fetch Models", "拉取模型")
             };
             let save_label = if self.ai_draft.saving {
-                "保存中…"
+                i18n::tr("Saving…", "保存中…")
             } else {
-                "保存档案"
+                i18n::tr("Save Profile", "保存档案")
             };
             let actions = div()
                 .flex()
@@ -1230,7 +1294,7 @@ impl SettingsModal {
                 ))
                 .child(self.small_button(
                     "ai-cancel-edit".into(),
-                    "取消编辑",
+                    i18n::tr("Cancel Editing", "取消编辑"),
                     colors,
                     cx,
                     |this, window, cx| {
@@ -1260,7 +1324,7 @@ impl SettingsModal {
                 .flex_shrink_0()
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
-                .child("语言"),
+                .child(i18n::tr("Commit Language", "语言")),
         );
         for lang in CommitLanguage::ALL {
             let selected = self.settings.ai.commit_language == lang;
@@ -1319,10 +1383,17 @@ impl SettingsModal {
                             colors.border
                         }),
                 )
-                .child(SharedString::from(format!(
-                    "Conventional Commits 格式（{}）",
-                    if conventional { "开" } else { "关" }
-                )))
+                .child(SharedString::from(if i18n::is_zh() {
+                    format!(
+                        "Conventional Commits 格式（{}）",
+                        if conventional { "开" } else { "关" }
+                    )
+                } else {
+                    format!(
+                        "Conventional Commits format ({})",
+                        if conventional { "On" } else { "Off" }
+                    )
+                }))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.settings.ai.conventional_commits = !this.settings.ai.conventional_commits;
                     let _ = this.settings.save();
@@ -1342,7 +1413,7 @@ impl SettingsModal {
                 .py_1()
                 .text_size(px(crate::ui_kit::theme::ui_font_size()))
                 .text_color(colors.text)
-                .child("风格参考提交标题条数")
+                .child(i18n::tr("Style reference commits", "风格参考提交标题条数"))
                 .child(
                     div()
                         .flex()
@@ -1378,7 +1449,7 @@ impl SettingsModal {
                 .into_any_element(),
         );
         out.push(
-            self.ai_field_row("补充指令", AiField::CustomInstructions, colors)
+            self.ai_field_row(i18n::tr("Extra Instructions", "补充指令"), AiField::CustomInstructions, colors)
                 .into_any_element(),
         );
         out.push(
@@ -1389,13 +1460,13 @@ impl SettingsModal {
                 .py_1()
                 .child(self.small_button(
                     "ai-save-custom".into(),
-                    "保存补充指令",
+                    i18n::tr("Save Instructions", "保存补充指令"),
                     colors,
                     cx,
                     |this, _, cx| {
                         this.settings.ai.custom_instructions = this.custom_instructions.clone();
                         let _ = this.settings.save();
-                        this.ai_draft.status = Some("补充指令已保存".to_string());
+                        this.ai_draft.status = Some(i18n::tr("Instructions saved", "补充指令已保存").to_string());
                         cx.notify();
                     },
                 ))
@@ -1501,7 +1572,7 @@ impl Render for SettingsModal {
                     .text_size(px(crate::ui_kit::theme::TEXT_MD))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colors.text)
-                    .child("设置"),
+                    .child(i18n::tr("Settings", "设置")),
             )
             .child(
                 div()
@@ -1513,7 +1584,7 @@ impl Render for SettingsModal {
                         div()
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
-                            .child("Esc 关闭"),
+                            .child(i18n::tr("Esc to close", "Esc 关闭")),
                     )
                     .child(
                         div()
@@ -1538,7 +1609,7 @@ impl Render for SettingsModal {
             .flex_col()
             .flex_shrink_0()
             .gap_1()
-            .child(self.category_nav_item(SettingsCategory::Appearance, "外观", &colors, cx))
+            .child(self.category_nav_item(SettingsCategory::Appearance, i18n::tr("Appearance", "外观"), &colors, cx))
             .child(self.category_nav_item(SettingsCategory::Git, "Git", &colors, cx))
             .child(self.category_nav_item(SettingsCategory::Ai, "AI", &colors, cx));
 
@@ -1551,26 +1622,38 @@ impl Render for SettingsModal {
                 .gap_4()
                 .child(Self::group_card(
                     vec![
-                        Self::section_title("主题", &colors).into_any_element(),
-                        self.theme_row(ThemePreference::System, "跟随系统", &colors, cx)
+                        Self::section_title(i18n::tr("Theme", "主题"), &colors).into_any_element(),
+                        self.theme_row(ThemePreference::System, i18n::tr("Follow System", "跟随系统"), &colors, cx)
                             .into_any_element(),
                         Self::row_divider(&colors).into_any_element(),
-                        self.theme_row(ThemePreference::Dark, "深色", &colors, cx)
+                        self.theme_row(ThemePreference::Dark, i18n::tr("Dark", "深色"), &colors, cx)
                             .into_any_element(),
                         Self::row_divider(&colors).into_any_element(),
-                        self.theme_row(ThemePreference::Light, "浅色", &colors, cx)
+                        self.theme_row(ThemePreference::Light, i18n::tr("Light", "浅色"), &colors, cx)
                             .into_any_element(),
                     ],
                     &colors,
                 ))
                 .child(Self::group_card(
                     vec![
-                        Self::section_title("字号", &colors).into_any_element(),
-                        self.font_stepper("界面字号", settings.font_size_px, false, &colors, cx)
+                        Self::section_title(i18n::tr("Language", "语言"), &colors)
+                            .into_any_element(),
+                        self.language_row(Language::English, &colors, cx)
+                            .into_any_element(),
+                        Self::row_divider(&colors).into_any_element(),
+                        self.language_row(Language::SimplifiedChinese, &colors, cx)
+                            .into_any_element(),
+                    ],
+                    &colors,
+                ))
+                .child(Self::group_card(
+                    vec![
+                        Self::section_title(i18n::tr("Font Size", "字号"), &colors).into_any_element(),
+                        self.font_stepper(i18n::tr("Interface Font", "界面字号"), settings.font_size_px, false, &colors, cx)
                             .into_any_element(),
                         Self::row_divider(&colors).into_any_element(),
                         self.font_stepper(
-                            "编辑器字号",
+                            i18n::tr("Editor Font", "编辑器字号"),
                             settings.mono_font_size_px,
                             true,
                             &colors,
@@ -1589,17 +1672,17 @@ impl Render for SettingsModal {
                 .gap_4()
                 .child(Self::group_card(
                     vec![
-                        Self::section_title("Pull 策略", &colors).into_any_element(),
-                        self.pull_strategy_row(PullStrategy::Merge, "合并（Merge）", &colors, cx)
+                        Self::section_title(i18n::tr("Pull Strategy", "Pull 策略"), &colors).into_any_element(),
+                        self.pull_strategy_row(PullStrategy::Merge, i18n::tr("Merge", "合并（Merge）"), &colors, cx)
                             .into_any_element(),
                         Self::row_divider(&colors).into_any_element(),
-                        self.pull_strategy_row(PullStrategy::Rebase, "变基（Rebase）", &colors, cx)
+                        self.pull_strategy_row(PullStrategy::Rebase, i18n::tr("Rebase", "变基（Rebase）"), &colors, cx)
                             .into_any_element(),
                         div()
                             .px_2()
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
-                            .child("本地与远程分叉时 Pull 的整合方式；可快进时不受此设置影响。")
+                            .child(i18n::tr("How Pull integrates when local and remote diverge; fast-forward is unaffected.", "本地与远程分叉时 Pull 的整合方式；可快进时不受此设置影响。"))
                             .into_any_element(),
                     ],
                     &colors,
@@ -1645,10 +1728,11 @@ impl Render for SettingsModal {
                 div()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
-                    .child(SharedString::from(format!(
-                        "设置保存在 {}",
-                        AppSettings::path().display()
-                    ))),
+                    .child(SharedString::from(if i18n::is_zh() {
+                        format!("设置保存在 {}", AppSettings::path().display())
+                    } else {
+                        format!("Settings are saved in {}", AppSettings::path().display())
+                    })),
             );
         if let Some(focus) = &self.focus {
             card = card.track_focus(focus);
@@ -1691,6 +1775,7 @@ mod tests {
         assert_eq!(settings.theme, ThemePreference::System);
         assert_eq!(settings.font_size_px, 13.0);
         assert_eq!(settings.mono_font_size_px, 13.0);
+        assert_eq!(settings.language, Language::English);
     }
 
     #[test]
@@ -1710,6 +1795,7 @@ mod tests {
             mono_font_size_px: 13.0,
             pull_strategy: PullStrategy::Rebase,
             ai: AiSettings::default(),
+            language: Language::SimplifiedChinese,
         };
         let text = serde_json::to_string(&settings).expect("设置应可序列化");
         let back = AppSettings::from_json(&text);
@@ -1755,6 +1841,25 @@ mod tests {
         // 未知策略字面量使整份设置解析失败、回落到默认
         //（与主题未知字面量的处理一致，见 `from_json` 注释）。
         let back = AppSettings::from_json(r#"{"pull_strategy": "squash"}"#);
+        assert_eq!(back, AppSettings::default());
+    }
+
+    #[test]
+    fn settings_language_defaults_to_english_and_roundtrips() {
+        // 旧版 settings.json 没有 language 字段时补默认 English，
+        // 且不丢其它字段。
+        let back = AppSettings::from_json(
+            r#"{"theme": "dark", "font_size_px": 15.0, "mono_font_size_px": 14.0}"#,
+        );
+        assert_eq!(back.language, Language::English);
+        assert_eq!(back.font_size_px, 15.0);
+        let back = AppSettings::from_json(r#"{"language": "zh-CN"}"#);
+        assert_eq!(back.language, Language::SimplifiedChinese);
+        let back = AppSettings::from_json(r#"{"language": "en"}"#);
+        assert_eq!(back.language, Language::English);
+        // 未知语言字面量使整份设置解析失败、回落到默认
+        //（与主题未知字面量的处理一致，见 `from_json` 注释）。
+        let back = AppSettings::from_json(r#"{"language": "fr"}"#);
         assert_eq!(back, AppSettings::default());
     }
 
