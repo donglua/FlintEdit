@@ -5,6 +5,7 @@
 //! 状态，因此用户拖动过的栏宽在重新装配后不会丢。
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -158,6 +159,12 @@ pub struct Workbench {
     /// （要打开 Tab 并可能弹候选面板）。因此记下意图，由 `render` 在下一个
     /// 有窗口的帧里消费——与 `pending_materialize` 同一套解法。
     goto_definition_requested: bool,
+    /// hover 点击带入的待跳转符号 `(符号名, 所在文件)`，由 `render`
+    /// 消费（与 `goto_definition_requested` 同一套解法）。
+    pending_goto_symbol: Option<(String, String)>,
+    /// 索引构建完成后要自动补做的跳转 `(符号名, 所在文件)`。
+    /// hover 触发的构建不设此项（只建索引，不跳）。
+    symbols_poll_retry: Option<(String, String)>,
     /// 多结果定义跳转的候选面板。
     pub definition_picker: Option<Entity<crate::workbench::DefinitionPicker>>,
     /// 从 GitGraph 右键菜单「在此提交打标签」带入的目标提交。
@@ -328,6 +335,8 @@ impl Workbench {
             symbols_polling: false,
             symbols_poll_task: None,
             goto_definition_requested: false,
+            pending_goto_symbol: None,
+            symbols_poll_retry: None,
             pending_init_root: None,
             definition_picker: None,
             tag_target_oid: None,
@@ -1010,6 +1019,10 @@ impl Workbench {
                     this.goto_definition_requested = true;
                     cx.notify();
                 }
+                TabHostEvent::GotoDefinitionSymbol { symbol, path } => {
+                    this.pending_goto_symbol = Some((symbol.clone(), path.clone()));
+                    cx.notify();
+                }
                 TabHostEvent::ActiveTabChanged {
                     path,
                     encoding,
@@ -1169,16 +1182,13 @@ impl Workbench {
         self.show_center_panel(CenterKind::Merge, merge.clone(), window, cx);
     }
 
-    /// 跳转到光标处符号的定义（F12 / Cmd+Click）。
+    /// 跳转到光标处符号的定义（F12 / 未命中 hover 的 Cmd+Click）。
     ///
-    /// 决策 #18 / #39：**不用** `gpui-base` 的 `DefinitionProvider` /
-    /// `hover_definition`。那条路径有两个硬伤：`handle_click_hover_definition`
-    /// 是 `pub(crate)`（拿不到），而且它只跳 `locations.first()`，多结果
-    /// 时用户没有选择权。因此这里自建：取光标词 → 查本地符号索引 →
-    /// 单结果直跳、多结果开 `DefinitionPicker`。
-    ///
-    /// 索引是**惰性构建**的（`symbols_host.rs`）：冷启动第一次按 F12 会先
-    /// 发起后台解析并提示「索引构建中」，而不是报「未找到定义」的假否定。
+    /// 跳转路由自建（决策 #18 / #39 的实质）：取光标词 → 查本地
+    /// 符号索引 → 单结果直跳、多结果开 `DefinitionPicker`。编辑器的
+    /// `DefinitionProvider` 只负责 hover 下划线呈现，点击经
+    /// `show_document` 钩子回到这里（见 `tabs::TabHost` 安装处），
+    /// 不走编辑器只取 `locations.first()` 的内置跳转。
     fn goto_definition_at_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ctx_snapshot) = self.tab_host.read(cx).active_cursor_context(cx) else {
             return;
@@ -1190,49 +1200,49 @@ impl Workbench {
             // 用户在空白处按 F12 是常态。
             return;
         };
+        self.goto_definition_for_symbol(symbol, ctx_snapshot.path, window, cx);
+    }
 
-        let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
+    /// 按符号名跳转到定义（F12 / Cmd+Click / hover 点击共用）。
+    ///
+    /// 索引是**惰性构建**的（`symbols_host.rs`）：冷启动第一次跳转会先
+    /// 发起后台解析并提示「索引构建中」，构建完成后自动补做本次跳转，
+    /// 而不是报「未找到定义」的假否定。
+    fn goto_definition_for_symbol(
+        &mut self,
+        symbol: String,
+        current_file: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.repo_store.read(cx).root().is_none() {
             return;
-        };
-
-        // 首次使用时惰性建索引。文件列表复用全局搜索的索引（同一份
-        // `git ls-files` 结果），避免再起一次 git 子进程。
-        if self.symbols_host.is_none() {
-            self.symbols_host = Some(crate::symbols_host::SymbolsHost::new(root.clone()));
         }
-        // 复用文件树已加载的列表；它来自 `git ls-files`，天然尊重 .gitignore。
-        // 未加载时退回同一条扫描（不在跳转路径上新起 git 子进程）。
-        let files = {
-            let tree = self.left_panel.read(cx);
-            if tree.loaded && !tree.all_files.is_empty() {
-                tree.all_files.clone()
-            } else {
-                crate::state::list_tracked_files(&root, 25_000)
+        let (ready, started) = self.ensure_symbols_index(
+            window,
+            cx,
+            Some((symbol.clone(), current_file.clone())),
+        );
+        if !ready {
+            if started {
+                // 构建是异步的：这一帧先如实告知，别让用户以为符号不存在。
+                self.repo_store.update(cx, |_, cx| {
+                    cx.emit(crate::state::RepoEvent::toast_info(
+                        i18n::tr(
+                            "Building symbol index; will jump when ready",
+                            "符号索引构建中，完成后自动跳转",
+                        )
+                        .to_string(),
+                    ));
+                });
             }
-        };
-
-        let Some(host) = self.symbols_host.as_mut() else {
-            return;
-        };
-        if host.ensure_built(files) {
-            // 构建是异步的：这一帧先如实告知，别让用户以为符号不存在。
-            self.repo_store.update(cx, |_, cx| {
-                cx.emit(crate::state::RepoEvent::toast_info(
-                    i18n::tr(
-                        "Building symbol index; F12 will retry automatically",
-                        "符号索引构建中，完成后会自动重试 F12",
-                    )
-                    .to_string(),
-                ));
-            });
-            // 起一个后台轮询把 phase 推进到 Ready，并在就绪后自动补做一次
-            // 跳转 —— 否则用户必须自己再按一次 F12，而提示里写着「稍后重试」，
-            // 等于把实现细节推给用户。
-            self.start_symbols_poll(window, cx);
             return;
         }
 
-        let query = host.goto_definition(&symbol, Some(&ctx_snapshot.path));
+        let Some(host) = self.symbols_host.as_ref() else {
+            return;
+        };
+        let query = host.goto_definition(&symbol, Some(&current_file));
         if !query.candidates.is_empty() {
             if query.candidates.len() == 1 {
                 let loc = &query.candidates[0];
@@ -1250,11 +1260,11 @@ impl Workbench {
         }
 
         // 空结果要区分「索引还没好」与「确实没有」，否则冷启动后
-        // 第一次 F12 会看到假否定。
+        // 第一次跳转会看到假否定。
         let msg = if query.phase == crate::symbols_host::IndexPhase::Building {
             i18n::tr(
-                "Building symbol index; retry F12 shortly",
-                "符号索引构建中，请稍后重试 F12",
+                "Building symbol index; retry shortly",
+                "符号索引构建中，请稍后重试",
             )
         } else {
             i18n::tr("No definition found", "未找到定义")
@@ -1264,17 +1274,101 @@ impl Workbench {
         });
     }
 
-    /// 后台轮询符号索引构建状态，就绪后自动补做一次跳转。
+    /// 确保符号索引已构建（或正在构建）。
+    ///
+    /// 返回 `(可直接查询, 本次发起了构建)`。`retry` 为构建完成后
+    /// 要自动补做的跳转；hover 触发时传 `None`（只建索引不跳）。
+    /// 文件列表复用文件树的 `git ls-files` 缓存，天然尊重
+    /// `.gitignore`；未加载时退回同一条扫描，不另起 git 子进程。
+    fn ensure_symbols_index(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        retry: Option<(String, String)>,
+    ) -> (bool, bool) {
+        let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
+            return (false, false);
+        };
+        if self.symbols_host.is_none() {
+            self.symbols_host = Some(crate::symbols_host::SymbolsHost::new(root.clone()));
+            self.install_definition_context(cx);
+        }
+        let Some(host) = self.symbols_host.as_ref() else {
+            return (false, false);
+        };
+        if host.phase() == crate::symbols_host::IndexPhase::Ready {
+            return (true, false);
+        }
+        let files = {
+            let tree = self.left_panel.read(cx);
+            if tree.loaded && !tree.all_files.is_empty() {
+                tree.all_files.clone()
+            } else {
+                crate::state::list_tracked_files(&root, 25_000)
+            }
+        };
+        let Some(host) = self.symbols_host.as_mut() else {
+            return (false, false);
+        };
+        let started = host.ensure_built(files);
+        if host.phase() == crate::symbols_host::IndexPhase::Building {
+            self.start_symbols_poll(window, cx, retry);
+            (false, started)
+        } else {
+            (true, started)
+        }
+    }
+
+    /// 把符号索引句柄注入 TabHost，供编辑器 hover 查询。
+    ///
+    /// 索引本体与 `symbols_host` 共享同一 `Arc`，hover、F12 与
+    /// 文件变更增量更新看同一份数据。`on_index_needed` 在索引
+    /// 未构建时由 hover 调用，触发惰性构建（不跳转、不提示）。
+    fn install_definition_context(&mut self, cx: &mut Context<Self>) {
+        let Some(host) = &self.symbols_host else {
+            self.tab_host.update(cx, |host, cx| {
+                host.set_definition_context(None, cx);
+            });
+            return;
+        };
+        let weak = cx.weak_entity();
+        let on_index_needed: Rc<dyn Fn(&mut Window, &mut App)> =
+            Rc::new(move |window, app| {
+                if let Some(wb) = weak.upgrade() {
+                    wb.update(app, |wb, cx| {
+                        wb.ensure_symbols_index(window, cx, None);
+                    });
+                }
+            });
+        let context = crate::workbench::tabs::DefinitionContext {
+            index: host.index_handle(),
+            root: host.root().to_path_buf(),
+            on_index_needed: Some(on_index_needed),
+        };
+        self.tab_host.update(cx, |host, cx| {
+            host.set_definition_context(Some(context), cx);
+        });
+    }
+
+    /// 后台轮询符号索引构建状态，就绪后补做待跳转（若有）。
     ///
     /// 为什么需要它：`SymbolsHost::ensure_built` 只是**发起**构建，`phase`
     /// 会停在 `Building`，直到有人调 `poll_build()` 才推进到 `Ready`。
-    /// 若不轮询，首次 F12 之后 `phase` 永久停在 `Building`，后续每次查不到
+    /// 若不轮询，首次构建之后 `phase` 永久停在 `Building`，后续每次查不到
     /// 符号都会提示「构建中」而永远不会变成「未找到定义」——索引其实早就
     /// 建好了，只是没人去取结果。
     ///
     /// 用 `background_executor().timer()` 而不是 `std::thread::sleep`：
     /// 后者会占住一个系统线程且无法被 GPUI 取消。
-    fn start_symbols_poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_symbols_poll(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        retry: Option<(String, String)>,
+    ) {
+        if retry.is_some() {
+            self.symbols_poll_retry = retry;
+        }
         if self.symbols_polling {
             return;
         }
@@ -1291,16 +1385,17 @@ impl Workbench {
                     .update_in(cx, |wb, window, cx| {
                         let Some(host) = wb.symbols_host.as_mut() else {
                             wb.symbols_polling = false;
+                            wb.symbols_poll_retry = None;
                             return true;
                         };
                         let ready = host.poll_build().is_some()
                             || host.phase() != crate::symbols_host::IndexPhase::Building;
                         if ready {
                             wb.symbols_polling = false;
-                        }
-                        if ready {
-                            // 就绪：自动补做一次跳转，不用用户再按 F12。
-                            wb.goto_definition_at_cursor(window, cx);
+                            // 就绪：补做构建前那次跳转，不用用户再按一次。
+                            if let Some((symbol, path)) = wb.symbols_poll_retry.take() {
+                                wb.goto_definition_for_symbol(symbol, path, window, cx);
+                            }
                         }
                         ready
                     })
@@ -3032,6 +3127,8 @@ impl Workbench {
         self.symbols_host = None;
         self.symbols_polling = false;
         self.symbols_poll_task = None;
+        self.symbols_poll_retry = None;
+        self.pending_goto_symbol = None;
         self.tag_target_oid = None;
         self.pending_init_root = None;
 
@@ -3066,7 +3163,11 @@ impl Workbench {
                 host.bind_session(r_clone, session_store);
             });
             self.start_watcher(r.clone(), cx);
+            // 符号索引持有者随仓库绑定创建（只建持有者、不建索引，
+            // 构建仍惰性触发），hover 查询上下文随之注入编辑器。
+            self.symbols_host = Some(crate::symbols_host::SymbolsHost::new(r.clone()));
         }
+        self.install_definition_context(cx);
 
         // 第 2 步：发起首轮刷新。`update` 已返回，实体不再处于 updated 状态，
         // 因此这里再 `update` 一次是安全的（refresh_* 内部只在 spawn 里写）。
@@ -3107,6 +3208,13 @@ impl Workbench {
         if let Some(old_stop) = self.watcher_stop.take() {
             old_stop.store(true, Ordering::SeqCst);
         }
+        // 非 Git 工作区没有符号索引：清掉上一仓库的持有者与
+        // hover 上下文，编辑器不再画定义下划线。
+        self.symbols_host = None;
+        self.symbols_polling = false;
+        self.symbols_poll_task = None;
+        self.symbols_poll_retry = None;
+        self.install_definition_context(cx);
         self.repo_store.update(cx, |s, _| {
             s.bind_plain_directory(&root);
         });
@@ -4003,6 +4111,9 @@ impl Render for Workbench {
         if self.goto_definition_requested {
             self.goto_definition_requested = false;
             self.goto_definition_at_cursor(window, cx);
+        }
+        if let Some((symbol, path)) = self.pending_goto_symbol.take() {
+            self.goto_definition_for_symbol(symbol, path, window, cx);
         }
         let colors = theme::colors(cx);
         // 弹窗未构造时不可能处于打开状态，因此 `None` 直接等价于「不画」。

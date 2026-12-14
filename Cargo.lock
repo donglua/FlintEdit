@@ -1662,9 +1662,11 @@ dependencies = [
 name = "flint-app"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "flint-core",
  "futures-lite",
  "gpui-kit",
+ "lsp-types",
  "oo7",
  "rustls",
  "security-framework",

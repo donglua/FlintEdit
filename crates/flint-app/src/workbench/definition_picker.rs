@@ -1,19 +1,28 @@
-//! 定义跳转的候选列表，以及「光标处的标识符」解析。
+//! 定义跳转的候选列表、「光标处的标识符」解析与 hover 定义提供者。
 //!
-//! 两件事放在一个模块，因为它们共用同一套「点击/光标位置 → 符号名」的语义：
+//! 三件事放在一个模块，因为它们共用同一套「点击/光标位置 → 符号名」的语义：
 //!
 //! 1. [`symbol_at_byte_offset`]：纯函数，从一行文本 + 字节偏移取出标识符。
 //!    抽成纯函数是为了**能单测**——真正的点击链路要真窗口，而「点在标识符
 //!    尾部还算命中」这类边界恰恰是最容易写错的部分。
 //! 2. [`DefinitionPicker`]：多结果时的候选面板。单结果不弹它，直接跳
 //!    （决策 #39）。
+//! 3. [`IndexDefinitionProvider`]：给编辑器提供 Cmd/Ctrl+hover 的
+//!    下划线 + 手型光标，数据来自本地符号索引；无定义时返回空，
+//!    编辑器不画下划线。
 //!
-//! **不依赖 `lsp_types`，也不用 `gpui-base` 的 `DefinitionProvider`**
-//! （决策 #18 / #39）。那条路径有两条硬伤：`handle_click_hover_definition`
-//! 是 `pub(crate)`（外部根本调不到），且它只取 `locations.first()`——
-//! 拿不到多结果，而「同名符号在多个文件都有定义」正是需要 Picker 的场景。
+//! **跳转路由仍归宿主，不走编辑器的内置点击跳转**（决策 #18 / #39
+//! 的实质不变）：内置路径只取 `locations.first()`，多结果时用户
+//! 没有选择权。因此 provider 只负责 hover 呈现，点击经
+//! `show_document` 钩子回到宿主的符号跳转（单结果直跳、多结果
+//! 开 Picker），见 `workbench::tabs` 的安装处。
 
-use flint_core::symbols::SymbolLocation;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use flint_core::symbols::{SymbolIndex, SymbolLocation};
 
 use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
@@ -114,6 +123,195 @@ fn prev_char_start(line: &str, at: usize) -> Option<usize> {
         i -= 1;
     }
     Some(i)
+}
+
+/// 最近一次 Cmd/Ctrl+hover 命中的符号（符号名 + 所在文件相对路径）。
+///
+/// 编辑器内部点击命中 hover 定义时**不移动光标**（它直接走内置
+/// 跳转），宿主外层处理器读到的光标是旧位置，无法反推点中的符号。
+/// 因此 provider 在查询时把命中符号记在这里，`show_document`
+/// 钩子与外层点击处理器都以它为准；无命中时清空。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoverDefinitionTarget {
+    pub symbol: String,
+    pub path: String,
+}
+
+/// [`HoverDefinitionTarget`] 的共享槽位（provider 与宿主各持一份克隆）。
+pub type HoverDefinitionStash = Rc<RefCell<Option<HoverDefinitionTarget>>>;
+
+/// 本地路径 → `file://` URI 字符串（百分号编码非保留字符）。
+///
+/// 路径含空格 / `#` / 非 ASCII 时不编码会让 URI 解析失败，
+/// hover 下划线静默消失；编码后解析与展示都稳定。
+pub fn file_uri(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let mut out = String::with_capacity(raw.len() + 8);
+    out.push_str("file://");
+    for byte in raw.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b':' | b'.' | b'-' | b'_'
+            | b'~' => out.push(byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// 把一条索引定义映射为编辑器 hover 需要的 `LocationLink`。
+///
+/// `origin` 是 hover 符号在当前文档中的区间：编辑器用它算下划线
+/// 范围，其 `position_to_offset` 按**字符数**解释 `character`，
+/// 因此这里也给字符数而不是 LSP 规范的 UTF-16 码元数——含
+/// 非 ASCII 的行上两者不同，按规范给反而画偏。
+fn location_link(
+    root: &Path,
+    loc: &SymbolLocation,
+    origin: lsp_types::Range,
+) -> Option<lsp_types::LocationLink> {
+    let uri: lsp_types::Uri = file_uri(&root.join(&loc.file_path)).parse().ok()?;
+    let target = lsp_types::Range {
+        start: lsp_types::Position {
+            line: loc.line as u32,
+            character: loc.col_utf16 as u32,
+        },
+        end: lsp_types::Position {
+            line: loc.line as u32,
+            character: loc.end_col_utf16.max(loc.col_utf16) as u32,
+        },
+    };
+    Some(lsp_types::LocationLink {
+        origin_selection_range: Some(origin),
+        target_uri: uri,
+        target_range: target,
+        target_selection_range: target,
+    })
+}
+
+/// 一次 hover 查询的结果：命中目标（供点击路由）、给编辑器的
+/// 链接列表、索引是否已就绪（未就绪时调用方应触发惰性构建）。
+pub struct HoverQuery {
+    pub target: Option<HoverDefinitionTarget>,
+    pub links: Vec<lsp_types::LocationLink>,
+    pub index_ready: bool,
+}
+
+/// hover 查询的纯逻辑（不碰 GPUI，可单测）：行文本 + 字节列 →
+/// 符号 → 索引定义。无符号或无定义时 `target` 为空、链接为空，
+/// 编辑器据此不画下划线。
+pub fn query_hover_definition(
+    index: &SymbolIndex,
+    root: &Path,
+    current_file: &str,
+    line_text: &str,
+    line_index: usize,
+    byte_col: usize,
+) -> HoverQuery {
+    let index_ready = index.status().ready;
+    let Some((symbol, range)) = symbol_at_byte_offset(line_text, byte_col) else {
+        return HoverQuery {
+            target: None,
+            links: Vec::new(),
+            index_ready,
+        };
+    };
+    let candidates = index.goto_definition(&symbol, Some(current_file));
+    if candidates.is_empty() {
+        return HoverQuery {
+            target: None,
+            links: Vec::new(),
+            index_ready,
+        };
+    }
+    let origin = lsp_types::Range {
+        start: lsp_types::Position {
+            line: line_index as u32,
+            character: line_text[..range.start].chars().count() as u32,
+        },
+        end: lsp_types::Position {
+            line: line_index as u32,
+            character: line_text[..range.end].chars().count() as u32,
+        },
+    };
+    let links: Vec<_> = candidates
+        .iter()
+        .filter_map(|loc| location_link(root, loc, origin))
+        .collect();
+    HoverQuery {
+        target: (!links.is_empty()).then(|| HoverDefinitionTarget {
+            symbol,
+            path: current_file.to_string(),
+        }),
+        links,
+        index_ready,
+    }
+}
+
+/// 编辑器的定义提供者：Cmd/Ctrl+hover 时查本地符号索引。
+///
+/// 索引未建时返回空（不画下划线）并经 `on_index_needed` 请宿主
+/// 触发惰性构建——hover 本身就是明确意图，与首次 F12 同待遇；
+/// 构建完成后再 hover 即可命中。查询是同步的只读 `RwLock`，
+/// 在 UI 线程执行无解析开销。
+pub struct IndexDefinitionProvider {
+    index: Arc<SymbolIndex>,
+    root: PathBuf,
+    current_file: String,
+    stash: HoverDefinitionStash,
+    /// 本次 hover 的点击是否已由 `show_document` 路由。每次新查询
+    /// 复位；宿主外层点击处理器靠它区分「已路由，勿重复跳」与
+    /// 「hover 尚未生效、编辑器没路由，由外层按符号补跳」。
+    routed: Rc<Cell<bool>>,
+    on_index_needed: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+}
+
+impl IndexDefinitionProvider {
+    pub fn new(
+        index: Arc<SymbolIndex>,
+        root: PathBuf,
+        current_file: String,
+        stash: HoverDefinitionStash,
+        routed: Rc<Cell<bool>>,
+        on_index_needed: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    ) -> Self {
+        Self {
+            index,
+            root,
+            current_file,
+            stash,
+            routed,
+            on_index_needed,
+        }
+    }
+}
+
+impl DefinitionProvider for IndexDefinitionProvider {
+    fn definitions(
+        &self,
+        text: &Rope,
+        offset: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Task<anyhow::Result<Vec<lsp_types::LocationLink>>> {
+        self.routed.set(false);
+        let point = text.offset_to_point(offset);
+        let line_text = text.slice_line(point.row).to_string();
+        let query = query_hover_definition(
+            &self.index,
+            &self.root,
+            &self.current_file,
+            &line_text,
+            point.row,
+            point.column,
+        );
+        *self.stash.borrow_mut() = query.target;
+        if !query.index_ready {
+            if let Some(on_needed) = &self.on_index_needed {
+                on_needed(window, cx);
+            }
+        }
+        Task::ready(Ok(query.links))
+    }
 }
 
 /// 符号种类的徽章文案（随界面语言）。
@@ -545,6 +743,55 @@ mod tests {
         assert!(!picker.open);
         assert!(picker.candidates.is_empty());
         assert_eq!(picker.accept(), None);
+    }
+
+    #[test]
+    fn file_uri_percent_encodes_special_bytes() {
+        assert_eq!(
+            file_uri(Path::new("/tmp/a b/c#d.rs")),
+            "file:///tmp/a%20b/c%23d.rs"
+        );
+        assert_eq!(file_uri(Path::new("/tmp/plain.rs")), "file:///tmp/plain.rs");
+    }
+
+    #[test]
+    fn hover_query_hits_index_and_misses_cleanly() {
+        // 真实索引 + 真实文件：hover 命中与否以索引内容为准。
+        let root = std::env::temp_dir().join(format!(
+            "flint-hover-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.rs"), "pub fn alpha() {}\n").unwrap();
+        std::fs::write(root.join("b.rs"), "fn main() { alpha(); }\n").unwrap();
+        let index = SymbolIndex::new(&root);
+        index.rebuild_from_files(vec!["a.rs".to_string(), "b.rs".to_string()]);
+
+        let line = "fn main() { alpha(); }";
+        let at = line.find("alpha").unwrap();
+        let hit = query_hover_definition(&index, &root, "b.rs", line, 0, at);
+        assert!(hit.index_ready);
+        assert_eq!(
+            hit.target,
+            Some(HoverDefinitionTarget {
+                symbol: "alpha".to_string(),
+                path: "b.rs".to_string(),
+            })
+        );
+        assert_eq!(hit.links.len(), 1);
+        assert!(hit.links[0].target_uri.as_str().ends_with("/a.rs"));
+        let origin = hit.links[0].origin_selection_range.unwrap();
+        assert_eq!(origin.start.character as usize, at);
+        assert_eq!(origin.end.character as usize, at + "alpha".len());
+
+        // 无定义的符号与非标识符位置：不给目标、不给链接（不画下划线）。
+        let miss = query_hover_definition(&index, &root, "b.rs", "let x = nosuch();", 0, 9);
+        assert!(miss.target.is_none() && miss.links.is_empty());
+        let blank = query_hover_definition(&index, &root, "b.rs", "   ", 0, 0);
+        assert!(blank.target.is_none() && blank.links.is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

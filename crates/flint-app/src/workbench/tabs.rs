@@ -7,8 +7,10 @@
 //! 大文件降级在这里生效：`Tab::large_file` 为 true 时不设置语言，
 //! 于是 `EditorState` 不会挂 Tree-sitter 高亮（见 `ui_kit::editor_host`）。
 
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::i18n::tr;
@@ -237,6 +239,11 @@ pub enum TabHostEvent {
     /// 消费左键以设置光标），因此外层的处理器读到的光标位置已经是点击后的
     /// 位置 —— 这正是 `Cmd+Click` 需要的位置。
     GotoDefinitionAtCursor,
+    /// Cmd/Ctrl+hover 已命中的符号被点击（或编辑器右键菜单的
+    /// Go to Definition）：按符号名跳转。编辑器内部点击命中
+    /// hover 定义时不移动光标，宿主无法从光标反推符号，
+    /// 因此符号与所在文件由 hover 查询直接带过来。
+    GotoDefinitionSymbol { symbol: String, path: String },
     /// 活动编辑器光标变化（1-based 行/列），供状态栏显示 Ln/Col。
     CursorChanged(Option<(usize, usize)>),
     /// 点击 Blame 行：请求在 Git Log 中定位该提交。
@@ -358,6 +365,17 @@ pub struct TabExitData {
     pub drafts: Vec<(String, String)>,
 }
 
+/// hover 定义查询的上下文（由工作台在绑定仓库时注入）。
+///
+/// 索引句柄与工作台的 `SymbolsHost` 共享同一 `Arc`：hover 查询、
+/// F12 跳转与文件变更增量更新看的是同一份索引。`on_index_needed`
+/// 在索引尚未构建时被 hover 调用，请工作台触发惰性构建。
+pub struct DefinitionContext {
+    pub index: Arc<flint_core::symbols::SymbolIndex>,
+    pub root: PathBuf,
+    pub on_index_needed: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+}
+
 /// Tab 编辑区。
 pub struct TabHost {
     /// 停靠面板必需的焦点句柄；`dock.rs` 里的 `Focusable` 实现要读它。
@@ -442,6 +460,13 @@ pub struct TabHost {
     /// 归档（jar/apk/zip）Tab 的视图状态（按路径记）。
     /// 与图片/二进制 Tab 同理不建编辑器。
     archive_views: HashMap<String, super::archive_view::ArchiveTabState>,
+    /// hover 定义查询上下文；未绑定仓库时为 `None`，编辑器不挂
+    /// 定义提供者（无下划线，Cmd/Ctrl+Click 走光标路径）。
+    definition_context: Option<DefinitionContext>,
+    /// 最近一次 hover 命中的符号（见 `HoverDefinitionTarget`）。
+    hover_stash: super::definition_picker::HoverDefinitionStash,
+    /// 本次 hover 的点击是否已由 `show_document` 路由（防重复跳）。
+    hover_routed: Rc<Cell<bool>>,
 }
 
 /// 焦点恢复目标：激活内容可编辑时回编辑器，否则回 TabHost 本体。
@@ -598,12 +623,86 @@ impl TabHost {
             image_views: HashMap::new(),
             binary_views: HashMap::new(),
             archive_views: HashMap::new(),
+            definition_context: None,
+            hover_stash: Rc::new(RefCell::new(None)),
+            hover_routed: Rc::new(Cell::new(false)),
         }
     }
 
     /// 注入 Diff 视图（`Workbench::new` 在 `diff_view` 建好后调用一次）。
     pub fn set_diff_view(&mut self, diff: Entity<crate::views::EditableDiff>) {
         self.diff_view = Some(diff);
+    }
+
+    /// 注入（或清除）hover 定义查询上下文，并给已打开的编辑器
+    /// 补挂定义提供者。切仓库时工作台以新索引重新注入；
+    /// 旧 provider 随之被替换，不会查到上一仓库的符号。
+    pub fn set_definition_context(
+        &mut self,
+        context: Option<DefinitionContext>,
+        cx: &mut Context<Self>,
+    ) {
+        self.definition_context = context;
+        *self.hover_stash.borrow_mut() = None;
+        let editors: Vec<(String, Entity<EditorState>)> = self
+            .tabs
+            .tabs
+            .iter()
+            .filter_map(|tab| tab.editor.clone().map(|e| (tab.path.clone(), e)))
+            .collect();
+        for (path, editor) in editors {
+            self.install_definition_provider(&editor, &path, cx);
+        }
+    }
+
+    /// 给一个编辑器挂定义提供者 + `show_document` 路由钩子。
+    ///
+    /// provider 只负责 hover 呈现（下划线 + 手型光标）；点击命中后
+    /// 编辑器调用 `show_document`，钩子把 hover 命中的符号以事件
+    /// 发回宿主，由工作台走单结果直跳 / 多结果 Picker 的既有路径，
+    /// 并返回 `true` 阻止编辑器按 `locations.first()` 自行跳转
+    /// （那会绕过 Picker，且跨文件时只会在当前文档内移动光标）。
+    fn install_definition_provider(
+        &self,
+        editor: &Entity<EditorState>,
+        path: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(context) = &self.definition_context else {
+            return;
+        };
+        let provider = Rc::new(super::definition_picker::IndexDefinitionProvider::new(
+            context.index.clone(),
+            context.root.clone(),
+            path.to_string(),
+            self.hover_stash.clone(),
+            self.hover_routed.clone(),
+            context.on_index_needed.clone(),
+        ));
+        let stash = self.hover_stash.clone();
+        let routed = self.hover_routed.clone();
+        let weak = cx.weak_entity();
+        let show_document: Rc<dyn Fn(&lsp_types::ShowDocumentParams, &mut Window, &mut App) -> bool> =
+            Rc::new(move |_params, _window, app| {
+                let Some(target) = stash.borrow().clone() else {
+                    return false;
+                };
+                let Some(host) = weak.upgrade() else {
+                    return false;
+                };
+                routed.set(true);
+                host.update(app, |_, cx| {
+                    cx.emit(TabHostEvent::GotoDefinitionSymbol {
+                        symbol: target.symbol,
+                        path: target.path,
+                    });
+                });
+                true
+            });
+        editor.update(cx, |state, _| {
+            state.lsp_mut().definition_provider = Some(provider);
+            state.lsp_mut().show_document = Some(show_document);
+        });
     }
 
     /// 关闭 Diff 范围下拉（Esc / 点击外部）；返回是否原本打开。
@@ -1312,6 +1411,7 @@ impl TabHost {
         editor.update(cx, |state, cx| {
             state.set_value(initial_text, window, cx);
         });
+        self.install_definition_provider(&editor, path, cx);
 
         cx.subscribe(&editor, |host, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -1695,6 +1795,7 @@ impl TabHost {
                 state.set_scroll_y_f64(f64::from(meta.snapshot.scroll_top), cx);
             }
         });
+        self.install_definition_provider(&editor, &path, cx);
 
         cx.subscribe(&editor, |host, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -1832,15 +1933,24 @@ impl TabHost {
     /// 编辑器缓冲与脏状态原样保留（内容没变，只是换了门牌）。
     pub fn rename_tabs(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
         let mut changed = false;
+        let mut renamed_editors: Vec<(String, Entity<EditorState>)> = Vec::new();
         for tab in &mut self.tabs.tabs {
             if let Some(new_path) = crate::workbench::file_tree::remap_prefix(&tab.path, from, to) {
                 tab.display = new_path.rsplit('/').next().unwrap_or(&new_path).to_string();
                 if let Some(lazy) = &mut tab.lazy {
                     lazy.snapshot.path = new_path.clone();
                 }
-                tab.path = new_path;
+                tab.path = new_path.clone();
+                if let Some(editor) = &tab.editor {
+                    renamed_editors.push((new_path, editor.clone()));
+                }
                 changed = true;
             }
+        }
+        // 定义提供者里记着旧路径（排序权重与跳转来源），重命名后
+        // 必须按新路径重挂，否则 hover 仍按旧文件排序。
+        for (path, editor) in renamed_editors {
+            self.install_definition_provider(&editor, &path, cx);
         }
         if let Some(blame_path) = &self.blame_path {
             if let Some(new_path) = crate::workbench::file_tree::remap_prefix(blame_path, from, to)
@@ -2297,6 +2407,7 @@ impl TabHost {
         editor.update(cx, |state, cx| {
             state.set_value(content.clone(), window, cx);
         });
+        self.install_definition_provider(&editor, &path, cx);
 
         cx.subscribe(&editor, |host, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -3888,7 +3999,7 @@ impl Render for TabHost {
                     .min_h_0()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|_, ev: &MouseDownEvent, _, cx| {
+                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                             // 主修饰键：macOS 是 Cmd（`platform` 位），
                             // 其它平台是 Ctrl。只认主修饰键，不带 Shift/Alt，
                             // 避免与「Shift+点击扩选」等既有交互抢事件。
@@ -3898,6 +4009,30 @@ impl Render for TabHost {
                                 ev.modifiers.control
                             };
                             if primary && !ev.modifiers.shift && !ev.modifiers.alt {
+                                // hover 已命中定义且编辑器已走
+                                // `show_document` 路由时，按符号跳转
+                                // 事件已经发出且光标没有移动；这里再
+                                // 跳一次会重复（或按旧光标跳错）。
+                                if this.hover_routed.get() {
+                                    this.hover_routed.set(false);
+                                    *this.hover_stash.borrow_mut() = None;
+                                    return;
+                                }
+                                // hover 查询已命中但编辑器尚未生效
+                                // （下划线异步到达前就点击）：编辑器
+                                // 没路由，光标已移到点击处，按命中
+                                // 符号补跳，与路由路径结果一致。
+                                if let Some(target) =
+                                    this.hover_stash.borrow_mut().take()
+                                {
+                                    cx.emit(TabHostEvent::GotoDefinitionSymbol {
+                                        symbol: target.symbol,
+                                        path: target.path,
+                                    });
+                                    return;
+                                }
+                                // 未命中（无下划线）：走光标路径，
+                                // 「未找到定义」提示也由此产生。
                                 cx.emit(TabHostEvent::GotoDefinitionAtCursor);
                             }
                         }),

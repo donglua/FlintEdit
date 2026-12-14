@@ -69,8 +69,8 @@ pub mod prelude {
         PanelHandle, PanelId, PanelStyle,
     };
     pub use gpui_kit::component::input::{
-        Copy, Cut, Editor, EditorState, Input, InputEvent, InputState, Paste, Position, Redo,
-        RopeExt as _, Search, SelectAll, Textarea, TextareaState, Undo,
+        Copy, Cut, DefinitionProvider, Editor, EditorState, Input, InputEvent, InputState, Paste,
+        Position, Redo, Rope, RopeExt as _, Search, SelectAll, Textarea, TextareaState, Undo,
     };
     pub use gpui_kit::component::label::Label;
     // Tooltip 气泡视图：只由 `components::tooltip` 构造，业务代码经

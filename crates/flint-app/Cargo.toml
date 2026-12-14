@@ -18,6 +18,11 @@ path = "src/main.rs"
 flint-core = { path = "../flint-core", features = ["symbols"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# 编辑器 `DefinitionProvider`（Cmd/Ctrl+hover 下划线）的签名类型。
+# 两者都已随 gpui-kit 的依赖树进入 Cargo.lock，声明为直接依赖
+# 不新增任何包，只为能在 impl 里写出 `Task<Result<Vec<LocationLink>>>`。
+anyhow = "1"
+lsp-types = "0.97"
 
 # GPUI 门禁已实测通过（2026-12-09，rustc 1.100.1）：gpui-kit 0.13.0 在本机
 # 完整编译成功（dev profile 约 2m34s），三条前置疑虑的结论如下：
