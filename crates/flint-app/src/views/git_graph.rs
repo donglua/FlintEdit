@@ -679,7 +679,8 @@ impl Render for GitGraphView {
                                     .py_0p5()
                                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
-                                    .bg(colors.danger)
+                                    .bg(colors.danger_bg)
+                                    .hover(|s| s.bg(colors.danger_bg_hover))
                                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                     .text_color(colors.accent_fg)
                                     .child("确认丢弃并 Reset")
@@ -715,7 +716,7 @@ impl Render for GitGraphView {
                                 .cursor_pointer()
                                 .bg(colors.diff_hunk_bg)
                                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                .text_color(colors.accent)
+                                .text_color(colors.accent_text)
                                 .child("加载更多")
                                 .on_click(cx.listener(|_, _, _, cx| {
                                     cx.emit(GitGraphEvent::LoadMore);
@@ -788,7 +789,7 @@ fn branch_chip(
             colors.diff_hunk_bg
         })
         .text_color(if active {
-            colors.accent
+            colors.text
         } else {
             colors.text_muted
         })

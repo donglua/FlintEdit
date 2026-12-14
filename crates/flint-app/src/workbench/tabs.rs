@@ -2839,7 +2839,7 @@ impl Render for TabHost {
                                                         .bg(bg)
                                                         .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                                                         .text_color(if meta.is_local {
-                                                            colors.accent
+                                                            colors.text
                                                         } else {
                                                             colors.text_muted
                                                         })

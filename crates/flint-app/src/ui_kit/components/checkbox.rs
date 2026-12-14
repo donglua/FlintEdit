@@ -58,8 +58,12 @@ pub fn checkbox_box(checked: bool, palette: &FlintEditColors) -> Div {
         .bg(box_bg)
         .flex_shrink_0();
     if checked {
-        // 勾选图标走 Icon（默认前景色，在 accent 底上可读），不用 Unicode。
-        box_div = box_div.child(icon(FlintIconName::Check));
+        // 勾选图标显式使用 accent_fg 白字，避免在浅色模式下继承深色前景色。
+        box_div = box_div.child(
+            icon(FlintIconName::Check)
+                .text_color(palette.accent_fg)
+                .size(px(10.)),
+        );
     }
     box_div
 }

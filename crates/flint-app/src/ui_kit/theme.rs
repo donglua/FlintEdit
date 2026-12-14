@@ -100,8 +100,10 @@ pub struct FlintEditColors {
     /// Git 状态色：Renamed。
     pub status_renamed: Hsla,
 
-    /// 强调色（按钮、当前分支徽标）。
+    /// 强调色（实底主按钮、激活指示线、计数角标、脏标记圆点）。
     pub accent: Hsla,
+    /// 强调文字色（链接、文字型强调动作），在深浅全部表面及 `diff_hunk_bg` 上 ≥ 4.5:1。
+    pub accent_text: Hsla,
     /// 强调色上的前景色。
     pub accent_fg: Hsla,
     /// 强调按钮悬停底色（比 `accent` 深一阶，白字仍过 AA）。
@@ -273,15 +275,18 @@ impl FlintEditColors {
             status_renamed: c(0x6aa9de),
 
             accent: c(0x2f66d0),
+            accent_text: c(0x75baff),
             accent_fg: c(0xffffff),
             accent_hover: c(0x2456b8),
-            danger: c(0xd1685f),
+            // `#f08078` 在全部 Dark 表面、diff_hunk_bg 与 log_error 上均 ≥ 4.5:1。
+            danger: c(0xf08078),
             danger_bg: c(0xb3261e),
             danger_bg_hover: c(0x9c1f18),
             success: c(0x6fb37a),
             warning: c(0xd5a44a),
 
-            log_error: c(0x8f3f3f),
+            // 淡红底面（非文字红），保证 danger / status_conflicted / text 在其上可读。
+            log_error: c(0x3f2224),
 
             lane_colors: [
                 c(0x5b9bd5), // 蓝
@@ -360,6 +365,7 @@ impl FlintEditColors {
             status_renamed: c(0x275c9e),
 
             accent: c(0x2f66d0),
+            accent_text: c(0x2054b5),
             accent_fg: c(0xffffff),
             accent_hover: c(0x2456b8),
             danger: c(0xa93140),
@@ -368,7 +374,8 @@ impl FlintEditColors {
             success: c(0x2c6739),
             warning: c(0x874a23),
 
-            log_error: c(0xa93140),
+            // 淡红底面：保证 Light danger (#a93140) 与正文在错误条上均过 AA。
+            log_error: c(0xfde8ea),
 
             lane_colors: [
                 c(0x275c9e),
@@ -487,9 +494,14 @@ pub fn file_badge_for(extension: &str, dark: bool) -> (&'static str, Hsla) {
     }
 }
 
-/// Diff 页徽标底色（紫底 `±`，与文件徽标同尺寸）。
+/// Diff 页徽标底色（紫底 `±`，按深浅主题取色）。
 pub fn diff_badge_bg() -> Hsla {
-    c(0xb39dff)
+    diff_badge_bg_for(current_variant() == ThemeVariant::Dark)
+}
+
+/// Diff 页徽标色（深色浅紫、浅色深紫），保证与各自 chrome/editor 底对比度达标。
+pub fn diff_badge_bg_for(dark: bool) -> Hsla {
+    c(if dark { 0xb39dff } else { 0x6d4fc4 })
 }
 
 /// 用户在设置里持久化的主题偏好（RFC §4.2 双轨同步不变量）。
@@ -1607,6 +1619,60 @@ mod tests {
                 "按钮底色 {bg} 配白字应 ≥ AA 4.5:1"
             );
         }
+    }
+
+    #[test]
+    fn wcag_aa_error_surfaces_and_danger_text() {
+        // Dark: danger (#f08078) 在全部 Dark 表面 + diff_hunk_bg + log_error (#3f2224) ≥ 4.5:1
+        for (_, bg) in rfc_surfaces_dark()
+            .into_iter()
+            .chain([("diff_hunk_bg", "#33363c"), ("log_error", "#3f2224")])
+        {
+            assert!(
+                contrast_ratio("#f08078", bg) >= 4.5,
+                "dark danger #f08078 在 {bg} 上低于 AA"
+            );
+        }
+        assert!(contrast_ratio("#c77dd6", "#3f2224") >= 4.5);
+        assert!(contrast_ratio("#dfe1e5", "#3f2224") >= 4.5);
+
+        // Light: danger/status_conflicted (#a93140) 与 text (#1e2026) 在 log_error (#fde8ea) ≥ 4.5:1
+        for (_, bg) in rfc_surfaces_light()
+            .into_iter()
+            .chain([("diff_hunk_bg", "#e8eaee"), ("log_error", "#fde8ea")])
+        {
+            assert!(
+                contrast_ratio("#a93140", bg) >= 4.5,
+                "light danger #a93140 在 {bg} 上低于 AA"
+            );
+        }
+        assert!(contrast_ratio("#1e2026", "#fde8ea") >= 4.5);
+    }
+
+    #[test]
+    fn wcag_aa_accent_text_and_diff_badge_in_both_themes() {
+        for (_, bg) in rfc_surfaces_dark()
+            .into_iter()
+            .chain([("diff_hunk_bg", "#33363c")])
+        {
+            assert!(
+                contrast_ratio("#75baff", bg) >= 4.5,
+                "dark accent_text #75baff 在 {bg} 上低于 AA"
+            );
+        }
+        for (_, bg) in rfc_surfaces_light()
+            .into_iter()
+            .chain([("diff_hunk_bg", "#e8eaee"), ("selection_bg", "#d3e1f7")])
+        {
+            assert!(
+                contrast_ratio("#2054b5", bg) >= 4.5,
+                "light accent_text #2054b5 在 {bg} 上低于 AA"
+            );
+        }
+        assert!(contrast_ratio("#b39dff", SURFACE_CHROME_DARK) >= 4.5);
+        assert!(contrast_ratio("#6d4fc4", SURFACE_CHROME_LIGHT) >= 4.5);
+        assert_eq!(diff_badge_bg_for(true), c(0xb39dff));
+        assert_eq!(diff_badge_bg_for(false), c(0x6d4fc4));
     }
 
     /// 偏好解析是纯函数：`System` 跟随系统外观，`Dark` / `Light` 强制。

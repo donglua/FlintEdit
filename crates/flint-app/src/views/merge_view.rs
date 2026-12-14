@@ -504,7 +504,7 @@ impl Render for MergeView {
                         .cursor_pointer()
                         .bg(colors.diff_hunk_bg)
                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.accent)
+                        .text_color(colors.accent_text)
                         .child("下一处未解决")
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(region) = this.next_unresolved() {
@@ -862,7 +862,7 @@ fn render_merge_row(
                             .cursor_pointer()
                             .bg(colors.diff_hunk_bg)
                             .text_size(px(crate::ui_kit::theme::editor_font_size()))
-                            .text_color(colors.accent)
+                            .text_color(colors.accent_text)
                             .child("编辑结果")
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.begin_edit_region(region_index, window, cx);

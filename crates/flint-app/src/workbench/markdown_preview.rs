@@ -816,7 +816,7 @@ fn flatten_spans(
             range,
             HighlightStyle {
                 color: if style.link {
-                    Some(colors.accent)
+                    Some(colors.accent_text)
                 } else if style.image {
                     Some(colors.text_muted)
                 } else {
@@ -827,7 +827,7 @@ fn flatten_spans(
                 background_color: style.code.then_some(colors.diff_hunk_bg),
                 underline: style.link.then_some(UnderlineStyle {
                     thickness: px(1.),
-                    color: Some(colors.accent),
+                    color: Some(colors.accent_text),
                     wavy: false,
                 }),
                 strikethrough: style.strike.then_some(StrikethroughStyle {

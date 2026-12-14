@@ -444,7 +444,7 @@ impl Render for PushDialog {
             remote_row = remote_row.child(
                 div()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.log_error)
+                    .text_color(colors.danger)
                     .child("（无远端）"),
             );
         }
@@ -532,7 +532,7 @@ impl Render for PushDialog {
                 .cursor_pointer()
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(if self.force_with_lease {
-                    colors.log_error
+                    colors.danger
                 } else {
                     colors.text_muted
                 })
@@ -564,7 +564,7 @@ impl Render for PushDialog {
                     .px_2()
                     .py_1()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.log_error)
+                    .text_color(colors.danger)
                     .child(prompt),
             );
         }

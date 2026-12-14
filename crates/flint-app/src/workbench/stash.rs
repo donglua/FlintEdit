@@ -402,7 +402,8 @@ impl Render for StashPanel {
                                     .py_0p5()
                                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                                     .cursor_pointer()
-                                    .bg(colors.danger)
+                                    .bg(colors.danger_bg)
+                                    .hover(|s| s.bg(colors.danger_bg_hover))
                                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                     .text_color(colors.accent_fg)
                                     .child("确认删除")
@@ -447,7 +448,7 @@ impl Render for StashPanel {
                                 .cursor_pointer()
                                 .bg(colors.diff_hunk_bg)
                                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                .text_color(colors.accent)
+                                .text_color(colors.accent_text)
                                 .child("Apply")
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.emit(StashEvent::Apply { index, pop: false });

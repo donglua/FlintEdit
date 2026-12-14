@@ -1664,7 +1664,8 @@ fn render_diff_toolbar(
                         .py_0p5()
                         .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                         .cursor_pointer()
-                        .bg(colors.danger)
+                        .bg(colors.danger_bg)
+                        .hover(|s| s.bg(colors.danger_bg_hover))
                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.accent_fg)
                         .child(SharedString::from(format!("回滚 {selected_count} 行")))
@@ -1771,13 +1772,13 @@ fn render_diff_toolbar(
                 .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                 .cursor_pointer()
                 .bg(if this.editing_right {
-                    colors.status_added
+                    colors.accent
                 } else {
                     colors.diff_hunk_bg
                 })
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(if this.editing_right {
-                    colors.chrome_bg
+                    colors.accent_fg
                 } else {
                     colors.text
                 })
