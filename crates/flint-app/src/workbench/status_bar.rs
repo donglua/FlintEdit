@@ -312,8 +312,8 @@ impl Render for StatusBar {
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.accent)
                     .child(format!(
-                        "撤销回滚 ({}+Z)",
-                        crate::platform::shortcut_hint_name()
+                        "撤销回滚 ({})",
+                        crate::platform::undo_discard_shortcut_hint()
                     ))
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.emit(StatusBarEvent::UndoDiscard);

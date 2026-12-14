@@ -594,8 +594,8 @@ impl StoreHandle {
                 .await;
 
             this.update(cx, |store, cx| {
-                // 过期结果直接丢：它描述的是更早的时刻。
-                if !ids.is_current_status(id) {
+                // 过期结果或已切换仓库后直接丢弃。
+                if !Arc::ptr_eq(&store.ids, &ids) || !store.ids.is_current_status(id) {
                     return;
                 }
                 store.loading_status = false;
@@ -632,6 +632,7 @@ impl StoreHandle {
             return;
         };
         let id = self.ids.next_diff();
+        let ids = self.ids.clone();
         let path_for_bg = path.clone();
 
         cx.spawn(async move |this, cx| {
@@ -709,7 +710,7 @@ impl StoreHandle {
                 .await;
 
             this.update(cx, |store, cx| {
-                if !store.ids.is_current_diff(id) {
+                if !Arc::ptr_eq(&store.ids, &ids) || !store.ids.is_current_diff(id) {
                     return;
                 }
                 store.active_path = Some(path);
@@ -830,6 +831,12 @@ impl StoreHandle {
 
     /// 整文件丢弃工作区改动（已跟踪文件记录到 `UndoRing`；未跟踪文件直接删除）。
     pub fn discard_file(&self, path: String, is_untracked: bool, cx: &mut Context<RepoStore>) {
+        enum DiscardOutcome {
+            Patched(UndoEntry),
+            RestoredWithoutUndo,
+            DeletedUntracked,
+        }
+
         let cmd = if is_untracked {
             format!("rm -- {path}")
         } else {
@@ -839,15 +846,17 @@ impl StoreHandle {
         self.spawn_write_with_result(
             cmd,
             cx,
-            move |repo| -> flint_core::Result<Option<UndoEntry>> {
-                if is_untracked {
-                    let full = repo.root().join(&path);
-                    if full.is_file() {
-                        std::fs::remove_file(&full)?;
-                    }
-                    return Ok(None);
-                }
+            move |repo| -> flint_core::Result<DiscardOutcome> {
                 repo.run_exclusive(|| {
+                    if is_untracked {
+                        let full = repo.root().join(&path);
+                        if full.is_dir() {
+                            std::fs::remove_dir_all(&full)?;
+                        } else if full.is_file() {
+                            std::fs::remove_file(&full)?;
+                        }
+                        return Ok(DiscardOutcome::DeletedUntracked);
+                    }
                     let undo = repo.diff_file(&path, false, 3)?.and_then(|diff| {
                         let sel = select_entire_file(&diff);
                         build_partial_patch(&diff, &sel, PatchDirection::Forward)
@@ -858,22 +867,36 @@ impl StoreHandle {
                                 label: format!("丢弃 {path} 全部改动"),
                             })
                     });
-                    if let Some(ref entry) = undo {
+                    if let Some(entry) = undo {
                         repo.apply_patch(&entry.patch, false, true)?;
+                        Ok(DiscardOutcome::Patched(entry))
+                    } else {
+                        // 二进制文件、仅权限变更或空 diff 无法生成文本补丁时，回退到 git checkout。
+                        let out = repo.run_logged(&["checkout", "--", &path])?;
+                        if !out.success {
+                            return Err(GitError::CommandFailed {
+                                code: out.exit_code,
+                                stderr: out.stderr,
+                            });
+                        }
+                        Ok(DiscardOutcome::RestoredWithoutUndo)
                     }
-                    Ok(undo)
                 })
             },
-            move |undo, store, cx| {
-                if let Some(entry) = undo {
+            move |outcome, store, cx| match outcome {
+                DiscardOutcome::Patched(entry) => {
                     let msg = format!(
-                        "已{}（{}+Z 可撤销）",
+                        "已{}（{} 可撤销）",
                         entry.label,
-                        crate::platform::shortcut_hint_name()
+                        crate::platform::undo_discard_shortcut_hint()
                     );
                     store.undo_ring.push(entry);
                     cx.emit(RepoEvent::Toast(msg));
-                } else {
+                }
+                DiscardOutcome::RestoredWithoutUndo => {
+                    cx.emit(RepoEvent::Toast(format!("已丢弃 {path_for_undo} 全部改动")));
+                }
+                DiscardOutcome::DeletedUntracked => {
                     cx.emit(RepoEvent::Toast(format!(
                         "已删除未跟踪文件 {path_for_undo}"
                     )));
@@ -959,9 +982,9 @@ impl StoreHandle {
             },
             |entry, store, cx| {
                 let msg = format!(
-                    "已{}（{}+Z 可撤销）",
+                    "已{}（{} 可撤销）",
                     entry.label,
-                    crate::platform::shortcut_hint_name()
+                    crate::platform::undo_discard_shortcut_hint()
                 );
                 store.undo_ring.push(entry);
                 cx.emit(RepoEvent::Toast(msg));
@@ -1041,9 +1064,9 @@ impl StoreHandle {
             },
             |entry, store, cx| {
                 let msg = format!(
-                    "已{}（{}+Z 可撤销）",
+                    "已{}（{} 可撤销）",
                     entry.label,
-                    crate::platform::shortcut_hint_name()
+                    crate::platform::undo_discard_shortcut_hint()
                 );
                 store.undo_ring.push(entry);
                 cx.emit(RepoEvent::Toast(msg));
@@ -1616,6 +1639,9 @@ impl StoreHandle {
             let duration_ms = started.elapsed().as_millis() as u64;
 
             this.update(cx, |store, cx| {
+                if !Arc::ptr_eq(&store.ids, &ids) {
+                    return;
+                }
                 store.pending_writes = store.pending_writes.saturating_sub(1);
                 match res {
                     Ok(val) => {
@@ -1672,6 +1698,9 @@ impl StoreHandle {
                 .await;
 
             this.update(cx, |store, cx| {
+                if !Arc::ptr_eq(&store.ids, &ids) {
+                    return;
+                }
                 store.pending_writes = store.pending_writes.saturating_sub(1);
                 match res {
                     Ok(outcome) => {
@@ -1719,6 +1748,7 @@ impl StoreHandle {
             return;
         };
         let id = self.ids.next_file();
+        let ids = self.ids.clone();
         let repo_root = repo.root().to_path_buf();
         let path_for_bg = path;
 
@@ -1740,7 +1770,7 @@ impl StoreHandle {
             }
 
             this.update(cx, |store, cx| {
-                if !store.ids.is_current_file(id) {
+                if !Arc::ptr_eq(&store.ids, &ids) || !store.ids.is_current_file(id) {
                     return;
                 }
                 let guard = buf.lock().unwrap();
@@ -1772,6 +1802,7 @@ impl StoreHandle {
         // 与 `refresh_diff` 共用同一个序号发生器：编辑期的重算必须能作废
         // 更早的普通刷新，否则「点开文件 → 立刻打字」会看到旧 Diff 覆盖新预览。
         let id = self.ids.next_diff();
+        let ids = self.ids.clone();
         let path_for_bg = path.clone();
 
         cx.spawn(async move |this, cx| {
@@ -1781,7 +1812,7 @@ impl StoreHandle {
                 .await;
 
             this.update(cx, |store, cx| {
-                if !store.ids.is_current_diff(id) {
+                if !Arc::ptr_eq(&store.ids, &ids) || !store.ids.is_current_diff(id) {
                     return;
                 }
                 store.active_path = Some(path);
@@ -1961,7 +1992,7 @@ impl StoreHandle {
                 })
                 .await;
             this.update(cx, |store, cx| {
-                if !ids.is_current_commit_diffs(id) {
+                if !Arc::ptr_eq(&store.ids, &ids) || !store.ids.is_current_commit_diffs(id) {
                     return;
                 }
                 let (result, detail) = result;
@@ -2029,6 +2060,9 @@ impl StoreHandle {
             let duration_ms = started.elapsed().as_millis() as u64;
 
             this.update(cx, |store, cx| {
+                if !Arc::ptr_eq(&store.ids, &ids) {
+                    return;
+                }
                 store.pending_writes = store.pending_writes.saturating_sub(1);
                 match res {
                     Ok(()) => {
@@ -2111,6 +2145,9 @@ impl StoreHandle {
             let duration_ms = started.elapsed().as_millis() as u64;
 
             this.update(cx, |store, cx| {
+                if !Arc::ptr_eq(&store.ids, &ids) {
+                    return;
+                }
                 store.pending_writes = store.pending_writes.saturating_sub(1);
                 match res {
                     Ok(()) => {
@@ -2649,7 +2686,9 @@ impl TabStore {
             return;
         }
         self.tabs.remove(index);
-        if self.active >= self.tabs.len() && !self.tabs.is_empty() {
+        if index < self.active {
+            self.active -= 1;
+        } else if self.active >= self.tabs.len() && !self.tabs.is_empty() {
             self.active = self.tabs.len() - 1;
         }
     }
@@ -3566,5 +3605,44 @@ mod tests {
         assert!(!fp.matches("fn main() {}\n\n"));
         assert!(TextFingerprint::empty().matches(""));
         assert!(!TextFingerprint::empty().matches("x"));
+    }
+
+    #[test]
+    fn tab_store_close_preserves_active_tab_when_closing_earlier_tab() {
+        let make_tab = |path: &str| Tab {
+            path: path.to_string(),
+            display: path.to_string(),
+            editor: None,
+            saved_fingerprint: TextFingerprint::empty(),
+            dirty: false,
+            large_file: false,
+            encoding: "UTF-8".to_string(),
+            line_ending: "LF",
+            encoding_choice: EncodingChoice::Utf8,
+            line_ending_kind: LineEnding::Lf,
+            has_bom: false,
+            guard: LargeFileGuard {
+                large_file_mode: false,
+                has_overlong_line: false,
+                byte_len: 0,
+                longest_line_bytes: 0,
+            },
+            lazy: None,
+        };
+        let mut store = TabStore::new();
+        store.tabs = vec![make_tab("a.rs"), make_tab("b.rs"), make_tab("c.rs")];
+        store.active = 1; // b.rs
+
+        store.close(0); // close a.rs
+        assert_eq!(store.active, 0);
+        assert_eq!(store.active_tab().map(|t| t.path.as_str()), Some("b.rs"));
+
+        store.close(1); // close c.rs (after active)
+        assert_eq!(store.active, 0);
+        assert_eq!(store.active_tab().map(|t| t.path.as_str()), Some("b.rs"));
+
+        store.close(0); // close last tab
+        assert!(store.tabs.is_empty());
+        assert_eq!(store.active, 0);
     }
 }

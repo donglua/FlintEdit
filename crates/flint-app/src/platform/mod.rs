@@ -52,6 +52,17 @@ pub const fn shortcut_hint_name() -> &'static str {
     }
 }
 
+/// 撤销回滚（`UndoDiscard`）在文案与状态栏里的快捷键提示。
+///
+/// 实际键位绑定在 `main.rs` 中避开了文本撤销的 `Cmd/Ctrl+Z`，使用 `Alt+Z`。
+pub const fn undo_discard_shortcut_hint() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Cmd+Alt+Z"
+    } else {
+        "Ctrl+Alt+Z"
+    }
+}
+
 /// 当前平台的等宽字体候选表，按优先级排列。
 ///
 /// 每一档都是该平台**默认安装**的等宽族：macOS 的 SF Mono / Menlo、Windows 的
