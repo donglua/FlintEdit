@@ -143,6 +143,11 @@ impl TagDialog {
                 state.focus(window, cx);
             });
         }
+        if let Some(mi) = self.message_input.clone() {
+            mi.update(cx, |state, cx| {
+                state.set_value("", window, cx);
+            });
+        }
         cx.notify();
     }
 
@@ -403,6 +408,12 @@ impl Render for TagDialog {
         card = card
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let key = ev.keystroke.key.as_str();
+                if !this.open {
+                    if key == "enter" {
+                        this.overlay_focus.restore_to(window, cx);
+                    }
+                    return;
+                }
                 if key == "escape" {
                     // 卡片已处理 Esc（关弹窗或取消确认态），不再冒泡到
                     // 根节点的全局 Esc，避免一次按键连关两层。
@@ -412,7 +423,7 @@ impl Render for TagDialog {
                     match key {
                         "y" => {
                             if let Some(ev) = this.confirm_intent() {
-                                this.hide();
+                                this.hide_and_restore(window, cx);
                                 cx.emit(ev);
                             }
                             cx.notify();
@@ -442,7 +453,7 @@ impl Render for TagDialog {
                     }
                     "enter" => {
                         if let Some(ev) = this.accept() {
-                            this.hide();
+                            this.hide_and_restore(window, cx);
                             cx.emit(ev);
                             cx.notify();
                         }
@@ -520,9 +531,9 @@ impl Render for TagDialog {
                                     cx,
                                 )
                                 .on_click(cx.listener(
-                                    |this, _, _, cx| {
+                                    |this, _, window, cx| {
                                         if let Some(ev) = this.confirm_intent() {
-                                            this.hide();
+                                            this.hide_and_restore(window, cx);
                                             cx.emit(ev);
                                         }
                                         cx.notify();

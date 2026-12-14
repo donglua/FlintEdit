@@ -498,6 +498,14 @@ impl Render for BranchPopover {
         }
         card = card.occlude().on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
             let key = ev.keystroke.key.as_str();
+            if !this.open {
+                // `InputEvent::PressEnter` 已在订阅里消费并关闭了弹层，
+                // 冒泡到这里时只补做焦点归还，绝不再触发一次 `accept()`。
+                if key == "enter" {
+                    this.overlay_focus.restore_to(window, cx);
+                }
+                return;
+            }
             if key == "escape" {
                 cx.stop_propagation();
             }

@@ -382,7 +382,7 @@ impl Render for PushDialog {
                         }
                         cx.notify();
                     }
-                    " " => {
+                    key if is_space_key(key) => {
                         this.toggle_force();
                         cx.notify();
                     }
@@ -864,4 +864,15 @@ mod tests {
         d.sync_remotes(remotes());
         assert_eq!(d.selected_remote().as_deref(), Some("upstream"));
     }
+
+    #[test]
+    fn space_key_matcher_accepts_gpui_space_and_literal_space() {
+        assert!(is_space_key("space"));
+        assert!(is_space_key(" "));
+        assert!(!is_space_key("enter"));
+    }
+}
+
+fn is_space_key(key: &str) -> bool {
+    matches!(key, "space" | " ")
 }

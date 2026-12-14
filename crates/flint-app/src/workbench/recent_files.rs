@@ -226,6 +226,12 @@ impl Render for RecentFiles {
             .rounded(px(crate::ui_kit::theme::RADIUS_XL))
             .occlude()
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                if !this.open {
+                    if ev.keystroke.key == "enter" {
+                        this.overlay_focus.restore_to(window, cx);
+                    }
+                    return;
+                }
                 if ev.keystroke.key == "escape" {
                     cx.stop_propagation();
                 }
@@ -245,7 +251,7 @@ impl Render for RecentFiles {
                     }
                     "enter" => {
                         if let Some(p) = this.accept() {
-                            this.hide();
+                            this.hide_and_restore(window, cx);
                             cx.emit(RecentFilesEvent::OpenFile(p));
                             cx.notify();
                         }
