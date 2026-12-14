@@ -4,6 +4,16 @@
 
 ### Added
 
+- **语法高亮语言扩充**：Kotlin 专用 grammar 默认启用（此前为
+  可选构建 feature）；新增 Proto、CMake、Make、Lua、GraphQL、
+  Astro、Svelte、EJS、ERB、Zig、Diff/Patch 专用高亮与
+  JSDoc、Markdown 内联注入；`Makefile` / `CMakeLists.txt` /
+  `Dockerfile` 按文件名判定。无专用 grammar 的语言近似降级：
+  Dart/C#/Scala 按 Java、Ruby 按 Python、PHP/Vue 按 HTML、
+  ArkTS（`.arkts`）按 TypeScript、INI/Conf/Properties 按
+  TOML。SQL、Elixir 的 grammar 表过大，不默认启用，保持
+  纯文本。Linux 整包实测 11.32 MiB ≤ 15 MiB 门禁。
+
 - **可拖拽分隔条**：Markdown 分屏、Git Log 三栏（提交列表 /
   变更文件 / Diff 预览）与并排 Diff（含二进制对比）的分隔线
   均可拖拽调整占比，悬停与拖拽中以强调色显形，各栏有最小

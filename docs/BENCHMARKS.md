@@ -941,3 +941,17 @@ macOS 真机 `phys_footprint` 实测在 90–139 MB 区间
 （10.99 MiB）≤ 15 MiB ✅。deflate 解压复用依赖树中已有的
 `flate2`（纯 Rust 后端），`Cargo.lock` 无新增包，仅
 `flint-core` 增加一条依赖边。macOS `.dmg` 待真机打包确认。
+
+## 十七、语法高亮扩充体积（2026-12-14）
+
+Kotlin 专用 grammar 默认启用，并新增 Proto、CMake、Make、
+Lua、GraphQL、Astro、Svelte、EJS、ERB、Zig、Diff、JSDoc、
+Markdown 内联注入 grammar。SQL（表约 14 MB）、C#（约
+5.6 MB）、Scala（约 4.1 MB）、PHP、Ruby、Elixir 的 grammar
+表过大，不默认启用，走近似降级或纯文本。
+
+Linux 实测（`bash scripts/package_linux.sh --skip-appimage`，
+xz `-9e`）：release 二进制 61,741,104 B，
+`FlintEdit-0.1.0-linux-x86_64.tar.xz` 11,868,404 B
+（11.32 MiB）≤ 15 MiB ✅，较归档预览落地时（10.99 MiB）
+增加约 0.33 MiB。macOS `.dmg` 待真机打包确认。
