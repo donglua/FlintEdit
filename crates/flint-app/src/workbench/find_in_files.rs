@@ -146,7 +146,6 @@ impl FindInFilesPanel {
         self.engine = root.map(|r| Arc::new(SearchEngine::new(r)));
         self.state = SearchState::default();
         self.active = 0;
-        self.generation = 0;
         cx.notify();
     }
 

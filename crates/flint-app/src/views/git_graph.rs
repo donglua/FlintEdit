@@ -82,29 +82,19 @@ pub fn filter_graph_rows(rows: &[GraphRow], query: &str) -> Vec<GraphRow> {
         .collect()
 }
 
-/// 该无序对（from, to）在泳道区是否需要画一条「直穿」的线。
-///
-/// 内核把边分成 `incoming_edges`（进入本行）与 `outgoing_edges`（离开本行）。
-/// 一条「既非进入也非离开」的泳道（别的分支正好穿过这一行）不会出现在两者
-/// 任何一侧，因此需要在行内单独画一条竖直线把上下连起来。
-pub fn pass_through_lanes(row: &GraphRow, lane_count: usize) -> Vec<usize> {
-    let mut touched = vec![false; lane_count.max(1)];
-    for edge in row.incoming_edges.iter().chain(row.outgoing_edges.iter()) {
-        if edge.from_lane < touched.len() {
-            touched[edge.from_lane] = true;
-        }
-        if edge.to_lane < touched.len() {
-            touched[edge.to_lane] = true;
-        }
-    }
-    if row.lane < touched.len() {
-        touched[row.lane] = true;
-    }
-    touched
+/// 返回需要在本行画整高直穿竖线的活跃泳道：
+/// 来自内核 `incoming_edges` 中 `from_lane == to_lane && from_lane != row.lane` 的边，
+/// 避免对整页未使用的空泳道画出幽灵竖线。
+pub fn pass_through_lanes(row: &GraphRow, _lane_count: usize) -> Vec<usize> {
+    let mut lanes: Vec<usize> = row
+        .incoming_edges
         .iter()
-        .enumerate()
-        .filter_map(|(idx, used)| (!*used).then_some(idx))
-        .collect()
+        .filter(|e| e.from_lane == e.to_lane && e.from_lane != row.lane)
+        .map(|e| e.from_lane)
+        .collect();
+    lanes.sort_unstable();
+    lanes.dedup();
+    lanes
 }
 
 /// Commit 拓扑图视图状态。
@@ -854,12 +844,15 @@ fn render_graph_row(
                     }
                 }
 
-                // 2. 进入本行的边：上边界 → 节点中心。
+                // 2. 进入本行的边：上边界 → 节点中心（跳过直穿边，它们已在步骤 1 画过整行竖线）。
                 //
                 // 跨泳道用三次贝塞尔，两个控制点都取在垂直中点，
                 // 保证曲线在行边界处的切线是竖直的 —— 相邻行的连线因此能
                 // 无缝衔接成连续曲线，而不是一串错位的折线。
                 for edge in &incoming {
+                    if edge.from_lane == edge.to_lane && edge.from_lane != lane {
+                        continue;
+                    }
                     let mut builder = PathBuilder::stroke(px(1.8));
                     let from_x = origin_x + px(lane_x(edge.from_lane));
                     let to_x = origin_x + px(lane_x(edge.to_lane));
@@ -1223,27 +1216,45 @@ mod tests {
     }
 
     #[test]
-    fn pass_through_lanes_reports_untouched_lanes() {
-        // 本行在泳道 0，只有一条 0->0 的出入边；泳道 1/2 是别的分支在穿行。
+    fn pass_through_lanes_reports_active_pass_throughs_only() {
+        // 本行在泳道 0，除 0->0 外还有 1->1 / 2->2 活跃直穿边。
         let mut r = row("a", "s", "A", &[]);
         r.lane = 0;
+        r.incoming_edges = vec![
+            GraphEdge {
+                from_lane: 0,
+                to_lane: 0,
+                color_id: 0,
+            },
+            GraphEdge {
+                from_lane: 1,
+                to_lane: 1,
+                color_id: 1,
+            },
+            GraphEdge {
+                from_lane: 2,
+                to_lane: 2,
+                color_id: 2,
+            },
+        ];
+        let passes = pass_through_lanes(&r, 4);
+        assert_eq!(passes, vec![1, 2], "仅活跃直穿泳道 1、2 应作为直穿线画出");
+
+        // 多泳道页中的纯线性行（只有 0->0）：不应为未使用的泳道 1/2 画幽灵线。
         r.incoming_edges = vec![GraphEdge {
             from_lane: 0,
             to_lane: 0,
             color_id: 0,
         }];
-        r.outgoing_edges = vec![GraphEdge {
-            from_lane: 0,
-            to_lane: 0,
-            color_id: 0,
-        }];
-        let passes = pass_through_lanes(&r, 3);
-        assert_eq!(passes, vec![1, 2], "泳道 1、2 应作为直穿线画出");
+        assert!(
+            pass_through_lanes(&r, 3).is_empty(),
+            "线性历史行不应在多泳道页里画幽灵直穿线"
+        );
     }
 
     #[test]
     fn pass_through_lanes_includes_merged_lanes() {
-        // 合流行：泳道 1 并入 0，两条泳道都算「被碰到」。
+        // 合流行：泳道 1 并入 0，不是直穿边。
         let mut r = row("a", "s", "A", &[]);
         r.lane = 0;
         r.incoming_edges = vec![GraphEdge {
@@ -1252,7 +1263,7 @@ mod tests {
             color_id: 1,
         }];
         let passes = pass_through_lanes(&r, 2);
-        assert!(passes.is_empty(), "合流行不应再有直穿线: {passes:?}");
+        assert!(passes.is_empty(), "合流行不应有直穿线: {passes:?}");
     }
 
     #[test]

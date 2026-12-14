@@ -262,20 +262,9 @@ impl Workbench {
 
         // 非首屏的四个面板默认不构造（RFC-003 §3.2）。
         //
-        // `FLINT_EAGER_RESTORE=1` 退回老行为：四个面板照旧在首帧前建好。
-        // 保留这条路径是为了 A/B 对照——同一份代码、只差一个环境变量，
-        // 才能把「惰性化带来的差值」与「代码版本差异」分开。
+        // `FLINT_EAGER_RESTORE=1` 退回老行为：四个面板在首帧前通过 `ensure_*`
+        // 建好并完成事件订阅（避免旧行为直接 `Some(cx.new(...))` 漏掉订阅）。
         let eager = crate::startup_trace::eager_restore_from_env();
-        let (graph_view, merge_view, stash_panel, quick_open) = if eager {
-            (
-                Some(cx.new(|cx| GitGraphView::with_window(window, cx))),
-                Some(cx.new(MergeView::with_context)),
-                Some(cx.new(|cx| StashPanel::with_window(repo_store.clone(), window, cx))),
-                Some(cx.new(|cx| QuickOpenModal::with_window(window, cx))),
-            )
-        } else {
-            (None, None, None, None)
-        };
 
         // Phase 4：设置持久化——启动时读 `settings.json`（不存在则默认），
         // 主题偏好与字号由此生效；`install()` 的默认深色随后由外观订阅纠正。
@@ -291,11 +280,11 @@ impl Workbench {
             bottom_bar: bottom_bar.clone(),
             tab_host: tab_host.clone(),
             diff_view: diff_view.clone(),
-            graph_view,
-            merge_view,
-            stash_panel,
+            graph_view: None,
+            merge_view: None,
+            stash_panel: None,
             settings_modal: None,
-            quick_open,
+            quick_open: None,
             // 三个弹窗一律惰性构造：它们只在用户显式触发时才需要，
             // eager 模式下也没有理由为它们付首帧代价。
             branch_popover: None,
@@ -344,6 +333,12 @@ impl Workbench {
         // 中心都是单面板组，面板只在被选中时才挂载（`show_left_panel`
         // / `show_center_panel`），提前挂进去只会把分组条带回来。
         workbench.bind_subscriptions(window, cx);
+        if eager {
+            let _ = workbench.ensure_graph_view(window, cx);
+            let _ = workbench.ensure_merge_view(window, cx);
+            let _ = workbench.ensure_stash_panel(window, cx);
+            let _ = workbench.ensure_quick_open(window, cx);
+        }
         // 系统外观订阅：`theme::install()` 在开窗前执行、当时尚无 `Window`，
         // 这里是首个同时持有 `Window` 与 `Context<Self>` 的地方。
         workbench.subscribe_system_appearance(window, cx);
@@ -2601,6 +2596,13 @@ impl Workbench {
             old_stop.store(true, Ordering::SeqCst);
         }
 
+        // 切仓库时清理上一仓库的符号索引/轮询/标签目标/初始化提示。
+        self.symbols_host = None;
+        self.symbols_polling = false;
+        self.symbols_poll_task = None;
+        self.tag_target_oid = None;
+        self.pending_init_root = None;
+
         let path = store.active_path.clone();
         let repo_handle = store.repo().cloned();
         let ids = store.ids();
@@ -2670,6 +2672,9 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(old_stop) = self.watcher_stop.take() {
+            old_stop.store(true, Ordering::SeqCst);
+        }
         self.repo_store.update(cx, |s, _| {
             s.bind_plain_directory(&root);
         });

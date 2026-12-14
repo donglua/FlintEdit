@@ -163,11 +163,23 @@ pub fn assign_lanes(commits: &[RawCommit]) -> HistoryPage {
             }
         };
 
-        // 2. 记录进入本行的连线：同在等本提交的其余泳道汇入 `lane` 并释放，
-        //    其余在等别的提交的泳道直穿本行。
+        // 2. 记录进入本行的连线：
+        //    - 当前泳道若本来就在等本提交，补充一条 `lane -> lane` 的进入边；
+        //    - 同在等本提交的其余泳道汇入 `lane` 并释放；
+        //    - 其余仍在等别的提交的泳道直穿本行。
         let mut incoming = Vec::new();
         for (idx, slot) in lanes.iter_mut().enumerate() {
-            if idx == lane || slot.is_none() {
+            if slot.is_none() {
+                continue;
+            }
+            if idx == lane {
+                if matching.contains(&lane) {
+                    incoming.push(GraphEdge {
+                        from_lane: lane,
+                        to_lane: lane,
+                        color_id: (lane as u8) % PALETTE_LEN,
+                    });
+                }
                 continue;
             }
             if matching.contains(&idx) {
@@ -733,12 +745,17 @@ mod tests {
             base_row.incoming_edges
         );
 
-        // `root` 之后不应再残留泳道 1 的幽灵穿过线。
+        // `root` 之后只保留泳道 0 的延续，不应再残留泳道 1 的幽灵穿过线。
         let root_row = &page.rows[4];
         assert_eq!(root_row.lane, 0);
-        assert!(
-            root_row.incoming_edges.is_empty(),
-            "合流后不应再有残留泳道: {:?}",
+        assert_eq!(
+            root_row.incoming_edges,
+            vec![GraphEdge {
+                from_lane: 0,
+                to_lane: 0,
+                color_id: 0,
+            }],
+            "合流后不应再有泳道 1 的残留穿过线: {:?}",
             root_row.incoming_edges
         );
     }

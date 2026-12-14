@@ -96,6 +96,18 @@ pub fn rows_to_paths(rows: &[ChangeRow], target: &ChangeRow) -> Vec<String> {
 /// `mode = Flat` 时每个文件一行、无缩进；`mode = Tree` 时按目录聚合。
 /// 两种模式共用同一份排序（目录在前、字典序），这样切换视图时
 /// 用户的「第几个文件」直觉不会被打乱。
+fn side_status(entry: &FileStatusEntry, side: ChangeSide) -> FileStatusKind {
+    let preferred = match side {
+        ChangeSide::Staged => entry.staged,
+        ChangeSide::Unstaged => entry.unstaged,
+    };
+    if preferred != FileStatusKind::Unmodified {
+        preferred
+    } else {
+        crate::workbench::file_tree::merge_status(entry)
+    }
+}
+
 pub fn build_rows(
     entries: &[&FileStatusEntry],
     side: ChangeSide,
@@ -113,7 +125,7 @@ pub fn build_rows(
                     path: e.path.clone(),
                     is_dir: false,
                     count: 0,
-                    status: crate::workbench::file_tree::merge_status(e),
+                    status: side_status(e, side),
                     side,
                 })
                 .collect()
@@ -122,19 +134,29 @@ pub fn build_rows(
             let paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
             let mut status_of = std::collections::HashMap::new();
             for e in entries {
-                status_of.insert(e.path.clone(), crate::workbench::file_tree::merge_status(e));
+                status_of.insert(e.path.clone(), side_status(e, side));
             }
 
             let (dirs, root_files) = crate::state::build_change_tree(&paths);
+            let dir_map: std::collections::HashMap<&str, &crate::state::DirNode> =
+                dirs.iter().map(|d| (d.path.as_str(), d)).collect();
             let mut rows = Vec::new();
 
-            // 目录逐层展开（变更树一律全展开：条目通常不多，
-            // 而「先折叠再点开」在提交前审阅时是多余的一步）。
-            for dir in &dirs {
-                let depth = dir.path.matches('/').count();
+            #[allow(clippy::too_many_arguments)]
+            fn emit_dir(
+                dir_path: &str,
+                depth: usize,
+                dir_map: &std::collections::HashMap<&str, &crate::state::DirNode>,
+                paths: &[String],
+                status_of: &std::collections::HashMap<String, FileStatusKind>,
+                side: ChangeSide,
+                rows: &mut Vec<ChangeRow>,
+            ) {
+                let Some(dir) = dir_map.get(dir_path).copied() else {
+                    return;
+                };
                 let label = dir.path.rsplit('/').next().unwrap_or(&dir.path).to_string();
                 let prefix = format!("{}/", dir.path);
-                // 统计该目录（含子目录）下的文件数与最高优先级状态。
                 let under: Vec<&String> = paths.iter().filter(|p| p.starts_with(&prefix)).collect();
                 let status = under
                     .iter()
@@ -155,19 +177,15 @@ pub fn build_rows(
                     status,
                     side,
                 });
-            }
 
-            // 每个目录下的文件行。之前只补了仓库根的直接文件，
-            // 导致 `src/a.rs` 这类文件在树视图里根本没有对应行，
-            // 于是「暂存整个目录」算出来的路径集合是空的。
-            for dir in &dirs {
-                let depth = dir.path.matches('/').count() + 1;
-                let prefix = format!("{}/", dir.path);
+                for child in &dir.children {
+                    emit_dir(child, depth + 1, dir_map, paths, status_of, side, rows);
+                }
                 for name in &dir.files {
                     let full = format!("{prefix}{name}");
                     rows.push(ChangeRow {
                         label: name.clone(),
-                        depth,
+                        depth: depth + 1,
                         path: full.clone(),
                         is_dir: false,
                         count: 0,
@@ -177,6 +195,14 @@ pub fn build_rows(
                             .unwrap_or(FileStatusKind::Unmodified),
                         side,
                     });
+                }
+            }
+
+            // 根级目录按 DFS 展开，保持「子文件/子目录紧跟父目录」的层级关系，
+            // 最后放根目录的直接文件。
+            for dir in &dirs {
+                if !dir.path.contains('/') {
+                    emit_dir(&dir.path, 0, &dir_map, &paths, &status_of, side, &mut rows);
                 }
             }
 
@@ -195,8 +221,6 @@ pub fn build_rows(
                 });
             }
 
-            // 目录全部在前、文件在后，各自按路径排序。
-            rows.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.path.cmp(&b.path)));
             rows
         }
     }
@@ -1606,5 +1630,28 @@ mod tests {
         let (next, saved) = amend_toggle_message(false, "fix: last", Some("fix: last"), None);
         assert_eq!(next, "");
         assert_eq!(saved, None);
+    }
+
+    #[test]
+    fn tree_mode_keeps_children_under_parent_directory_and_uses_side_status() {
+        let entries = [
+            entry("README.md", FileStatusKind::Added, FileStatusKind::Modified),
+            entry("src/a.rs", FileStatusKind::Added, FileStatusKind::Deleted),
+            entry("src/sub/b.rs", FileStatusKind::Unmodified, FileStatusKind::Modified),
+        ];
+        let refs: Vec<&FileStatusEntry> = entries.iter().collect();
+
+        let unstaged = build_rows(&refs, ChangeSide::Unstaged, ChangesViewMode::Tree);
+        let paths: Vec<&str> = unstaged.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec!["src", "src/sub", "src/sub/b.rs", "src/a.rs", "README.md"]
+        );
+        assert_eq!(unstaged[3].status, FileStatusKind::Deleted);
+        assert_eq!(unstaged[4].status, FileStatusKind::Modified);
+
+        let staged = build_rows(&refs, ChangeSide::Staged, ChangesViewMode::Tree);
+        let readme_staged = staged.iter().find(|r| r.path == "README.md").unwrap();
+        assert_eq!(readme_staged.status, FileStatusKind::Added);
     }
 }
