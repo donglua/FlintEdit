@@ -28,6 +28,7 @@
 //! 撤销环形栈这些纯逻辑就能在没有 GPUI 窗口的情况下单测——否则每跑一次测试
 //! 都要先起一个真实窗口。
 
+pub mod ai;
 pub mod platform;
 pub mod startup_trace;
 pub mod state;
@@ -35,10 +36,10 @@ pub mod state;
 // 惰性建索引 + 后台线程解析 + watcher 增量更新。放在 `state` 与 `workbench`
 // 之间，因为它只依赖内核，不依赖任何视图。
 pub mod symbols_host;
-pub mod workbench;
+pub mod ui_kit;
 pub mod views;
 pub mod window_manager;
-pub mod ui_kit;
+pub mod workbench;
 
 pub use platform::menus::app_actions;
 pub use state::{GitLogStore, RepoStore, TabStore, UndoRing};

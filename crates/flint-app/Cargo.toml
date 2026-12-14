@@ -81,6 +81,25 @@ features = [
     "tree-sitter-swift",
 ]
 
+# AI 配置（里程碑 0 选型实测，见 docs/BENCHMARKS.md）：
+# - HTTP 用 ureq 同步阻塞客户端，关默认特性，只开 rustls-no-provider +
+#   webpki-roots，加密 provider 显式装 ring（不引入 aws-lc-rs）。
+#   同步模型与现有后台线程调度一致，流式在后台线程逐块读 SSE，
+#   不需要常驻 async 运行时；未配置档案时不构造 Agent，零网络零线程。
+# - 钥匙串不用 keyring 聚合 crate（其 Secret Service 栈与现有依赖树
+#   重复，实测增量超出包体积余量）：macOS 用已在依赖锁中的
+#   security-framework，Linux 用已随 GPUI 平台层进入依赖树的 oo7
+#   （Secret Service），两者均零新增包。不可用时降级 0600 文件。
+[dependencies.ureq]
+version = "3.6"
+default-features = false
+features = ["rustls-no-provider", "rustls-webpki-roots"]
+
+[dependencies.rustls]
+version = "0.23"
+default-features = false
+features = ["ring", "std", "tls12"]
+
 # `gpui-fast` 是可选后端：`cargo build -p flint-app --features gpui-fast`。
 # 它替换整条 GPUI 实现，application imports 不变（见 gpui-kit README）。
 [features]
@@ -105,3 +124,11 @@ kotlin-highlight = ["gpui-kit/tree-sitter-kotlin"]
 
 # 注意：`[profile.*]` 只能在 workspace 根 manifest 里声明，
 # 因此 opt-level 局部优化配置放在根 `Cargo.toml`，不在本文件。
+
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
+futures-lite = "2"
