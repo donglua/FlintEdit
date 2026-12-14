@@ -25,6 +25,7 @@
 
 use std::sync::Arc;
 
+use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 
 use flint_core::git::align::{align_file_diff, AlignedDiffRow};
@@ -163,7 +164,7 @@ impl GitGraphView {
     }
 
     pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("搜索提交 / 作者 / 分支…"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search commits / authors / branches…", "搜索提交 / 作者 / 分支…")));
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 let q = state.read(cx).value().to_string();
@@ -357,8 +358,14 @@ impl Render for GitGraphView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(colors.text)
                         .child(SharedString::from(match &self.file_filter {
-                            Some(path) => format!("历史：{path}"),
-                            None => "Git Log".to_string(),
+                            Some(path) => {
+                                if crate::i18n::is_zh() {
+                                    format!("历史：{path}")
+                                } else {
+                                    format!("History: {path}")
+                                }
+                            }
+                            None => tr("Git Log", "Git 日志").to_string(),
                         })),
                 )
                 .child(pill(
@@ -396,7 +403,7 @@ impl Render for GitGraphView {
                     div()
                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
-                        .child("读取中…"),
+                        .child(tr("Loading…", "读取中…")),
                 );
             }
 
@@ -430,14 +437,20 @@ impl Render for GitGraphView {
                 .child(empty_state(
                     FlintIconName::GitBranch,
                     if self.query.is_empty() {
-                        "该仓库还没有提交"
+                        tr("No commits in this repository yet", "该仓库还没有提交")
                     } else {
-                        "没有匹配的提交"
+                        tr("No matching commits", "没有匹配的提交")
                     },
                     if self.query.is_empty() {
-                        "创建首个提交后这里会展示分支拓扑与历史。"
+                        tr(
+                            "Branch topology and history will appear here after the first commit.",
+                            "创建首个提交后这里会展示分支拓扑与历史。",
+                        )
                     } else {
-                        "尝试清空搜索词或切换分支过滤条件。"
+                        tr(
+                            "Try clearing the search or changing the branch filter.",
+                            "尝试清空搜索词或切换分支过滤条件。",
+                        )
                     },
                     &colors,
                 ));
@@ -486,8 +499,14 @@ impl Render for GitGraphView {
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
                 .child(SharedString::from(match &self.selected_oid {
-                    Some(oid) => format!("提交 {} 的变更", &oid[..oid.len().min(8)]),
-                    None => "Commit Details".to_string(),
+                    Some(oid) => {
+                        if crate::i18n::is_zh() {
+                            format!("提交 {} 的变更", &oid[..oid.len().min(8)])
+                        } else {
+                            format!("Changes in commit {}", &oid[..oid.len().min(8)])
+                        }
+                    }
+                    None => tr("Commit Details", "提交详情").to_string(),
                 })),
         );
         // 完整提交信息（标题 + 正文、作者、日期）：详情与选中一致才画，
@@ -625,9 +644,15 @@ impl Render for GitGraphView {
                             .flex_1()
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text)
-                            .child(SharedString::from(format!(
-                                "确认 Reset --hard 到 {short_oid}？未提交的工作区与暂存区改动将被永久丢弃。"
-                            ))),
+                            .child(SharedString::from(if crate::i18n::is_zh() {
+                                format!(
+                                    "确认 Reset --hard 到 {short_oid}？未提交的工作区与暂存区改动将被永久丢弃。"
+                                )
+                            } else {
+                                format!(
+                                    "Reset --hard to {short_oid}? Uncommitted working tree and index changes will be permanently discarded."
+                                )
+                            })),
                     )
                     .child(
                         div()
@@ -637,7 +662,7 @@ impl Render for GitGraphView {
                             .gap_1()
                             // 取消按钮在前，避免误点危险按钮。
                             .child(
-                                FlintButton::new("取消")
+                                FlintButton::new(tr("Cancel", "取消"))
                                     .variant(ButtonVariant::Secondary)
                                     .size(ButtonSize::Xs)
                                     .render(&colors)
@@ -648,7 +673,7 @@ impl Render for GitGraphView {
                                     })),
                             )
                             .child(
-                                FlintButton::new("确认丢弃并 Reset")
+                                FlintButton::new(tr("Discard and Reset", "确认丢弃并 Reset"))
                                     .variant(ButtonVariant::Danger)
                                     .size(ButtonSize::Xs)
                                     .render(&colors)
@@ -686,7 +711,7 @@ impl Render for GitGraphView {
                                 .border_t_1()
                                 .border_color(colors.border_hairline)
                                 .child(
-                                    FlintButton::new("加载更多")
+                                    FlintButton::new(tr("Load More", "加载更多"))
                                         .variant(ButtonVariant::Ghost)
                                         .size(ButtonSize::Sm)
                                         .render(&colors)
@@ -1019,11 +1044,11 @@ fn render_graph_row(
             );
 
             menu.item(
-                PopupMenuItem::new("Cherry-pick 到此分支")
+                PopupMenuItem::new(tr("Cherry-pick onto This Branch", "Cherry-pick 到此分支"))
                     .on_click(move |_, _, app| e1(GitGraphEvent::CherryPick(o1.clone()), app)),
             )
             .item(
-                PopupMenuItem::new("Revert 此提交").on_click(move |_, _, app| {
+                PopupMenuItem::new(tr("Revert This Commit", "Revert 此提交")).on_click(move |_, _, app| {
                     e2(
                         GitGraphEvent::Revert {
                             oid: o2.clone(),
@@ -1035,7 +1060,10 @@ fn render_graph_row(
             )
             .separator()
             .item(
-                PopupMenuItem::new("Reset Soft 到此提交（改动回到已暂存）").on_click(
+                PopupMenuItem::new(tr(
+                            "Reset Soft to This Commit (changes back to staged)",
+                            "Reset Soft 到此提交（改动回到已暂存）",
+                        )).on_click(
                     move |_, _, app| {
                         e6(
                             GitGraphEvent::Reset {
@@ -1048,7 +1076,10 @@ fn render_graph_row(
                 ),
             )
             .item(
-                PopupMenuItem::new("Reset Mixed 到此提交（改动回到未暂存）").on_click(
+                PopupMenuItem::new(tr(
+                            "Reset Mixed to This Commit (changes back to unstaged)",
+                            "Reset Mixed 到此提交（改动回到未暂存）",
+                        )).on_click(
                     move |_, _, app| {
                         e3(
                             GitGraphEvent::Reset {
@@ -1061,7 +1092,10 @@ fn render_graph_row(
                 ),
             )
             .item(
-                PopupMenuItem::new("Reset Hard 到此提交（丢弃改动）")
+                PopupMenuItem::new(tr(
+                            "Reset Hard to This Commit (discard changes)",
+                            "Reset Hard 到此提交（丢弃改动）",
+                        ))
                     .danger()
                     .on_click(move |_, _, app| {
                         // 破坏性操作先进入视图内的二次确认条，绝不直接 reset --hard。
@@ -1075,7 +1109,7 @@ fn render_graph_row(
             )
             .separator()
             .item(
-                PopupMenuItem::new("在此提交打标签…")
+                PopupMenuItem::new(tr("Tag This Commit…", "在此提交打标签…"))
                     .on_click(move |_, _, app| e5(GitGraphEvent::TagAt(o5.clone()), app)),
             )
         })

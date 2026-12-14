@@ -11,6 +11,7 @@
 //!
 //! 前者可撤销（重开就行），后者不可逆，所以 Convert 必须有二次确认。
 
+use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 
 use flint_core::text::encoding::EncodingChoice;
@@ -180,7 +181,7 @@ impl StatusBar {
             self.active_file.as_deref().or(store.active_path.as_deref()),
         );
         self.degrade_reason = if store.large_file_mode {
-            Some("大文件模式".to_string())
+            Some(tr("Large file mode", "大文件模式").to_string())
         } else {
             None
         };
@@ -193,7 +194,7 @@ impl StatusBar {
 /// 显示成 `UTF-8` 会让用户以为语法高亮「坏了」而不是「被有意关掉」。
 pub fn encoding_label(encoding: &str, large_file: bool) -> String {
     if large_file {
-        return "纯文本（大文件）".to_string();
+        return tr("Plain text (large file)", "纯文本（大文件）").to_string();
     }
     if encoding.is_empty() {
         return String::new();
@@ -250,9 +251,9 @@ impl Render for StatusBar {
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
                 .child(if self.loading {
-                    "读取中…"
+                    tr("Loading…", "读取中…")
                 } else {
-                    "就绪"
+                    tr("Ready", "就绪")
                 }),
         );
 
@@ -312,7 +313,8 @@ impl Render for StatusBar {
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.accent_text)
                     .child(format!(
-                        "撤销回滚 ({})",
+                        "{} ({})",
+                        tr("Undo discard", "撤销回滚"),
                         crate::platform::undo_discard_shortcut_hint()
                     ))
                     .on_click(cx.listener(|_, _, _, cx| {
@@ -389,10 +391,13 @@ impl Render for StatusBar {
                         div()
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
-                            .child("Reopen = 只改解码不改盘；Convert = 转码覆盖写盘"),
+                            .child(tr(
+                                "Reopen = decode only, no write; Convert = re-encode and overwrite",
+                                "Reopen = 只改解码不改盘；Convert = 转码覆盖写盘",
+                            )),
                     )
                     .child(
-                        FlintButton::new("关闭")
+                        FlintButton::new(tr("Close", "关闭"))
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
                             .render(&colors)
@@ -445,7 +450,7 @@ impl Render for StatusBar {
                     // 且**默认焦点不落在确认上**（用户可能正在敲回车）。
                     row = row
                         .child(
-                            FlintButton::new("确认转码")
+                            FlintButton::new(tr("Confirm convert", "确认转码"))
                                 .variant(ButtonVariant::Danger)
                                 .size(ButtonSize::Xs)
                                 .render(&colors)
@@ -463,7 +468,7 @@ impl Render for StatusBar {
                                 })),
                         )
                         .child(
-                            FlintButton::new("取消")
+                            FlintButton::new(tr("Cancel", "取消"))
                                 .variant(ButtonVariant::Ghost)
                                 .size(ButtonSize::Xs)
                                 .render(&colors)
@@ -551,7 +556,7 @@ mod tests {
     #[test]
     fn encoding_label_reports_plain_text_in_large_file_mode() {
         // 关键：大文件模式下必须显示"纯文本"，否则用户会以为高亮坏了。
-        assert_eq!(encoding_label("UTF-8", true), "纯文本（大文件）");
+        assert_eq!(encoding_label("UTF-8", true), "Plain text (large file)");
     }
 
     #[test]

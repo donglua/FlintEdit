@@ -44,16 +44,23 @@ pub enum DiffScope {
 impl DiffScope {
     pub fn label(self) -> &'static str {
         match self {
-            DiffScope::Uncommitted => "Uncommitted",
-            DiffScope::Unstaged => "Unstaged",
-            DiffScope::Staged => "Staged",
+            DiffScope::Uncommitted => crate::i18n::tr("Uncommitted", "未提交"),
+            DiffScope::Unstaged => crate::i18n::tr("Unstaged", "未暂存"),
+            DiffScope::Staged => crate::i18n::tr("Staged", "已暂存"),
         }
     }
     pub fn empty_text(self) -> &'static str {
         match self {
-            DiffScope::Uncommitted => "该文件暂无未提交差异",
-            DiffScope::Unstaged => "该文件工作区暂无未暂存差异",
-            DiffScope::Staged => "该文件暂无已暂存差异",
+            DiffScope::Uncommitted => {
+                crate::i18n::tr("No uncommitted changes in this file", "该文件暂无未提交差异")
+            }
+            DiffScope::Unstaged => crate::i18n::tr(
+                "No unstaged changes in this file",
+                "该文件工作区暂无未暂存差异",
+            ),
+            DiffScope::Staged => {
+                crate::i18n::tr("No staged changes in this file", "该文件暂无已暂存差异")
+            }
         }
     }
     pub const ALL: [DiffScope; 3] = [
@@ -256,13 +263,18 @@ impl CommitBlocked {
     /// 给用户看的说明。
     pub fn message(self) -> &'static str {
         match self {
-            Self::DuringRebase => {
-                "正在 Rebase 中，不能直接提交。请先解决冲突并选择「继续 Rebase」或「中止 Rebase」。"
-            }
-            Self::AmendDuringOperation => {
-                "有进行中的操作，不能修改上一条提交。请先完成或中止当前操作。"
-            }
-            Self::UnmergedConflicts => "还有未解决的冲突文件，解决并暂存后才能提交。",
+            Self::DuringRebase => crate::i18n::tr(
+                "A rebase is in progress; resolve conflicts and continue or abort it before committing.",
+                "正在 Rebase 中，不能直接提交。请先解决冲突并选择「继续 Rebase」或「中止 Rebase」。",
+            ),
+            Self::AmendDuringOperation => crate::i18n::tr(
+                "An operation is in progress; finish or abort it before amending.",
+                "有进行中的操作，不能修改上一条提交。请先完成或中止当前操作。",
+            ),
+            Self::UnmergedConflicts => crate::i18n::tr(
+                "Unresolved conflict files remain; resolve and stage them before committing.",
+                "还有未解决的冲突文件，解决并暂存后才能提交。",
+            ),
         }
     }
 }
@@ -1109,7 +1121,9 @@ impl StoreHandle {
                 if outcome.success {
                     store.commit_draft.clear();
                     store.amend_mode = false;
-                    cx.emit(RepoEvent::Toast("提交成功".to_string()));
+                    cx.emit(RepoEvent::Toast(
+                        crate::i18n::tr("Committed", "提交成功").to_string(),
+                    ));
                 }
             },
         );
@@ -1155,7 +1169,9 @@ impl StoreHandle {
                 if outcome.success {
                     store.commit_draft.clear();
                     store.amend_mode = false;
-                    cx.emit(RepoEvent::Toast("提交并 Push 完成".to_string()));
+                    cx.emit(RepoEvent::Toast(
+                        crate::i18n::tr("Committed and pushed", "提交并 Push 完成").to_string(),
+                    ));
                 } else if outcome.stderr.starts_with(COMMIT_KEPT_PUSH_FAILED) {
                     // 提交已落地：草稿同样清掉，避免重复提交同一信息。
                     store.commit_draft.clear();
@@ -1171,7 +1187,9 @@ impl StoreHandle {
             move |repo| repo.run_exclusive(|| repo.push(set_upstream)),
             |outcome, _, cx| {
                 if outcome.success {
-                    cx.emit(RepoEvent::Toast("Push 完成".to_string()));
+                    cx.emit(RepoEvent::Toast(
+                        crate::i18n::tr("Pushed", "Push 完成").to_string(),
+                    ));
                 }
             },
         );
@@ -1183,7 +1201,9 @@ impl StoreHandle {
             move |repo| repo.run_exclusive(|| repo.pull(strategy)),
             |outcome, _, cx| {
                 if outcome.success {
-                    cx.emit(RepoEvent::Toast("Pull 完成".to_string()));
+                    cx.emit(RepoEvent::Toast(
+                        crate::i18n::tr("Pulled", "Pull 完成").to_string(),
+                    ));
                 }
             },
         );
@@ -1195,7 +1215,9 @@ impl StoreHandle {
             move |repo| repo.run_exclusive(|| repo.fetch()),
             |outcome, _, cx| {
                 if outcome.success {
-                    cx.emit(RepoEvent::Toast("Fetch 完成".to_string()));
+                    cx.emit(RepoEvent::Toast(
+                        crate::i18n::tr("Fetched", "Fetch 完成").to_string(),
+                    ));
                 }
             },
         );
@@ -1360,7 +1382,9 @@ impl StoreHandle {
             },
             |outcome, store, cx| {
                 if outcome.success {
-                    cx.emit(RepoEvent::Toast("操作已完成".to_string()));
+                    cx.emit(RepoEvent::Toast(
+                        crate::i18n::tr("Operation completed", "操作已完成").to_string(),
+                    ));
                 }
                 StoreHandle::from_store(store).refresh_branches(cx);
             },
@@ -1385,7 +1409,9 @@ impl StoreHandle {
             },
             |outcome, store, cx| {
                 if outcome.success {
-                    cx.emit(RepoEvent::Toast("已中止当前操作".to_string()));
+                    cx.emit(RepoEvent::Toast(
+                        crate::i18n::tr("Operation aborted", "已中止当前操作").to_string(),
+                    ));
                 }
                 StoreHandle::from_store(store).refresh_branches(cx);
             },
@@ -1449,7 +1475,9 @@ impl StoreHandle {
             move |repo| repo.run_exclusive(|| repo.push_tag(&name, remote.as_deref())),
             |outcome, _, cx| {
                 if outcome.success {
-                    cx.emit(RepoEvent::Toast("标签已推送".to_string()));
+                    cx.emit(RepoEvent::Toast(
+                        crate::i18n::tr("Tag pushed", "标签已推送").to_string(),
+                    ));
                 }
             },
         );
@@ -2224,7 +2252,9 @@ impl StoreHandle {
             },
             |store, cx| {
                 StoreHandle::from_store(store).refresh_stashes(cx);
-                cx.emit(RepoEvent::Toast("已创建 Stash".to_string()));
+                cx.emit(RepoEvent::Toast(
+                        crate::i18n::tr("Stash created", "已创建 Stash").to_string(),
+                    ));
             },
         );
     }

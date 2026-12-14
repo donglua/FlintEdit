@@ -7,6 +7,7 @@
 //! 一个刻意的取舍：**不做文件内容搜索**，只按路径匹配。
 //! 全仓检索需要 ripgrep 级别的索引，与本视图的「毫秒级弹窗」定位冲突。
 
+use crate::i18n::tr;
 use crate::ui_kit::motion;
 use crate::ui_kit::prelude::*;
 
@@ -61,7 +62,7 @@ impl QuickOpen {
     }
 
     pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("输入路径模糊搜索文件…"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Type a path to fuzzy-search files…", "输入路径模糊搜索文件…")));
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| match event {
             InputEvent::Change => {
                 let q = state.read(cx).value().to_string();
@@ -193,7 +194,7 @@ impl Render for QuickOpen {
                     .p_2()
                     .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .text_color(colors.text_muted)
-                    .child("没有匹配的文件"),
+                    .child(tr("No matching files", "没有匹配的文件")),
             );
         }
 
@@ -263,13 +264,14 @@ impl Render for QuickOpen {
                             .text_size(px(crate::ui_kit::theme::TEXT_MD))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(colors.text)
-                            .child(SharedString::from(format!(
-                                "快速打开 · {} 个候选",
-                                self.candidates.len()
-                            ))),
+                            .child(SharedString::from(if crate::i18n::is_zh() {
+                                format!("快速打开 · {} 个候选", self.candidates.len())
+                            } else {
+                                format!("Quick Open · {} candidates", self.candidates.len())
+                            })),
                     )
                     .child(
-                        FlintButton::new("Esc 关闭")
+                        FlintButton::new(tr("Esc to close", "Esc 关闭"))
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
                             .render(&colors)

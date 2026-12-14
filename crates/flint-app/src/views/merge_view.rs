@@ -17,6 +17,7 @@
 //! 二进制冲突没有行级结构，走独立的二选一横幅（`git checkout --ours/--theirs`
 //! + `git add`），不做逐行选择——对二进制做行级 LCS 只会产出损坏的文件。
 
+use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 
 use flint_core::git::merge::{ConflictResolution, MergeFile, MergeRegion, MergeRegionKind};
@@ -154,7 +155,7 @@ impl MergeView {
                     combined.join("\n")
                 }),
         };
-        let input = cx.new(|cx| TextareaState::new(window, cx).placeholder("输入自定义合并结果…"));
+        let input = cx.new(|cx| TextareaState::new(window, cx).placeholder(tr("Type a custom merge result…", "输入自定义合并结果…")));
         input.update(cx, |state, cx| {
             state.set_value(initial, window, cx);
         });
@@ -370,15 +371,21 @@ pub fn region_header_label(
     resolved: bool,
 ) -> String {
     match kind {
-        MergeRegionKind::Common => "相同".to_string(),
-        MergeRegionKind::AutoOurs => "自动：仅我方改动".to_string(),
-        MergeRegionKind::AutoTheirs => "自动：仅对方改动".to_string(),
+        MergeRegionKind::Common => tr("Identical", "相同").to_string(),
+        MergeRegionKind::AutoOurs => tr("Auto: only ours changed", "自动：仅我方改动").to_string(),
+        MergeRegionKind::AutoTheirs => tr("Auto: only theirs changed", "自动：仅对方改动").to_string(),
         MergeRegionKind::Conflict => {
             let no = conflict_no.unwrap_or(0);
-            if resolved {
-                format!("冲突 #{no}（已解决）")
+            if crate::i18n::is_zh() {
+                if resolved {
+                    format!("冲突 #{no}（已解决）")
+                } else {
+                    format!("冲突 #{no}（未解决）")
+                }
+            } else if resolved {
+                format!("Conflict #{no} (resolved)")
             } else {
-                format!("冲突 #{no}（未解决）")
+                format!("Conflict #{no} (unresolved)")
             }
         }
     }
@@ -418,7 +425,10 @@ impl Render for MergeView {
                         .justify_center()
                         .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(colors.text_muted)
-                        .child("从变更列表打开一个冲突文件以解决冲突"),
+                        .child(tr(
+                        "Open a conflicted file from the changes list to resolve it",
+                        "从变更列表打开一个冲突文件以解决冲突",
+                    )),
                 );
         };
 
@@ -448,14 +458,18 @@ impl Render for MergeView {
 
         if is_binary {
             toolbar = toolbar.child(pill(
-                "二进制冲突：只能整文件二选一",
+                tr("Binary conflict: choose one whole file", "二进制冲突：只能整文件二选一"),
                 PillTone::Conflict,
                 &colors,
             ));
         } else {
             toolbar = toolbar
                 .child(pill(
-                    format!("未解决 {unresolved} 处"),
+                    if crate::i18n::is_zh() {
+                        format!("未解决 {unresolved} 处")
+                    } else {
+                        format!("{unresolved} unresolved")
+                    },
                     if unresolved == 0 {
                         PillTone::Added
                     } else {
@@ -464,7 +478,7 @@ impl Render for MergeView {
                     &colors,
                 ))
                 .child(
-                    FlintButton::new("全部采纳我方")
+                    FlintButton::new(tr("Accept All Ours", "全部采纳我方"))
                         .variant(ButtonVariant::Secondary)
                         .size(ButtonSize::Xs)
                         .render(&colors)
@@ -475,7 +489,7 @@ impl Render for MergeView {
                         })),
                 )
                 .child(
-                    FlintButton::new("全部采纳对方")
+                    FlintButton::new(tr("Accept All Theirs", "全部采纳对方"))
                         .variant(ButtonVariant::Secondary)
                         .size(ButtonSize::Xs)
                         .render(&colors)
@@ -486,7 +500,7 @@ impl Render for MergeView {
                         })),
                 )
                 .child(
-                    FlintButton::new("下一处未解决")
+                    FlintButton::new(tr("Next Unresolved", "下一处未解决"))
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Xs)
                         .render(&colors)
@@ -516,9 +530,9 @@ impl Render for MergeView {
         let can_finish = !is_binary && unresolved == 0 && !self.saving;
         toolbar = toolbar.child(
             FlintButton::new(if self.saving {
-                "写回中…"
+                tr("Writing…", "写回中…")
             } else {
-                "完成解决并暂存"
+                tr("Finish and Stage", "完成解决并暂存")
             })
             .variant(ButtonVariant::Primary)
             .size(ButtonSize::Xs)
@@ -556,10 +570,13 @@ impl Render for MergeView {
                             div()
                                 .text_size(px(crate::ui_kit::theme::ui_font_size()))
                                 .text_color(colors.text)
-                                .child("这个文件的冲突无法按行解决，请选择保留哪一侧："),
+                                .child(tr(
+                                    "This file cannot be merged line by line; choose which side to keep:",
+                                    "这个文件的冲突无法按行解决，请选择保留哪一侧：",
+                                )),
                         )
                         .child(
-                            FlintButton::new("保留我方 (Ours)")
+                            FlintButton::new(tr("Keep Ours", "保留我方 (Ours)"))
                                 .variant(ButtonVariant::Secondary)
                                 .size(ButtonSize::Md)
                                 .render(&colors)
@@ -572,7 +589,7 @@ impl Render for MergeView {
                                 })),
                         )
                         .child(
-                            FlintButton::new("采用对方 (Theirs)")
+                            FlintButton::new(tr("Use Theirs", "采用对方 (Theirs)"))
                                 .variant(ButtonVariant::Secondary)
                                 .size(ButtonSize::Md)
                                 .render(&colors)
@@ -599,9 +616,9 @@ impl Render for MergeView {
             .border_color(colors.border)
             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
             .text_color(colors.text_muted)
-            .child(div().flex_1().child("Ours（我方）"))
-            .child(div().flex_1().child("Result（结果）"))
-            .child(div().flex_1().child("Theirs（对方）"));
+            .child(div().flex_1().child(tr("Ours", "Ours（我方）")))
+            .child(div().flex_1().child(tr("Result", "Result（结果）")))
+            .child(div().flex_1().child(tr("Theirs", "Theirs（对方）")));
 
         let list = uniform_list(
             "merge-rows",
@@ -643,10 +660,11 @@ impl Render for MergeView {
                                     div()
                                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                         .text_color(colors.text)
-                                        .child(SharedString::from(format!(
-                                            "手工编辑区域 #{}",
-                                            region_idx + 1
-                                        ))),
+                                        .child(SharedString::from(if crate::i18n::is_zh() {
+                                            format!("手工编辑区域 #{}", region_idx + 1)
+                                        } else {
+                                            format!("Editing region #{}", region_idx + 1)
+                                        })),
                                 )
                                 .child(
                                     div()
@@ -654,7 +672,7 @@ impl Render for MergeView {
                                         .flex_row()
                                         .gap_1()
                                         .child(
-                                            FlintButton::new("应用")
+                                            FlintButton::new(tr("Apply", "应用"))
                                                 .variant(ButtonVariant::Primary)
                                                 .size(ButtonSize::Xs)
                                                 .render(&colors)
@@ -665,7 +683,7 @@ impl Render for MergeView {
                                                 })),
                                         )
                                         .child(
-                                            FlintButton::new("取消")
+                                            FlintButton::new(tr("Cancel", "取消"))
                                                 .variant(ButtonVariant::Secondary)
                                                 .size(ButtonSize::Xs)
                                                 .render(&colors)
@@ -744,7 +762,7 @@ fn render_merge_row(
                 // 有稳定 `id`），因此每个 pill 都必须带 id —— 这里用
                 // `region_index + 动作` 拼出唯一 id，重复 id 会让点击命中错误元素。
                 actions = actions.child(
-                    FlintButton::new("采用我方")
+                    FlintButton::new(tr("Accept Ours", "采用我方"))
                         .variant(ButtonVariant::Secondary)
                         .size(ButtonSize::Xs)
                         .render(colors)
@@ -760,7 +778,7 @@ fn render_merge_row(
                         })),
                 );
                 actions = actions.child(
-                    FlintButton::new("采用对方")
+                    FlintButton::new(tr("Accept Theirs", "采用对方"))
                         .variant(ButtonVariant::Secondary)
                         .size(ButtonSize::Xs)
                         .render(colors)
@@ -778,7 +796,7 @@ fn render_merge_row(
 
                 if kind == MergeRegionKind::Conflict {
                     actions = actions.child(
-                        FlintButton::new("两边都留")
+                        FlintButton::new(tr("Keep Both", "两边都留"))
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
                             .render(colors)
@@ -795,7 +813,7 @@ fn render_merge_row(
                     );
                     // 「编辑结果」：打开内联手工编辑器，生成 `ConflictResolution::Custom`。
                     actions = actions.child(
-                        FlintButton::new("编辑结果")
+                        FlintButton::new(tr("Edit Result", "编辑结果"))
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
                             .render(colors)
@@ -1122,9 +1140,9 @@ mod tests {
     /// 区域头文案必须把「未解决」明确写出来——这是用户判断能否提交的依据。
     #[test]
     fn region_header_labels_distinguish_states() {
-        assert!(region_header_label(MergeRegionKind::Conflict, Some(3), false).contains("未解决"));
-        assert!(region_header_label(MergeRegionKind::Conflict, Some(3), true).contains("已解决"));
-        assert!(!region_header_label(MergeRegionKind::AutoOurs, None, true).contains("冲突"));
+        assert!(region_header_label(MergeRegionKind::Conflict, Some(3), false).contains("unresolved"));
+        assert!(region_header_label(MergeRegionKind::Conflict, Some(3), true).contains("(resolved)"));
+        assert!(!region_header_label(MergeRegionKind::AutoOurs, None, true).contains("Conflict"));
     }
 
     #[test]

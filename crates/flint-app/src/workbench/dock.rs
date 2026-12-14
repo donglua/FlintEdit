@@ -613,7 +613,11 @@ impl Workbench {
                 let failure_summary = if outcome.success {
                     None
                 } else {
-                    Some(format!("命令失败：{} (点击查看)", outcome.command))
+                    Some(if i18n::is_zh() {
+                        format!("命令失败：{} (点击查看)", outcome.command)
+                    } else {
+                        format!("Command failed: {} (click to view)", outcome.command)
+                    })
                 };
                 let succeeded = outcome.success;
                 this.bottom_bar.update(cx, |bar, cx| {
@@ -1171,7 +1175,11 @@ impl Workbench {
             // 构建是异步的：这一帧先如实告知，别让用户以为符号不存在。
             self.repo_store.update(cx, |_, cx| {
                 cx.emit(crate::state::RepoEvent::Toast(
-                    "符号索引构建中，完成后会自动重试 F12".to_string(),
+                    i18n::tr(
+                        "Building symbol index; F12 will retry automatically",
+                        "符号索引构建中，完成后会自动重试 F12",
+                    )
+                    .to_string(),
                 ));
             });
             // 起一个后台轮询把 phase 推进到 Ready，并在就绪后自动补做一次
@@ -1201,9 +1209,12 @@ impl Workbench {
         // 空结果要区分「索引还没好」与「确实没有」，否则冷启动后
         // 第一次 F12 会看到假否定。
         let msg = if query.phase == crate::symbols_host::IndexPhase::Building {
-            "符号索引构建中，请稍后重试 F12"
+            i18n::tr(
+                "Building symbol index; retry F12 shortly",
+                "符号索引构建中，请稍后重试 F12",
+            )
         } else {
-            "未找到定义"
+            i18n::tr("No definition found", "未找到定义")
         };
         self.repo_store.update(cx, |_, cx| {
             cx.emit(crate::state::RepoEvent::Toast(msg.to_string()));
@@ -1604,7 +1615,14 @@ impl Workbench {
         theme::set_font_sizes(settings.font_size_px, settings.mono_font_size_px);
         theme::apply_preference(cx, self.theme_preference, theme::system_dark(window));
         self.status_bar.update(cx, |sb, cx| {
-            sb.set_toast(format!("编辑器字号：{}px", next as i32), cx);
+            sb.set_toast(
+                if i18n::is_zh() {
+                    format!("编辑器字号：{}px", next as i32)
+                } else {
+                    format!("Editor font size: {}px", next as i32)
+                },
+                cx,
+            );
             cx.notify();
         });
         cx.notify();
@@ -1983,7 +2001,10 @@ impl Workbench {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(SharedString::from("选择 Git 仓库目录")),
+            prompt: Some(SharedString::from(i18n::tr(
+                "Choose a Git repository directory",
+                "选择 Git 仓库目录",
+            ))),
         });
         let store = self.repo_store.downgrade();
         cx.spawn(async move |this, cx| match rx.await {
@@ -2279,7 +2300,10 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
-            self.toast("尚未打开仓库，无法新建".to_string(), cx);
+            self.toast(
+                i18n::tr("No repository open; cannot create", "尚未打开仓库，无法新建").to_string(),
+                cx,
+            );
             return;
         };
         let modal = self.ensure_file_ops_dialog(window, cx);
@@ -2298,7 +2322,10 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
-            self.toast("尚未打开仓库，无法重命名".to_string(), cx);
+            self.toast(
+                i18n::tr("No repository open; cannot rename", "尚未打开仓库，无法重命名").to_string(),
+                cx,
+            );
             return;
         };
         let modal = self.ensure_file_ops_dialog(window, cx);
@@ -2320,7 +2347,10 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
-            self.toast("尚未打开仓库，无法删除".to_string(), cx);
+            self.toast(
+                i18n::tr("No repository open; cannot delete", "尚未打开仓库，无法删除").to_string(),
+                cx,
+            );
             return;
         };
         let dirty_open = self.tab_host.read(cx).count_dirty_under(&path, cx);
@@ -2337,7 +2367,7 @@ impl Workbench {
     /// （审计 #5）；这里接上。空路径 = 仓库根目录本身。
     fn reveal_in_file_manager(&mut self, path: &str, cx: &mut Context<Self>) {
         let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
-            self.toast("尚未打开仓库".to_string(), cx);
+            self.toast(i18n::tr("No repository open", "尚未打开仓库").to_string(), cx);
             return;
         };
         let full = if path.is_empty() {
@@ -2346,7 +2376,14 @@ impl Workbench {
             root.join(path)
         };
         if !crate::platform::reveal_in_file_manager(&full) {
-            self.toast(format!("无法在文件管理器中显示：{}", full.display()), cx);
+            self.toast(
+                if i18n::is_zh() {
+                    format!("无法在文件管理器中显示：{}", full.display())
+                } else {
+                    format!("Could not reveal in file manager: {}", full.display())
+                },
+                cx,
+            );
         }
     }
 
@@ -2443,7 +2480,14 @@ impl Workbench {
                             cx.notify();
                         });
                         this.refresh_after_file_op(cx);
-                        this.toast(format!("已删除 {path}"), cx);
+                        this.toast(
+                            if i18n::is_zh() {
+                                format!("已删除 {path}")
+                            } else {
+                                format!("Deleted {path}")
+                            },
+                            cx,
+                        );
                     }
                     FileOpsEvent::Dismiss => {}
                 }
@@ -3227,7 +3271,14 @@ impl Workbench {
     fn select_nav_item(&mut self, item: NavRailItem, window: &mut Window, cx: &mut Context<Self>) {
         if item.git_only() && !self.effective_mode(cx).is_git() {
             self.status_bar.update(cx, |sb, cx| {
-                sb.set_toast("当前不是 Git 仓库，该面板不可用".to_string(), cx);
+                sb.set_toast(
+                i18n::tr(
+                    "Not a Git repository; this panel is unavailable",
+                    "当前不是 Git 仓库，该面板不可用",
+                )
+                .to_string(),
+                cx,
+            );
                 cx.notify();
             });
             return;
@@ -3458,7 +3509,7 @@ fn branch_pill_label(
 /// 目录选择器，与菜单项的省略号约定一致。
 fn project_switcher_label(project_name: &str) -> String {
     if project_name.is_empty() {
-        "Open Project…".to_string()
+        i18n::tr("Open Project…", "打开项目…").to_string()
     } else {
         project_name.to_string()
     }
@@ -3529,10 +3580,17 @@ fn window_title(root: &str, branch: &str) -> String {
 }
 
 fn path_picker_failure_message(reason: &str) -> String {
-    format!(
-        "无法打开目录选择器：{reason}（Linux 需安装 xdg-desktop-portal \
-         及桌面后端，如 xdg-desktop-portal-gtk）"
-    )
+    if i18n::is_zh() {
+        format!(
+            "无法打开目录选择器：{reason}（Linux 需安装 xdg-desktop-portal \
+             及桌面后端，如 xdg-desktop-portal-gtk）"
+        )
+    } else {
+        format!(
+            "Could not open the directory picker: {reason} (on Linux, install \
+             xdg-desktop-portal and a desktop backend such as xdg-desktop-portal-gtk)"
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3543,7 +3601,7 @@ fn path_picker_failure_message(reason: &str) -> String {
 // `BasePanel` + `Panel`。
 
 macro_rules! dockable_panel_impls {
-    ($ty:ty, $name:literal, $title:literal) => {
+    ($ty:ty, $name:literal, $title:expr) => {
         impl EventEmitter<PanelEvent> for $ty {}
 
         impl Focusable for $ty {
@@ -3580,16 +3638,16 @@ macro_rules! dockable_panel_impls {
     };
 }
 
-dockable_panel_impls!(ChangesPanel, "flint-changes", "变更");
-dockable_panel_impls!(FileTreePanel, "flint-file-tree", "文件");
-dockable_panel_impls!(TabHost, "flint-tab-host", "编辑器");
-dockable_panel_impls!(BottomBar, "flint-git-log", "Git 日志");
+dockable_panel_impls!(ChangesPanel, "flint-changes", i18n::tr("Changes", "变更"));
+dockable_panel_impls!(FileTreePanel, "flint-file-tree", i18n::tr("Files", "文件"));
+dockable_panel_impls!(TabHost, "flint-tab-host", i18n::tr("Editor", "编辑器"));
+dockable_panel_impls!(BottomBar, "flint-git-log", i18n::tr("Git Log", "Git 日志"));
 
 /// 三个新面板的 `focus` 都是 `Option<FocusHandle>`（便于无窗口单测），
 /// 因此不能套上面那个宏 —— 宏假定 `focus: FocusHandle`。
 /// 手写一遍这组 trait 只多十几行，换回的是「视图逻辑可以脱离 GPUI 测试」。
 macro_rules! optional_focus_panel_impls {
-    ($ty:ty, $name:literal, $title:literal) => {
+    ($ty:ty, $name:literal, $title:expr) => {
         impl EventEmitter<PanelEvent> for $ty {}
 
         impl Focusable for $ty {
@@ -3621,8 +3679,12 @@ macro_rules! optional_focus_panel_impls {
     };
 }
 
-optional_focus_panel_impls!(GitGraphView, "flint-git-graph", "拓扑图");
-optional_focus_panel_impls!(MergeView, "flint-merge", "冲突解决");
+optional_focus_panel_impls!(GitGraphView, "flint-git-graph", i18n::tr("Graph", "拓扑图"));
+optional_focus_panel_impls!(
+    MergeView,
+    "flint-merge",
+    i18n::tr("Merge Conflicts", "冲突解决")
+);
 optional_focus_panel_impls!(StashPanel, "flint-stash", "Stash");
 
 impl EventEmitter<PanelEvent> for EditableDiff {}
@@ -3706,12 +3768,14 @@ impl Render for Workbench {
                         .flex_1()
                         .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(colors.text_muted)
-                        .child(SharedString::from(format!(
-                            "这个目录还不是 Git 仓库：{dir_label}"
-                        ))),
+                        .child(SharedString::from(if i18n::is_zh() {
+                            format!("这个目录还不是 Git 仓库：{dir_label}")
+                        } else {
+                            format!("This directory is not a Git repository yet: {dir_label}")
+                        })),
                 )
                 .child(
-                    FlintButton::new("初始化 Git 仓库")
+                    FlintButton::new(i18n::tr("Initialize Git Repository", "初始化 Git 仓库"))
                         .variant(ButtonVariant::Primary)
                         .size(ButtonSize::Sm)
                         .render(&colors)
@@ -3857,7 +3921,7 @@ impl Render for Workbench {
                 })
                 .when(has_branch, |bar| {
                     bar.child(
-                        FlintButton::new("标签")
+                        FlintButton::new(i18n::tr("Tags", "标签"))
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Sm)
                             .muted(true)
@@ -4015,7 +4079,10 @@ impl Render for Workbench {
                     files: false,
                     directories: true,
                     multiple: false,
-                    prompt: Some(SharedString::from("选择 Git 仓库目录")),
+                    prompt: Some(SharedString::from(i18n::tr(
+                "Choose a Git repository directory",
+                "选择 Git 仓库目录",
+            ))),
                 });
                 // 三路匹配不能塌缩成 `if let Ok(Ok(Some(..)))`：
                 // 那样 `Ok(Err(e))` 会被静默丢弃，Linux 上缺 `xdg-desktop-portal`
@@ -4111,10 +4178,17 @@ impl Render for Workbench {
             }))
             .on_action(cx.listener(|this, _: &ShowAbout, _window, cx| {
                 this.toast(
-                    format!(
-                        "FlintEdit {} — 轻量原生代码编辑器与 Git 工作台",
-                        env!("CARGO_PKG_VERSION")
-                    ),
+                    if i18n::is_zh() {
+                        format!(
+                            "FlintEdit {} — 轻量原生代码编辑器与 Git 工作台",
+                            env!("CARGO_PKG_VERSION")
+                        )
+                    } else {
+                        format!(
+                            "FlintEdit {} — a lightweight native code editor and Git workbench",
+                            env!("CARGO_PKG_VERSION")
+                        )
+                    },
                     cx,
                 );
             }))
@@ -4272,7 +4346,11 @@ impl Render for Workbench {
                     && (!old_lines.is_empty() || !new_lines.is_empty())
                 {
                     let count = old_lines.len() + new_lines.len();
-                    let label = format!("回滚 {path} 的 {count} 行");
+                    let label = if i18n::is_zh() {
+                        format!("回滚 {path} 的 {count} 行")
+                    } else {
+                        format!("Discard {count} lines in {path}")
+                    };
                     let store_entity = this.repo_store.clone();
                     let handle = StoreHandle::from_store(store_entity.read(cx));
                     store_entity.update(cx, |s, cx| {
@@ -4377,7 +4455,10 @@ impl Render for Workbench {
                     }
                     None => {
                         this.status_bar.update(cx, |sb, cx| {
-                            sb.set_toast("当前没有冲突文件".to_string(), cx);
+                            sb.set_toast(
+                                i18n::tr("No conflicted files", "当前没有冲突文件").to_string(),
+                                cx,
+                            );
                             cx.notify();
                         });
                     }
@@ -4413,7 +4494,10 @@ impl Render for Workbench {
                     }
                     None => {
                         this.status_bar.update(cx, |sb, cx| {
-                            sb.set_toast("没有选中的文件".to_string(), cx);
+                            sb.set_toast(
+                                i18n::tr("No file selected", "没有选中的文件").to_string(),
+                                cx,
+                            );
                             cx.notify();
                         });
                     }
@@ -4704,7 +4788,11 @@ fn build_stash_preview(
     }
 
     if diffs.is_empty() {
-        return ("Stash 预览（空）".to_string(), Vec::new(), None);
+        return (
+            crate::i18n::tr("Stash preview (empty)", "Stash 预览（空）").to_string(),
+            Vec::new(),
+            None,
+        );
     }
     if diffs.len() == 1 {
         let fd = &diffs[0];
@@ -4727,7 +4815,11 @@ fn build_stash_preview(
         combined.extend(align_file_diff(fd));
     }
     (
-        format!("Stash 预览（{} 个文件）", diffs.len()),
+        if crate::i18n::is_zh() {
+            format!("Stash 预览（{} 个文件）", diffs.len())
+        } else {
+            format!("Stash preview ({} files)", diffs.len())
+        },
         combined,
         None,
     )
@@ -4868,7 +4960,7 @@ mod tests {
         use flint_core::git::diff::FileDiff;
 
         let (p0, r0, f0) = build_stash_preview(&[]);
-        assert!(p0.contains("空"));
+        assert!(p0.contains("empty"));
         assert!(r0.is_empty());
         assert!(f0.is_none());
 
@@ -4891,7 +4983,7 @@ mod tests {
             hunks: vec![],
         };
         let (pm, rm, fm) = build_stash_preview(&[fd, fd2]);
-        assert!(pm.contains("2 个文件"));
+        assert!(pm.contains("2 files"));
         assert!(fm.is_none());
         assert_eq!(rm.len(), 2);
         assert!(rm.iter().all(|r| r.kind == AlignedRowKind::HunkHeader));

@@ -19,6 +19,7 @@
 //!   非强制删除，需要强删的场景应由用户明确去终端操作 —— 一个误点就丢掉
 //!   未合并分支的风险，不值得为省一次切终端而承担。
 
+use crate::i18n::tr;
 use crate::ui_kit::motion;
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme;
@@ -91,7 +92,7 @@ impl BranchPopover {
     }
 
     pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("筛选或输入新分支名…"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Filter or type a new branch name…", "筛选或输入新分支名…")));
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| match event {
             InputEvent::Change => {
                 let q = state.read(cx).value().to_string();
@@ -304,12 +305,18 @@ impl BranchPopover {
     /// 当前处于确认态时的提示文案。
     pub fn confirm_prompt(&self) -> Option<String> {
         match &self.intent {
-            BranchIntent::ConfirmDelete(name) => Some(format!(
-                "确认删除分支 {name}？此操作不可撤销（y 确认 / n 取消）"
-            )),
-            BranchIntent::ConfirmRebase(name) => Some(format!(
-                "确认把当前分支变基到 {name}？这会重写当前分支历史（y 确认 / n 取消）"
-            )),
+            BranchIntent::ConfirmDelete(name) => Some(if crate::i18n::is_zh() {
+                format!("确认删除分支 {name}？此操作不可撤销（y 确认 / n 取消）")
+            } else {
+                format!("Delete branch {name}? This cannot be undone (y confirm / n cancel)")
+            }),
+            BranchIntent::ConfirmRebase(name) => Some(if crate::i18n::is_zh() {
+                format!("确认把当前分支变基到 {name}？这会重写当前分支历史（y 确认 / n 取消）")
+            } else {
+                format!(
+                    "Rebase the current branch onto {name}? This rewrites its history (y confirm / n cancel)"
+                )
+            }),
             BranchIntent::None => None,
         }
     }
@@ -346,9 +353,12 @@ impl Render for BranchPopover {
                     .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .text_color(colors.text_muted)
                     .child(if self.query.trim().is_empty() {
-                        "没有分支"
+                        tr("No branches", "没有分支")
                     } else {
-                        "没有匹配的分支；回车可新建同名分支"
+                        tr(
+                            "No matching branches; press Enter to create one",
+                            "没有匹配的分支；回车可新建同名分支",
+                        )
                     }),
             );
         }
@@ -365,9 +375,9 @@ impl Render for BranchPopover {
                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
                         .child(if b.is_remote {
-                            "远程分支"
+                            tr("Remote Branches", "远程分支")
                         } else {
-                            "本地分支"
+                            tr("Local Branches", "本地分支")
                         }),
                 );
             }
@@ -394,14 +404,14 @@ impl Render for BranchPopover {
                     })));
 
             if is_head {
-                row = row.child(pill("当前", PillTone::Accent, &colors));
+                row = row.child(pill(tr("current", "当前"), PillTone::Accent, &colors));
             }
 
             if is_remote {
                 // 远程分支只给「跟踪切换」：删除远程跟踪引用、直接对
                 // 远程分支 Merge/Rebase 都不在此提供，避免误操作。
                 row = row.child(action_chip(
-                    "跟踪切换",
+                    tr("Track & Switch", "跟踪切换"),
                     "branch-track",
                     i,
                     colors,
@@ -421,7 +431,7 @@ impl Render for BranchPopover {
                         // 冲突时会直接生成合并提交、冲突时停在可 abort 的状态。
                         // 两者点一下即执行。
                         .child(action_chip(
-                            "切换",
+                            tr("Switch", "切换"),
                             "branch-switch",
                             i,
                             colors,
@@ -429,7 +439,7 @@ impl Render for BranchPopover {
                             BranchPopoverEvent::Switch(n_switch.clone()),
                         ))
                         .child(action_chip(
-                            "合并",
+                            tr("Merge", "合并"),
                             "branch-merge",
                             i,
                             colors,
@@ -440,7 +450,7 @@ impl Render for BranchPopover {
                         // 删除会丢掉分支引用。两者都必须先进入确认态 ——
                         // 因此这里不直接 emit，而是先选中该行再请求确认。
                         .child(confirm_chip(
-                            "变基",
+                            tr("Rebase", "变基"),
                             "branch-rebase",
                             i,
                             colors,
@@ -448,7 +458,7 @@ impl Render for BranchPopover {
                             ConfirmKind::Rebase,
                         ))
                         .child(confirm_chip(
-                            "删除",
+                            tr("Delete", "删除"),
                             "branch-del",
                             i,
                             colors,
@@ -473,7 +483,14 @@ impl Render for BranchPopover {
         // 到分支按钮的触发点定位是后续工作，不在这里假装。随后挂
         // `track_focus` 与 `on_key_down`。
         let mut card = shell::card("branch-popover-card", shell::DIALOG_WIDTH, cx).child(
-            shell::header("分支", "↑↓ 选择 · 回车切换 · Del 删除 · Esc 关闭", cx),
+            shell::header(
+                tr("Branches", "分支"),
+                tr(
+                    "↑↓ select · Enter switch · Del delete · Esc close",
+                    "↑↓ 选择 · 回车切换 · Del 删除 · Esc 关闭",
+                ),
+                cx,
+            ),
         );
         if let Some(input) = &self.input {
             card = card.child(Input::new(input));
@@ -572,7 +589,7 @@ impl Render for BranchPopover {
                             .child(
                                 shell::dialog_button(
                                     "branch-confirm-no",
-                                    "取消",
+                                    tr("Cancel", "取消"),
                                     ButtonVariant::Secondary,
                                     cx,
                                 )
@@ -587,7 +604,7 @@ impl Render for BranchPopover {
                             .child(
                                 shell::dialog_button(
                                     "branch-confirm-yes",
-                                    "确认",
+                                    tr("Confirm", "确认"),
                                     ButtonVariant::Danger,
                                     cx,
                                 )
@@ -909,7 +926,7 @@ mod tests {
         p.branches = branches();
         p.intent = BranchIntent::ConfirmRebase("feature/login".into());
         let prompt = p.confirm_prompt().expect("rebase 确认必须有提示文案");
-        assert!(prompt.contains("变基"), "提示文案应明确指出变基: {prompt}");
+        assert!(prompt.contains("Rebase"), "提示文案应明确指出变基: {prompt}");
         assert_eq!(
             p.confirm_intent(),
             Some(BranchPopoverEvent::Rebase("feature/login".into()))

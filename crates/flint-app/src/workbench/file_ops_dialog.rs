@@ -12,6 +12,7 @@
 
 use std::path::PathBuf;
 
+use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme;
 use crate::workbench::dialog_shell as shell;
@@ -65,11 +66,11 @@ enum Mode {
 impl Mode {
     fn title(&self) -> &'static str {
         match self {
-            Mode::Create { is_dir: false, .. } => "新建文件",
-            Mode::Create { is_dir: true, .. } => "新建文件夹",
-            Mode::Rename { .. } => "重命名",
-            Mode::Delete { is_dir: false, .. } => "删除文件",
-            Mode::Delete { is_dir: true, .. } => "删除文件夹",
+            Mode::Create { is_dir: false, .. } => tr("New File", "新建文件"),
+            Mode::Create { is_dir: true, .. } => tr("New Folder", "新建文件夹"),
+            Mode::Rename { .. } => tr("Rename", "重命名"),
+            Mode::Delete { is_dir: false, .. } => tr("Delete File", "删除文件"),
+            Mode::Delete { is_dir: true, .. } => tr("Delete Folder", "删除文件夹"),
         }
     }
 
@@ -80,8 +81,16 @@ impl Mode {
     /// 标题下的上下文行：让用户确认操作落在哪。
     fn context(&self) -> String {
         match self {
-            Mode::Create { parent, .. } if parent.is_empty() => "位置：仓库根目录".to_string(),
-            Mode::Create { parent, .. } => format!("位置：{parent}/"),
+            Mode::Create { parent, .. } if parent.is_empty() => {
+                tr("Location: repository root", "位置：仓库根目录").to_string()
+            }
+            Mode::Create { parent, .. } => {
+                if crate::i18n::is_zh() {
+                    format!("位置：{parent}/")
+                } else {
+                    format!("Location: {parent}/")
+                }
+            }
             Mode::Rename { path, .. } => path.clone(),
             Mode::Delete {
                 path,
@@ -89,17 +98,31 @@ impl Mode {
                 file_count,
                 dirty_open,
             } => {
-                let mut text = if *is_dir {
+                let mut text = if crate::i18n::is_zh() {
+                    if *is_dir {
+                        format!(
+                            "将递归删除文件夹 {path} 及其全部内容（{file_count} 个文件），此操作不可撤销。"
+                        )
+                    } else {
+                        format!("将删除文件 {path}，此操作不可撤销。")
+                    }
+                } else if *is_dir {
                     format!(
-                        "将递归删除文件夹 {path} 及其全部内容（{file_count} 个文件），此操作不可撤销。"
+                        "Folder {path} and all its contents ({file_count} files) will be deleted recursively. This cannot be undone."
                     )
                 } else {
-                    format!("将删除文件 {path}，此操作不可撤销。")
+                    format!("File {path} will be deleted. This cannot be undone.")
                 };
                 if *dirty_open > 0 {
-                    text.push_str(&format!(
-                        "警告：有 {dirty_open} 个已打开文件含未保存改动，删除后将一并丢失。"
-                    ));
+                    if crate::i18n::is_zh() {
+                        text.push_str(&format!(
+                            "警告：有 {dirty_open} 个已打开文件含未保存改动，删除后将一并丢失。"
+                        ));
+                    } else {
+                        text.push_str(&format!(
+                            " Warning: {dirty_open} open file(s) have unsaved changes that will be lost."
+                        ));
+                    }
                 }
                 text
             }
@@ -156,7 +179,7 @@ impl FileOpsDialog {
     }
 
     pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("输入名称…"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Enter a name…", "输入名称…")));
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| match event {
             InputEvent::Change => {
                 this.name = state.read(cx).value().to_string();
@@ -304,7 +327,11 @@ impl FileOpsDialog {
                     Some(FileOpsEvent::Deleted { path, is_dir })
                 }
                 Err(e) => {
-                    self.error = Some(format!("删除失败：{e}"));
+                    self.error = Some(if crate::i18n::is_zh() {
+                        format!("删除失败：{e}")
+                    } else {
+                        format!("Delete failed: {e}")
+                    });
                     None
                 }
             };
@@ -322,7 +349,11 @@ impl FileOpsDialog {
                 let rel = join_rel(&parent, &name);
                 let abs = root.join(&rel);
                 if abs.symlink_metadata().is_ok() {
-                    self.error = Some(format!("已存在：{rel}"));
+                    self.error = Some(if crate::i18n::is_zh() {
+                        format!("已存在：{rel}")
+                    } else {
+                        format!("Already exists: {rel}")
+                    });
                     return None;
                 }
                 let result = if is_dir {
@@ -342,7 +373,11 @@ impl FileOpsDialog {
                         Some(FileOpsEvent::Created { path: rel, is_dir })
                     }
                     Err(e) => {
-                        self.error = Some(format!("创建失败：{e}"));
+                        self.error = Some(if crate::i18n::is_zh() {
+                            format!("创建失败：{e}")
+                        } else {
+                            format!("Create failed: {e}")
+                        });
                         None
                     }
                 }
@@ -359,7 +394,11 @@ impl FileOpsDialog {
                 // 的正是源文件自己（大小写不敏感文件系统上），放行。
                 let case_only = rel.to_lowercase() == path.to_lowercase();
                 if !case_only && abs_to.symlink_metadata().is_ok() {
-                    self.error = Some(format!("已存在：{rel}"));
+                    self.error = Some(if crate::i18n::is_zh() {
+                        format!("已存在：{rel}")
+                    } else {
+                        format!("Already exists: {rel}")
+                    });
                     return None;
                 }
                 match std::fs::rename(root.join(&path), &abs_to) {
@@ -372,7 +411,11 @@ impl FileOpsDialog {
                         })
                     }
                     Err(e) => {
-                        self.error = Some(format!("重命名失败：{e}"));
+                        self.error = Some(if crate::i18n::is_zh() {
+                            format!("重命名失败：{e}")
+                        } else {
+                            format!("Rename failed: {e}")
+                        });
                         None
                     }
                 }
@@ -389,7 +432,11 @@ impl Render for FileOpsDialog {
         };
 
         let mut children: Vec<AnyElement> = vec![
-            shell::dialog_header(mode.title(), "回车确认 · Esc 取消", cx).into_any_element(),
+            shell::dialog_header(
+                mode.title(),
+                tr("Enter to confirm · Esc to cancel", "回车确认 · Esc 取消"),
+                cx,
+            ).into_any_element(),
             shell::body_text(mode.context(), cx).into_any_element(),
         ];
         if !mode.is_delete() {
@@ -441,7 +488,8 @@ impl Render for FileOpsDialog {
             }
         }));
 
-        let cancel = shell::dialog_button("file-ops-cancel", "取消", ButtonVariant::Secondary, cx)
+        let cancel =
+            shell::dialog_button("file-ops-cancel", tr("Cancel", "取消"), ButtonVariant::Secondary, cx)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.hide_and_restore(window, cx);
                 cx.emit(FileOpsEvent::Dismiss);
@@ -449,7 +497,11 @@ impl Render for FileOpsDialog {
             }));
         let confirm = shell::dialog_button(
             "file-ops-confirm",
-            if mode.is_delete() { "删除" } else { "确定" },
+            if mode.is_delete() {
+                tr("Delete", "删除")
+            } else {
+                tr("OK", "确定")
+            },
             if mode.is_delete() {
                 ButtonVariant::Danger
             } else {
@@ -560,7 +612,7 @@ mod tests {
         );
         assert_eq!(d.confirm(), None);
         assert!(d.open, "重名时弹窗应留在打开态让用户改名");
-        assert!(d.error.as_deref().unwrap().contains("已存在"));
+        assert!(d.error.as_deref().unwrap().contains("Already exists"));
         // 原文件内容不被截断。
         assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "x");
 
@@ -659,10 +711,10 @@ mod tests {
         // 确认文案必须写清递归范围与未保存改动警告。
         let ctx = d.mode.as_ref().unwrap().context();
         assert!(
-            ctx.contains("递归删除") && ctx.contains("2 个文件"),
+            ctx.contains("recursively") && ctx.contains("2 files"),
             "{ctx}"
         );
-        assert!(ctx.contains("未保存改动"), "{ctx}");
+        assert!(ctx.contains("unsaved changes"), "{ctx}");
         assert_eq!(
             d.confirm(),
             Some(FileOpsEvent::Deleted {

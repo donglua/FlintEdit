@@ -11,6 +11,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 use flint_core::git::status::FileStatusKind;
 
@@ -131,16 +132,16 @@ pub fn join_rel(parent: &str, name: &str) -> String {
 pub fn validate_entry_name(raw: &str) -> Result<String, String> {
     let name = raw.trim();
     if name.is_empty() {
-        return Err("名称不能为空".to_string());
+        return Err(tr("Name cannot be empty", "名称不能为空").to_string());
     }
     if name == "." || name == ".." {
-        return Err("名称不能是 . 或 ..".to_string());
+        return Err(tr("Name cannot be . or ..", "名称不能是 . 或 ..").to_string());
     }
     if name.contains('/') || name.contains('\\') || name.contains('\0') {
-        return Err("名称不能包含路径分隔符".to_string());
+        return Err(tr("Name cannot contain path separators", "名称不能包含路径分隔符").to_string());
     }
     if name == ".git" {
-        return Err(".git 是 Git 保留名，不能使用".to_string());
+        return Err(tr(".git is reserved by Git", ".git 是 Git 保留名，不能使用").to_string());
     }
     Ok(name.to_string())
 }
@@ -216,7 +217,7 @@ fn tree_context_menu(
         };
 
         menu.item(item(
-            "新建文件…",
+            tr("New File…", "新建文件…"),
             FileTreeEvent::RequestCreate {
                 parent: parent.clone(),
                 is_dir: false,
@@ -224,7 +225,7 @@ fn tree_context_menu(
             !has_root,
         ))
         .item(item(
-            "新建文件夹…",
+            tr("New Folder…", "新建文件夹…"),
             FileTreeEvent::RequestCreate {
                 parent,
                 is_dir: true,
@@ -233,7 +234,7 @@ fn tree_context_menu(
         ))
         .separator()
         .item(item(
-            "重命名…",
+            tr("Rename…", "重命名…"),
             FileTreeEvent::RequestRename {
                 path: rename_path.clone(),
                 is_dir: rename_is_dir,
@@ -248,7 +249,7 @@ fn tree_context_menu(
                 path: rename_path,
                 is_dir: rename_is_dir,
             };
-            PopupMenuItem::new("删除…")
+            PopupMenuItem::new(tr("Delete…", "删除…"))
                 .danger()
                 .disabled(!can_modify)
                 .on_click(move |_, _, app| {
@@ -262,7 +263,7 @@ fn tree_context_menu(
         })
         .separator()
         .item(item(
-            "在文件管理器中显示",
+            tr("Reveal in File Manager", "在文件管理器中显示"),
             FileTreeEvent::RevealInFileManager {
                 path: reveal_path,
                 is_dir: reveal_is_dir,
@@ -545,7 +546,7 @@ impl FileTreePanel {
 
     /// 面板标题（停靠 Tab 上显示）。
     pub fn panel_title(&self) -> &'static str {
-        "文件"
+        tr("Files", "文件")
     }
 
     /// 展开 / 收起一个目录。
@@ -875,11 +876,11 @@ impl Render for FileTreePanel {
                 .text_size(px(crate::ui_kit::theme::ui_font_size()))
                 .text_color(colors.text_muted)
                 .child(if self.loading_files {
-                    "正在扫描仓库文件…"
+                    tr("Scanning repository files…", "正在扫描仓库文件…")
                 } else if self.repo_store.read(cx).has_repo() {
-                    "仓库为空或尚未加载文件"
+                    tr("Repository is empty or files are not loaded yet", "仓库为空或尚未加载文件")
                 } else {
-                    "尚未打开仓库"
+                    tr("No repository open", "尚未打开仓库")
                 })
                 .into_any_element()
         } else {
@@ -913,7 +914,11 @@ impl Render for FileTreePanel {
             // 面板头（效果图 `FILES · PROJECT`）：Dock 分组条已消掉，
             // 面板标题由这里承担。列表包一层 flex_1 容器拿到剩余高度，
             // 否则 uniform_list 的可见区间会塌陷（上一轮空白的根因）。
-            .child(panel_header("FILES · PROJECT", vec![], &colors))
+            .child(panel_header(
+                tr("FILES · PROJECT", "文件 · 项目"),
+                vec![],
+                &colors,
+            ))
             .child(
                 div()
                     .id("file-tree-blank")

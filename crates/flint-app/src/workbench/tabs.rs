@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 
 use flint_core::session::{SessionStore, TabSnapshot};
@@ -666,7 +667,7 @@ impl TabHost {
 
     /// 面板标题（停靠 Tab 上显示）。
     pub fn panel_title(&self) -> &'static str {
-        "编辑器"
+        tr("Editor", "编辑器")
     }
 
     /// 从会话快照恢复全部 Tab，但**只为激活的那一个建编辑器**。
@@ -2207,18 +2208,24 @@ impl Render for TabHost {
                         .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(colors.text_muted)
                         .child(format!(
-                            "Quick Open  {}+P",
+                            "{}  {}+P",
+                            tr("Quick Open", "快速打开"),
                             crate::platform::shortcut_hint_name()
                         ))
                         .child(format!(
-                            "Find in Files  {}+Shift+F",
+                            "{}  {}+Shift+F",
+                            tr("Find in Files", "在文件中查找"),
                             crate::platform::shortcut_hint_name()
                         ))
                         .child(format!(
-                            "Recent Files  {}+E",
+                            "{}  {}+E",
+                            tr("Recent Files", "最近打开的文件"),
                             crate::platform::shortcut_hint_name()
                         ))
-                        .child("Drop files here to open them"),
+                        .child(tr(
+                            "Drop files here to open them",
+                            "把文件拖到这里打开",
+                        )),
                 );
         }
 
@@ -2663,7 +2670,7 @@ impl Render for TabHost {
                         .child(div().flex_1())
                         .child(zoom_button(
                             "img-zoom-fit",
-                            "适配".to_string(),
+                            tr("Fit", "适配").to_string(),
                             zoom == ZoomMode::Fit,
                             ZoomMode::Fit,
                             cx,
@@ -2775,7 +2782,7 @@ impl Render for TabHost {
                         hex = hex.child(div().child(line.clone()));
                     }
                     if card.truncated {
-                        hex = hex.child(div().child("…（预览已截断）"));
+                        hex = hex.child(div().child(tr("… (preview truncated)", "…（预览已截断）")));
                     }
                     body = body.child(hex);
                     return div()
@@ -2840,7 +2847,7 @@ impl Render for TabHost {
                             .p_1()
                             .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                             .text_color(colors.text_muted)
-                            .child("该文件没有 blame 数据")
+                            .child(tr("No blame data for this file", "该文件没有 blame 数据"))
                     } else {
                         div()
                             .w(px(190.))
@@ -2876,7 +2883,7 @@ impl Render for TabHost {
                                                 };
                                                 let label = if meta.is_local {
                                                     if meta.is_group_start {
-                                                        "Local · 未提交".to_string()
+                                                        tr("Local · uncommitted", "Local · 未提交").to_string()
                                                     } else {
                                                         String::new()
                                                     }
@@ -3017,9 +3024,9 @@ impl Render for TabHost {
             }
             None => {
                 let hint = if self.pending_materialize.is_some() {
-                    "正在加载…"
+                    tr("Loading…", "正在加载…")
                 } else {
-                    "无法加载文件内容"
+                    tr("Could not load file contents", "无法加载文件内容")
                 };
                 empty_state(FlintIconName::FileText, hint, "", &colors).into_any_element()
             }

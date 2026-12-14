@@ -13,6 +13,7 @@
 
 use flint_core::git::stash::StashEntry;
 
+use crate::i18n::tr;
 use crate::state::RepoStore;
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme;
@@ -46,7 +47,11 @@ impl EventEmitter<StashEvent> for StashPanel {}
 /// 用户面对一个泛泛的「确定删除？」时无法确认自己删的是哪一条，
 /// 而 `stash@{2}` 的下标会随其它操作变化，只写下标也不够。
 pub fn drop_confirm_text(reference: &str, message: &str) -> String {
-    format!("确定永久删除 {reference}「{message}」？此操作无法撤销。")
+    if crate::i18n::is_zh() {
+        format!("确定永久删除 {reference}「{message}」？此操作无法撤销。")
+    } else {
+        format!("Permanently delete {reference} \"{message}\"? This cannot be undone.")
+    }
 }
 
 /// Stash 面板状态。
@@ -98,7 +103,7 @@ impl StashPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Stash 消息（可留空）"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Stash message (optional)", "Stash 消息（可留空）")));
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.message = state.read(cx).value().to_string();
@@ -134,7 +139,7 @@ impl StashPanel {
     /// 取显示用的消息文本；空消息用占位。
     pub fn message_of(&self, entry: &StashEntry) -> String {
         if entry.message.trim().is_empty() {
-            "(无消息)".to_string()
+            tr("(no message)", "(无消息)").to_string()
         } else {
             entry.message.clone()
         }
@@ -195,7 +200,7 @@ impl Render for StashPanel {
         let header = panel_header(
             format!("STASH · {}", stashes.len()),
             vec![
-                FlintButton::new("刷新")
+                FlintButton::new(tr("Refresh", "刷新"))
                     .icon(FlintIconName::RefreshCw)
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)
@@ -205,7 +210,7 @@ impl Render for StashPanel {
                         cx.emit(StashEvent::Refresh);
                     }))
                     .into_any_element(),
-                FlintButton::new("新建")
+                FlintButton::new(tr("New", "新建"))
                     .icon(FlintIconName::Plus)
                     .variant(ButtonVariant::Primary)
                     .size(ButtonSize::Sm)
@@ -244,7 +249,11 @@ impl Render for StashPanel {
                         // Phase 3：用 `ui_kit` 的 `checkbox` 原语（圆角方框 +
                         // `FlintIcons::Check`），**不用 Unicode「☑ / ☐」替身**。
                         .child(
-                            checkbox(self.include_untracked, "包含未跟踪文件", &colors)
+                            checkbox(
+                                self.include_untracked,
+                                tr("Include untracked files", "包含未跟踪文件"),
+                                &colors,
+                            )
                                 .id("stash-include-untracked")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.include_untracked = !this.include_untracked;
@@ -255,7 +264,10 @@ impl Render for StashPanel {
                             div()
                                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.text_muted)
-                                .child("不勾选则新建的文件会留在工作区"),
+                                .child(tr(
+                                    "Unchecked: new files stay in the working tree",
+                                    "不勾选则新建的文件会留在工作区",
+                                )),
                         ),
                 )
                 .child(
@@ -264,7 +276,7 @@ impl Render for StashPanel {
                         .flex_row()
                         .gap_1()
                         .child(
-                            FlintButton::new("创建")
+                            FlintButton::new(tr("Create", "创建"))
                                 .variant(ButtonVariant::Primary)
                                 .size(ButtonSize::Sm)
                                 .render(&colors)
@@ -274,7 +286,7 @@ impl Render for StashPanel {
                                 })),
                         )
                         .child(
-                            FlintButton::new("取消")
+                            FlintButton::new(tr("Cancel", "取消"))
                                 .variant(ButtonVariant::Secondary)
                                 .size(ButtonSize::Sm)
                                 .render(&colors)
@@ -303,8 +315,11 @@ impl Render for StashPanel {
         if stashes.is_empty() {
             list = list.child(empty_state(
                 FlintIconName::StickyNote,
-                "没有 Stash 记录",
-                "点击右上角「新建」暂存当前改动。",
+                tr("No stashes", "没有 Stash 记录"),
+                tr(
+                    "Use New in the top right to stash current changes.",
+                    "点击右上角「新建」暂存当前改动。",
+                ),
                 &colors,
             ));
         }
@@ -375,7 +390,7 @@ impl Render for StashPanel {
                             .flex_row()
                             .gap_1()
                             .child(
-                                FlintButton::new("确认删除")
+                                FlintButton::new(tr("Delete", "确认删除"))
                                     .variant(ButtonVariant::Danger)
                                     .size(ButtonSize::Xs)
                                     .render(&colors)
@@ -389,7 +404,7 @@ impl Render for StashPanel {
                                     })),
                             )
                             .child(
-                                FlintButton::new("取消")
+                                FlintButton::new(tr("Cancel", "取消"))
                                     .variant(ButtonVariant::Secondary)
                                     .size(ButtonSize::Xs)
                                     .render(&colors)
@@ -496,7 +511,7 @@ mod tests {
         let text = panel.confirm_text_for(&stashes).expect("应有确认文案");
         assert!(text.contains("stash@{2}"));
         assert!(text.contains("重构前的临时状态"));
-        assert!(text.contains("无法撤销"), "必须明确告知不可撤销");
+        assert!(text.contains("cannot be undone"), "必须明确告知不可撤销");
     }
 
     /// 没有待删目标时不应产出确认文案。
@@ -530,7 +545,7 @@ mod tests {
     #[test]
     fn blank_message_falls_back_to_placeholder() {
         let panel = StashPanel::new();
-        assert_eq!(panel.message_of(&entry(0, "stash@{0}", "   ")), "(无消息)");
+        assert_eq!(panel.message_of(&entry(0, "stash@{0}", "   ")), "(no message)");
         assert_eq!(panel.message_of(&entry(0, "stash@{0}", "real")), "real");
     }
 

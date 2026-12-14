@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 use flint_core::search::{CancelToken, SearchEngine, SearchMatch, SearchQuery};
 
+use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme;
 
@@ -104,7 +105,7 @@ impl FindInFilesPanel {
     }
 
     pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("在文件中查找…"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Find in files…", "在文件中查找…")));
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| {
             if let InputEvent::Change = event {
                 let q = state.read(cx).value().to_string();
@@ -320,11 +321,11 @@ impl BasePanel for FindInFilesPanel {
 
 impl Panel for FindInFilesPanel {
     fn tab_name(&self, _cx: &App) -> Option<SharedString> {
-        Some(SharedString::from("在文件中查找"))
+        Some(SharedString::from(tr("Find in Files", "在文件中查找")))
     }
 
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        "在文件中查找"
+        tr("Find in Files", "在文件中查找")
     }
 
     /// 单面板组不画 Dock 标题条：面板自带搜索头。
@@ -353,8 +354,11 @@ impl Render for FindInFilesPanel {
                 .child(panel_header("SEARCH · PROJECT", vec![], &colors))
                 .child(empty_state(
                     FlintIconName::Search,
-                    "未打开仓库，无法搜索",
-                    "打开项目目录后即可全局搜索文件内容。",
+                    tr("No repository open", "未打开仓库，无法搜索"),
+                    tr(
+                        "Open a project directory to search file contents.",
+                        "打开项目目录后即可全局搜索文件内容。",
+                    ),
                     &colors,
                 ))
                 .into_any_element();
@@ -391,25 +395,35 @@ impl Render for FindInFilesPanel {
         }
 
         let summary = if self.searching {
-            "搜索中…".to_string()
+            tr("Searching…", "搜索中…").to_string()
         } else if let Some(err) = &self.state.error {
             err.clone()
         } else if self.query.trim().is_empty() {
-            "输入查询词开始搜索".to_string()
+            tr("Type a query to search", "输入查询词开始搜索").to_string()
         } else if self.state.matches.is_empty() {
-            format!("无匹配（已扫描 {} 个文件）", self.state.files_searched)
-        } else {
-            let extra = if self.state.truncated {
-                "（已截断）"
+            if crate::i18n::is_zh() {
+                format!("无匹配（已扫描 {} 个文件）", self.state.files_searched)
             } else {
-                ""
-            };
-            format!(
-                "{} 个匹配 / 扫描 {} 个文件{}",
-                self.state.matches.len(),
-                self.state.files_searched,
-                extra
-            )
+                format!("No matches ({} files scanned)", self.state.files_searched)
+            }
+        } else {
+            if crate::i18n::is_zh() {
+                let extra = if self.state.truncated { "（已截断）" } else { "" };
+                format!(
+                    "{} 个匹配 / 扫描 {} 个文件{}",
+                    self.state.matches.len(),
+                    self.state.files_searched,
+                    extra
+                )
+            } else {
+                let extra = if self.state.truncated { " (truncated)" } else { "" };
+                format!(
+                    "{} matches / {} files scanned{}",
+                    self.state.matches.len(),
+                    self.state.files_searched,
+                    extra
+                )
+            }
         };
 
         let status_bar = div()
@@ -468,10 +482,17 @@ impl Render for FindInFilesPanel {
                     .py_1()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
-                    .child(SharedString::from(format!(
-                        "还有 {} 条未显示，请缩小查询词",
-                        self.state.matches.len() - MAX_VISIBLE_ROWS
-                    ))),
+                    .child(SharedString::from(if crate::i18n::is_zh() {
+                        format!(
+                            "还有 {} 条未显示，请缩小查询词",
+                            self.state.matches.len() - MAX_VISIBLE_ROWS
+                        )
+                    } else {
+                        format!(
+                            "{} more not shown; narrow the query",
+                            self.state.matches.len() - MAX_VISIBLE_ROWS
+                        )
+                    })),
             );
         }
 

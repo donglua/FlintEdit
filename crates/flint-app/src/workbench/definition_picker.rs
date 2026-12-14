@@ -15,6 +15,7 @@
 
 use flint_core::symbols::SymbolLocation;
 
+use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme;
 
@@ -115,12 +116,30 @@ fn prev_char_start(line: &str, at: usize) -> Option<usize> {
     Some(i)
 }
 
-/// 符号种类的中文徽章。
+/// 符号种类的徽章文案（随界面语言）。
 ///
 /// 内核给的是 `tree-sitter-tags` 的英文小写 kind（`function` / `class` / …），
-/// 直接显示会让候选列表变成半中半英。未知 kind 原样返回而不是吞掉——
-/// 将来内核新增种类时用户仍能看到它，而不是看到一个空徽章。
+/// 中文界面下映射为中文徽章，英文界面下首字母大写。未知 kind 原样
+/// 返回而不是吞掉——将来内核新增种类时用户仍能看到它，而不是看到
+/// 一个空徽章。
 pub fn kind_label(kind: &str) -> String {
+    if !crate::i18n::is_zh() {
+        return match kind {
+            "function" | "method" => "Function".to_string(),
+            "class" => "Class".to_string(),
+            "interface" => "Interface".to_string(),
+            "struct" => "Struct".to_string(),
+            "enum" => "Enum".to_string(),
+            "module" | "namespace" => "Module".to_string(),
+            "constant" | "const" => "Constant".to_string(),
+            "variable" | "field" => "Variable".to_string(),
+            "type" => "Type".to_string(),
+            "trait" => "Trait".to_string(),
+            "impl" => "Impl".to_string(),
+            "macro" => "Macro".to_string(),
+            other => other.to_string(),
+        };
+    }
     match kind {
         "function" | "method" => "函数".to_string(),
         "class" => "类".to_string(),
@@ -336,10 +355,11 @@ impl Render for DefinitionPicker {
                     .py_1()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
-                    .child(SharedString::from(format!(
-                        "还有 {} 处未显示",
-                        total - MAX_VISIBLE
-                    ))),
+                    .child(SharedString::from(if crate::i18n::is_zh() {
+                        format!("还有 {} 处未显示", total - MAX_VISIBLE)
+                    } else {
+                        format!("{} more not shown", total - MAX_VISIBLE)
+                    })),
             );
         }
 
@@ -380,8 +400,15 @@ impl Render for DefinitionPicker {
             }
         }))
         .child(crate::workbench::dialog_shell::header(
-            format!("{} · {} 处定义", self.symbol, total),
-            "↑↓ 选择 · 回车跳转 · Esc 关闭",
+            if crate::i18n::is_zh() {
+                format!("{} · {} 处定义", self.symbol, total)
+            } else {
+                format!("{} · {} definitions", self.symbol, total)
+            },
+            tr(
+                "↑↓ select · Enter jump · Esc close",
+                "↑↓ 选择 · 回车跳转 · Esc 关闭",
+            ),
             cx,
         ))
         .child(list)
@@ -522,8 +549,8 @@ mod tests {
 
     #[test]
     fn kind_badges_are_localised_and_fall_back_to_raw_kind() {
-        assert_eq!(kind_label("function"), "函数");
-        assert_eq!(kind_label("class"), "类");
+        assert_eq!(kind_label("function"), "Function");
+        assert_eq!(kind_label("class"), "Class");
         assert_eq!(kind_label("widget"), "widget", "未知种类原样显示，不吞掉");
     }
 }

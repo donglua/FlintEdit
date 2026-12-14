@@ -5,6 +5,7 @@
 //! 这样菜单、快捷键、按钮三处入口共享同一套实现，不会出现
 //! 「菜单能用、快捷键失效」这类不一致。
 
+use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 
 /// 应用级命令。
@@ -282,112 +283,112 @@ pub fn install(cx: &mut App) {
     // App 菜单按 macOS HIG 顺序：关于 / 设置 / 服务 / 隐藏组 / 退出。
     // 打开仓库、关闭 Tab 属文件操作，不放 App 菜单。
     let app_menu = Menu::new("FlintEdit").items([
-        MenuItem::action("关于 FlintEdit", ShowAbout),
+        MenuItem::action(tr("About FlintEdit", "关于 FlintEdit"), ShowAbout),
         MenuItem::separator(),
-        MenuItem::action("设置…", OpenSettings),
+        MenuItem::action(tr("Settings…", "设置…"), OpenSettings),
         MenuItem::separator(),
-        MenuItem::os_submenu("服务", SystemMenuType::Services),
+        MenuItem::os_submenu(tr("Services", "服务"), SystemMenuType::Services),
         MenuItem::separator(),
-        MenuItem::action("隐藏 FlintEdit", HideApp),
-        MenuItem::action("隐藏其他应用", HideOtherApps),
-        MenuItem::action("显示全部", ShowAllApps),
+        MenuItem::action(tr("Hide FlintEdit", "隐藏 FlintEdit"), HideApp),
+        MenuItem::action(tr("Hide Others", "隐藏其他应用"), HideOtherApps),
+        MenuItem::action(tr("Show All", "显示全部"), ShowAllApps),
         MenuItem::separator(),
-        MenuItem::action("退出 FlintEdit", QuitApp),
+        MenuItem::action(tr("Quit FlintEdit", "退出 FlintEdit"), QuitApp),
     ]);
 
-    let file_menu = Menu::new("文件").items([
-        MenuItem::action("新建窗口", NewWindow),
-        MenuItem::action("打开仓库…", OpenRepo),
-        MenuItem::action("保存", SaveFile),
+    let file_menu = Menu::new(tr("File", "文件")).items([
+        MenuItem::action(tr("New Window", "新建窗口"), NewWindow),
+        MenuItem::action(tr("Open Repository…", "打开仓库…"), OpenRepo),
+        MenuItem::action(tr("Save", "保存"), SaveFile),
         MenuItem::separator(),
-        MenuItem::action("关闭 Tab", CloseTab),
+        MenuItem::action(tr("Close Tab", "关闭 Tab"), CloseTab),
     ]);
 
     // 编辑菜单使用输入组件的标准编辑动作：菜单快捷键等价键由键位表
     // 生成，Cmd+Z 等必须指向文本撤销/剪贴板动作，派发给当前焦点元素；
     // Git 回滚撤销不在此菜单占用 Cmd+Z，见 Git 菜单。
-    let edit_menu = Menu::new("编辑").items([
-        MenuItem::action("撤销", Undo),
-        MenuItem::action("重做", Redo),
+    let edit_menu = Menu::new(tr("Edit", "编辑")).items([
+        MenuItem::action(tr("Undo", "撤销"), Undo),
+        MenuItem::action(tr("Redo", "重做"), Redo),
         MenuItem::separator(),
-        MenuItem::action("剪切", Cut),
-        MenuItem::action("复制", Copy),
-        MenuItem::action("粘贴", Paste),
-        MenuItem::action("全选", SelectAll),
+        MenuItem::action(tr("Cut", "剪切"), Cut),
+        MenuItem::action(tr("Copy", "复制"), Copy),
+        MenuItem::action(tr("Paste", "粘贴"), Paste),
+        MenuItem::action(tr("Select All", "全选"), SelectAll),
         MenuItem::separator(),
-        MenuItem::action("查找…", Search),
+        MenuItem::action(tr("Find…", "查找…"), Search),
         MenuItem::separator(),
-        MenuItem::action("快速打开…", QuickOpen),
-        MenuItem::action("在文件中查找…", FindInFiles),
-        MenuItem::action("最近打开的文件…", RecentFiles),
+        MenuItem::action(tr("Quick Open…", "快速打开…"), QuickOpen),
+        MenuItem::action(tr("Find in Files…", "在文件中查找…"), FindInFiles),
+        MenuItem::action(tr("Recent Files…", "最近打开的文件…"), RecentFiles),
         MenuItem::separator(),
-        MenuItem::action("跳转到定义", GotoDefinition),
+        MenuItem::action(tr("Go to Definition", "跳转到定义"), GotoDefinition),
     ]);
 
     let git_menu = Menu::new("Git").items([
-        MenuItem::action("刷新状态", RefreshStatus),
+        MenuItem::action(tr("Refresh Status", "刷新状态"), RefreshStatus),
         MenuItem::separator(),
-        MenuItem::action("暂存选中行", StageSelectedLines),
-        MenuItem::action("取消暂存选中行", UnstageSelectedLines),
-        MenuItem::action("回滚选中行", DiscardSelectedLines),
-        MenuItem::action("撤销回滚", UndoDiscard),
+        MenuItem::action(tr("Stage Selected Lines", "暂存选中行"), StageSelectedLines),
+        MenuItem::action(tr("Unstage Selected Lines", "取消暂存选中行"), UnstageSelectedLines),
+        MenuItem::action(tr("Discard Selected Lines", "回滚选中行"), DiscardSelectedLines),
+        MenuItem::action(tr("Undo Discard", "撤销回滚"), UndoDiscard),
         MenuItem::separator(),
-        MenuItem::action("提交", Commit),
-        MenuItem::action("提交并推送", CommitAndPush),
-        MenuItem::action("切换 Amend", ToggleAmend),
+        MenuItem::action(tr("Commit", "提交"), Commit),
+        MenuItem::action(tr("Commit and Push", "提交并推送"), CommitAndPush),
+        MenuItem::action(tr("Toggle Amend", "切换 Amend"), ToggleAmend),
         MenuItem::separator(),
         MenuItem::action("Fetch", Fetch),
         MenuItem::action("Pull", Pull),
         MenuItem::action("Push", Push),
         MenuItem::separator(),
-        MenuItem::action("创建 Stash…", CreateStash),
-        MenuItem::action("解决冲突…", OpenMergeResolver),
-        MenuItem::action("继续当前操作", ContinueOperation),
-        MenuItem::action("中止当前操作", AbortOperation),
+        MenuItem::action(tr("Create Stash…", "创建 Stash…"), CreateStash),
+        MenuItem::action(tr("Resolve Conflicts…", "解决冲突…"), OpenMergeResolver),
+        MenuItem::action(tr("Continue Operation", "继续当前操作"), ContinueOperation),
+        MenuItem::action(tr("Abort Operation", "中止当前操作"), AbortOperation),
         MenuItem::separator(),
-        MenuItem::action("分支…", OpenBranchPopover),
+        MenuItem::action(tr("Branches…", "分支…"), OpenBranchPopover),
         // 标签弹窗**只走菜单**，不绑键（决策 §9）。
-        MenuItem::action("标签…", OpenTagDialog),
-        MenuItem::action("推送…", OpenPushDialog),
+        MenuItem::action(tr("Tags…", "标签…"), OpenTagDialog),
+        MenuItem::action(tr("Push…", "推送…"), OpenPushDialog),
     ]);
 
-    let view_menu = Menu::new("视图").items([
-        MenuItem::action("下一个 Hunk", NextHunk),
-        MenuItem::action("上一个 Hunk", PrevHunk),
-        MenuItem::action("暂存/取消暂存 Hunk", ToggleStageHunk),
-        MenuItem::action("回滚 Hunk", RollbackHunk),
+    let view_menu = Menu::new(tr("View", "视图")).items([
+        MenuItem::action(tr("Next Hunk", "下一个 Hunk"), NextHunk),
+        MenuItem::action(tr("Previous Hunk", "上一个 Hunk"), PrevHunk),
+        MenuItem::action(tr("Stage/Unstage Hunk", "暂存/取消暂存 Hunk"), ToggleStageHunk),
+        MenuItem::action(tr("Discard Hunk", "回滚 Hunk"), RollbackHunk),
         MenuItem::separator(),
-        MenuItem::action("切换并排/统一视图", ToggleDiffMode),
-        MenuItem::action("Markdown 预览切换", ToggleMarkdownPreview),
-        MenuItem::action("显示/隐藏 Git 日志", ToggleBottomBar),
-        MenuItem::action("隐藏/恢复全部工具栏", ToggleToolWindows),
+        MenuItem::action(tr("Toggle Side-by-Side/Unified", "切换并排/统一视图"), ToggleDiffMode),
+        MenuItem::action(tr("Toggle Markdown Preview", "Markdown 预览切换"), ToggleMarkdownPreview),
+        MenuItem::action(tr("Show/Hide Git Log", "显示/隐藏 Git 日志"), ToggleBottomBar),
+        MenuItem::action(tr("Hide/Restore All Tool Windows", "隐藏/恢复全部工具栏"), ToggleToolWindows),
         MenuItem::separator(),
-        MenuItem::action("放大编辑器字号", ZoomInFont),
-        MenuItem::action("缩小编辑器字号", ZoomOutFont),
+        MenuItem::action(tr("Increase Editor Font Size", "放大编辑器字号"), ZoomInFont),
+        MenuItem::action(tr("Decrease Editor Font Size", "缩小编辑器字号"), ZoomOutFont),
         MenuItem::separator(),
-        MenuItem::action("提交拓扑图", OpenGitGraph),
-        MenuItem::action("文件历史", OpenFileHistory),
-        MenuItem::action("行侧 Blame", ToggleBlame),
-        MenuItem::action("Stash 面板", ToggleStashPanel),
+        MenuItem::action(tr("Commit Graph", "提交拓扑图"), OpenGitGraph),
+        MenuItem::action(tr("File History", "文件历史"), OpenFileHistory),
+        MenuItem::action(tr("Inline Blame", "行侧 Blame"), ToggleBlame),
+        MenuItem::action(tr("Stash Panel", "Stash 面板"), ToggleStashPanel),
         MenuItem::separator(),
-        MenuItem::action("文件面板", ShowFilesPanel),
-        MenuItem::action("变更面板", ShowChangesPanel),
-        MenuItem::action("Git 日志", ShowGitLog),
+        MenuItem::action(tr("Files Panel", "文件面板"), ShowFilesPanel),
+        MenuItem::action(tr("Changes Panel", "变更面板"), ShowChangesPanel),
+        MenuItem::action(tr("Git Log", "Git 日志"), ShowGitLog),
     ]);
 
-    let window_menu = Menu::new("窗口").items([
-        MenuItem::action("最小化", MinimizeWindow),
-        MenuItem::action("缩放", ZoomWindow),
+    let window_menu = Menu::new(tr("Window", "窗口")).items([
+        MenuItem::action(tr("Minimize", "最小化"), MinimizeWindow),
+        MenuItem::action(tr("Zoom", "缩放"), ZoomWindow),
         MenuItem::separator(),
-        MenuItem::action("切换全屏", ToggleFullscreen),
+        MenuItem::action(tr("Toggle Full Screen", "切换全屏"), ToggleFullscreen),
         MenuItem::separator(),
-        MenuItem::action("循环切换窗口", CycleWindows),
-        MenuItem::action("下一个 Tab", NextTab),
-        MenuItem::action("上一个 Tab", PrevTab),
-        MenuItem::action("新建窗口", NewWindow),
+        MenuItem::action(tr("Cycle Windows", "循环切换窗口"), CycleWindows),
+        MenuItem::action(tr("Next Tab", "下一个 Tab"), NextTab),
+        MenuItem::action(tr("Previous Tab", "上一个 Tab"), PrevTab),
+        MenuItem::action(tr("New Window", "新建窗口"), NewWindow),
     ]);
 
-    let help_menu = Menu::new("帮助").items([MenuItem::action("关于 FlintEdit", ShowAbout)]);
+    let help_menu = Menu::new(tr("Help", "帮助")).items([MenuItem::action(tr("About FlintEdit", "关于 FlintEdit"), ShowAbout)]);
 
     cx.set_menus([
         app_menu,

@@ -21,6 +21,7 @@
 //! 内核层根本不存在裸 `--force` 的入口（`PushOptions` 无对应字段），所以
 //! 这里的确认是「减少误操作」而非「唯一的防线」。
 
+use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme;
 use crate::workbench::dialog_shell as shell;
@@ -225,26 +226,47 @@ impl PushDialog {
         if !self.remotes_loaded {
             // 远端列表还没回填：既不能说「没有远端」，也不该让用户点推送。
             // 用一个中性的加载提示，避免假报错。
-            return Some("正在读取远端列表…".to_string());
+            return Some(tr("Loading remotes…", "正在读取远端列表…").to_string());
         }
         if self.remotes.is_empty() {
-            return Some("仓库没有配置远端，请先添加 remote".to_string());
+            return Some(tr(
+                "No remote configured; add a remote first",
+                "仓库没有配置远端，请先添加 remote",
+            )
+            .to_string());
         }
         let p = self.preview.as_ref()?;
         if p.remote.is_empty() {
-            return Some("仓库没有配置远端，请先添加 remote".to_string());
+            return Some(tr(
+                "No remote configured; add a remote first",
+                "仓库没有配置远端，请先添加 remote",
+            )
+            .to_string());
         }
         if p.behind > 0 && !self.force_with_lease {
-            return Some(format!(
-                "本地落后远端 {} 个提交，直接推送可能被拒绝；建议先 Pull",
-                p.behind
-            ));
+            return Some(if crate::i18n::is_zh() {
+                format!(
+                    "本地落后远端 {} 个提交，直接推送可能被拒绝；建议先 Pull",
+                    p.behind
+                )
+            } else {
+                format!(
+                    "Local branch is {} commits behind the remote; pushing may be rejected. Pull first",
+                    p.behind
+                )
+            });
         }
         if p.ahead == 0 && !self.force_with_lease {
-            return Some("没有需要推送的提交".to_string());
+            return Some(tr("No commits to push", "没有需要推送的提交").to_string());
         }
         if p.upstream.is_none() {
-            return Some("该分支还没有上游，推送时会自动建立跟踪关系".to_string());
+            return Some(
+                tr(
+                    "This branch has no upstream yet; pushing will set up tracking",
+                    "该分支还没有上游，推送时会自动建立跟踪关系",
+                )
+                .to_string(),
+            );
         }
         None
     }
@@ -297,7 +319,10 @@ impl PushDialog {
 
     pub fn force_prompt(&self) -> Option<&'static str> {
         self.confirming_force
-            .then_some("确认使用 --force-with-lease 强制推送？这会覆盖远端历史（y 确认 / n 取消）")
+            .then_some(tr(
+                "Force push with --force-with-lease? This overwrites remote history (y confirm / n cancel)",
+                "确认使用 --force-with-lease 强制推送？这会覆盖远端历史（y 确认 / n 取消）",
+            ))
     }
 
     /// 刷新联网预览的请求事件。
@@ -390,8 +415,11 @@ impl Render for PushDialog {
                 }
             }))
             .child(shell::header(
-                "推送",
-                "↑↓ 换远端 · F 联网刷新 · 空格 切换强推 · 回车推送",
+                tr("Push", "推送"),
+                tr(
+                    "↑↓ remote · F refresh · Space force · Enter push",
+                    "↑↓ 换远端 · F 联网刷新 · 空格 切换强推 · 回车推送",
+                ),
                 cx,
             ));
 
@@ -401,7 +429,7 @@ impl Render for PushDialog {
             div()
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
-                .child("远端"),
+                .child(tr("Remote", "远端")),
         );
         for (i, r) in self.remotes.iter().enumerate() {
             let selected = i == self.remote_index;
@@ -445,7 +473,7 @@ impl Render for PushDialog {
                 div()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.danger)
-                    .child("（无远端）"),
+                    .child(tr("(no remote)", "（无远端）")),
             );
         }
         card = card.child(remote_row);
@@ -466,16 +494,29 @@ impl Render for PushDialog {
                 div()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
-                    .child(SharedString::from(format!(
-                        "领先 {} 个提交 · 落后 {} 个提交{}",
-                        p.ahead,
-                        p.behind,
-                        if self.refreshed {
-                            "（已联网刷新）"
-                        } else {
-                            "（本地缓存）"
-                        }
-                    ))),
+                    .child(SharedString::from(if crate::i18n::is_zh() {
+                        format!(
+                            "领先 {} 个提交 · 落后 {} 个提交{}",
+                            p.ahead,
+                            p.behind,
+                            if self.refreshed {
+                                "（已联网刷新）"
+                            } else {
+                                "（本地缓存）"
+                            }
+                        )
+                    } else {
+                        format!(
+                            "{} ahead · {} behind{}",
+                            p.ahead,
+                            p.behind,
+                            if self.refreshed {
+                                " (refreshed)"
+                            } else {
+                                " (cached)"
+                            }
+                        )
+                    })),
             );
             card = card.child(summary);
 
@@ -493,7 +534,7 @@ impl Render for PushDialog {
                         .py_1()
                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
-                        .child("没有待推送的提交"),
+                        .child(tr("No commits to push", "没有待推送的提交")),
                 );
             }
             for c in p.commits.iter() {
@@ -515,7 +556,10 @@ impl Render for PushDialog {
                     .py_1()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
-                    .child("正在计算预览…（按 F 联网刷新）"),
+                    .child(tr(
+                    "Computing preview… (press F to refresh)",
+                    "正在计算预览…（按 F 联网刷新）",
+                )),
             );
         }
 
@@ -571,7 +615,7 @@ impl Render for PushDialog {
 
         // 底部按钮：刷新为 Ghost、推送为默认主按钮（不可推时禁用态）。
         let can = self.can_push();
-        let push_button = FlintButton::new("推送")
+        let push_button = FlintButton::new(tr("Push", "推送"))
             .variant(ButtonVariant::Primary)
             .size(ButtonSize::Md)
             .disabled(!can)
@@ -595,7 +639,7 @@ impl Render for PushDialog {
                 .child(
                     shell::dialog_button(
                         "push-refresh-btn",
-                        "联网刷新 (F)",
+                        tr("Refresh (F)", "联网刷新 (F)"),
                         ButtonVariant::Ghost,
                         cx,
                     )
@@ -756,7 +800,7 @@ mod tests {
         let mut d = PushDialog::new();
         d.show(remotes(), Some(preview(1, 3)));
         let w = d.warning().unwrap();
-        assert!(w.contains("落后"), "落后时必须提示: {w}");
+        assert!(w.contains("behind"), "落后时必须提示: {w}");
         assert!(w.contains("Pull"), "并给出可操作建议: {w}");
     }
 
@@ -767,7 +811,7 @@ mod tests {
         // 刚打开、远端列表还没回填：不能说「没有远端」，那是假报错
         // （`refresh_remotes` 是异步的，一帧后就会填上）。
         let w = d.warning().unwrap();
-        assert!(w.contains("正在读取"), "未回填时应提示加载中: {w}");
+        assert!(w.contains("Loading"), "未回填时应提示加载中: {w}");
 
         // 回填后仍为空，才是真的没有远端。
         d.sync_remotes(Vec::new());
@@ -786,13 +830,13 @@ mod tests {
 
         d.show(Vec::new(), None);
         assert!(!d.remotes_loaded, "空列表不算已加载");
-        assert!(d.warning().unwrap().contains("正在读取"));
+        assert!(d.warning().unwrap().contains("Loading"));
 
         d.sync_remotes(remotes());
         assert!(d.remotes_loaded);
         assert!(!d.remotes.is_empty());
         // 有远端且无预览时不该报「没有远端」。
-        assert!(!d.warning().is_some_and(|w| w.contains("没有配置远端")));
+        assert!(!d.warning().is_some_and(|w| w.contains("No remote configured")));
     }
 
     /// 切远端必须请求重算预览，否则界面停在「正在计算预览…」。

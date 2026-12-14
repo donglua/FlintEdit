@@ -15,6 +15,7 @@ use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
+use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 use flint_core::markdown::{MdAlign, MdBlock, MdSpan};
 
@@ -243,7 +244,7 @@ pub fn render_preview(
             div()
                 .text_size(px(crate::ui_kit::theme::ui_font_size()))
                 .text_color(colors.text_muted)
-                .child("（空文档）"),
+                .child(tr("(empty document)", "（空文档）")),
         );
     }
     let mut block_id = 0usize;
@@ -262,7 +263,10 @@ pub fn render_preview(
             div()
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.warning)
-                .child("文档超过 1 MiB，预览只渲染前段。"),
+                .child(tr(
+                    "Document exceeds 1 MiB; preview renders only the beginning.",
+                    "文档超过 1 MiB，预览只渲染前段。",
+                )),
         );
     }
     div()
@@ -625,20 +629,32 @@ fn render_md_image(
             .into_any_element()
     };
     let Some(path) = resolve_local_image(url, base_dir) else {
-        let label = if alt.is_empty() {
-            format!("[图片 {url}]（远程图片不加载）")
+        let label = if crate::i18n::is_zh() {
+            if alt.is_empty() {
+                format!("[图片 {url}]（远程图片不加载）")
+            } else {
+                format!("[图片 {alt}]（远程图片不加载）")
+            }
+        } else if alt.is_empty() {
+            format!("[image {url}] (remote images are not loaded)")
         } else {
-            format!("[图片 {alt}]（远程图片不加载）")
+            format!("[image {alt}] (remote images are not loaded)")
         };
         return placeholder(colors, label);
     };
     let muted = colors.text_muted;
     let border = colors.border;
     let sidebar = colors.sidebar_bg;
-    let fallback_note = if alt.is_empty() {
-        format!("[图片 {url}]（无法加载）")
+    let fallback_note = if crate::i18n::is_zh() {
+        if alt.is_empty() {
+            format!("[图片 {url}]（无法加载）")
+        } else {
+            format!("[图片 {alt}]（无法加载）")
+        }
+    } else if alt.is_empty() {
+        format!("[image {url}] (failed to load)")
     } else {
-        format!("[图片 {alt}]（无法加载）")
+        format!("[image {alt}] (failed to load)")
     };
     let image = img(path)
         .max_w_full()
@@ -759,10 +775,16 @@ fn flatten_spans(
                 }
                 MdSpan::Image { alt, url } => {
                     // 图片占位：只显示 alt（无 alt 时显示 URL），不加载字节。
-                    let label = if alt.is_empty() {
-                        format!("[图片 {url}]")
+                    let label = if crate::i18n::is_zh() {
+                        if alt.is_empty() {
+                            format!("[图片 {url}]")
+                        } else {
+                            format!("[图片 {alt}]")
+                        }
+                    } else if alt.is_empty() {
+                        format!("[image {url}]")
                     } else {
-                        format!("[图片 {alt}]")
+                        format!("[image {alt}]")
                     };
                     push_leaf(
                         text,

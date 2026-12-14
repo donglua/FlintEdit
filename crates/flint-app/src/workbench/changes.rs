@@ -9,6 +9,7 @@
 //!   （否则一个回车就把用户的改动删了）。
 //! - Commit 面板支持 Commit / Amend / 历史消息复用 / Conventional Commits 前缀。
 
+use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 
 use flint_core::git::status::{FileStatusEntry, FileStatusKind, InProgressOp};
@@ -70,8 +71,8 @@ pub enum ChangeSide {
 impl ChangeSide {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Staged => "已暂存",
-            Self::Unstaged => "未暂存",
+            Self::Staged => tr("Staged", "已暂存"),
+            Self::Unstaged => tr("Unstaged", "未暂存"),
         }
     }
 }
@@ -259,13 +260,16 @@ pub fn commit_blocked_reason(
     commit_all: bool,
 ) -> Option<&'static str> {
     if has_conflicts {
-        return Some("存在未解决的冲突，先解决再提交");
+        return Some(tr(
+            "Unresolved conflicts; resolve them before committing",
+            "存在未解决的冲突，先解决再提交",
+        ));
     }
     if message.trim().is_empty() {
-        return Some("提交信息不能为空");
+        return Some(tr("Commit message is empty", "提交信息不能为空"));
     }
     if !has_staged && !commit_all {
-        return Some("没有已暂存的改动");
+        return Some(tr("No staged changes", "没有已暂存的改动"));
     }
     None
 }
@@ -290,7 +294,13 @@ pub fn commit_panel_state(
         _ => {}
     }
     if has_conflicts {
-        return (false, Some("存在未解决的冲突，先解决再提交"));
+        return (
+            false,
+            Some(tr(
+                "Unresolved conflicts; resolve them before committing",
+                "存在未解决的冲突，先解决再提交",
+            )),
+        );
     }
     if amend {
         return (true, None);
@@ -349,7 +359,7 @@ pub fn history_entry_label(message: &str) -> String {
     let title = lines.next().unwrap_or_default().trim();
     let has_body = lines.any(|l| !l.trim().is_empty());
     if title.is_empty() {
-        "(空提交信息)".to_string()
+        tr("(empty commit message)", "(空提交信息)").to_string()
     } else if has_body {
         format!("{title} …")
     } else {
@@ -447,10 +457,17 @@ impl ChangesPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder(format!(
-                "输入提交信息 ({}+Enter 提交)",
-                crate::platform::shortcut_hint_name()
-            ))
+            TextareaState::new(window, cx).placeholder(if crate::i18n::is_zh() {
+                format!(
+                    "输入提交信息 ({}+Enter 提交)",
+                    crate::platform::shortcut_hint_name()
+                )
+            } else {
+                format!(
+                    "Commit message ({}+Enter to commit)",
+                    crate::platform::shortcut_hint_name()
+                )
+            })
         });
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| match event {
             InputEvent::Change => {
@@ -475,7 +492,7 @@ impl ChangesPanel {
 
     /// 面板标题（停靠 Tab 上显示）。
     pub fn panel_title(&self) -> &'static str {
-        "变更"
+        tr("Changes", "变更")
     }
 
     pub fn set_message(&mut self, msg: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -573,7 +590,11 @@ impl ChangesPanel {
 ///
 /// 刻意把文件名放进去：用户在高危操作时最需要确认的就是「删的是不是这个」。
 pub fn discard_confirm_text(path: &str) -> String {
-    format!("确定丢弃 {path} 的全部未暂存改动？此操作不可撤销。")
+    if crate::i18n::is_zh() {
+        format!("确定丢弃 {path} 的全部未暂存改动？此操作不可撤销。")
+    } else {
+        format!("Discard all unstaged changes in {path}? This cannot be undone.")
+    }
 }
 
 impl Render for ChangesPanel {
@@ -601,7 +622,11 @@ impl Render for ChangesPanel {
 
         // 面板头：Dock 分组条已消掉，面板标题由这里承担（同文件树的
         // `FILES · PROJECT`）。工具条在面板头之下，互不挤占。
-        root = root.child(panel_header("CHANGES · LOCAL", vec![], &colors));
+        root = root.child(panel_header(
+            tr("CHANGES · LOCAL", "变更 · 本地"),
+            vec![],
+            &colors,
+        ));
 
         // 顶部工具条：视图切换 + 远程操作 + 冲突提示。分支胶囊已移
         // 到窗口顶部 chrome 条（点击开 BranchPopover），不在这里重复。
@@ -620,8 +645,8 @@ impl Render for ChangesPanel {
             .child(
                 div().flex().flex_row().items_center().gap_1().child(
                     FlintButton::new(match self.mode {
-                        ChangesViewMode::Tree => "树视图",
-                        ChangesViewMode::Flat => "列表",
+                        ChangesViewMode::Tree => tr("Tree", "树视图"),
+                        ChangesViewMode::Flat => tr("List", "列表"),
                     })
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Xs)
@@ -674,10 +699,19 @@ impl Render for ChangesPanel {
         root = root.child(header);
 
         if let Some(op) = in_progress_op {
-            let banner_label = if has_conflicts {
-                format!("正在进行 {}（存在未解决冲突）", op.label())
+            let banner_label = if crate::i18n::is_zh() {
+                if has_conflicts {
+                    format!("正在进行 {}（存在未解决冲突）", op.label())
+                } else {
+                    format!("正在进行 {}（冲突已处理，可继续或中止）", op.label())
+                }
+            } else if has_conflicts {
+                format!("{} in progress (unresolved conflicts)", op.label())
             } else {
-                format!("正在进行 {}（冲突已处理，可继续或中止）", op.label())
+                format!(
+                    "{} in progress (conflicts resolved; continue or abort)",
+                    op.label()
+                )
             };
             root = root.child(
                 div()
@@ -706,7 +740,7 @@ impl Render for ChangesPanel {
                             .items_center()
                             .gap_1()
                             .child(
-                                FlintButton::new("继续")
+                                FlintButton::new(tr("Continue", "继续"))
                                     .variant(ButtonVariant::Primary)
                                     .size(ButtonSize::Xs)
                                     .disabled(has_conflicts)
@@ -717,7 +751,7 @@ impl Render for ChangesPanel {
                                     })),
                             )
                             .child(
-                                FlintButton::new("中止")
+                                FlintButton::new(tr("Abort", "中止"))
                                     .variant(ButtonVariant::Danger)
                                     .size(ButtonSize::Xs)
                                     .render(&colors)
@@ -736,7 +770,7 @@ impl Render for ChangesPanel {
                     .bg(colors.log_error)
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.status_conflicted)
-                    .child("存在未解决冲突"),
+                    .child(tr("Unresolved conflicts", "存在未解决冲突")),
             );
         }
 
@@ -796,8 +830,8 @@ impl Render for ChangesPanel {
                 let all_paths = file_paths.clone();
                 group_hdr = group_hdr.child(
                     FlintButton::new(match side {
-                        ChangeSide::Unstaged => "全部暂存",
-                        ChangeSide::Staged => "全部取消",
+                        ChangeSide::Unstaged => tr("Stage All", "全部暂存"),
+                        ChangeSide::Staged => tr("Unstage All", "全部取消"),
                     })
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Xs)
@@ -827,7 +861,7 @@ impl Render for ChangesPanel {
                         .py_1()
                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
-                        .child("（无）"),
+                        .child(tr("(none)", "（无）")),
                 );
             }
 
@@ -1037,9 +1071,9 @@ impl Render for ChangesPanel {
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
                             .child(if self.amend {
-                                "Amend 上次提交"
+                                tr("Amend Last Commit", "Amend 上次提交")
                             } else {
-                                "提交信息"
+                                tr("Commit Message", "提交信息")
                             }),
                     )
                     .child(
@@ -1049,7 +1083,7 @@ impl Render for ChangesPanel {
                             .items_center()
                             .gap_1()
                             .child(
-                                FlintButton::new("历史")
+                                FlintButton::new(tr("History", "历史"))
                                     .variant(ButtonVariant::Ghost)
                                     .size(ButtonSize::Xs)
                                     .active(self.history_open)
@@ -1090,7 +1124,7 @@ impl Render for ChangesPanel {
                     div()
                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
-                        .child("暂无历史提交信息"),
+                        .child(tr("No previous commit messages", "暂无历史提交信息")),
                 );
             }
             for (idx, entry) in message_history.iter().take(8).enumerate() {
@@ -1180,7 +1214,7 @@ impl Render for ChangesPanel {
                 )
                 .children(commit_and_push_button)
                 .child(
-                    FlintButton::new("全部(-a)")
+                    FlintButton::new(tr("All (-a)", "全部(-a)"))
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Xs)
                         .active(self.commit_all)
@@ -1220,7 +1254,7 @@ impl Render for ChangesPanel {
                             .child(
                                 shell::dialog_button(
                                     "discard-cancel",
-                                    "取消",
+                                    tr("Cancel", "取消"),
                                     ButtonVariant::Secondary,
                                     cx,
                                 )
@@ -1233,7 +1267,7 @@ impl Render for ChangesPanel {
                             .child(
                                 shell::dialog_button(
                                     "discard-confirm",
-                                    "确认丢弃",
+                                    tr("Discard", "确认丢弃"),
                                     ButtonVariant::Danger,
                                     cx,
                                 )
@@ -1397,7 +1431,7 @@ mod tests {
         assert!(!can_commit("fix: x", true, true, true));
         assert_eq!(
             commit_blocked_reason("fix: x", true, true, true),
-            Some("存在未解决的冲突，先解决再提交")
+            Some("Unresolved conflicts; resolve them before committing")
         );
     }
 
@@ -1406,7 +1440,7 @@ mod tests {
         // 同时有冲突和空消息时，先说冲突——那是用户必须先去处理的事。
         assert_eq!(
             commit_blocked_reason("", false, true, false),
-            Some("存在未解决的冲突，先解决再提交")
+            Some("Unresolved conflicts; resolve them before committing")
         );
     }
 
@@ -1452,7 +1486,7 @@ mod tests {
     fn discard_confirm_text_names_the_file() {
         let text = discard_confirm_text("src/main.rs");
         assert!(text.contains("src/main.rs"), "必须点名具体文件: {text}");
-        assert!(text.contains("不可撤销"), "必须说明不可撤销: {text}");
+        assert!(text.contains("cannot be undone"), "必须说明不可撤销: {text}");
     }
 
     #[test]
@@ -1535,7 +1569,7 @@ mod tests {
         assert_eq!(history_entry_label("fix: x"), "fix: x");
         assert_eq!(history_entry_label("fix: x\n\nbody"), "fix: x …");
         assert_eq!(history_entry_label("fix: x\n\n"), "fix: x");
-        assert_eq!(history_entry_label(""), "(空提交信息)");
+        assert_eq!(history_entry_label(""), "(empty commit message)");
     }
 
     #[test]

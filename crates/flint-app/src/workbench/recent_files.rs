@@ -10,6 +10,7 @@
 //! 单一写入点覆盖 QuickOpen / FindInFiles / FileTree / 定义跳转四条路径，
 //! 分散写会在「新加一条打开路径但忘了记录」时静默漏掉。
 
+use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme;
 
@@ -51,7 +52,7 @@ impl RecentFiles {
     }
 
     pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("筛选最近文件…"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Filter recent files…", "筛选最近文件…")));
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| {
             match event {
                 InputEvent::Change => {
@@ -184,9 +185,9 @@ impl Render for RecentFiles {
                     .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .text_color(colors.text_muted)
                     .child(if self.candidates.is_empty() {
-                        "还没有最近打开的文件"
+                        tr("No recent files yet", "还没有最近打开的文件")
                     } else {
-                        "没有匹配的最近文件"
+                        tr("No matching recent files", "没有匹配的最近文件")
                     }),
             );
         }
@@ -266,13 +267,14 @@ impl Render for RecentFiles {
                         .text_size(px(crate::ui_kit::theme::TEXT_MD))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(colors.text)
-                        .child(SharedString::from(format!(
-                            "最近打开 · {} 个",
-                            self.candidates.len()
-                        ))),
+                        .child(SharedString::from(if crate::i18n::is_zh() {
+                            format!("最近打开 · {} 个", self.candidates.len())
+                        } else {
+                            format!("Recent Files · {}", self.candidates.len())
+                        })),
                 )
                 .child(
-                    FlintButton::new("Esc 关闭")
+                    FlintButton::new(tr("Esc to close", "Esc 关闭"))
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Xs)
                         .render(&colors)

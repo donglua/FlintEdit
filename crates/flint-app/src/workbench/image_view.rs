@@ -7,6 +7,7 @@
 
 use std::path::PathBuf;
 
+use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 use flint_core::image::ImageInfo;
 
@@ -43,7 +44,7 @@ impl ZoomMode {
 
     pub fn label(self) -> String {
         match self {
-            ZoomMode::Fit => "适配".to_string(),
+            ZoomMode::Fit => tr("Fit", "适配").to_string(),
             ZoomMode::Actual => "100%".to_string(),
             ZoomMode::Percent(p) => format!("{p}%"),
         }
@@ -165,7 +166,7 @@ pub fn image_element(state: &ImageTabState, colors: &FlintEditColors) -> AnyElem
             .p_4()
             .text_size(px(crate::ui_kit::theme::ui_font_size()))
             .text_color(muted)
-            .child("无法解码该图片")
+            .child(tr("Could not decode this image", "无法解码该图片"))
             .into_any_element()
     });
     el = match state.zoom {
@@ -195,7 +196,7 @@ mod tests {
         assert_eq!(ZoomMode::Actual.zoom_out(), ZoomMode::Percent(75));
         assert_eq!(ZoomMode::Percent(800).zoom_in(), ZoomMode::Percent(800));
         assert_eq!(ZoomMode::Percent(10).zoom_out(), ZoomMode::Percent(10));
-        assert_eq!(ZoomMode::Fit.label(), "适配");
+        assert_eq!(ZoomMode::Fit.label(), "Fit");
         assert_eq!(ZoomMode::Percent(150).label(), "150%");
     }
 

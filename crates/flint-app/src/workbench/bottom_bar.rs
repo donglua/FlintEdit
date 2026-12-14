@@ -9,6 +9,7 @@
 //! 1. **不截断 stderr**。钩子拦截的信息常常在最后几行，截断等于把线索删掉。
 //! 2. **失败行整行高亮**而不是只放一个小红点。底栏是最后才被注意到的区域。
 
+use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 
 use crate::state::GitLogStore;
@@ -38,7 +39,7 @@ impl BottomBar {
 
     /// 面板标题（停靠 Tab 上显示）。
     pub fn panel_title(&self) -> &'static str {
-        "Git 日志"
+        tr("Git Log", "Git 日志")
     }
 
     /// 记录一条命令结果并通知重绘。
@@ -73,8 +74,14 @@ pub fn summary_line(outcome: &flint_core::CommandOutcome) -> String {
         duration
     } else {
         match outcome.exit_code {
-            Some(code) => format!("{duration} · 退出码 {code}"),
-            None => format!("{duration} · 无退出码"),
+            Some(code) => {
+                if crate::i18n::is_zh() {
+                    format!("{duration} · 退出码 {code}")
+                } else {
+                    format!("{duration} · exit code {code}")
+                }
+            }
+            None => format!("{duration} · {}", tr("no exit code", "无退出码")),
         }
     };
 
@@ -98,8 +105,11 @@ impl Render for BottomBar {
         if entries.is_empty() {
             list = list.child(empty_state(
                 FlintIconName::Terminal,
-                "暂无 Git 命令记录",
-                "执行 Stage / Commit / Pull 等操作后会显示在这里。",
+                tr("No Git commands yet", "暂无 Git 命令记录"),
+                tr(
+                    "Stage, Commit, Pull and other operations will appear here.",
+                    "执行 Stage / Commit / Pull 等操作后会显示在这里。",
+                ),
                 &colors,
             ));
         } else {
@@ -170,7 +180,11 @@ impl Render for BottomBar {
             .child(panel_header(
                 "GIT COMMANDS",
                 vec![pill(
-                    format!("{} 条", self.log.entries().len()),
+                    if crate::i18n::is_zh() {
+                        format!("{} 条", self.log.entries().len())
+                    } else {
+                        format!("{} entries", self.log.entries().len())
+                    },
                     PillTone::Neutral,
                     &colors,
                 )
@@ -209,12 +223,12 @@ mod tests {
     #[test]
     fn summary_line_includes_exit_code_only_on_failure() {
         let ok = summary_line(&outcome("git commit", true, Some(0), 10));
-        assert!(!ok.contains("退出码"));
+        assert!(!ok.contains("exit code"));
 
         let err = summary_line(&outcome("git commit", false, Some(1), 10));
-        assert!(err.contains("退出码 1"));
+        assert!(err.contains("exit code 1"));
 
         let killed = summary_line(&outcome("git push", false, None, 10));
-        assert!(killed.contains("无退出码"));
+        assert!(killed.contains("no exit code"));
     }
 }

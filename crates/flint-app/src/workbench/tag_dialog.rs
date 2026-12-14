@@ -16,6 +16,7 @@
 //! - 标签删除不可恢复（reflog 不覆盖 `refs/tags`），必须确认。
 //! - 推送会写到远端、可能触发 CI 与发布流程，同样必须确认。
 
+use crate::i18n::tr;
 use crate::ui_kit::motion;
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme;
@@ -76,9 +77,12 @@ impl TagDialog {
     }
 
     pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("筛选或输入新标签名…"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Filter or type a new tag name…", "筛选或输入新标签名…")));
         let message_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("附注消息（留空则为轻量标签）"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr(
+                "Annotation message (empty for a lightweight tag)",
+                "附注消息（留空则为轻量标签）",
+            )));
 
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| match event {
             InputEvent::Change => {
@@ -292,12 +296,18 @@ impl TagDialog {
 
     pub fn confirm_prompt(&self) -> Option<String> {
         match &self.intent {
-            TagIntent::ConfirmDelete(n) => Some(format!(
-                "确认删除标签 {n}？标签删除不可恢复（y 确认 / n 取消）"
-            )),
-            TagIntent::ConfirmPush(n) => Some(format!(
-                "确认推送标签 {n} 到远端？可能触发远端 CI 与发布流程（y 确认 / n 取消）"
-            )),
+            TagIntent::ConfirmDelete(n) => Some(if crate::i18n::is_zh() {
+                format!("确认删除标签 {n}？标签删除不可恢复（y 确认 / n 取消）")
+            } else {
+                format!("Delete tag {n}? This cannot be undone (y confirm / n cancel)")
+            }),
+            TagIntent::ConfirmPush(n) => Some(if crate::i18n::is_zh() {
+                format!("确认推送标签 {n} 到远端？可能触发远端 CI 与发布流程（y 确认 / n 取消）")
+            } else {
+                format!(
+                    "Push tag {n} to the remote? This may trigger CI and release pipelines (y confirm / n cancel)"
+                )
+            }),
             TagIntent::None => None,
         }
     }
@@ -341,9 +351,12 @@ impl Render for TagDialog {
                     .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .text_color(colors.text_muted)
                     .child(if self.query.trim().is_empty() {
-                        "还没有标签；输入名字后回车即可创建"
+                        tr(
+                            "No tags yet; type a name and press Enter to create one",
+                            "还没有标签；输入名字后回车即可创建",
+                        )
                     } else {
-                        "没有匹配的标签"
+                        tr("No matching tags", "没有匹配的标签")
                     }),
             );
         }
@@ -351,7 +364,11 @@ impl Render for TagDialog {
         for (i, t) in rows.iter().enumerate() {
             let is_active = i == active;
             let name = t.name.clone();
-            let kind = if t.is_annotated { "附注" } else { "轻量" };
+            let kind = if t.is_annotated {
+                tr("annotated", "附注")
+            } else {
+                tr("lightweight", "轻量")
+            };
             let short = t.target_oid.chars().take(7).collect::<String>();
 
             let row = shell::list_row(SharedString::from(format!("tag-row-{i}")), is_active, cx)
@@ -375,7 +392,7 @@ impl Render for TagDialog {
                         .flex_row()
                         .gap_1()
                         .child(confirm_chip(
-                            "推送",
+                            tr("Push", "推送"),
                             "tag-push",
                             i,
                             colors,
@@ -383,7 +400,7 @@ impl Render for TagDialog {
                             TagIntent::ConfirmPush(name.clone()),
                         ))
                         .child(confirm_chip(
-                            "删除",
+                            tr("Delete", "删除"),
                             "tag-del",
                             i,
                             colors,
@@ -468,8 +485,11 @@ impl Render for TagDialog {
                 }
             }))
             .child(shell::header(
-                "标签",
-                "↑↓ 选择 · 输入名字回车创建 · Del 删除 · Esc 关闭",
+                tr("Tags", "标签"),
+                tr(
+                    "↑↓ select · type a name + Enter to create · Del delete · Esc close",
+                    "↑↓ 选择 · 输入名字回车创建 · Del 删除 · Esc 关闭",
+                ),
                 cx,
             ));
 
@@ -511,7 +531,7 @@ impl Render for TagDialog {
                             .child(
                                 shell::dialog_button(
                                     "tag-confirm-no",
-                                    "取消",
+                                    tr("Cancel", "取消"),
                                     ButtonVariant::Secondary,
                                     cx,
                                 )
@@ -526,7 +546,7 @@ impl Render for TagDialog {
                             .child(
                                 shell::dialog_button(
                                     "tag-confirm-yes",
-                                    "确认",
+                                    tr("Confirm", "确认"),
                                     ButtonVariant::Danger,
                                     cx,
                                 )

@@ -12,8 +12,9 @@
 //! 非 Git 模式（单文件 / 草稿 / 普通目录）下，Git 专属项
 //! （`Changes`、`Stash`、`Git Log`）自动收起，只留 `Files` 与 `Settings`。
 //!
-//! 图标（Phase 4）：轨上只画 `FlintIcons` 图标 + 英文标签
-//! （Files / Commit / Stash / Log / Settings），不显示快捷键小字；
+//! 图标（Phase 4）：轨上只画 `FlintIcons` 图标 + 标签
+//! （随界面语言：Files / Commit / Stash / Log / Settings 或
+//! 文件 / 提交 / Stash / 日志 / 设置），不显示快捷键小字；
 //! 快捷键信息保留在菜单标注与键位绑定中。
 
 use crate::ui_kit::icons::FlintIconName;
@@ -75,14 +76,14 @@ impl NavRailItem {
         Self::Settings,
     ];
 
-    /// 轨上图标下方的英文标签（与效果图一致）。
-    pub const fn label(self) -> &'static str {
+    /// 轨上图标下方的标签（随当前界面语言）。
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Files => "Files",
-            Self::Changes => "Commit",
+            Self::Files => crate::i18n::tr("Files", "文件"),
+            Self::Changes => crate::i18n::tr("Commit", "提交"),
             Self::Stash => "Stash",
-            Self::GitLog => "Log",
-            Self::Settings => "Settings",
+            Self::GitLog => crate::i18n::tr("Log", "日志"),
+            Self::Settings => crate::i18n::tr("Settings", "设置"),
         }
     }
 

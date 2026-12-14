@@ -15,6 +15,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 
 use flint_core::binary::{BinaryCompare, BinarySide};
@@ -371,13 +372,23 @@ pub fn format_hunk_header(hunk: &DiffHunk, header_context: &str) -> String {
 pub fn hunk_range_text(rows: &[AlignedDiffRow], hunk_index: usize) -> Option<String> {
     let total = hunk_rows(rows).len();
     let (start, end) = hunk_row_range(rows, hunk_index)?;
-    Some(format!(
-        "Hunk {}/{} · 行 {}–{}",
-        hunk_index + 1,
-        total,
-        start + 1,
-        end
-    ))
+    Some(if crate::i18n::is_zh() {
+        format!(
+            "Hunk {}/{} · 行 {}–{}",
+            hunk_index + 1,
+            total,
+            start + 1,
+            end
+        )
+    } else {
+        format!(
+            "Hunk {}/{} · lines {}–{}",
+            hunk_index + 1,
+            total,
+            start + 1,
+            end
+        )
+    })
 }
 
 /// 斜线 Filler（Phase 3，RFC §4.3 必选 Hatched Filler）。
@@ -1159,9 +1170,17 @@ fn render_binary_compare(
         .flex_1()
         .min_h_0()
         .w_full()
-        .child(render_binary_side("旧版本", compare.old.as_ref(), colors))
+        .child(render_binary_side(
+            tr("Old Version", "旧版本"),
+            compare.old.as_ref(),
+            colors,
+        ))
         .child(div().w(px(1.)).h_full().bg(colors.border))
-        .child(render_binary_side("新版本", compare.new.as_ref(), colors))
+        .child(render_binary_side(
+            tr("New Version", "新版本"),
+            compare.new.as_ref(),
+            colors,
+        ))
         .into_any_element()
 }
 
@@ -1201,7 +1220,7 @@ fn render_binary_side(
                 div()
                     .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .text_color(colors.text_muted)
-                    .child("（不存在）"),
+                    .child(tr("(does not exist)", "（不存在）")),
             )
             .into_any_element();
     };
@@ -1263,7 +1282,7 @@ fn render_binary_side(
             hex = hex.child(div().child(line.clone()));
         }
         if side.card.truncated {
-            hex = hex.child(div().child("…（预览已截断）"));
+            hex = hex.child(div().child(tr("… (preview truncated)", "…（预览已截断）")));
         }
         col = col.child(hex);
     }
@@ -1327,7 +1346,10 @@ impl Render for EditableDiff {
                         .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(colors.text_muted)
                         .child(if self.path.is_empty() {
-                            "选择左侧的变更文件以查看 Diff"
+                            tr(
+                                "Select a changed file on the left to view its diff",
+                                "选择左侧的变更文件以查看 Diff",
+                            )
                         } else {
                             self.scope.empty_text()
                         }),
@@ -1351,7 +1373,10 @@ impl Render for EditableDiff {
                 .justify_center()
                 .text_size(px(crate::ui_kit::theme::ui_font_size()))
                 .text_color(colors.text_muted)
-                .child("与暂存区内容一致（无未暂存差异）")
+                .child(tr(
+                    "Matches the index (no unstaged changes)",
+                    "与暂存区内容一致（无未暂存差异）",
+                ))
         } else {
             div().flex_1().min_w_0().min_h_0().child(
                 uniform_list(
@@ -1500,12 +1525,19 @@ impl Render for EditableDiff {
                         colors.text_muted
                     })
                     .child(if self.edit_dirty {
-                        format!(
-                            "未保存改动（{}+S 写回）",
-                            crate::platform::shortcut_hint_name()
-                        )
+                        if crate::i18n::is_zh() {
+                            format!(
+                                "未保存改动（{}+S 写回）",
+                                crate::platform::shortcut_hint_name()
+                            )
+                        } else {
+                            format!(
+                                "Unsaved changes ({}+S to write back)",
+                                crate::platform::shortcut_hint_name()
+                            )
+                        }
                     } else {
-                        "编辑区（内容已同步）".to_string()
+                        tr("Editor (in sync)", "编辑区（内容已同步）").to_string()
                     }),
             );
             right = match editor {
@@ -1516,7 +1548,10 @@ impl Render for EditableDiff {
                         .p_2()
                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text_muted)
-                        .child("编辑器不可用（无窗口上下文）"),
+                        .child(tr(
+                            "Editor unavailable (no window context)",
+                            "编辑器不可用（无窗口上下文）",
+                        )),
                 ),
             };
             div()
@@ -1566,7 +1601,7 @@ fn render_diff_toolbar(
             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
             .text_color(colors.text)
             .child(SharedString::from(if this.path.is_empty() {
-                "Diff 视图".to_string()
+                tr("Diff", "Diff 视图").to_string()
             } else {
                 this.path.clone()
             })),
@@ -1619,7 +1654,11 @@ fn render_diff_toolbar(
     if has_sel {
         if this.viewing_staged {
             right = right.child(
-                FlintButton::new(format!("取消暂存 {selected_count} 行"))
+                FlintButton::new(if crate::i18n::is_zh() {
+                    format!("取消暂存 {selected_count} 行")
+                } else {
+                    format!("Unstage {selected_count} Lines")
+                })
                     .variant(ButtonVariant::Primary)
                     .size(ButtonSize::Xs)
                     .render(colors)
@@ -1635,7 +1674,11 @@ fn render_diff_toolbar(
         } else {
             right = right
                 .child(
-                    FlintButton::new(format!("暂存 {selected_count} 行"))
+                    FlintButton::new(if crate::i18n::is_zh() {
+                        format!("暂存 {selected_count} 行")
+                    } else {
+                        format!("Stage {selected_count} Lines")
+                    })
                         .variant(ButtonVariant::Primary)
                         .size(ButtonSize::Xs)
                         .render(colors)
@@ -1649,7 +1692,11 @@ fn render_diff_toolbar(
                         })),
                 )
                 .child(
-                    FlintButton::new(format!("回滚 {selected_count} 行"))
+                    FlintButton::new(if crate::i18n::is_zh() {
+                        format!("回滚 {selected_count} 行")
+                    } else {
+                        format!("Discard {selected_count} Lines")
+                    })
                         .variant(ButtonVariant::Danger)
                         .size(ButtonSize::Xs)
                         .render(colors)
@@ -1661,13 +1708,17 @@ fn render_diff_toolbar(
                                 path: this.path.clone(),
                                 old_lines: this.selection.old_lines.clone(),
                                 new_lines: this.selection.new_lines.clone(),
-                                label: format!("回滚 {} 的 {} 行", this.path, count),
+                                label: if crate::i18n::is_zh() {
+                                    format!("回滚 {} 的 {} 行", this.path, count)
+                                } else {
+                                    format!("Discard {count} lines in {}", this.path)
+                                },
                             });
                         })),
                 );
         }
         right = right.child(
-            FlintButton::new("清空")
+            FlintButton::new(tr("Clear", "清空"))
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Xs)
                 .render(colors)
@@ -1682,9 +1733,13 @@ fn render_diff_toolbar(
     if this.editing_right {
         right = right.child(
             FlintButton::new(if this.edit_dirty {
-                format!("保存右侧 ({}+S)", crate::platform::shortcut_hint_name())
+                if crate::i18n::is_zh() {
+                    format!("保存右侧 ({}+S)", crate::platform::shortcut_hint_name())
+                } else {
+                    format!("Save Right ({}+S)", crate::platform::shortcut_hint_name())
+                }
             } else {
-                "已保存".to_string()
+                tr("Saved", "已保存").to_string()
             })
             .variant(if this.edit_dirty {
                 ButtonVariant::Primary
@@ -1729,9 +1784,9 @@ fn render_diff_toolbar(
     {
         right = right.child(
             FlintButton::new(if this.editing_right {
-                "退出编辑"
+                tr("Exit Editing", "退出编辑")
             } else {
-                "原地编辑"
+                tr("Edit in Place", "原地编辑")
             })
             .variant(ButtonVariant::Secondary)
             .size(ButtonSize::Xs)
@@ -1757,8 +1812,8 @@ fn render_diff_toolbar(
 
     right = right.child(
         FlintButton::new(match this.mode {
-            DiffMode::SideBySide => "并排",
-            DiffMode::Unified => "统一",
+            DiffMode::SideBySide => tr("Side by Side", "并排"),
+            DiffMode::Unified => tr("Unified", "统一"),
         })
         .variant(ButtonVariant::Secondary)
         .size(ButtonSize::Xs)
@@ -2400,7 +2455,7 @@ diff --git a/demo.rs b/demo.rs
         // SAMPLE 只有一个 Hunk：行区间覆盖整段对齐行。
         assert_eq!(
             hunk_range_text(&rows, 0),
-            Some(format!("Hunk 1/1 · 行 1–{}", rows.len()))
+            Some(format!("Hunk 1/1 · lines 1–{}", rows.len()))
         );
         assert_eq!(hunk_range_text(&rows, 1), None);
     }
