@@ -161,6 +161,10 @@ pub struct Workbench {
     /// 系统外观订阅句柄。必须存在实体上：`Subscription` 一丢订阅即失效。
     /// 订阅在 `Workbench::new` 里挂上（见 `subscribe_system_appearance`）。
     appearance_subscription: Option<Subscription>,
+    /// 焦点丢失兜底订阅：焦点元素被卸载（关闭 Tab 落到 Markdown
+    /// Preview、切面板、浮层恢复到已卸载句柄等）时把焦点恢复到
+    /// 当前激活内容，否则全局快捷键沿空焦点路径分发、全部失效。
+    focus_lost_subscription: Option<Subscription>,
     /// 当前工作区模式（单文件 / 草稿 / 普通目录 / Git 仓库）。
     ///
     /// `attach_repo` 后以仓库为准（见 `effective_mode`）；非 Git 窗口
@@ -317,6 +321,7 @@ impl Workbench {
             bottom_kind: BottomKind::CommandLog,
             theme_preference: settings.theme,
             appearance_subscription: None,
+            focus_lost_subscription: None,
             workspace_mode: WorkspaceMode::Directory,
             nav_rail_active: NavRailItem::Files,
             left_open: true,
@@ -354,6 +359,18 @@ impl Workbench {
         // 系统外观订阅：`theme::install()` 在开窗前执行、当时尚无 `Window`，
         // 这里是首个同时持有 `Window` 与 `Context<Self>` 的地方。
         workbench.subscribe_system_appearance(window, cx);
+        // 焦点丢失兜底：见 `focus_lost_subscription` 字段说明。
+        // 恢复目标必须是当前已挂载的元素（编辑器 / TabHost 本体 /
+        // 工作台根节点），否则会再次触发 focus-lost 形成循环。
+        workbench.focus_lost_subscription = Some(cx.on_focus_lost(window, |this, window, cx| {
+            if this.center_shown == CenterKind::Editor {
+                this.tab_host.update(cx, |host, cx| {
+                    host.focus_active_content(window, cx);
+                });
+            } else {
+                window.focus(&this.focus, cx);
+            }
+        }));
 
         // 全局快捷键的 Action 处理器挂在根节点上，靠焦点路径冒泡分发。
         // 启动时若不给根节点焦点，用户还没点击任何面板就按 Ctrl+P 会
@@ -4217,6 +4234,10 @@ impl Render for Workbench {
                 } else {
                     this.tab_host.update(cx, |host, cx| {
                         host.close_active(cx);
+                        // 立即恢复焦点到新激活内容：落到 Markdown
+                        // Preview 等无编辑器页面时，旧编辑器卸载会让
+                        // 焦点路径变空，下一次 Cmd/Ctrl+W 无人接收。
+                        host.focus_active_content(window, cx);
                     });
                 }
             }))
@@ -4464,9 +4485,11 @@ impl Render for Workbench {
                     cx.notify();
                 });
             }))
-            .on_action(cx.listener(|this, _: &ToggleMarkdownPreview, _window, cx| {
-                this.tab_host
-                    .update(cx, |host, cx| host.cycle_markdown_mode(cx));
+            .on_action(cx.listener(|this, _: &ToggleMarkdownPreview, window, cx| {
+                this.tab_host.update(cx, |host, cx| {
+                    host.cycle_markdown_mode(cx);
+                    host.focus_active_content(window, cx);
+                });
             }))
             .on_action(cx.listener(|this, _: &ToggleBottomBar, window, cx| {
                 this.toggle_bottom(window, cx);

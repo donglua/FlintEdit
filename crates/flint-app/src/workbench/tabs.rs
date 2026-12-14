@@ -297,6 +297,26 @@ pub struct TabHost {
     archive_views: HashMap<String, super::archive_view::ArchiveTabState>,
 }
 
+/// 焦点恢复目标：激活内容可编辑时回编辑器，否则回 TabHost 本体。
+///
+/// Markdown Preview / 图片 / 二进制 / 归档 / Diff / 空状态都没有可编辑
+/// 元素，焦点必须落在 TabHost 本体上，全局快捷键的 Action 才能沿
+/// 焦点路径冒泡到工作台根节点；落在已卸载的旧编辑器上则路径为空，
+/// `Cmd/Ctrl+W` 等全部失效（须再点一次页面才恢复）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusTarget {
+    Editor,
+    Host,
+}
+
+pub fn focus_target(showing_diff: bool, has_editor: bool, markdown_preview: bool) -> FocusTarget {
+    if !showing_diff && has_editor && !markdown_preview {
+        FocusTarget::Editor
+    } else {
+        FocusTarget::Host
+    }
+}
+
 /// 把一行文本里的 **UTF-8 字节偏移** 换算成 **UTF-16 码元偏移**。
 ///
 /// 两个口径的差别只在非 ASCII 上体现，但差得很明显：
@@ -492,6 +512,29 @@ impl TabHost {
     /// 当前是否正在显示 Diff Tab。
     pub fn is_showing_diff(&self) -> bool {
         self.showing_diff
+    }
+
+    /// 把焦点恢复到当前激活内容：可编辑时回编辑器，其余回 TabHost 本体。
+    ///
+    /// 关闭 / 切换 Tab 后旧内容的焦点元素随之卸载，GPUI 的焦点路径变空，
+    /// 挂在工作台根节点的全局 Action（关闭 Tab、快速打开等）全部收不到。
+    /// 因此每次激活项变化后都必须显式恢复；工作台另有 focus-lost 兜底
+    /// 覆盖其余卸载路径。
+    pub fn focus_active_content(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let markdown_preview = self.active_is_markdown()
+            && self.markdown_mode() == super::markdown_preview::MdMode::Preview;
+        let editor = self
+            .tabs
+            .active_tab()
+            .and_then(|tab| tab.editor.clone());
+        match focus_target(self.showing_diff, editor.is_some(), markdown_preview) {
+            FocusTarget::Editor => {
+                if let Some(editor) = editor {
+                    editor.focus_handle(cx).focus(window, cx);
+                }
+            }
+            FocusTarget::Host => self.focus.focus(window, cx),
+        }
     }
 
     /// 活动 Tab 是否为 Markdown 文件（决定模式切换入口是否出现）。
@@ -1195,7 +1238,7 @@ impl TabHost {
     /// 注意本函数**拿不到 `&mut Window`**（它是 Dock 面板的 `set_active` /
     /// 点击回调路径）。因此 materialize 走「先异步读盘，回到主线程时用
     /// `WindowHandle` 换出窗口」的分支，与 [`Self::open_path_in_window`] 同构。
-    pub fn activate(&mut self, index: usize, window: Option<&mut Window>, cx: &mut Context<Self>) {
+    pub fn activate(&mut self, index: usize, mut window: Option<&mut Window>, cx: &mut Context<Self>) {
         if index >= self.tabs.tabs.len() {
             return;
         }
@@ -1209,7 +1252,7 @@ impl TabHost {
             && !flint_core::archive::is_archive_path(&self.tabs.tabs[index].path)
             && !self.binary_views.contains_key(&self.tabs.tabs[index].path)
         {
-            match window {
+            match window.as_deref_mut() {
                 Some(window) => self.materialize_lazy(index, window, cx),
                 None => {
                     // 没有窗口上下文：把这次激活记下来，等 `render` 里
@@ -1221,6 +1264,11 @@ impl TabHost {
         self.evict_excess_editors(cx);
         self.emit_active_tab(cx);
         self.sync_blame_for_active(cx);
+        // 激活即恢复焦点：切到 Markdown Preview / 图片等无编辑器内容时，
+        // 旧编辑器卸载后焦点路径为空，全局快捷键会失效。
+        if let Some(window) = window {
+            self.focus_active_content(window, cx);
+        }
         cx.notify();
     }
 
@@ -1601,7 +1649,12 @@ impl TabHost {
             self.tabs.tabs.len(),
             delta,
         ) {
-            Some(TabStepTarget::Diff) => self.show_diff(cx),
+            Some(TabStepTarget::Diff) => {
+                self.show_diff(cx);
+                if let Some(window) = window {
+                    self.focus_active_content(window, cx);
+                }
+            }
             Some(TabStepTarget::File(index)) => self.activate(index, window, cx),
             None => {}
         }
@@ -2655,8 +2708,9 @@ impl Render for TabHost {
                 .cursor_pointer()
                 .rounded_tl(px(theme::RADIUS_LG))
                 .rounded_tr(px(theme::RADIUS_LG))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(|this, _, window, cx| {
                     this.show_diff(cx);
+                    this.focus_active_content(window, cx);
                 }))
                 .child(file_badge_element("±", theme::diff_badge_bg()))
                 .child(
@@ -2682,9 +2736,10 @@ impl Render for TabHost {
                         .group_hover("tab-group-diff", |s| s.text_color(colors.text_muted))
                         .hover(|s| s.bg(colors.surface_active).text_color(colors.text))
                         .child("×")
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_click(cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
                             this.close_diff(cx);
+                            this.focus_active_content(window, cx);
                         })),
                 );
             chip = if is_active {
@@ -2752,9 +2807,10 @@ impl Render for TabHost {
                         .group_hover(group_name.clone(), |s| s.text_color(colors.text_muted))
                         .hover(|s| s.bg(colors.surface_active).text_color(colors.text))
                         .child("×")
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.close(i, cx);
+                            this.focus_active_content(window, cx);
                         })),
                 );
             let extension = Path::new(&tab.path)
@@ -2782,10 +2838,8 @@ impl Render for TabHost {
                 .cursor_pointer()
                 .rounded_tl(px(theme::RADIUS_LG))
                 .rounded_tr(px(theme::RADIUS_LG))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    // 无窗口上下文：`activate` 会把 materialize 意图
-                    // 记下来，由下一帧 `render` 补做。
-                    this.activate(i, None, cx);
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.activate(i, Some(window), cx);
                 }))
                 .child(file_badge_element(&badge_label, badge_bg))
                 .child(
@@ -2901,8 +2955,9 @@ impl Render for TabHost {
                             "md-mode-{}",
                             candidate.label()
                         ))))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             this.set_markdown_mode(candidate, cx);
+                            this.focus_active_content(window, cx);
                         })),
                 );
             }
@@ -3395,6 +3450,7 @@ impl Render for TabHost {
         };
 
         div()
+            .track_focus(&self.focus)
             .flex()
             .flex_col()
             .size_full()
@@ -3444,6 +3500,19 @@ mod tests {
         assert_eq!(close_active_target(false, 0, 0), CloseActiveTarget::None);
         // 无文件 Tab 但 Diff 已打开时仍可关 Diff 回空状态。
         assert_eq!(close_active_target(true, 0, 0), CloseActiveTarget::Diff);
+    }
+
+    #[test]
+    fn focus_target_falls_back_to_host_for_non_editable_content() {
+        // 可编辑内容回编辑器。
+        assert_eq!(focus_target(false, true, false), FocusTarget::Editor);
+        // Markdown Preview 即使有编辑器实体也不渲染它，焦点回本体，
+        // 否则关闭 Tab 落到预览页后全局快捷键失效。
+        assert_eq!(focus_target(false, true, true), FocusTarget::Host);
+        // 图片 / 二进制 / 归档 / 惰性占位无编辑器。
+        assert_eq!(focus_target(false, false, false), FocusTarget::Host);
+        // Diff 页回本体（其内嵌编辑区由用户点击进入）。
+        assert_eq!(focus_target(true, true, false), FocusTarget::Host);
     }
 
     #[test]
