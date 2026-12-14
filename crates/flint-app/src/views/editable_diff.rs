@@ -1591,15 +1591,16 @@ fn render_diff_toolbar(
         let scope_picker = div().relative().flex().flex_col().child(
             div()
                 .id("diff-scope-toggle")
-                .px_2()
-                .py_0p5()
-                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                .px_2p5()
+                .h(px(22.))
+                .rounded_full()
                 .cursor_pointer()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_1()
                 .bg(colors.selection_bg)
+                .hover(|s| s.bg(colors.surface_active))
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text)
                 .child(this.scope.label())
@@ -1618,16 +1619,11 @@ fn render_diff_toolbar(
     if has_sel {
         if this.viewing_staged {
             right = right.child(
-                div()
+                FlintButton::new(format!("取消暂存 {selected_count} 行"))
+                    .variant(ButtonVariant::Primary)
+                    .size(ButtonSize::Xs)
+                    .render(colors)
                     .id("diff-unstage-selected")
-                    .px_2()
-                    .py_0p5()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                    .cursor_pointer()
-                    .bg(colors.accent)
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.accent_fg)
-                    .child(SharedString::from(format!("取消暂存 {selected_count} 行")))
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.emit(DiffEvent::UnstageLines {
                             path: this.path.clone(),
@@ -1639,16 +1635,11 @@ fn render_diff_toolbar(
         } else {
             right = right
                 .child(
-                    div()
+                    FlintButton::new(format!("暂存 {selected_count} 行"))
+                        .variant(ButtonVariant::Primary)
+                        .size(ButtonSize::Xs)
+                        .render(colors)
                         .id("diff-stage-selected")
-                        .px_2()
-                        .py_0p5()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .bg(colors.accent)
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.accent_fg)
-                        .child(SharedString::from(format!("暂存 {selected_count} 行")))
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.emit(DiffEvent::StageLines {
                                 path: this.path.clone(),
@@ -1658,17 +1649,11 @@ fn render_diff_toolbar(
                         })),
                 )
                 .child(
-                    div()
+                    FlintButton::new(format!("回滚 {selected_count} 行"))
+                        .variant(ButtonVariant::Danger)
+                        .size(ButtonSize::Xs)
+                        .render(colors)
                         .id("diff-discard-selected")
-                        .px_2()
-                        .py_0p5()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .bg(colors.danger_bg)
-                        .hover(|s| s.bg(colors.danger_bg_hover))
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.accent_fg)
-                        .child(SharedString::from(format!("回滚 {selected_count} 行")))
                         .on_click(cx.listener(|this, _, _, cx| {
                             let count =
                                 this.selection.old_lines.len() + this.selection.new_lines.len();
@@ -1682,16 +1667,11 @@ fn render_diff_toolbar(
                 );
         }
         right = right.child(
-            div()
+            FlintButton::new("清空")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .render(colors)
                 .id("diff-clear-sel")
-                .px_1()
-                .py_0p5()
-                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                .cursor_pointer()
-                .bg(colors.diff_hunk_bg)
-                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                .text_color(colors.text_muted)
-                .child("清空")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.selection.clear();
                     cx.notify();
@@ -1701,60 +1681,43 @@ fn render_diff_toolbar(
 
     if this.editing_right {
         right = right.child(
-            div()
-                .id("diff-save-right")
-                .px_2()
-                .py_0p5()
-                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                .cursor_pointer()
-                .bg(if this.edit_dirty {
-                    colors.accent
-                } else {
-                    colors.diff_hunk_bg
-                })
-                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                .text_color(if this.edit_dirty {
-                    colors.accent_fg
-                } else {
-                    colors.text_muted
-                })
-                .child(if this.edit_dirty {
-                    format!("保存右侧 ({}+S)", crate::platform::shortcut_hint_name())
-                } else {
-                    "已保存".to_string()
-                })
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.save_right_edit(cx);
-                })),
+            FlintButton::new(if this.edit_dirty {
+                format!("保存右侧 ({}+S)", crate::platform::shortcut_hint_name())
+            } else {
+                "已保存".to_string()
+            })
+            .variant(if this.edit_dirty {
+                ButtonVariant::Primary
+            } else {
+                ButtonVariant::Secondary
+            })
+            .size(ButtonSize::Xs)
+            .render(colors)
+            .id("diff-save-right")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.save_right_edit(cx);
+            })),
         );
     }
 
     right = right
         .child(
-            div()
+            FlintButton::icon_only(FlintIconName::ChevronUp)
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .render(colors)
                 .id("diff-prev-hunk")
-                .px_1()
-                .py_0p5()
-                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                .cursor_pointer()
-                .bg(colors.diff_hunk_bg)
-                .text_color(colors.text_muted)
-                .child(icon(FlintIconName::ChevronUp))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.jump_hunk(false);
                     cx.notify();
                 })),
         )
         .child(
-            div()
+            FlintButton::icon_only(FlintIconName::ChevronDown)
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .render(colors)
                 .id("diff-next-hunk")
-                .px_1()
-                .py_0p5()
-                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                .cursor_pointer()
-                .bg(colors.diff_hunk_bg)
-                .text_color(colors.text_muted)
-                .child(icon(FlintIconName::ChevronDown))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.jump_hunk(true);
                     cx.notify();
@@ -1765,71 +1728,55 @@ fn render_diff_toolbar(
         || (!this.read_only && !this.is_binary() && this.scope == crate::state::DiffScope::Unstaged)
     {
         right = right.child(
-            div()
-                .id("diff-edit-toggle")
-                .px_2()
-                .py_0p5()
-                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                .cursor_pointer()
-                .bg(if this.editing_right {
-                    colors.accent
-                } else {
-                    colors.diff_hunk_bg
-                })
-                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                .text_color(if this.editing_right {
-                    colors.accent_fg
-                } else {
-                    colors.text
-                })
-                .child(if this.editing_right {
-                    "退出编辑"
-                } else {
-                    "原地编辑"
-                })
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if this.editing_right {
-                        this.exit_edit_mode();
-                        cx.notify();
-                    } else if !this.path.is_empty() {
-                        // 编辑区初值必须是**工作区当前文件内容**（而非空串、
-                        // 也不是 Diff 里的某一段）：用户要在这个基础上改，
-                        // 给空串等于让他重写整个文件。
-                        // 读盘由工作台在后台完成，视图只发请求。
-                        cx.emit(DiffEvent::BeginRightEdit {
-                            path: this.path.clone(),
-                        });
-                    }
-                })),
+            FlintButton::new(if this.editing_right {
+                "退出编辑"
+            } else {
+                "原地编辑"
+            })
+            .variant(ButtonVariant::Secondary)
+            .size(ButtonSize::Xs)
+            .active(this.editing_right)
+            .render(colors)
+            .id("diff-edit-toggle")
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.editing_right {
+                    this.exit_edit_mode();
+                    cx.notify();
+                } else if !this.path.is_empty() {
+                    // 编辑区初值必须是**工作区当前文件内容**（而非空串、
+                    // 也不是 Diff 里的某一段）：用户要在这个基础上改，
+                    // 给空串等于让他重写整个文件。
+                    // 读盘由工作台在后台完成，视图只发请求。
+                    cx.emit(DiffEvent::BeginRightEdit {
+                        path: this.path.clone(),
+                    });
+                }
+            })),
         );
     }
 
     right = right.child(
-            div()
-                .id("diff-mode-toggle")
-                .px_2()
-                .py_0p5()
-                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                .cursor_pointer()
-                .bg(colors.diff_hunk_bg)
-                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                .text_color(colors.text)
-                .child(SharedString::from(match this.mode {
-                    DiffMode::SideBySide => "并排",
-                    DiffMode::Unified => "统一",
-                }))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.toggle_mode();
-                    cx.notify();
-                })),
-        );
+        FlintButton::new(match this.mode {
+            DiffMode::SideBySide => "并排",
+            DiffMode::Unified => "统一",
+        })
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Xs)
+        .render(colors)
+        .id("diff-mode-toggle")
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.toggle_mode();
+            cx.notify();
+        })),
+    );
 
     let toolbar = div()
         .flex()
         .flex_row()
         .items_center()
         .justify_between()
-        .px_2()
+        .min_h(px(36.))
+        .px_3()
         .py_1()
         .bg(colors.chrome_bg)
         .border_b_1()
@@ -1846,7 +1793,7 @@ fn render_diff_toolbar(
         .flex_row()
         .items_center()
         .gap_1()
-        .px_2()
+        .px_3()
         .py_1()
         .bg(colors.chrome_bg)
         .border_b_1()
@@ -1855,28 +1802,16 @@ fn render_diff_toolbar(
     for scope in crate::state::DiffScope::ALL {
         let selected = scope == this.scope;
         menu = menu.child(
-            div()
+            FlintButton::new(scope.label())
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .active(selected)
+                .when(selected, |b| b.icon(FlintIconName::Check))
+                .render(colors)
                 .id(ElementId::Name(SharedString::from(format!(
                     "diff-scope-{}",
                     scope.label()
                 ))))
-                .px_3()
-                .py_1()
-                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                .cursor_pointer()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .bg(if selected {
-                    colors.selection_bg
-                } else {
-                    colors.chrome_bg
-                })
-                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                .text_color(colors.text)
-                .child(if selected { "✓" } else { " " })
-                .child(scope.label())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.scope_menu_open = false;
                     cx.emit(DiffEvent::SetDiffScope(scope));
@@ -1932,22 +1867,14 @@ fn render_hunk_header(
     {
         if this.viewing_staged {
             actions = actions.child(
-                div()
+                FlintButton::new("Unstage Hunk")
+                    .icon(FlintIconName::Minus)
+                    .variant(ButtonVariant::Secondary)
+                    .size(ButtonSize::Xs)
+                    .render(colors)
                     .id(ElementId::Name(SharedString::from(format!(
                         "hunk-unstage-{row_id}"
                     ))))
-                    .px_1()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                    .cursor_pointer()
-                    .bg(colors.selection_bg)
-                    .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
-                    .text_color(colors.text)
-                    .child(icon(FlintIconName::Minus))
-                    .child("Unstage Hunk")
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(DiffEvent::UnstageHunk {
                             path: path.clone(),
@@ -1958,22 +1885,14 @@ fn render_hunk_header(
         } else {
             actions = actions
                 .child(
-                    div()
+                    FlintButton::new("Stage Hunk")
+                        .icon(FlintIconName::Plus)
+                        .variant(ButtonVariant::Secondary)
+                        .size(ButtonSize::Xs)
+                        .render(colors)
                         .id(ElementId::Name(SharedString::from(format!(
                             "hunk-stage-{row_id}"
                         ))))
-                        .px_1()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .bg(colors.selection_bg)
-                        .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
-                        .text_color(colors.text)
-                        .child(icon(FlintIconName::Plus))
-                        .child("Stage Hunk")
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(DiffEvent::StageHunk {
                                 path: path.clone(),
@@ -1982,22 +1901,16 @@ fn render_hunk_header(
                         })),
                 )
                 .child(
-                    div()
+                    FlintButton::new("Rollback Hunk")
+                        .icon(FlintIconName::Undo2)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .render(colors)
                         .id(ElementId::Name(SharedString::from(format!(
                             "hunk-rollback-{row_id}"
                         ))))
-                        .px_1()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .bg(colors.log_error)
-                        .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                         .text_color(colors.danger)
-                        .child(icon(FlintIconName::Undo2))
-                        .child("Rollback Hunk")
+                        .hover(|s| s.bg(colors.log_error).text_color(colors.danger))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(DiffEvent::DiscardHunk {
                                 path: path2.clone(),

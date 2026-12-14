@@ -432,80 +432,66 @@ impl Render for MergeView {
             .flex_row()
             .items_center()
             .gap_2()
-            .px_2()
+            .min_h(px(36.))
+            .px_3()
             .py_1()
             .bg(colors.chrome_bg)
             .border_b_1()
             .border_color(colors.border)
             .child(
                 div()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colors.text)
                     .child(SharedString::from(path.clone())),
             );
 
         if is_binary {
-            toolbar = toolbar.child(
-                div()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.warning)
-                    .child("二进制冲突：只能整文件二选一"),
-            );
+            toolbar = toolbar.child(pill(
+                "二进制冲突：只能整文件二选一",
+                PillTone::Conflict,
+                &colors,
+            ));
         } else {
             toolbar = toolbar
+                .child(pill(
+                    format!("未解决 {unresolved} 处"),
+                    if unresolved == 0 {
+                        PillTone::Added
+                    } else {
+                        PillTone::Conflict
+                    },
+                    &colors,
+                ))
                 .child(
-                    div()
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(if unresolved == 0 {
-                            colors.success
-                        } else {
-                            colors.status_conflicted
-                        })
-                        .child(SharedString::from(format!("未解决 {unresolved} 处"))),
-                )
-                .child(
-                    div()
+                    FlintButton::new("全部采纳我方")
+                        .variant(ButtonVariant::Secondary)
+                        .size(ButtonSize::Xs)
+                        .render(&colors)
                         .id("merge-accept-ours-all")
-                        .px_2()
-                        .py_0p5()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .bg(colors.diff_hunk_bg)
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.text)
-                        .child("全部采纳我方")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.accept_all(true);
                             cx.notify();
                         })),
                 )
                 .child(
-                    div()
+                    FlintButton::new("全部采纳对方")
+                        .variant(ButtonVariant::Secondary)
+                        .size(ButtonSize::Xs)
+                        .render(&colors)
                         .id("merge-accept-theirs-all")
-                        .px_2()
-                        .py_0p5()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .bg(colors.diff_hunk_bg)
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.text)
-                        .child("全部采纳对方")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.accept_all(false);
                             cx.notify();
                         })),
                 )
                 .child(
-                    div()
+                    FlintButton::new("下一处未解决")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .render(&colors)
                         .id("merge-next-conflict")
-                        .px_2()
-                        .py_0p5()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .bg(colors.diff_hunk_bg)
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.accent_text)
-                        .child("下一处未解决")
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(region) = this.next_unresolved() {
                                 // 滚到该区域头。`rows` 里区域头的下标需要现算：
@@ -529,33 +515,25 @@ impl Render for MergeView {
         // 「完成解决并暂存」在全部解决前禁用。
         let can_finish = !is_binary && unresolved == 0 && !self.saving;
         toolbar = toolbar.child(
-            div()
-                .id("merge-finish")
-                .px_2()
-                .py_0p5()
-                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                .when(can_finish, |d| d.cursor_pointer().bg(colors.accent))
-                .when(!can_finish, |d| d.bg(colors.diff_hunk_bg))
-                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                .text_color(if can_finish {
-                    colors.accent_fg
-                } else {
-                    colors.text_muted
-                })
-                .child(if self.saving {
-                    "写回中…"
-                } else {
-                    "完成解决并暂存"
-                })
-                .when(can_finish, |d| {
-                    d.on_click(cx.listener(|this, _, _, cx| {
-                        this.saving = true;
-                        if let Some(ev) = this.finish() {
-                            cx.emit(ev);
-                        }
-                        cx.notify();
-                    }))
-                }),
+            FlintButton::new(if self.saving {
+                "写回中…"
+            } else {
+                "完成解决并暂存"
+            })
+            .variant(ButtonVariant::Primary)
+            .size(ButtonSize::Xs)
+            .disabled(!can_finish)
+            .render(&colors)
+            .id("merge-finish")
+            .when(can_finish, |d| {
+                d.on_click(cx.listener(|this, _, _, cx| {
+                    this.saving = true;
+                    if let Some(ev) = this.finish() {
+                        cx.emit(ev);
+                    }
+                    cx.notify();
+                }))
+            }),
         );
 
         // ---- 二进制：二选一横幅 ----
@@ -581,16 +559,11 @@ impl Render for MergeView {
                                 .child("这个文件的冲突无法按行解决，请选择保留哪一侧："),
                         )
                         .child(
-                            div()
+                            FlintButton::new("保留我方 (Ours)")
+                                .variant(ButtonVariant::Secondary)
+                                .size(ButtonSize::Md)
+                                .render(&colors)
                                 .id("merge-binary-ours")
-                                .px_3()
-                                .py_1()
-                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                .cursor_pointer()
-                                .bg(colors.merge_ours_bg)
-                                .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                                .text_color(colors.text)
-                                .child("保留我方 (Ours)")
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.emit(MergeViewEvent::ResolveBinary {
                                         path: path_ours.clone(),
@@ -599,16 +572,11 @@ impl Render for MergeView {
                                 })),
                         )
                         .child(
-                            div()
+                            FlintButton::new("采用对方 (Theirs)")
+                                .variant(ButtonVariant::Secondary)
+                                .size(ButtonSize::Md)
+                                .render(&colors)
                                 .id("merge-binary-theirs")
-                                .px_3()
-                                .py_1()
-                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                .cursor_pointer()
-                                .bg(colors.merge_theirs_bg)
-                                .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                                .text_color(colors.text)
-                                .child("采用对方 (Theirs)")
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.emit(MergeViewEvent::ResolveBinary {
                                         path: path_theirs.clone(),
@@ -686,36 +654,22 @@ impl Render for MergeView {
                                         .flex_row()
                                         .gap_1()
                                         .child(
-                                            div()
+                                            FlintButton::new("应用")
+                                                .variant(ButtonVariant::Primary)
+                                                .size(ButtonSize::Xs)
+                                                .render(&colors)
                                                 .id("merge-custom-apply")
-                                                .px_2()
-                                                .py_0p5()
-                                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                                .cursor_pointer()
-                                                .bg(colors.accent)
-                                                .text_size(px(
-                                                    crate::ui_kit::theme::ui_font_size_xs(),
-                                                ))
-                                                .text_color(colors.accent_fg)
-                                                .child("应用")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.apply_custom_edit(cx);
                                                     cx.notify();
                                                 })),
                                         )
                                         .child(
-                                            div()
+                                            FlintButton::new("取消")
+                                                .variant(ButtonVariant::Secondary)
+                                                .size(ButtonSize::Xs)
+                                                .render(&colors)
                                                 .id("merge-custom-cancel")
-                                                .px_2()
-                                                .py_0p5()
-                                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                                .cursor_pointer()
-                                                .bg(colors.diff_hunk_bg)
-                                                .text_size(px(
-                                                    crate::ui_kit::theme::ui_font_size_xs(),
-                                                ))
-                                                .text_color(colors.text_muted)
-                                                .child("取消")
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.cancel_edit_region();
                                                     cx.notify();
@@ -790,17 +744,13 @@ fn render_merge_row(
                 // 有稳定 `id`），因此每个 pill 都必须带 id —— 这里用
                 // `region_index + 动作` 拼出唯一 id，重复 id 会让点击命中错误元素。
                 actions = actions.child(
-                    div()
+                    FlintButton::new("采用我方")
+                        .variant(ButtonVariant::Secondary)
+                        .size(ButtonSize::Xs)
+                        .render(colors)
                         .id(ElementId::Name(SharedString::from(format!(
                             "merge-ours-{region_index}"
                         ))))
-                        .px_1()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .bg(colors.merge_ours_bg)
-                        .text_size(px(crate::ui_kit::theme::editor_font_size()))
-                        .text_color(colors.text)
-                        .child("采用我方")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.apply_region_resolution(
                                 region_index,
@@ -810,17 +760,13 @@ fn render_merge_row(
                         })),
                 );
                 actions = actions.child(
-                    div()
+                    FlintButton::new("采用对方")
+                        .variant(ButtonVariant::Secondary)
+                        .size(ButtonSize::Xs)
+                        .render(colors)
                         .id(ElementId::Name(SharedString::from(format!(
                             "merge-theirs-{region_index}"
                         ))))
-                        .px_1()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .bg(colors.merge_theirs_bg)
-                        .text_size(px(crate::ui_kit::theme::editor_font_size()))
-                        .text_color(colors.text)
-                        .child("采用对方")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.apply_region_resolution(
                                 region_index,
@@ -832,17 +778,13 @@ fn render_merge_row(
 
                 if kind == MergeRegionKind::Conflict {
                     actions = actions.child(
-                        div()
+                        FlintButton::new("两边都留")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .render(colors)
                             .id(ElementId::Name(SharedString::from(format!(
                                 "merge-both-{region_index}"
                             ))))
-                            .px_1()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                            .cursor_pointer()
-                            .bg(colors.diff_hunk_bg)
-                            .text_size(px(crate::ui_kit::theme::editor_font_size()))
-                            .text_color(colors.text)
-                            .child("两边都留")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.apply_region_resolution(
                                     region_index,
@@ -853,17 +795,14 @@ fn render_merge_row(
                     );
                     // 「编辑结果」：打开内联手工编辑器，生成 `ConflictResolution::Custom`。
                     actions = actions.child(
-                        div()
+                        FlintButton::new("编辑结果")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .render(colors)
                             .id(ElementId::Name(SharedString::from(format!(
                                 "merge-edit-{region_index}"
                             ))))
-                            .px_1()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                            .cursor_pointer()
-                            .bg(colors.diff_hunk_bg)
-                            .text_size(px(crate::ui_kit::theme::editor_font_size()))
                             .text_color(colors.accent_text)
-                            .child("编辑结果")
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.begin_edit_region(region_index, window, cx);
                                 cx.notify();

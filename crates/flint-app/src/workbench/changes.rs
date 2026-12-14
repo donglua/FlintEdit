@@ -619,21 +619,19 @@ impl Render for ChangesPanel {
         header = header
             .child(
                 div().flex().flex_row().items_center().gap_1().child(
-                    div()
-                        .id("changes-mode-toggle")
-                        .px_1()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .bg(colors.diff_hunk_bg)
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.text_muted)
-                        .child(SharedString::from(match self.mode {
-                            ChangesViewMode::Tree => "树视图",
-                            ChangesViewMode::Flat => "列表",
-                        }))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.toggle_mode(cx);
-                        })),
+                    FlintButton::new(match self.mode {
+                        ChangesViewMode::Tree => "树视图",
+                        ChangesViewMode::Flat => "列表",
+                    })
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .render(&colors)
+                    .id("changes-mode-toggle")
+                    .text_color(colors.text_secondary)
+                    .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_mode(cx);
+                    })),
                 ),
             )
             .child(
@@ -643,54 +641,36 @@ impl Render for ChangesPanel {
                     .items_center()
                     .gap_1()
                     .child(
-                        div()
+                        FlintButton::new("Fetch")
+                            .icon(FlintIconName::RefreshCw)
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .render(&colors)
                             .id("changes-fetch")
-                            .px_1()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                            .cursor_pointer()
-                            .bg(colors.diff_hunk_bg)
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .child(icon(FlintIconName::RefreshCw))
-                            .child("Fetch")
+                            .text_color(colors.text_secondary)
+                            .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Fetch))),
                     )
                     .child(
-                        div()
+                        FlintButton::new("Pull")
+                            .icon(FlintIconName::ArrowDownToLine)
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .render(&colors)
                             .id("changes-pull")
-                            .px_1()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                            .cursor_pointer()
-                            .bg(colors.diff_hunk_bg)
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .child(icon(FlintIconName::ArrowDownToLine))
-                            .child("Pull")
+                            .text_color(colors.text_secondary)
+                            .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Pull))),
                     )
                     .child(
-                        div()
+                        FlintButton::new("Push")
+                            .icon(FlintIconName::ArrowUpFromLine)
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .render(&colors)
                             .id("changes-push")
-                            .px_1()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                            .cursor_pointer()
-                            .bg(colors.diff_hunk_bg)
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .child(icon(FlintIconName::ArrowUpFromLine))
-                            .child("Push")
+                            .text_color(colors.text_secondary)
+                            .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Push))),
                     ),
             );
@@ -730,40 +710,22 @@ impl Render for ChangesPanel {
                             .items_center()
                             .gap_1()
                             .child(
-                                div()
+                                FlintButton::new("继续")
+                                    .variant(ButtonVariant::Primary)
+                                    .size(ButtonSize::Xs)
+                                    .disabled(has_conflicts)
+                                    .render(&colors)
                                     .id("changes-op-continue")
-                                    .px_1()
-                                    .py_0p5()
-                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                    .cursor_pointer()
-                                    .bg(if has_conflicts {
-                                        colors.diff_hunk_bg
-                                    } else {
-                                        colors.accent
-                                    })
-                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                    .text_color(if has_conflicts {
-                                        colors.text_muted
-                                    } else {
-                                        colors.accent_fg
-                                    })
-                                    .child("继续")
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.emit(ChangesEvent::ContinueOperation);
                                     })),
                             )
                             .child(
-                                div()
+                                FlintButton::new("中止")
+                                    .variant(ButtonVariant::Danger)
+                                    .size(ButtonSize::Xs)
+                                    .render(&colors)
                                     .id("changes-op-abort")
-                                    .px_1()
-                                    .py_0p5()
-                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                    .cursor_pointer()
-                                    .bg(colors.danger_bg)
-                                    .hover(|s| s.bg(colors.danger_bg_hover))
-                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                    .text_color(colors.accent_fg)
-                                    .child("中止")
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.emit(ChangesEvent::AbortOperation);
                                     })),
@@ -837,29 +799,27 @@ impl Render for ChangesPanel {
             if !file_paths.is_empty() {
                 let all_paths = file_paths.clone();
                 group_hdr = group_hdr.child(
-                    div()
-                        .id(ElementId::Name(SharedString::from(format!(
-                            "chg-all-{}",
-                            side.label()
-                        ))))
-                        .px_1()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .bg(colors.diff_hunk_bg)
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.text_muted)
-                        .child(match side {
-                            ChangeSide::Unstaged => "全部暂存",
-                            ChangeSide::Staged => "全部取消",
-                        })
-                        .on_click(cx.listener(move |_, _, _, cx| match side {
-                            ChangeSide::Unstaged => {
-                                cx.emit(ChangesEvent::StagePaths(all_paths.clone()))
-                            }
-                            ChangeSide::Staged => {
-                                cx.emit(ChangesEvent::UnstagePaths(all_paths.clone()))
-                            }
-                        })),
+                    FlintButton::new(match side {
+                        ChangeSide::Unstaged => "全部暂存",
+                        ChangeSide::Staged => "全部取消",
+                    })
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .render(&colors)
+                    .id(ElementId::Name(SharedString::from(format!(
+                        "chg-all-{}",
+                        side.label()
+                    ))))
+                    .text_color(colors.text_secondary)
+                    .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
+                    .on_click(cx.listener(move |_, _, _, cx| match side {
+                        ChangeSide::Unstaged => {
+                            cx.emit(ChangesEvent::StagePaths(all_paths.clone()))
+                        }
+                        ChangeSide::Staged => {
+                            cx.emit(ChangesEvent::UnstagePaths(all_paths.clone()))
+                        }
+                    })),
                 );
             }
 
@@ -902,11 +862,12 @@ impl Render for ChangesPanel {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .w_full()
+                    .mx_1()
                     .h(px(26.))
                     .pl(indent)
                     .pr_2()
                     .gap_1()
+                    .rounded(px(theme::RADIUS_MD))
                     .cursor_pointer()
                     .hover(|s| s.bg(colors.surface_hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1050,16 +1011,13 @@ impl Render for ChangesPanel {
         for (short, full_prefix) in CONVENTIONAL_PREFIXES.iter().take(6) {
             let p = (*full_prefix).to_string();
             prefix_bar = prefix_bar.child(
-                div()
+                FlintButton::new(*short)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .render(&colors)
                     .id(ElementId::Name(SharedString::from(format!("cc-{short}"))))
-                    .px_1()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                    .cursor_pointer()
-                    .bg(colors.chrome_bg)
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.text_muted)
+                    .text_color(colors.text_secondary)
                     .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
-                    .child(SharedString::from(*short))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let next = apply_prefix(&this.message, &p);
                         this.set_message(&next, window, cx);
@@ -1097,38 +1055,24 @@ impl Render for ChangesPanel {
                             .items_center()
                             .gap_1()
                             .child(
-                                div()
+                                FlintButton::new("历史")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ButtonSize::Xs)
+                                    .active(self.history_open)
+                                    .render(&colors)
                                     .id("commit-history-toggle")
-                                    .px_1()
-                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                    .cursor_pointer()
-                                    .bg(if self.history_open {
-                                        colors.selection_bg
-                                    } else {
-                                        colors.chrome_bg
-                                    })
-                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                    .text_color(colors.text_muted)
-                                    .child("历史")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.history_open = !this.history_open;
                                         cx.notify();
                                     })),
                             )
                             .child(
-                                div()
+                                FlintButton::new("Amend")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ButtonSize::Xs)
+                                    .active(self.amend)
+                                    .render(&colors)
                                     .id("amend-toggle")
-                                    .px_1()
-                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                    .cursor_pointer()
-                                    .bg(if self.amend {
-                                        colors.selection_bg
-                                    } else {
-                                        colors.chrome_bg
-                                    })
-                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                    .text_color(colors.text_muted)
-                                    .child("Amend")
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_amend(window, cx)
                                     })),
@@ -1143,10 +1087,10 @@ impl Render for ChangesPanel {
                 .flex_col()
                 .gap_1()
                 .p_1()
-                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                .bg(colors.chrome_bg)
+                .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                .bg(colors.surface_overlay)
                 .border_1()
-                .border_color(colors.border);
+                .border_color(colors.border_subtle);
             if message_history.is_empty() {
                 history_list = history_list.child(
                     div()
@@ -1212,24 +1156,12 @@ impl Render for ChangesPanel {
         // Amend 时不提供 Commit & Push：改写已推送历史需要
         // force-with-lease，应走带预览的 PushDialog 显式确认。
         let commit_and_push_button = (!self.amend).then(|| {
-            div()
+            FlintButton::new("Commit & Push")
+                .variant(ButtonVariant::Secondary)
+                .size(ButtonSize::Sm)
+                .disabled(!can)
+                .render(&colors)
                 .id("commit-and-push-button")
-                .px_2()
-                .py_1()
-                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                .cursor_pointer()
-                .bg(if can {
-                    colors.accent
-                } else {
-                    colors.diff_hunk_bg
-                })
-                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                .text_color(if can {
-                    colors.accent_fg
-                } else {
-                    colors.text_muted
-                })
-                .child("Commit & Push")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.try_commit(true, cx);
                 }))
@@ -1242,44 +1174,24 @@ impl Render for ChangesPanel {
                 .items_center()
                 .gap_1()
                 .child(
-                    div()
+                    FlintButton::new(if self.amend { "Amend" } else { "Commit" })
+                        .variant(ButtonVariant::Primary)
+                        .size(ButtonSize::Sm)
+                        .disabled(!can)
+                        .render(&colors)
                         .id("commit-button")
-                        .px_2()
-                        .py_1()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .bg(if can {
-                            colors.accent
-                        } else {
-                            colors.diff_hunk_bg
-                        })
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(if can {
-                            colors.accent_fg
-                        } else {
-                            colors.text_muted
-                        })
-                        .child(if self.amend { "Amend" } else { "Commit" })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.try_commit(false, cx);
                         })),
                 )
                 .children(commit_and_push_button)
                 .child(
-                    div()
+                    FlintButton::new("全部(-a)")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .active(self.commit_all)
+                        .render(&colors)
                         .id("commit-all-toggle")
-                        .px_2()
-                        .py_1()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .bg(if self.commit_all {
-                            colors.selection_bg
-                        } else {
-                            colors.chrome_bg
-                        })
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.text_muted)
-                        .child("全部(-a)")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.commit_all = !this.commit_all;
                             cx.notify();

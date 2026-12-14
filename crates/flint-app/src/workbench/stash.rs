@@ -195,29 +195,22 @@ impl Render for StashPanel {
         let header = panel_header(
             format!("STASH · {}", stashes.len()),
             vec![
-                div()
+                FlintButton::new("刷新")
+                    .icon(FlintIconName::RefreshCw)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .render(&colors)
                     .id("stash-refresh")
-                    .px_1()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                    .cursor_pointer()
-                    .bg(colors.diff_hunk_bg)
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.text_muted)
-                    .child("刷新")
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.emit(StashEvent::Refresh);
                     }))
                     .into_any_element(),
-                div()
+                FlintButton::new("新建")
+                    .icon(FlintIconName::Plus)
+                    .variant(ButtonVariant::Primary)
+                    .size(ButtonSize::Sm)
+                    .render(&colors)
                     .id("stash-new")
-                    .px_2()
-                    .py_0p5()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                    .cursor_pointer()
-                    .bg(colors.accent)
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.accent_fg)
-                    .child("+ 新建")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_create(window, cx);
                     }))
@@ -271,31 +264,21 @@ impl Render for StashPanel {
                         .flex_row()
                         .gap_1()
                         .child(
-                            div()
+                            FlintButton::new("创建")
+                                .variant(ButtonVariant::Primary)
+                                .size(ButtonSize::Sm)
+                                .render(&colors)
                                 .id("stash-create-confirm")
-                                .px_2()
-                                .py_0p5()
-                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                .cursor_pointer()
-                                .bg(colors.accent)
-                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                .text_color(colors.accent_fg)
-                                .child("创建")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.submit_create(cx);
                                 })),
                         )
                         .child(
-                            div()
+                            FlintButton::new("取消")
+                                .variant(ButtonVariant::Secondary)
+                                .size(ButtonSize::Sm)
+                                .render(&colors)
                                 .id("stash-create-cancel")
-                                .px_2()
-                                .py_0p5()
-                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                .cursor_pointer()
-                                .bg(colors.diff_hunk_bg)
-                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                .text_color(colors.text_muted)
-                                .child("取消")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.close_create();
                                     cx.notify();
@@ -318,13 +301,12 @@ impl Render for StashPanel {
             .overflow_y_scroll();
 
         if stashes.is_empty() {
-            list = list.child(
-                div()
-                    .p_2()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.text_muted)
-                    .child("没有 Stash 记录"),
-            );
+            list = list.child(empty_state(
+                FlintIconName::StickyNote,
+                "没有 Stash 记录",
+                "点击右上角「新建」暂存当前改动。",
+                &colors,
+            ));
         }
 
         for entry in &stashes {
@@ -338,17 +320,15 @@ impl Render for StashPanel {
                 .flex()
                 .flex_col()
                 .gap_1()
+                .mx_1()
+                .my_0p5()
                 .px_2()
-                .py_1()
-                .bg(if is_pending {
-                    colors.log_error
-                } else if is_preview {
-                    colors.selection_bg
-                } else {
-                    colors.sidebar_bg
-                })
+                .py_1p5()
+                .rounded(px(theme::RADIUS_MD))
+                .when(is_pending, |d| d.bg(colors.log_error))
+                .when(!is_pending && is_preview, |d| d.bg(colors.selection_bg))
                 .border_b_1()
-                .border_color(colors.border);
+                .border_color(colors.border_hairline);
 
             row = row.child(
                 div()
@@ -375,12 +355,7 @@ impl Render for StashPanel {
                                 cx.notify();
                             })),
                     )
-                    .child(
-                        div()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .child(SharedString::from(entry.branch.clone())),
-                    ),
+                    .child(pill(entry.branch.clone(), PillTone::Neutral, &colors)),
             );
 
             if is_pending {
@@ -400,19 +375,13 @@ impl Render for StashPanel {
                             .flex_row()
                             .gap_1()
                             .child(
-                                div()
+                                FlintButton::new("确认删除")
+                                    .variant(ButtonVariant::Danger)
+                                    .size(ButtonSize::Xs)
+                                    .render(&colors)
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "stash-drop-confirm-{index}"
                                     ))))
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                    .cursor_pointer()
-                                    .bg(colors.danger_bg)
-                                    .hover(|s| s.bg(colors.danger_bg_hover))
-                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                    .text_color(colors.accent_fg)
-                                    .child("确认删除")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.pending_drop = None;
                                         cx.emit(StashEvent::Drop(index));
@@ -420,18 +389,13 @@ impl Render for StashPanel {
                                     })),
                             )
                             .child(
-                                div()
+                                FlintButton::new("取消")
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ButtonSize::Xs)
+                                    .render(&colors)
                                     .id(ElementId::Name(SharedString::from(format!(
                                         "stash-drop-cancel-{index}"
                                     ))))
-                                    .px_2()
-                                    .py_0p5()
-                                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                    .cursor_pointer()
-                                    .bg(colors.diff_hunk_bg)
-                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                    .text_color(colors.text_muted)
-                                    .child("取消")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.cancel_drop();
                                         cx.notify();
@@ -445,49 +409,40 @@ impl Render for StashPanel {
                         .flex_row()
                         .gap_1()
                         .child(
-                            div()
+                            FlintButton::new("Apply")
+                                .variant(ButtonVariant::Secondary)
+                                .size(ButtonSize::Xs)
+                                .render(&colors)
                                 .id(ElementId::Name(SharedString::from(format!(
                                     "stash-apply-{index}"
                                 ))))
-                                .px_1()
-                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                .cursor_pointer()
-                                .bg(colors.diff_hunk_bg)
-                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                .text_color(colors.accent_text)
-                                .child("Apply")
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.emit(StashEvent::Apply { index, pop: false });
                                 })),
                         )
                         .child(
-                            div()
+                            FlintButton::new("Pop")
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Xs)
+                                .render(&colors)
                                 .id(ElementId::Name(SharedString::from(format!(
                                     "stash-pop-{index}"
                                 ))))
-                                .px_1()
-                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                .cursor_pointer()
-                                .bg(colors.diff_hunk_bg)
-                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.status_added)
-                                .child("Pop")
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.emit(StashEvent::Apply { index, pop: true });
                                 })),
                         )
                         .child(
-                            div()
+                            FlintButton::new("Drop")
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Xs)
+                                .render(&colors)
                                 .id(ElementId::Name(SharedString::from(format!(
                                     "stash-drop-{index}"
                                 ))))
-                                .px_1()
-                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                .cursor_pointer()
-                                .bg(colors.diff_hunk_bg)
-                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.danger)
-                                .child("Drop")
+                                .hover(|s| s.bg(colors.log_error).text_color(colors.danger))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.request_drop(index);
                                     cx.notify();
