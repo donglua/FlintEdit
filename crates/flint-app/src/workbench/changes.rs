@@ -470,7 +470,7 @@ pub struct ChangesPanel {
     pub amend: bool,
     /// 勾选 Amend 前的草稿，取消勾选时恢复（见 `amend_toggle_message`）。
     pub pre_amend_draft: Option<String>,
-    /// 提交信息历史列表是否展开。
+    /// 提交信息历史弹出层是否打开。
     pub history_open: bool,
     pub commit_all: bool,
     /// 最近一次操作的错误提示。
@@ -599,6 +599,13 @@ impl ChangesPanel {
         }
         cx.emit(ChangesEvent::MessageDraftChanged(self.message.clone()));
         cx.notify();
+    }
+
+    /// 关闭提交信息历史弹出层，返回此前是否打开（全局 Esc 兜底用）。
+    pub fn close_history(&mut self) -> bool {
+        let was_open = self.history_open;
+        self.history_open = false;
+        was_open
     }
 
     pub fn toggle_mode(&mut self, cx: &mut Context<Self>) {
@@ -1475,6 +1482,84 @@ impl Render for ChangesPanel {
             );
         }
 
+
+        // 历史消息弹出层：锚定在 Commit Message 标题行上方展开
+        // （标题行 `relative`，卡片 `absolute` 底边距标题行 4px），
+        // 覆盖变更列表区，不挤压提交面板布局。样式走全局浮层规范
+        // （`overlay_card`：surface_overlay + border_strong + RADIUS_XL
+        // + 双层投影）；标题 + 可滚动列表，点击填入并把焦点还给输入框。
+        let history_popup = self.history_open.then(|| {
+            let mut list = div()
+                .id("commit-history-list")
+                .flex()
+                .flex_col()
+                .max_h(px(264.))
+                .overflow_y_scroll();
+            if message_history.is_empty() {
+                list = list.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .child(tr("No previous commit messages", "暂无历史提交信息")),
+                );
+            }
+            for (idx, entry) in message_history.iter().enumerate() {
+                let full = entry.clone();
+                list = list.child(
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!(
+                            "commit-history-{idx}"
+                        ))))
+                        .flex()
+                        .items_center()
+                        .h(px(28.))
+                        .px_2()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                        .cursor_pointer()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                        .text_color(colors.text)
+                        .hover(|st| st.bg(colors.surface_hover))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(SharedString::from(history_entry_label(entry))),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.history_open = false;
+                            this.set_message(&full, window, cx);
+                            if let Some(input) = this.message_input.clone() {
+                                input.update(cx, |state, cx| state.focus(window, cx));
+                            }
+                        })),
+                );
+            }
+            overlay_card(vec![], &colors)
+                .id("commit-history-popup")
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(24.))
+                .p_2()
+                .gap_1()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .px_2()
+                        .pt_1()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .child(tr("Recent messages", "最近提交信息")),
+                )
+                .child(list)
+        });
+
         let mut commit_panel = div()
             .flex()
             .flex_col()
@@ -1484,6 +1569,7 @@ impl Render for ChangesPanel {
             .border_color(colors.border)
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1506,6 +1592,11 @@ impl Render for ChangesPanel {
                             .gap_1()
                             .child(
                                 FlintButton::new(tr("History", "历史"))
+                                    .icon(if self.history_open {
+                                        FlintIconName::ChevronUp
+                                    } else {
+                                        FlintIconName::ChevronDown
+                                    })
                                     .variant(ButtonVariant::Ghost)
                                     .size(ButtonSize::Xs)
                                     .active(self.history_open)
@@ -1527,7 +1618,8 @@ impl Render for ChangesPanel {
                                         this.toggle_amend(window, cx)
                                     })),
                             ),
-                    ),
+                    )
+                    .children(history_popup),
             )
             .child(prefix_bar);
 
@@ -1674,49 +1766,6 @@ impl Render for ChangesPanel {
                     })
                     .child(SharedString::from(status)),
             );
-        }
-
-        if self.history_open {
-            let mut history_list = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .p_1()
-                .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                .bg(colors.surface_overlay)
-                .border_1()
-                .border_color(colors.border_subtle);
-            if message_history.is_empty() {
-                history_list = history_list.child(
-                    div()
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.text_muted)
-                        .child(tr("No previous commit messages", "暂无历史提交信息")),
-                );
-            }
-            for (idx, entry) in message_history.iter().take(8).enumerate() {
-                let full = entry.clone();
-                history_list = history_list.child(
-                    div()
-                        .id(ElementId::Name(SharedString::from(format!(
-                            "commit-history-{idx}"
-                        ))))
-                        .px_1()
-                        .py_0p5()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .overflow_hidden()
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.text_muted)
-                        .hover(|st| st.bg(colors.surface_hover).text_color(colors.text))
-                        .child(SharedString::from(history_entry_label(entry)))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.history_open = false;
-                            this.set_message(&full, window, cx);
-                        })),
-                );
-            }
-            commit_panel = commit_panel.child(history_list);
         }
 
         if let Some(input) = &self.message_input {

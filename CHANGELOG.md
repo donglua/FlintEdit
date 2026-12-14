@@ -4,6 +4,12 @@
 
 ### Added
 
+- **提交历史弹出层**：Commit 面板 History 改为锚定在
+  Commit Message 标题行上方展开的弹出卡片（Recent
+  messages 标题 + 可滚动的最近提交信息列表），不再内联
+  挤压面板布局；点击填入输入框并恢复焦点，Esc 或再次
+  点击 History 关闭。
+
 - **系统打开**：macOS 可拖目录到 Dock 图标按项目打开、拖文件按单文件打开，Finder「打开方式」同路；Linux 桌面文件改为 `%F` 多路径。
 - **界面语言切换**：设置新增语言选项，English（默认）/
   简体中文即时切换并持久化到 `settings.json` 的 `language`

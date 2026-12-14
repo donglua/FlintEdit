@@ -2115,7 +2115,17 @@ impl Workbench {
             return true;
         }
         dismiss!(quick_open);
-        // 小型下拉：编码菜单与 Diff 范围菜单。
+        // 小型下拉：提交历史弹出层、编码菜单与 Diff 范围菜单。
+        let closed_history = self.changes_panel.update(cx, |panel, cx| {
+            let closed = panel.close_history();
+            if closed {
+                cx.notify();
+            }
+            closed
+        });
+        if closed_history {
+            return true;
+        }
         let closed_encoding = self.status_bar.update(cx, |bar, cx| {
             let closed = bar.close_encoding_menu();
             if closed {
