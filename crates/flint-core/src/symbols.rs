@@ -382,6 +382,7 @@ impl SymbolIndex {
 
         let mut candidates: Vec<String> = Vec::new();
         let mut removals: Vec<String> = Vec::new();
+        let mut existing_dirs: Vec<String> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
 
         for raw in changed {
@@ -392,7 +393,10 @@ impl SymbolIndex {
             if rel.is_empty() || !seen.insert(rel.clone()) {
                 continue;
             }
-            if Lang::from_path(&rel).is_some() && self.root.join(&rel).is_file() {
+            let full = self.root.join(&rel);
+            if full.is_dir() {
+                existing_dirs.push(rel);
+            } else if Lang::from_path(&rel).is_some() && full.is_file() {
                 candidates.push(rel);
             } else {
                 removals.push(rel);
@@ -403,8 +407,9 @@ impl SymbolIndex {
             let state = self.state.read().unwrap_or_else(|e| e.into_inner());
 
             // 递归 watcher 报的是目录本身而不是目录里的文件，因此目录事件
-            // 要展开成它下面所有已索引文件。否则删掉一个文件夹后，
-            // 里面的符号会永远可跳转。
+            // 要展开成它下面所有已索引文件。但必须区分「目录仍存在」和「目录已删除」：
+            // 目录仍存在（如 macOS FSEvents 报上层目录变动）时，只移除不再存在的子文件，
+            // 否则会把整个目录下的已索引符号全部清空。
             let mut expanded = Vec::new();
             for removal in &removals {
                 if state.by_file.contains_key(removal.as_str()) {
@@ -420,8 +425,21 @@ impl SymbolIndex {
                         .map(|path| path.to_string()),
                 );
             }
+            for dir in &existing_dirs {
+                let prefix = format!("{dir}/");
+                expanded.extend(
+                    state
+                        .by_file
+                        .keys()
+                        .filter(|path| path.starts_with(&prefix))
+                        .filter(|path| !self.root.join(path.as_ref()).is_file())
+                        .map(|path| path.to_string()),
+                );
+            }
             removals = expanded;
             removals.retain(|rel| state.by_file.contains_key(rel.as_str()));
+            removals.sort();
+            removals.dedup();
             candidates.retain(|rel| match state.by_file.get(rel.as_str()) {
                 Some(entry) => file_mtime_nanos(&self.root.join(rel))
                     .is_some_and(|now| now != entry.mtime_nanos),
@@ -433,12 +451,25 @@ impl SymbolIndex {
             return 0;
         }
 
+        let attempted = candidates.clone();
         let parsed = parse_many(&self.root, candidates);
-        let touched = parsed.len() + removals.len();
+        let parsed_set: HashSet<&str> = parsed.iter().map(|(rel, _)| rel.as_str()).collect();
+        let unparsed_candidates: Vec<String> = attempted
+            .into_iter()
+            .filter(|rel| !parsed_set.contains(rel.as_str()))
+            .collect();
+
+        let mut touched = parsed.len() + removals.len();
 
         let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
         for rel in removals {
             remove_entry(&mut state, &rel);
+        }
+        for rel in unparsed_candidates {
+            if state.by_file.contains_key(rel.as_str()) {
+                remove_entry(&mut state, &rel);
+                touched += 1;
+            }
         }
         for (rel, entry) in parsed {
             remove_entry(&mut state, &rel);
@@ -951,5 +982,42 @@ mod tests {
         let idx = tree.index();
         idx.rebuild_from_files(vec!["a.rs".into()]);
         assert_eq!(idx.update_files(&[".git/HEAD".into(), ".git".into()]), 0);
+    }
+
+    #[test]
+    fn existing_directory_event_preserves_present_files_and_drops_deleted_ones() {
+        let tree = TempTree::new("existing_dir_event");
+        tree.write("src/a.rs", "pub fn keep_a() {}\n");
+        tree.write("src/b.rs", "pub fn drop_b() {}\n");
+        let idx = tree.index();
+        idx.rebuild_from_files(vec!["src/a.rs".into(), "src/b.rs".into()]);
+
+        // Directory still exists and no files deleted -> symbols stay intact.
+        assert_eq!(idx.update_files(&["src".into()]), 0);
+        assert!(!idx.goto_definition("keep_a", None).is_empty());
+        assert!(!idx.goto_definition("drop_b", None).is_empty());
+
+        // Delete only src/b.rs and report directory event "src" -> only drop_b removed.
+        std::fs::remove_file(tree.path.join("src/b.rs")).unwrap();
+        idx.update_files(&["src".into()]);
+        assert!(!idx.goto_definition("keep_a", None).is_empty());
+        assert!(idx.goto_definition("drop_b", None).is_empty());
+    }
+
+    #[test]
+    fn overwriting_indexed_file_with_binary_removes_stale_symbols() {
+        let tree = TempTree::new("become_binary");
+        tree.write("src/a.rs", "pub fn old_sym() {}\n");
+        let idx = tree.index();
+        idx.rebuild_from_files(vec!["src/a.rs".into()]);
+        assert!(!idx.goto_definition("old_sym", None).is_empty());
+
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(tree.path.join("src/a.rs"), b"\x00\x01\x02not utf8").unwrap();
+        idx.update_files(&["src/a.rs".into()]);
+        assert!(
+            idx.goto_definition("old_sym", None).is_empty(),
+            "变成二进制不可解析文件后，旧符号应被清理"
+        );
     }
 }
