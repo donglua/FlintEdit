@@ -211,16 +211,29 @@ impl WindowManager {
         store.save_windows(&snapshot).map_err(|e| e.to_string())
     }
 
+    fn merge_recent_repos(&mut self, loaded: &[String]) {
+        for path in loaded {
+            if !path.is_empty() && !self.recent.iter().any(|r| r == path) {
+                self.recent.push(path.clone());
+            }
+        }
+        if self.recent.len() > 20 {
+            self.recent.truncate(20);
+        }
+    }
+
     /// 启动时读回窗口几何与最近仓库。首次读盘后走进程内缓存，
     /// 启动路径多次调用只付一次文件 I/O。
     pub fn load_geometry(&mut self) -> WindowsSnapshot {
-        if let Some(cached) = &self.cached_geometry {
-            return cached.clone();
+        if let Some(cached) = self.cached_geometry.clone() {
+            self.merge_recent_repos(&cached.recent_repos);
+            return cached;
         }
         let loaded = match self.store.as_ref() {
             Some(store) => store.load_windows(),
             None => WindowsSnapshot::default(),
         };
+        self.merge_recent_repos(&loaded.recent_repos);
         self.cached_geometry = Some(loaded.clone());
         loaded
     }
@@ -228,8 +241,25 @@ impl WindowManager {
     /// 用外部已读到的快照播种几何缓存（启动预取线程并行读盘后
     /// 交回主线程，避免主线程再读一次）。
     pub fn seed_geometry_cache(&mut self, snapshot: WindowsSnapshot) {
+        self.merge_recent_repos(&snapshot.recent_repos);
         self.cached_geometry = Some(snapshot);
     }
+}
+
+/// 校验并清理从会话快照恢复的窗口几何，过滤 NaN/无穷/过小尺寸。
+pub fn sanitize_bounds(b: &WindowBoundsSnapshot) -> Option<(f32, f32, f32, f32)> {
+    if !b.x.is_finite()
+        || !b.y.is_finite()
+        || !b.width.is_finite()
+        || !b.height.is_finite()
+        || b.width < 200.0
+        || b.height < 150.0
+        || b.width > 16384.0
+        || b.height > 16384.0
+    {
+        return None;
+    }
+    Some((b.x, b.y, b.width, b.height))
 }
 
 /// 把 Tab 列表拍成可持久化的快照。
@@ -1006,5 +1036,64 @@ mod tests {
         assert_eq!(restored.active_index, None);
         assert_eq!(restored.expanded_dirs, vec!["src".to_string()]);
         assert_eq!(restored.left_panel, "changes");
+    }
+
+    #[test]
+    fn load_and_seed_geometry_preserve_existing_recent_repos() {
+        let dir = TempDir::new("preserve_recent");
+        let store = SessionStore::new(&dir.path);
+        let repo_a = dir.path.join("a");
+        let repo_b = dir.path.join("b");
+        fs::create_dir_all(&repo_a).unwrap();
+        fs::create_dir_all(&repo_b).unwrap();
+        let key_a = WindowManager::key_for(&repo_a);
+        let key_b = WindowManager::key_for(&repo_b);
+
+        store
+            .save_windows(&WindowsSnapshot {
+                windows: vec![],
+                recent_repos: vec![key_a.clone()],
+            })
+            .unwrap();
+
+        let mut wm = WindowManager::new().with_store(store.clone());
+        let _ = wm.load_geometry();
+        assert!(wm.register(WindowEntry {
+            repo_root: repo_b.clone(),
+            handle: None,
+            bounds: bounds(&key_b, 1200.0),
+        }));
+        wm.save_geometry().unwrap();
+
+        let reloaded = store.load_windows();
+        assert_eq!(reloaded.recent_repos, vec![key_b, key_a]);
+    }
+
+    #[test]
+    fn sanitize_bounds_filters_invalid_and_tiny_windows() {
+        assert!(sanitize_bounds(&WindowBoundsSnapshot {
+            repo_path: "a".into(),
+            x: 10.0,
+            y: 20.0,
+            width: 1200.0,
+            height: 800.0,
+        })
+        .is_some());
+        assert!(sanitize_bounds(&WindowBoundsSnapshot {
+            repo_path: "a".into(),
+            x: f32::NAN,
+            y: 20.0,
+            width: 1200.0,
+            height: 800.0,
+        })
+        .is_none());
+        assert!(sanitize_bounds(&WindowBoundsSnapshot {
+            repo_path: "a".into(),
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 800.0,
+        })
+        .is_none());
     }
 }

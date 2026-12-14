@@ -91,10 +91,17 @@ struct AppRuntime {
     write_queue: Arc<RepoWriteQueue>,
     wm: RefCell<WindowManager>,
     workbenches: RefCell<HashMap<String, Entity<Workbench>>>,
+    /// 非 Git 仓库窗口（普通目录 / 单文件 / 空窗口），退出时同样需要刷盘。
+    extra_workbenches: RefCell<Vec<WeakEntity<Workbench>>>,
+    /// 防止 `QuitApp` 与 `on_app_quit` 重复刷盘。
+    flushed_on_quit: std::cell::Cell<bool>,
 }
 
 impl AppRuntime {
     fn flush_all(&self, cx: &App) {
+        if self.flushed_on_quit.replace(true) {
+            return;
+        }
         // 先标记退出：此后关窗 handler 不再把窗口移出恢复列表。
         // `flush_all` 只在退出路径调用（`QuitApp` / `on_app_quit`），
         // 在这里标记能覆盖全部退出入口，不依赖各入口记得先标记。
@@ -105,6 +112,16 @@ impl AppRuntime {
                 eprintln!("[FlintEdit 退出刷盘] {f}");
             }
         }
+        self.extra_workbenches.borrow_mut().retain(|weak| {
+            let Some(wb) = weak.upgrade() else {
+                return false;
+            };
+            let failures = wb.read(cx).flush_session(&self.session_store, cx);
+            for f in failures {
+                eprintln!("[FlintEdit 退出刷盘] {f}");
+            }
+            true
+        });
         if let Err(err) = self.wm.borrow_mut().save_geometry() {
             eprintln!("[FlintEdit 窗口几何落盘失败] {err}");
         }
@@ -149,6 +166,8 @@ fn main() {
             write_queue: write_queue.clone(),
             wm: RefCell::new(wm),
             workbenches: RefCell::new(HashMap::new()),
+            extra_workbenches: RefCell::new(Vec::new()),
+            flushed_on_quit: std::cell::Cell::new(false),
         });
 
         // macOS Dock / 系统 Quit 路径兜底：退出前同步刷盘全部窗口。
@@ -353,6 +372,17 @@ fn open_repo_window(
         runtime.workbenches.borrow_mut().remove(&key);
     }
 
+    if runtime.wm.borrow().existing(&repo_root).is_none()
+        && runtime.wm.borrow().len() >= flint_app::window_manager::MAX_WINDOWS
+    {
+        eprintln!(
+            "[FlintEdit] 已达窗口上限（{}），无法打开新窗口：{}",
+            flint_app::window_manager::MAX_WINDOWS,
+            repo_root.display()
+        );
+        return;
+    }
+
     // 恢复上次会话：几何优先，其次 Tab。
     let saved = runtime.wm.borrow_mut().load_geometry();
     let geometry = saved
@@ -369,10 +399,13 @@ fn open_repo_window(
         ),
     };
 
-    let bounds = geometry.map(|g| Bounds {
-        origin: point(px(g.x), px(g.y)),
-        size: size(px(g.width), px(g.height)),
-    });
+    let bounds = geometry
+        .as_ref()
+        .and_then(flint_app::window_manager::sanitize_bounds)
+        .map(|(x, y, width, height)| Bounds {
+            origin: point(px(x), px(y)),
+            size: size(px(width), px(height)),
+        });
 
     let options = WindowOptions {
         window_bounds: bounds.map(WindowBounds::Windowed),
@@ -425,19 +458,24 @@ fn open_repo_window(
             width: f32::from(actual_bounds.size.width),
             height: f32::from(actual_bounds.size.height),
         };
-        {
+        let registered = {
             let mut mgr = rt_for_win.wm.borrow_mut();
-            mgr.register(WindowEntry {
+            let ok = mgr.register(WindowEntry {
                 repo_root: root_for_win.clone(),
                 handle: Some(window.window_handle()),
                 bounds: snapshot_bounds,
             });
-            let _ = mgr.save_geometry();
+            if ok {
+                let _ = mgr.save_geometry();
+            }
+            ok
+        };
+        if registered {
+            rt_for_win
+                .workbenches
+                .borrow_mut()
+                .insert(key_for_win.clone(), view.clone());
         }
-        rt_for_win
-            .workbenches
-            .borrow_mut()
-            .insert(key_for_win.clone(), view.clone());
 
         // 拦截窗口关闭：无弹窗直接同步刷盘并更新几何。
         let rt_close = rt_for_win.clone();
@@ -481,7 +519,7 @@ fn open_repo_window(
                         open_repo_window(path.clone(), rt_ev.clone(), cx, false, None);
                     }
                     WorkbenchEvent::InitRepo(path) => {
-                        init_repo_then_open(path.clone(), rt_ev.clone(), cx);
+                        init_repo_then_open(path.clone(), None, rt_ev.clone(), cx);
                     }
                     WorkbenchEvent::NewWindow => {
                         open_empty_window_for(None, rt_ev.clone(), cx);
@@ -531,68 +569,44 @@ fn open_empty_window_for(
             wb.pending_init_root = pending_init_root.clone();
             wb
         });
-        let rt_ev = runtime.clone();
-        window
-            .subscribe(
-                &view,
-                cx,
-                move |_, event: &WorkbenchEvent, _window, cx| match event {
-                    WorkbenchEvent::OpenRepo(path) => {
-                        open_repo_window(path.clone(), rt_ev.clone(), cx, false, None);
-                    }
-                    WorkbenchEvent::InitRepo(path) => {
-                        init_repo_then_open(path.clone(), rt_ev.clone(), cx);
-                    }
-                    WorkbenchEvent::NewWindow => {
-                        open_empty_window_for(None, rt_ev.clone(), cx);
-                    }
-                    WorkbenchEvent::QuitApp => {
-                        rt_ev.flush_all(cx);
-                        cx.quit();
-                    }
-                },
-            )
-            .detach();
+        finish_plain_window(view.clone(), runtime.clone(), window, cx);
         startup_trace::mark(stage::WINDOW_OPENED);
         view
     })
     .detach_and_log_err(cx);
 }
 
-/// 给非仓库窗口（单文件 / 草稿 / 普通目录）挂上统一的收尾：
-/// 工作台事件订阅 + 关窗刷盘。
-///
-/// 仓库窗口走 `open_repo_window` 自己的那一套（它还要登记窗口几何与
-/// 去重），不共用。非仓库窗口不进 `WindowManager` 注册表：它的键是
-/// 目录路径，与之后打开的同目录仓库窗口会撞键；关窗刷盘只走本窗口
-/// 自己的 `flush_session`（草稿与 Tab 经 `bind_plain_directory` 的
-/// 会话键落盘），不经过 `flush_all`。
+/// 给非仓库窗口（单文件 / 草稿 / 普通目录 / 空窗口）挂上统一的收尾：
+/// 运行时登记（供 `QuitApp` 统一刷盘）、工作台事件订阅与关窗刷盘。
 fn finish_plain_window(
     view: Entity<Workbench>,
     runtime: Rc<AppRuntime>,
     window: &mut Window,
     cx: &mut App,
 ) {
+    runtime
+        .extra_workbenches
+        .borrow_mut()
+        .push(view.downgrade());
     let rt_ev = runtime.clone();
-    let view_quit = view.clone();
     window
-        .subscribe(&view, cx, move |_, event: &WorkbenchEvent, _window, cx| {
+        .subscribe(&view, cx, move |_, event: &WorkbenchEvent, window, cx| {
             match event {
                 WorkbenchEvent::OpenRepo(path) => {
                     open_repo_window(path.clone(), rt_ev.clone(), cx, false, None);
                 }
                 WorkbenchEvent::InitRepo(path) => {
-                    init_repo_then_open(path.clone(), rt_ev.clone(), cx);
+                    init_repo_then_open(
+                        path.clone(),
+                        Some(window.window_handle()),
+                        rt_ev.clone(),
+                        cx,
+                    );
                 }
                 WorkbenchEvent::NewWindow => {
                     open_empty_window_for(None, rt_ev.clone(), cx);
                 }
                 WorkbenchEvent::QuitApp => {
-                    // 先刷本窗口，再刷已登记的仓库窗口，最后退出。
-                    let failures = view_quit.read(cx).flush_session(&rt_ev.session_store, cx);
-                    for f in failures {
-                        eprintln!("[FlintEdit 退出刷盘] {f}");
-                    }
                     rt_ev.flush_all(cx);
                     cx.quit();
                 }
@@ -601,6 +615,7 @@ fn finish_plain_window(
         .detach();
     let rt_close = runtime.clone();
     let view_close = view.clone();
+    let id_close = view.entity_id();
     window.on_window_should_close(cx, move |_, cx| {
         let failures = view_close
             .read(cx)
@@ -608,6 +623,10 @@ fn finish_plain_window(
         for f in failures {
             eprintln!("[FlintEdit 关窗刷盘] {f}");
         }
+        rt_close
+            .extra_workbenches
+            .borrow_mut()
+            .retain(|w| w.entity_id() != id_close);
         true
     });
 }
@@ -688,7 +707,12 @@ fn open_single_file_window(path: PathBuf, runtime: Rc<AppRuntime>, cx: &mut App)
 ///
 /// `git init` 是同步子进程（毫秒级），但仍放到后台执行：在 Finder 启动、
 /// 磁盘正忙或目录在网络盘上时它可能明显变慢，而这条路径发生在 UI 线程。
-fn init_repo_then_open(dir: PathBuf, runtime: Rc<AppRuntime>, cx: &mut App) {
+fn init_repo_then_open(
+    dir: PathBuf,
+    origin: Option<AnyWindowHandle>,
+    runtime: Rc<AppRuntime>,
+    cx: &mut App,
+) {
     let dir_for_err = dir.clone();
     cx.spawn(async move |cx| {
         let init_dir = dir.clone();
@@ -698,11 +722,13 @@ fn init_repo_then_open(dir: PathBuf, runtime: Rc<AppRuntime>, cx: &mut App) {
             .await;
         match res {
             Ok(_) => {
-                // 初始化成功：关掉当前空窗口，按正常仓库打开。
-                // 用 `open_repo_window` 而不是就地复用当前 `Workbench`：
-                // `RepoStore` 需要从头构建（写队列、watcher、会话都要重来），
-                // 复用空 store 会漏掉那些初始化步骤。
-                cx.update(|cx| open_repo_window(dir, runtime, cx, false, None));
+                // 初始化成功：关掉当前空/非仓库窗口，按正常仓库打开。
+                cx.update(|cx| {
+                    open_repo_window(dir, runtime, cx, false, None);
+                    if let Some(handle) = origin {
+                        let _ = handle.update(cx, |_, window, _| window.remove_window());
+                    }
+                });
             }
             Err(e) => {
                 eprintln!("初始化仓库失败 {}：{e}", dir_for_err.display());
