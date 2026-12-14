@@ -204,10 +204,22 @@ pub enum TabHostEvent {
     CursorChanged(Option<(usize, usize)>),
     /// 点击 Blame 行：请求在 Git Log 中定位该提交。
     BlameCommit(String),
-    Toast(String),
+    Toast(String, super::status_bar::ToastKind),
 }
 
 impl EventEmitter<TabHostEvent> for TabHost {}
+
+impl TabHostEvent {
+    fn toast_success(msg: impl Into<String>) -> Self {
+        Self::Toast(msg.into(), super::status_bar::ToastKind::Success)
+    }
+    fn toast_warning(msg: impl Into<String>) -> Self {
+        Self::Toast(msg.into(), super::status_bar::ToastKind::Warning)
+    }
+    fn toast_error(msg: impl Into<String>) -> Self {
+        Self::Toast(msg.into(), super::status_bar::ToastKind::Error)
+    }
+}
 
 /// 退出刷盘时采集的 Tab 快照与脏草稿数据。
 ///
@@ -1353,17 +1365,17 @@ impl TabHost {
         match resolve_md_link(url, base_dir.as_deref(), current_file.as_deref()) {
             Some(MdLinkTarget::External(external)) => {
                 if !crate::platform::open_external_url(&external) {
-                    cx.emit(TabHostEvent::Toast(format!("无法打开外部链接：{external}")));
+                    cx.emit(TabHostEvent::toast_error(format!("无法打开外部链接：{external}")));
                 }
             }
             Some(MdLinkTarget::Unsupported(raw)) => {
-                cx.emit(TabHostEvent::Toast(format!(
+                cx.emit(TabHostEvent::toast_warning(format!(
                     "不支持的链接类型，未打开：{raw}"
                 )));
             }
             Some(MdLinkTarget::Local { path, anchor }) => {
                 if !path.is_file() {
-                    cx.emit(TabHostEvent::Toast(format!(
+                    cx.emit(TabHostEvent::toast_warning(format!(
                         "链接目标不存在：{}",
                         path.display()
                     )));
@@ -1405,7 +1417,7 @@ impl TabHost {
                     None => {
                         self.open_path(&tab_path, &root, window, cx);
                         if anchor.is_some() && flint_core::markdown::is_markdown_path(&tab_path) {
-                            cx.emit(TabHostEvent::Toast(
+                            cx.emit(TabHostEvent::toast_warning(
                                 "未找到链接锚点对应的标题，已打开文档".to_string(),
                             ));
                         }
@@ -1413,7 +1425,7 @@ impl TabHost {
                 }
             }
             None => {
-                cx.emit(TabHostEvent::Toast(format!("无法解析链接：{url}")));
+                cx.emit(TabHostEvent::toast_error(format!("无法解析链接：{url}")));
             }
         }
     }
@@ -1495,7 +1507,7 @@ impl TabHost {
             let bytes = match std::fs::read(&full) {
                 Ok(b) => b,
                 Err(e) => {
-                    cx.emit(TabHostEvent::Toast(format!("读取 {path} 失败：{e}")));
+                    cx.emit(TabHostEvent::toast_error(format!("读取 {path} 失败：{e}")));
                     cx.notify();
                     return;
                 }
@@ -1831,10 +1843,10 @@ impl TabHost {
                         {
                             cx.emit(TabHostEvent::BlameNeeded(path.clone()));
                         }
-                        cx.emit(TabHostEvent::Toast(format!("已保存 {path}")));
+                        cx.emit(TabHostEvent::toast_success(format!("已保存 {path}")));
                     }
                     Err(e) => {
-                        cx.emit(TabHostEvent::Toast(format!("保存 {path} 失败：{e}")));
+                        cx.emit(TabHostEvent::toast_error(format!("保存 {path} 失败：{e}")));
                     }
                 }
                 cx.notify();
@@ -2024,7 +2036,7 @@ impl TabHost {
             is_binary,
             is_archive,
         ) {
-            cx.emit(TabHostEvent::Toast(msg.to_string()));
+            cx.emit(TabHostEvent::toast_warning(msg.to_string()));
             return;
         }
 
@@ -2038,7 +2050,7 @@ impl TabHost {
                 match std::fs::read(&full) {
                     Ok(bytes) => {
                         if flint_core::binary::is_binary_bytes(&bytes) {
-                            cx.emit(TabHostEvent::Toast(
+                            cx.emit(TabHostEvent::toast_warning(
                                 "二进制文件不支持编码转换".to_string(),
                             ));
                             return;
@@ -2046,7 +2058,7 @@ impl TabHost {
                         flint_core::text::encoding::detect_encoding(&bytes, None).text
                     }
                     Err(e) => {
-                        cx.emit(TabHostEvent::Toast(format!("读取 {path} 失败：{e}")));
+                        cx.emit(TabHostEvent::toast_error(format!("读取 {path} 失败：{e}")));
                         return;
                     }
                 }
@@ -2100,11 +2112,11 @@ impl TabHost {
                                 meta.snapshot.is_dirty = false;
                             }
                         }
-                        cx.emit(TabHostEvent::Toast(format!("已按 {label} 转码写回 {path}")));
+                        cx.emit(TabHostEvent::toast_success(format!("已按 {label} 转码写回 {path}")));
                         host.emit_active_tab(cx);
                     }
                     Err(e) => {
-                        cx.emit(TabHostEvent::Toast(format!("转码 {path} 失败：{e}")));
+                        cx.emit(TabHostEvent::toast_error(format!("转码 {path} 失败：{e}")));
                     }
                 }
                 cx.notify();

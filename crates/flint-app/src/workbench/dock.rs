@@ -14,7 +14,7 @@ use flint_core::RepoWatcher;
 
 use crate::i18n;
 use crate::platform::menus::{self, app_actions::*};
-use crate::state::{RepoEvent, RepoStore, StoreHandle};
+use crate::state::{RepoEvent, RepoStore, StoreHandle, SyncKind};
 use crate::ui_kit::motion;
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme;
@@ -36,7 +36,7 @@ use crate::workbench::quick_open::{QuickOpen as QuickOpenModal, QuickOpenEvent};
 use crate::workbench::recent_files::{RecentFiles as RecentFilesModal, RecentFilesEvent};
 use crate::workbench::settings::{AppSettings, SettingsEvent, SettingsModal};
 use crate::workbench::stash::{StashEvent, StashPanel};
-use crate::workbench::status_bar::{StatusBar, StatusBarEvent};
+use crate::workbench::status_bar::{StatusBar, StatusBarEvent, ToastKind};
 use crate::workbench::tabs::{TabHost, TabHostEvent};
 use crate::workbench::tag_dialog::{TagDialog as TagDialogModal, TagDialogEvent};
 
@@ -682,10 +682,11 @@ impl Workbench {
                     });
                 }
             }
-            RepoEvent::Toast(msg) => {
+            RepoEvent::Toast(msg, kind) => {
                 let msg = msg.clone();
+                let kind = *kind;
                 this.status_bar.update(cx, |sb, cx| {
-                    sb.set_toast(msg, cx);
+                    sb.set_toast(msg, kind, cx);
                     cx.notify();
                 });
             }
@@ -772,7 +773,7 @@ impl Workbench {
                         let blocked = store_entity.read(cx).ensure_commit_allowed(amend).err();
                         if let Some(_blocked) = blocked {
                             // 不进写队列，也不留一个注定失败的 git 子进程。
-                            // 理由已常驻显示在 Commit 面板内（与守卫同文案），
+                            // 理由挂在 Commit 按钮的 Tooltip 上（与守卫同文案），
                             // 这里只把面板带到前台并聚焦，不再发 Toast 复述。
                             // 输入框内容保持原样，用户处理完冲突后可以直接再提交。
                             this.select_nav_item(NavRailItem::Changes, window, cx);
@@ -796,27 +797,9 @@ impl Workbench {
                             panel.pre_amend_draft = None;
                         });
                     }
-                    ChangesEvent::Push => {
-                        let handle = StoreHandle::from_store(store_entity.read(cx));
-                        store_entity.update(cx, |s, cx| {
-                            s.pending_writes += 1;
-                            handle.push(false, cx);
-                        });
-                    }
-                    ChangesEvent::Pull => {
-                        let handle = StoreHandle::from_store(store_entity.read(cx));
-                        store_entity.update(cx, |s, cx| {
-                            s.pending_writes += 1;
-                            handle.pull(AppSettings::load().pull_strategy, cx);
-                        });
-                    }
-                    ChangesEvent::Fetch => {
-                        let handle = StoreHandle::from_store(store_entity.read(cx));
-                        store_entity.update(cx, |s, cx| {
-                            s.pending_writes += 1;
-                            handle.fetch(cx);
-                        });
-                    }
+                    ChangesEvent::Push => this.run_sync(SyncAction::Push, cx),
+                    ChangesEvent::Pull => this.run_sync(SyncAction::Pull, cx),
+                    ChangesEvent::Fetch => this.run_sync(SyncAction::Fetch, cx),
                     ChangesEvent::AddToGitignore(path) => {
                         let handle = StoreHandle::from_store(store_entity.read(cx));
                         store_entity.update(cx, |s, cx| {
@@ -1084,10 +1067,11 @@ impl Workbench {
                         handle.load_commit_diffs(oid, cx);
                     });
                 }
-                TabHostEvent::Toast(msg) => {
+                TabHostEvent::Toast(msg, kind) => {
                     let msg = msg.clone();
+                    let kind = *kind;
                     this.status_bar.update(cx, |sb, cx| {
-                        sb.set_toast(msg, cx);
+                        sb.set_toast(msg, kind, cx);
                         cx.notify();
                     });
                 }
@@ -1216,7 +1200,7 @@ impl Workbench {
         if host.ensure_built(files) {
             // 构建是异步的：这一帧先如实告知，别让用户以为符号不存在。
             self.repo_store.update(cx, |_, cx| {
-                cx.emit(crate::state::RepoEvent::Toast(
+                cx.emit(crate::state::RepoEvent::toast_info(
                     i18n::tr(
                         "Building symbol index; F12 will retry automatically",
                         "符号索引构建中，完成后会自动重试 F12",
@@ -1259,7 +1243,7 @@ impl Workbench {
             i18n::tr("No definition found", "未找到定义")
         };
         self.repo_store.update(cx, |_, cx| {
-            cx.emit(crate::state::RepoEvent::Toast(msg.to_string()));
+            cx.emit(crate::state::RepoEvent::toast_warning(msg.to_string()));
         });
     }
 
@@ -1704,6 +1688,7 @@ impl Workbench {
                 } else {
                     format!("Editor font size: {}px", next as i32)
                 },
+                ToastKind::Info,
                 cx,
             );
             cx.notify();
@@ -2072,19 +2057,49 @@ impl Workbench {
         view
     }
 
-    /// 顶部栏同步动作（Fetch/Pull/Push）：与变更面板按钮同一收口，
-    /// 写队列计数与 Pull 策略读取保持一致，不另开路径。
+    /// 远程同步动作的统一入口（顶栏按钮 / 变更面板 / 快捷键共用）。
+    ///
+    /// 防重复：已有同步在飞时直接拒绝并提示，不进写队列、不计数
+    /// ——联网命令重复排队只会把同一动作执行两遍。开始标记在
+    /// 实体更新内用 `try_begin_sync` 置位，完成时由
+    /// `spawn_logged_write_sync` 清除（成功失败都清）。
     fn run_sync(&mut self, action: SyncAction, cx: &mut Context<Self>) {
+        let kind = match action {
+            SyncAction::Fetch => SyncKind::Fetch,
+            SyncAction::Pull => SyncKind::Pull,
+            SyncAction::Push => SyncKind::Push,
+        };
         let store_entity = self.repo_store.clone();
         let handle = StoreHandle::from_store(store_entity.read(cx));
+        let mut busy: Option<SyncKind> = None;
         store_entity.update(cx, |s, cx| {
+            if !s.try_begin_sync(kind) {
+                busy = s.sync_in_flight;
+                return;
+            }
             s.pending_writes += 1;
             match action {
                 SyncAction::Fetch => handle.fetch(cx),
                 SyncAction::Pull => handle.pull(AppSettings::load().pull_strategy, cx),
                 SyncAction::Push => handle.push(false, cx),
             }
+            cx.notify();
         });
+        if let Some(running) = busy {
+            self.status_bar.update(cx, |sb, cx| {
+                sb.set_toast(
+                    if i18n::is_zh() {
+                        format!("{} 正在进行中，请等它完成", running.label())
+                    } else {
+                        format!("{} is already running", running.label())
+                    },
+                    ToastKind::Warning,
+                    cx,
+                );
+                cx.notify();
+            });
+        }
+        cx.notify();
     }
 
     /// 打开仓库目录选择器（顶部栏项目名点击 / OpenRepo 动作共用）。
@@ -2110,11 +2125,11 @@ impl Workbench {
             Ok(Ok(None)) => {}
             Ok(Err(err)) => {
                 let msg = path_picker_failure_message(&err.to_string());
-                let _ = store.update(cx, |s, cx| s.toast(msg, cx));
+                let _ = store.update(cx, |s, cx| s.toast_with(msg, ToastKind::Error, cx));
             }
             Err(err) => {
                 let msg = path_picker_failure_message(&err.to_string());
-                let _ = store.update(cx, |s, cx| s.toast(msg, cx));
+                let _ = store.update(cx, |s, cx| s.toast_with(msg, ToastKind::Error, cx));
             }
         })
         .detach();
@@ -2540,9 +2555,10 @@ impl Workbench {
         }
     }
 
+    /// 阻断类提示（未打开仓库、无法显示等）：黄色语义。
     fn toast(&mut self, msg: String, cx: &mut Context<Self>) {
         self.status_bar.update(cx, |sb, cx| {
-            sb.set_toast(msg, cx);
+            sb.set_toast(msg, ToastKind::Warning, cx);
             cx.notify();
         });
     }
@@ -2865,10 +2881,32 @@ impl Workbench {
                 match event {
                     PushDialogEvent::Push(opts) => {
                         let opts = opts.clone();
+                        // 与顶栏同步共用在飞守卫：已有同步在跑时
+                        // 不重复推送，提示后放弃本次确认。
+                        let mut busy = None;
                         store_entity.update(cx, |s, cx| {
+                            if !s.try_begin_sync(SyncKind::Push) {
+                                busy = s.sync_in_flight;
+                                return;
+                            }
                             s.pending_writes += 1;
                             handle.push_with_options(opts, cx);
+                            cx.notify();
                         });
+                        if let Some(running) = busy {
+                            this.status_bar.update(cx, |sb, cx| {
+                                sb.set_toast(
+                                    if i18n::is_zh() {
+                                        format!("{} 正在进行中，请等它完成", running.label())
+                                    } else {
+                                        format!("{} is already running", running.label())
+                                    },
+                                    ToastKind::Warning,
+                                    cx,
+                                );
+                                cx.notify();
+                            });
+                        }
                     }
                     PushDialogEvent::SelectRemote(remote) => {
                         let remote = remote.clone();
@@ -2887,9 +2925,29 @@ impl Workbench {
                         // 那条路径在开始时已经加一、完成时减一。外面再加一次就
                         // 只加不减 —— 计数器只涨不落，`pending_writes` 永远 > 0，
                         // 后续所有「写操作进行中」的 UI 判定都会错。
-                        store_entity.update(cx, |_, cx| {
+                        let mut busy = None;
+                        store_entity.update(cx, |s, cx| {
+                            if !s.try_begin_sync(SyncKind::Fetch) {
+                                busy = s.sync_in_flight;
+                                return;
+                            }
                             handle.fetch_and_preview(remote, cx);
+                            cx.notify();
                         });
+                        if let Some(running) = busy {
+                            this.status_bar.update(cx, |sb, cx| {
+                                sb.set_toast(
+                                    if i18n::is_zh() {
+                                        format!("{} 正在进行中，请等它完成", running.label())
+                                    } else {
+                                        format!("{} is already running", running.label())
+                                    },
+                                    ToastKind::Warning,
+                                    cx,
+                                );
+                                cx.notify();
+                            });
+                        }
                     }
                     PushDialogEvent::Dismiss => {}
                 }
@@ -3433,6 +3491,7 @@ impl Workbench {
                     "当前不是 Git 仓库，该面板不可用",
                 )
                 .to_string(),
+                ToastKind::Warning,
                 cx,
             );
                 cx.notify();
@@ -3989,6 +4048,9 @@ impl Render for Workbench {
             .and_then(|r| r.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_default();
         let has_branch = branch_pill.is_some();
+        // 同步在飞状态：顶栏同步按钮据此禁用并显示进行中，
+        // 与 `run_sync` 的入口守卫同一数据源。
+        let sync_in_flight = self.repo_store.read(cx).sync_in_flight;
         let top_bar = {
             // 顶部栏右侧动作按钮（图标 + 英文标签，Ghost 样式）。
             let sync_button = |id: &'static str,
@@ -3997,21 +4059,46 @@ impl Render for Workbench {
                                action: SyncAction,
                                window: &mut Window,
                                cx: &mut Context<Self>| {
-                FlintButton::new(text)
-                    .icon(icon_name)
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Sm)
-                    .muted(true)
-                    .tooltip(tooltip_label(
-                        text,
+                let kind = match action {
+                    SyncAction::Fetch => SyncKind::Fetch,
+                    SyncAction::Pull => SyncKind::Pull,
+                    SyncAction::Push => SyncKind::Push,
+                };
+                let running = sync_in_flight == Some(kind);
+                FlintButton::new(if running {
+                    format!("{text}…")
+                } else {
+                    text.to_string()
+                })
+                .icon(icon_name)
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .muted(true)
+                .disabled(sync_in_flight.is_some())
+                    .tooltip(if sync_in_flight.is_some() {
+                        if i18n::is_zh() {
+                            format!(
+                                "{} 正在进行中",
+                                sync_in_flight.map(|k| k.label()).unwrap_or(text)
+                            )
+                        } else {
+                            format!(
+                                "{} is running",
+                                sync_in_flight.map(|k| k.label()).unwrap_or(text)
+                            )
+                        }
+                    } else {
+                        tooltip_label(
+                            text,
                         Some(&match action {
                             SyncAction::Fetch => {
                                 crate::platform::shortcut_label(true, true, "F")
                             }
                             SyncAction::Pull => crate::platform::shortcut_label(false, false, "T"),
                             SyncAction::Push => crate::platform::shortcut_label(true, false, "K"),
-                        }),
-                    ))
+                            }),
+                        )
+                    })
                     .render_stateful(id, &colors, window, cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.run_sync(action, cx);
@@ -4294,12 +4381,12 @@ impl Render for Workbench {
                         Ok(Ok(None)) => {}
                         Ok(Err(err)) => {
                             let msg = path_picker_failure_message(&err.to_string());
-                            let _ = store.update(cx, |s, cx| s.toast(msg, cx));
+                            let _ = store.update(cx, |s, cx| s.toast_with(msg, ToastKind::Error, cx));
                         }
                         Err(err) => {
                             // 分发给后台任务的那一侧失败（极少见），同样要说清楚。
                             let msg = path_picker_failure_message(&err.to_string());
-                            let _ = store.update(cx, |s, cx| s.toast(msg, cx));
+                            let _ = store.update(cx, |s, cx| s.toast_with(msg, ToastKind::Error, cx));
                         }
                     }
                 })
@@ -4416,20 +4503,10 @@ impl Render for Workbench {
                 this.open_push_dialog(window, cx);
             }))
             .on_action(cx.listener(|this, _: &Pull, _window, cx| {
-                let store_entity = this.repo_store.clone();
-                let handle = StoreHandle::from_store(store_entity.read(cx));
-                store_entity.update(cx, |s, cx| {
-                    s.pending_writes += 1;
-                    handle.pull(AppSettings::load().pull_strategy, cx);
-                });
+                this.run_sync(SyncAction::Pull, cx);
             }))
             .on_action(cx.listener(|this, _: &Fetch, _window, cx| {
-                let store_entity = this.repo_store.clone();
-                let handle = StoreHandle::from_store(store_entity.read(cx));
-                store_entity.update(cx, |s, cx| {
-                    s.pending_writes += 1;
-                    handle.fetch(cx);
-                });
+                this.run_sync(SyncAction::Fetch, cx);
             }))
             // ---- P1 进阶 Git 操作 ----
             .on_action(cx.listener(|this, _: &OpenBranchPopover, window, cx| {
@@ -4646,6 +4723,7 @@ impl Render for Workbench {
                         this.status_bar.update(cx, |sb, cx| {
                             sb.set_toast(
                                 i18n::tr("No conflicted files", "当前没有冲突文件").to_string(),
+                                ToastKind::Info,
                                 cx,
                             );
                             cx.notify();
@@ -4685,6 +4763,7 @@ impl Render for Workbench {
                         this.status_bar.update(cx, |sb, cx| {
                             sb.set_toast(
                                 i18n::tr("No file selected", "没有选中的文件").to_string(),
+                                ToastKind::Warning,
                                 cx,
                             );
                             cx.notify();

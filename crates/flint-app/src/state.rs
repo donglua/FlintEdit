@@ -124,8 +124,52 @@ impl RequestIds {
 #[derive(Debug, Clone)]
 pub enum RepoEvent {
     CommandFinished(CommandOutcome),
-    Toast(String),
+    /// 操作反馈提示：文案 + 语义类别（状态栏据此上色）。
+    Toast(String, crate::workbench::status_bar::ToastKind),
     MergeFailed(String),
+}
+
+impl RepoEvent {
+    /// 成功完成类提示（绿色语义）。
+    pub fn toast_success(msg: impl Into<String>) -> Self {
+        Self::Toast(msg.into(), crate::workbench::status_bar::ToastKind::Success)
+    }
+
+    /// 失败类提示（红色语义）。
+    pub fn toast_error(msg: impl Into<String>) -> Self {
+        Self::Toast(msg.into(), crate::workbench::status_bar::ToastKind::Error)
+    }
+
+    /// 可恢复阻断类提示（黄色语义）。
+    pub fn toast_warning(msg: impl Into<String>) -> Self {
+        Self::Toast(msg.into(), crate::workbench::status_bar::ToastKind::Warning)
+    }
+
+    /// 中性信息类提示。
+    pub fn toast_info(msg: impl Into<String>) -> Self {
+        Self::Toast(msg.into(), crate::workbench::status_bar::ToastKind::Info)
+    }
+}
+
+/// 远程同步动作种类。同一时刻只允许一个在飞（见
+/// `RepoStore::try_begin_sync`）：Fetch/Pull/Push 都是联网长操作，
+/// 重复触发只会排队重复执行同一命令，还让用户以为第一次没生效。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncKind {
+    Fetch,
+    Pull,
+    Push,
+}
+
+impl SyncKind {
+    /// 动作名（按钮文案与重复触发提示共用）。
+    pub fn label(self) -> &'static str {
+        match self {
+            SyncKind::Fetch => "Fetch",
+            SyncKind::Pull => "Pull",
+            SyncKind::Push => "Push",
+        }
+    }
 }
 
 impl EventEmitter<RepoEvent> for RepoStore {}
@@ -242,6 +286,9 @@ pub struct RepoStore {
     pub loading_status: bool,
     /// 写队列里还有多少个待执行任务。>0 时禁止并发写提示。
     pub pending_writes: usize,
+    /// 正在执行的远程同步动作；`None` 表示空闲。顶栏同步按钮
+    /// 据此禁用并显示进行中状态，重复点击在入口被拦截。
+    pub sync_in_flight: Option<SyncKind>,
 }
 
 /// 提交被拒绝的原因。
@@ -387,6 +434,7 @@ impl RepoStore {
             undo_ring: UndoRing::new(),
             loading_status: false,
             pending_writes: 0,
+            sync_in_flight: None,
         })
     }
 
@@ -442,6 +490,7 @@ impl RepoStore {
             undo_ring: UndoRing::new(),
             loading_status: false,
             pending_writes: 0,
+            sync_in_flight: None,
         }
     }
 
@@ -454,12 +503,40 @@ impl RepoStore {
     ///
     /// 只是 [`RepoEvent::Toast`] 的薄封装：事件的消费方（`dock.rs` → `StatusBar`）
     /// 早已就位，这里补的是「`RepoStore` 内部能直接发提示」的入口，省掉每个
-    /// 调用点都手写 `cx.emit(RepoEvent::Toast(..))`。
+    /// 调用点都手写 `cx.emit(RepoEvent::toast_success(..))` 一类构造器。
     ///
     /// 典型用途：目录选择器因缺少 `xdg-desktop-portal` 而失败时给出可读反馈，
     /// 而不是让 Linux 用户按 `Ctrl+O` 后毫无反应。
     pub fn toast(&mut self, msg: impl Into<String>, cx: &mut Context<Self>) {
-        cx.emit(RepoEvent::Toast(msg.into()));
+        cx.emit(RepoEvent::toast_info(msg));
+    }
+
+    /// 带语义类别的提示（失败/警告场景用，状态栏据此上色）。
+    pub fn toast_with(
+        &mut self,
+        msg: impl Into<String>,
+        kind: crate::workbench::status_bar::ToastKind,
+        cx: &mut Context<Self>,
+    ) {
+        cx.emit(RepoEvent::Toast(msg.into(), kind));
+    }
+
+    /// 尝试开始一个远程同步动作。已有同步在飞时返回 `false`，
+    /// 调用方应提示用户并放弃本次触发（不进写队列、不计数）。
+    pub fn try_begin_sync(&mut self, kind: SyncKind) -> bool {
+        if self.sync_in_flight.is_some() {
+            return false;
+        }
+        self.sync_in_flight = Some(kind);
+        true
+    }
+
+    /// 同步动作结束（成功或失败都调用）：清在飞标记。
+    /// 只清与自己同种的标记，避免迟到回调误清后来者的状态。
+    pub fn end_sync(&mut self, kind: SyncKind) {
+        if self.sync_in_flight == Some(kind) {
+            self.sync_in_flight = None;
+        }
     }
 
     /// 用真实仓库替换占位内容。所有派生状态一并重置。
@@ -903,13 +980,13 @@ impl StoreHandle {
                         crate::platform::undo_discard_shortcut_hint()
                     );
                     store.undo_ring.push(entry);
-                    cx.emit(RepoEvent::Toast(msg));
+                    cx.emit(RepoEvent::toast_success(msg));
                 }
                 DiscardOutcome::RestoredWithoutUndo => {
-                    cx.emit(RepoEvent::Toast(format!("已丢弃 {path_for_undo} 全部改动")));
+                    cx.emit(RepoEvent::toast_success(format!("已丢弃 {path_for_undo} 全部改动")));
                 }
                 DiscardOutcome::DeletedUntracked => {
-                    cx.emit(RepoEvent::Toast(format!(
+                    cx.emit(RepoEvent::toast_success(format!(
                         "已删除未跟踪文件 {path_for_undo}"
                     )));
                 }
@@ -999,7 +1076,7 @@ impl StoreHandle {
                     crate::platform::undo_discard_shortcut_hint()
                 );
                 store.undo_ring.push(entry);
-                cx.emit(RepoEvent::Toast(msg));
+                cx.emit(RepoEvent::toast_success(msg));
             },
         );
     }
@@ -1081,7 +1158,7 @@ impl StoreHandle {
                     crate::platform::undo_discard_shortcut_hint()
                 );
                 store.undo_ring.push(entry);
-                cx.emit(RepoEvent::Toast(msg));
+                cx.emit(RepoEvent::toast_success(msg));
             },
         );
     }
@@ -1095,7 +1172,7 @@ impl StoreHandle {
             cx,
             move |repo| repo.run_exclusive(|| repo.apply_patch(&entry.patch, false, false)),
             move |_, cx| {
-                cx.emit(RepoEvent::Toast(format!("已恢复：{label}")));
+                cx.emit(RepoEvent::toast_success(format!("已恢复：{label}")));
             },
         );
     }
@@ -1121,7 +1198,7 @@ impl StoreHandle {
                 if outcome.success {
                     store.commit_draft.clear();
                     store.amend_mode = false;
-                    cx.emit(RepoEvent::Toast(
+                    cx.emit(RepoEvent::toast_success(
                         crate::i18n::tr("Committed", "提交成功").to_string(),
                     ));
                 }
@@ -1169,7 +1246,7 @@ impl StoreHandle {
                 if outcome.success {
                     store.commit_draft.clear();
                     store.amend_mode = false;
-                    cx.emit(RepoEvent::Toast(
+                    cx.emit(RepoEvent::toast_success(
                         crate::i18n::tr("Committed and pushed", "提交并 Push 完成").to_string(),
                     ));
                 } else if outcome.stderr.starts_with(COMMIT_KEPT_PUSH_FAILED) {
@@ -1182,12 +1259,13 @@ impl StoreHandle {
     }
 
     pub fn push(&self, set_upstream: bool, cx: &mut Context<RepoStore>) {
-        self.spawn_logged_write(
+        self.spawn_logged_write_sync(
+            SyncKind::Push,
             cx,
             move |repo| repo.run_exclusive(|| repo.push(set_upstream)),
             |outcome, _, cx| {
                 if outcome.success {
-                    cx.emit(RepoEvent::Toast(
+                    cx.emit(RepoEvent::toast_success(
                         crate::i18n::tr("Pushed", "Push 完成").to_string(),
                     ));
                 }
@@ -1196,12 +1274,13 @@ impl StoreHandle {
     }
 
     pub fn pull(&self, strategy: PullStrategy, cx: &mut Context<RepoStore>) {
-        self.spawn_logged_write(
+        self.spawn_logged_write_sync(
+            SyncKind::Pull,
             cx,
             move |repo| repo.run_exclusive(|| repo.pull(strategy)),
             |outcome, _, cx| {
                 if outcome.success {
-                    cx.emit(RepoEvent::Toast(
+                    cx.emit(RepoEvent::toast_success(
                         crate::i18n::tr("Pulled", "Pull 完成").to_string(),
                     ));
                 }
@@ -1210,12 +1289,13 @@ impl StoreHandle {
     }
 
     pub fn fetch(&self, cx: &mut Context<RepoStore>) {
-        self.spawn_logged_write(
+        self.spawn_logged_write_sync(
+            SyncKind::Fetch,
             cx,
             move |repo| repo.run_exclusive(|| repo.fetch()),
             |outcome, _, cx| {
                 if outcome.success {
-                    cx.emit(RepoEvent::Toast(
+                    cx.emit(RepoEvent::toast_success(
                         crate::i18n::tr("Fetched", "Fetch 完成").to_string(),
                     ));
                 }
@@ -1232,7 +1312,7 @@ impl StoreHandle {
                 if outcome.success {
                     let handle = StoreHandle::from_store(store);
                     handle.refresh_branches(cx);
-                    cx.emit(RepoEvent::Toast(format!("已切换至分支 {name_for_toast}")));
+                    cx.emit(RepoEvent::toast_success(format!("已切换至分支 {name_for_toast}")));
                 }
             },
         );
@@ -1248,7 +1328,7 @@ impl StoreHandle {
                 if outcome.success {
                     let handle = StoreHandle::from_store(store);
                     handle.refresh_branches(cx);
-                    cx.emit(RepoEvent::Toast(format!("已切换至分支 {name_for_toast}")));
+                    cx.emit(RepoEvent::toast_success(format!("已切换至分支 {name_for_toast}")));
                 }
             },
         );
@@ -1294,7 +1374,7 @@ impl StoreHandle {
                 let handle = StoreHandle::from_store(store);
                 handle.refresh_branches(cx);
                 if outcome.success {
-                    cx.emit(RepoEvent::Toast(format!("已合并 {target_for_toast}")));
+                    cx.emit(RepoEvent::toast_success(format!("已合并 {target_for_toast}")));
                 }
                 // 冲突时 intentionally 不弹「失败」语气的提示：底部状态栏会显示
                 // in_progress_op 横幅，那才是用户需要的下一步指引。
@@ -1312,7 +1392,7 @@ impl StoreHandle {
                 let handle = StoreHandle::from_store(store);
                 handle.refresh_branches(cx);
                 if outcome.success {
-                    cx.emit(RepoEvent::Toast(format!("已变基到 {onto_for_toast}")));
+                    cx.emit(RepoEvent::toast_success(format!("已变基到 {onto_for_toast}")));
                 }
             },
         );
@@ -1353,7 +1433,7 @@ impl StoreHandle {
             move |outcome, store, cx| {
                 StoreHandle::from_store(store).refresh_branches(cx);
                 if outcome.success {
-                    cx.emit(RepoEvent::Toast(match mode {
+                    cx.emit(RepoEvent::toast_success(match mode {
                         flint_core::ResetMode::Hard => "已重置（工作区改动已丢弃）".to_string(),
                         _ => "已重置".to_string(),
                     }));
@@ -1382,7 +1462,7 @@ impl StoreHandle {
             },
             |outcome, store, cx| {
                 if outcome.success {
-                    cx.emit(RepoEvent::Toast(
+                    cx.emit(RepoEvent::toast_success(
                         crate::i18n::tr("Operation completed", "操作已完成").to_string(),
                     ));
                 }
@@ -1409,7 +1489,7 @@ impl StoreHandle {
             },
             |outcome, store, cx| {
                 if outcome.success {
-                    cx.emit(RepoEvent::Toast(
+                    cx.emit(RepoEvent::toast_success(
                         crate::i18n::tr("Operation aborted", "已中止当前操作").to_string(),
                     ));
                 }
@@ -1449,7 +1529,7 @@ impl StoreHandle {
                 if outcome.success {
                     let handle = StoreHandle::from_store(store);
                     handle.refresh_tags(cx);
-                    cx.emit(RepoEvent::Toast(format!("已创建标签 {name_for_toast}")));
+                    cx.emit(RepoEvent::toast_success(format!("已创建标签 {name_for_toast}")));
                 }
             },
         );
@@ -1475,7 +1555,7 @@ impl StoreHandle {
             move |repo| repo.run_exclusive(|| repo.push_tag(&name, remote.as_deref())),
             |outcome, _, cx| {
                 if outcome.success {
-                    cx.emit(RepoEvent::Toast(
+                    cx.emit(RepoEvent::toast_success(
                         crate::i18n::tr("Tag pushed", "标签已推送").to_string(),
                     ));
                 }
@@ -1489,7 +1569,8 @@ impl StoreHandle {
     /// 这个是 PushDialog 的完整路径（可选 remote、可勾 force-with-lease）。
     pub fn push_with_options(&self, opts: flint_core::PushOptions, cx: &mut Context<RepoStore>) {
         let lease = opts.force_with_lease;
-        self.spawn_logged_write(
+        self.spawn_logged_write_sync(
+            SyncKind::Push,
             cx,
             move |repo| repo.run_exclusive(|| repo.push_with_options(&opts)),
             move |outcome, store, cx| {
@@ -1499,7 +1580,7 @@ impl StoreHandle {
                     store.push_preview_refreshed = false;
                     let handle = StoreHandle::from_store(store);
                     handle.refresh_branches(cx);
-                    cx.emit(RepoEvent::Toast(if lease {
+                    cx.emit(RepoEvent::toast_success(if lease {
                         "已强制推送（--force-with-lease）".to_string()
                     } else {
                         "推送完成".to_string()
@@ -1531,7 +1612,7 @@ impl StoreHandle {
                     Err(err) => {
                         store.push_preview = None;
                         store.push_preview_refreshed = false;
-                        cx.emit(RepoEvent::Toast(humanize_error(&err)));
+                        cx.emit(RepoEvent::toast_error(humanize_error(&err)));
                     }
                 }
                 cx.notify();
@@ -1553,7 +1634,8 @@ impl StoreHandle {
             Some(name) => format!("git fetch --prune {name}"),
             None => "git fetch --all --prune".to_string(),
         };
-        self.spawn_write_with_result(
+        self.spawn_write_with_result_sync(
+            Some(SyncKind::Fetch),
             cmd,
             cx,
             move |repo| {
@@ -1653,6 +1735,25 @@ impl StoreHandle {
         F: FnOnce(&GitRepo) -> flint_core::Result<T> + Send + 'static,
         C: FnOnce(T, &mut RepoStore, &mut Context<RepoStore>) + 'static,
     {
+        self.spawn_write_with_result_sync(None, command, cx, work, on_ok);
+    }
+
+    /// 同 `spawn_write_with_result`，但完成时（成功或失败）清
+    /// `sync_in_flight`。开始标记由调用方在进入实体更新时用
+    /// `try_begin_sync` 置位——`StoreHandle` 拿不到实体状态，
+    /// 无法在这里做防重复判定。
+    fn spawn_write_with_result_sync<T, F, C>(
+        &self,
+        sync: Option<SyncKind>,
+        command: String,
+        cx: &mut Context<RepoStore>,
+        work: F,
+        on_ok: C,
+    ) where
+        T: Send + 'static,
+        F: FnOnce(&GitRepo) -> flint_core::Result<T> + Send + 'static,
+        C: FnOnce(T, &mut RepoStore, &mut Context<RepoStore>) + 'static,
+    {
         let Some(repo) = self.repo.clone() else {
             return;
         };
@@ -1671,6 +1772,9 @@ impl StoreHandle {
                     return;
                 }
                 store.pending_writes = store.pending_writes.saturating_sub(1);
+                if let Some(kind) = sync {
+                    store.end_sync(kind);
+                }
                 match res {
                     Ok(val) => {
                         cx.emit(RepoEvent::CommandFinished(CommandOutcome {
@@ -1697,7 +1801,7 @@ impl StoreHandle {
                             stderr,
                             duration_ms,
                         }));
-                        cx.emit(RepoEvent::Toast(humanize_error(&err)));
+                        cx.emit(RepoEvent::toast_error(humanize_error(&err)));
                     }
                 }
                 let handle = StoreHandle::new(ids, Some(repo_for_after));
@@ -1711,6 +1815,34 @@ impl StoreHandle {
 
     fn spawn_logged_write<F, C>(&self, cx: &mut Context<RepoStore>, work: F, on_done: C)
     where
+        F: FnOnce(&GitRepo) -> flint_core::Result<CommandOutcome> + Send + 'static,
+        C: FnOnce(&CommandOutcome, &mut RepoStore, &mut Context<RepoStore>) + 'static,
+    {
+        self.spawn_logged_write_sync_inner(None, cx, work, on_done);
+    }
+
+    /// 同步动作专用：完成时清 `sync_in_flight`（见
+    /// `spawn_write_with_result_sync` 的分工说明）。
+    fn spawn_logged_write_sync<F, C>(
+        &self,
+        kind: SyncKind,
+        cx: &mut Context<RepoStore>,
+        work: F,
+        on_done: C,
+    ) where
+        F: FnOnce(&GitRepo) -> flint_core::Result<CommandOutcome> + Send + 'static,
+        C: FnOnce(&CommandOutcome, &mut RepoStore, &mut Context<RepoStore>) + 'static,
+    {
+        self.spawn_logged_write_sync_inner(Some(kind), cx, work, on_done);
+    }
+
+    fn spawn_logged_write_sync_inner<F, C>(
+        &self,
+        sync: Option<SyncKind>,
+        cx: &mut Context<RepoStore>,
+        work: F,
+        on_done: C,
+    ) where
         F: FnOnce(&GitRepo) -> flint_core::Result<CommandOutcome> + Send + 'static,
         C: FnOnce(&CommandOutcome, &mut RepoStore, &mut Context<RepoStore>) + 'static,
     {
@@ -1730,6 +1862,9 @@ impl StoreHandle {
                     return;
                 }
                 store.pending_writes = store.pending_writes.saturating_sub(1);
+                if let Some(kind) = sync {
+                    store.end_sync(kind);
+                }
                 match res {
                     Ok(outcome) => {
                         on_done(&outcome, store, cx);
@@ -1741,7 +1876,7 @@ impl StoreHandle {
                                 .unwrap_or("命令执行失败")
                                 .trim()
                                 .to_string();
-                            cx.emit(RepoEvent::Toast(summary));
+                            cx.emit(RepoEvent::toast_error(summary));
                         }
                         cx.emit(RepoEvent::CommandFinished(outcome));
                     }
@@ -1758,7 +1893,7 @@ impl StoreHandle {
                             duration_ms: 0,
                         };
                         cx.emit(RepoEvent::CommandFinished(outcome));
-                        cx.emit(RepoEvent::Toast(humanize_error(&err)));
+                        cx.emit(RepoEvent::toast_error(humanize_error(&err)));
                     }
                 }
                 let handle = StoreHandle::new(ids, Some(repo_for_after));
@@ -1912,7 +2047,7 @@ impl StoreHandle {
                 })
             },
             move |store, cx| {
-                cx.emit(RepoEvent::Toast(format!("已写回 {path}")));
+                cx.emit(RepoEvent::toast_success(format!("已写回 {path}")));
                 let _ = store;
             },
         );
@@ -1952,7 +2087,7 @@ impl StoreHandle {
                     cx.notify();
                 }
                 Err(err) => {
-                    cx.emit(RepoEvent::Toast(humanize_error(&err)));
+                    cx.emit(RepoEvent::toast_error(humanize_error(&err)));
                 }
             })
             .ok();
@@ -1992,7 +2127,7 @@ impl StoreHandle {
                     cx.notify();
                 }
                 Err(err) => {
-                    cx.emit(RepoEvent::Toast(humanize_error(&err)));
+                    cx.emit(RepoEvent::toast_error(humanize_error(&err)));
                 }
             })
             .ok();
@@ -2037,7 +2172,7 @@ impl StoreHandle {
                         store.commit_detail = None;
                         store.commit_diffs_generation =
                             store.commit_diffs_generation.wrapping_add(1);
-                        cx.emit(RepoEvent::Toast(humanize_error(&err)));
+                        cx.emit(RepoEvent::toast_error(humanize_error(&err)));
                     }
                 }
             })
@@ -2063,7 +2198,7 @@ impl StoreHandle {
                     cx.notify();
                 }
                 Err(err) => {
-                    cx.emit(RepoEvent::Toast(humanize_error(&err)));
+                    cx.emit(RepoEvent::toast_error(humanize_error(&err)));
                 }
             })
             .ok();
@@ -2104,7 +2239,7 @@ impl StoreHandle {
                             stderr: String::new(),
                             duration_ms,
                         }));
-                        cx.emit(RepoEvent::Toast(format!("已解决并暂存 {path}")));
+                        cx.emit(RepoEvent::toast_success(format!("已解决并暂存 {path}")));
                     }
                     Err(err) => {
                         let msg = humanize_error(&err);
@@ -2117,7 +2252,7 @@ impl StoreHandle {
                             duration_ms,
                         }));
                         cx.emit(RepoEvent::MergeFailed(msg.clone()));
-                        cx.emit(RepoEvent::Toast(msg));
+                        cx.emit(RepoEvent::toast_error(msg));
                     }
                 }
                 let handle = StoreHandle::new(ids, Some(repo_for_after));
@@ -2189,12 +2324,12 @@ impl StoreHandle {
                             stderr: String::new(),
                             duration_ms,
                         }));
-                        cx.emit(RepoEvent::Toast(format!("已解决 {path}（二进制二选一）")));
+                        cx.emit(RepoEvent::toast_success(format!("已解决 {path}（二进制二选一）")));
                     }
                     Err(err) => {
                         let msg = humanize_error(&err);
                         cx.emit(RepoEvent::MergeFailed(msg.clone()));
-                        cx.emit(RepoEvent::Toast(msg));
+                        cx.emit(RepoEvent::toast_error(msg));
                     }
                 }
                 let handle = StoreHandle::new(ids, Some(repo_for_after));
@@ -2252,7 +2387,7 @@ impl StoreHandle {
             },
             |store, cx| {
                 StoreHandle::from_store(store).refresh_stashes(cx);
-                cx.emit(RepoEvent::Toast(
+                cx.emit(RepoEvent::toast_success(
                         crate::i18n::tr("Stash created", "已创建 Stash").to_string(),
                     ));
             },
@@ -2283,7 +2418,7 @@ impl StoreHandle {
                 if pop {
                     StoreHandle::from_store(store).refresh_stashes(cx);
                 }
-                cx.emit(RepoEvent::Toast(format!(
+                cx.emit(RepoEvent::toast_success(format!(
                     "已{} stash@{{{index}}}",
                     if pop { "弹出" } else { "应用" }
                 )));
@@ -2310,7 +2445,7 @@ impl StoreHandle {
             },
             move |store, cx| {
                 StoreHandle::from_store(store).refresh_stashes(cx);
-                cx.emit(RepoEvent::Toast(format!("已删除 stash@{{{index}}}")));
+                cx.emit(RepoEvent::toast_success(format!("已删除 stash@{{{index}}}")));
             },
         );
     }
@@ -2331,7 +2466,7 @@ impl StoreHandle {
                     store.stash_diff_generation = store.stash_diff_generation.wrapping_add(1);
                     cx.notify();
                 }
-                Err(err) => cx.emit(RepoEvent::Toast(humanize_error(&err))),
+                Err(err) => cx.emit(RepoEvent::toast_error(humanize_error(&err))),
             })
             .ok();
         })
@@ -3133,6 +3268,21 @@ mod tests {
         }
         store.status = Some(Arc::new(status));
         store
+    }
+
+    #[test]
+    fn sync_guard_rejects_concurrent_and_clears_on_end() {
+        let mut store = RepoStore::placeholder();
+        assert!(store.try_begin_sync(SyncKind::Fetch));
+        // 同种与异种同步都被拒：联网动作串行，不排队重复执行。
+        assert!(!store.try_begin_sync(SyncKind::Fetch));
+        assert!(!store.try_begin_sync(SyncKind::Push));
+        // 异种 end 不误清在飞标记。
+        store.end_sync(SyncKind::Push);
+        assert_eq!(store.sync_in_flight, Some(SyncKind::Fetch));
+        store.end_sync(SyncKind::Fetch);
+        assert_eq!(store.sync_in_flight, None);
+        assert!(store.try_begin_sync(SyncKind::Pull));
     }
 
     #[test]

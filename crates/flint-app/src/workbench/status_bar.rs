@@ -76,6 +76,39 @@ pub enum StatusBarEvent {
 
 impl EventEmitter<StatusBarEvent> for StatusBar {}
 
+/// Toast 语义类别：决定状态栏提示的底色与语义圆点色。
+///
+/// 此前所有 Toast 同一种选中蓝底，成功、警告与失败长得一样，
+/// 用户只能读文字区分。类别由发出方显式给出（见
+/// `RepoEvent::toast_success` 等构造器），不在渲染时按文案猜。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToastKind {
+    /// 中性信息（字号变化、模式提示）。
+    #[default]
+    Info,
+    /// 操作成功完成。
+    Success,
+    /// 可恢复的阻断（未打开仓库、面板不可用、重复触发）。
+    Warning,
+    /// 操作失败。
+    Error,
+}
+
+impl ToastKind {
+    /// （底色，语义圆点色）。正文一律用 `text`：四种底色都是
+    /// 已过 WCAG AA 的表面色（`selection_bg` / `diff_add_bg` /
+    /// `diff_hunk_bg` / `log_error`），语义只靠底色倾向 + 圆点
+    /// 表达，不拿语义色当正文色赌对比度。
+    pub fn style(self, colors: &theme::FlintEditColors) -> (Hsla, Hsla) {
+        match self {
+            ToastKind::Info => (colors.selection_bg, colors.accent),
+            ToastKind::Success => (colors.diff_add_bg, colors.success),
+            ToastKind::Warning => (colors.diff_hunk_bg, colors.warning),
+            ToastKind::Error => (colors.log_error, colors.danger),
+        }
+    }
+}
+
 /// 状态栏根视图。
 pub struct StatusBar {
     repo_store: Entity<RepoStore>,
@@ -85,8 +118,8 @@ pub struct StatusBar {
     pub degrade_reason: Option<String>,
     /// 最近一条失败命令的摘要，点击可展开底栏。
     pub last_failure: Option<String>,
-    /// 最近操作提示（Toast）。
-    pub toast: Option<String>,
+    /// 最近操作提示（Toast）及其语义类别。
+    pub toast: Option<(String, ToastKind)>,
     /// Toast 世代号：自动过期定时器靠它判断自己清的是不是当前这条，
     /// 避免旧定时器把新提示提前清掉。
     toast_generation: u64,
@@ -96,8 +129,10 @@ pub struct StatusBar {
     pub cursor: Option<(usize, usize)>,
     /// 是否正在加载状态。
     pub loading: bool,
-    /// 当前文件面包屑（项目名 › 目录 › 文件名）；无活动文件时为空。
+    /// 当前文件面包屑（项目名 › 目录 › 文件名，深层折叠）；无活动文件时为空。
     pub breadcrumb: String,
+    /// 未折叠的完整面包屑，悬停 Tooltip 用。
+    pub breadcrumb_full: String,
     /// 活动编辑器文件（相对路径）；面包屑优先用它，其次 Diff 路径。
     pub active_file: Option<String>,
     /// 编码选择器是否展开。
@@ -123,6 +158,7 @@ impl StatusBar {
             cursor: None,
             loading: false,
             breadcrumb: String::new(),
+            breadcrumb_full: String::new(),
             active_file: None,
             encoding_menu_open: false,
             pending_convert: None,
@@ -144,8 +180,8 @@ impl StatusBar {
     /// 状态栏，直到下一条提示把它顶掉，用户无从判断它是不是刚发生的
     /// （审计小问题「状态栏错误文案残留」的一半）。失败摘要
     /// （`last_failure`）不在此列：它由命令结果驱动，成功即清。
-    pub fn set_toast(&mut self, msg: String, cx: &mut Context<Self>) {
-        self.toast = Some(msg);
+    pub fn set_toast(&mut self, msg: String, kind: ToastKind, cx: &mut Context<Self>) {
+        self.toast = Some((msg, kind));
         self.toast_generation = self.toast_generation.wrapping_add(1);
         let generation = self.toast_generation;
         let executor = cx.background_executor().clone();
@@ -173,13 +209,12 @@ impl StatusBar {
         self.line_ending = store.active_line_ending.unwrap_or("").to_string();
         self.loading = store.loading_status;
         self.can_undo_discard = !store.undo_ring.is_empty();
-        self.breadcrumb = breadcrumb_label(
-            store
-                .root()
-                .and_then(|r| r.file_name().map(|n| n.to_string_lossy().into_owned()))
-                .as_deref(),
-            self.active_file.as_deref().or(store.active_path.as_deref()),
-        );
+        let project = store
+            .root()
+            .and_then(|r| r.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let active = self.active_file.as_deref().or(store.active_path.as_deref());
+        self.breadcrumb = breadcrumb_label(project.as_deref(), active);
+        self.breadcrumb_full = breadcrumb_full(project.as_deref(), active);
         self.degrade_reason = if store.large_file_mode {
             Some(tr("Large file mode", "大文件模式").to_string())
         } else {
@@ -202,9 +237,31 @@ pub fn encoding_label(encoding: &str, large_file: bool) -> String {
     encoding.to_string()
 }
 
+/// 面包屑最多直显的段数。超过则中间段折叠为 `…`：深层路径在
+/// 状态栏里全展开会挤掉右侧编码/光标信息，而定位真正需要的
+/// 只有项目、父目录与文件名。
+pub const BREADCRUMB_MAX_SEGMENTS: usize = 4;
+
 /// 面包屑标签：`项目 › 目录 › 文件`；无活动文件时只显示项目名，
-/// 两者皆无时为空串（状态栏不画）。
+/// 两者皆无时为空串（状态栏不画）。段数超过
+/// [`BREADCRUMB_MAX_SEGMENTS`] 时折叠为 `项目 › … › 父目录 › 文件`，
+/// 完整路径由渲染侧的 Tooltip 提供（见 `breadcrumb_full`）。
 pub fn breadcrumb_label(project: Option<&str>, active_path: Option<&str>) -> String {
+    let parts = breadcrumb_parts(project, active_path);
+    if parts.len() <= BREADCRUMB_MAX_SEGMENTS {
+        return parts.join(" › ");
+    }
+    let mut shown: Vec<&str> = vec![parts[0], "…"];
+    shown.extend(&parts[parts.len() - 2..]);
+    shown.join(" › ")
+}
+
+/// 未折叠的完整面包屑（Tooltip 用）。
+pub fn breadcrumb_full(project: Option<&str>, active_path: Option<&str>) -> String {
+    breadcrumb_parts(project, active_path).join(" › ")
+}
+
+fn breadcrumb_parts<'a>(project: Option<&'a str>, active_path: Option<&'a str>) -> Vec<&'a str> {
     let mut parts: Vec<&str> = Vec::new();
     if let Some(project) = project.filter(|p| !p.is_empty()) {
         parts.push(project);
@@ -212,7 +269,7 @@ pub fn breadcrumb_label(project: Option<&str>, active_path: Option<&str>) -> Str
     if let Some(path) = active_path.filter(|p| !p.is_empty()) {
         parts.extend(path.split('/').filter(|seg| !seg.is_empty()));
     }
-    parts.join(" › ")
+    parts
 }
 
 /// 光标位置标签（1-based）。
@@ -238,12 +295,20 @@ impl Render for StatusBar {
         let mut left = div().flex().flex_row().items_center().gap_3();
 
         if !self.breadcrumb.is_empty() {
-            left = left.child(
+            // 折叠后仍可能很长（长项目名/文件名）：限宽 + 省略号，
+            // 完整路径悬停可见，不挤压右侧状态信息。
+            left = left.child(attach_tooltip(
                 div()
+                    .id("statusbar-breadcrumb")
+                    .max_w(px(320.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_secondary)
                     .child(SharedString::from(self.breadcrumb.clone())),
-            );
+                self.breadcrumb_full.clone(),
+            ));
         }
 
         left = left.child(
@@ -287,14 +352,21 @@ impl Render for StatusBar {
             );
         }
 
-        if let Some(toast) = self.toast.clone() {
-            // 代次作动画 id：连续 Toast 每条都重播滑入。
+        if let Some((toast, kind)) = self.toast.clone() {
+            // 代次作动画 id：连续 Toast 每条都重播滑入。语义色：
+            // 底色倾向 + 圆点（见 `ToastKind::style`）。
+            let (bg, dot) = kind.style(&colors);
             let toast_el = div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1p5()
                     .px_2()
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                    .bg(colors.selection_bg)
+                    .bg(bg)
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text)
+                    .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(dot))
                     .child(SharedString::from(toast));
             left = left.child(motion::toast_in(
                 ElementId::NamedInteger("statusbar-toast".into(), self.toast_generation),
@@ -568,6 +640,51 @@ mod tests {
         assert_eq!(breadcrumb_label(Some("proj"), None), "proj");
         assert_eq!(breadcrumb_label(None, Some("a.txt")), "a.txt");
         assert_eq!(breadcrumb_label(None, None), "");
+    }
+
+    #[test]
+    fn breadcrumb_collapses_deep_paths_with_ellipsis() {
+        // 4 段以内直显；超过折叠中间段，保留项目/父目录/文件。
+        assert_eq!(
+            breadcrumb_label(Some("proj"), Some("a/b/c.rs")),
+            "proj › a › b › c.rs"
+        );
+        assert_eq!(
+            breadcrumb_label(Some("proj"), Some("a/b/c/d.rs")),
+            "proj › … › c › d.rs"
+        );
+        assert_eq!(
+            breadcrumb_label(None, Some("a/b/c/d/e.rs")),
+            "a › … › d › e.rs"
+        );
+        // 完整版不折叠，供 Tooltip。
+        assert_eq!(
+            breadcrumb_full(Some("proj"), Some("a/b/c/d.rs")),
+            "proj › a › b › c › d.rs"
+        );
+    }
+
+    #[test]
+    fn toast_kinds_have_distinct_semantic_styles() {
+        for palette in [
+            theme::FlintEditColors::darcula(),
+            theme::FlintEditColors::light(),
+        ] {
+            let styles: Vec<_> = [
+                ToastKind::Info,
+                ToastKind::Success,
+                ToastKind::Warning,
+                ToastKind::Error,
+            ]
+            .iter()
+            .map(|k| k.style(&palette))
+            .collect();
+            for i in 0..styles.len() {
+                for j in (i + 1)..styles.len() {
+                    assert_ne!(styles[i], styles[j], "Toast 语义样式必须可区分");
+                }
+            }
+        }
     }
 
     #[test]
