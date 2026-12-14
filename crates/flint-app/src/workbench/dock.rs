@@ -1188,7 +1188,7 @@ impl Workbench {
                 // 1-based 行号（内核搜索契约），这里 +1 转换。
                 let line = loc.line + 1;
                 let col = loc.col_utf16;
-                self.open_editor_at(path, line, col, window, cx);
+                self.open_editor_at_utf16(path, line, col, window, cx);
                 return;
             }
             // 多结果：开候选面板让用户选（决策 #39）。
@@ -1288,8 +1288,8 @@ impl Workbench {
             window,
             |this, _, event: &crate::workbench::DefinitionPickerEvent, window, cx| {
                 if let crate::workbench::DefinitionPickerEvent::Jump(loc) = event {
-                    // `SymbolLocation.line` 是 0-based，`open_editor_at` 要 1-based。
-                    this.open_editor_at(
+                    // `SymbolLocation.line` 是 0-based，`open_editor_at_utf16` 要 1-based。
+                    this.open_editor_at_utf16(
                         loc.file_path.clone(),
                         loc.line + 1,
                         loc.col_utf16,
@@ -1340,7 +1340,7 @@ impl Workbench {
         });
     }
 
-    /// 打开文件并跳转到指定行列（全局搜索结果、定义跳转共用）。
+    /// 打开文件并跳转到指定行列（全局搜索用 UTF-8 字节列）。
     pub fn open_editor_at(
         &mut self,
         path: String,
@@ -1349,14 +1349,31 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
+        if self.repo_store.read(cx).root().is_none() {
             return;
-        };
+        }
         self.tab_host.update(cx, |host, cx| {
             host.open_path_at(&path, line_number, column, window, cx);
         });
         self.show_editor(window, cx);
-        let _ = root;
+    }
+
+    /// 打开文件并跳转到指定行列（符号定义跳转用 UTF-16 码元列）。
+    pub fn open_editor_at_utf16(
+        &mut self,
+        path: String,
+        line_number: usize,
+        col_utf16: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.repo_store.read(cx).root().is_none() {
+            return;
+        }
+        self.tab_host.update(cx, |host, cx| {
+            host.open_path_at_utf16(&path, line_number, col_utf16, window, cx);
+        });
+        self.show_editor(window, cx);
     }
 
     /// 打开 Git Log 底部抽屉并确保历史已加载。

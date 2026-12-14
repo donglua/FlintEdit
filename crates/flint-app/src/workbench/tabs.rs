@@ -271,6 +271,47 @@ pub fn utf16_col_to_byte(line: &str, utf16_col: usize) -> usize {
     line.len()
 }
 
+/// 跳转列号的单位：全仓搜索给 UTF-8 字节偏移，Tree-sitter 符号定义给 UTF-16 码元偏移。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnUnit {
+    Utf8Byte(usize),
+    Utf16(usize),
+}
+
+/// 把不同来源的列偏移统一转换为 GPUI `Position.character` 所需的 UTF-16 码元偏移。
+pub fn resolve_utf16_column(text: &str, line_zero_based: usize, col: ColumnUnit) -> u32 {
+    let line_text = text.lines().nth(line_zero_based);
+    match col {
+        ColumnUnit::Utf8Byte(byte_col) => match line_text {
+            Some(line) => byte_col_to_utf16(line, byte_col) as u32,
+            None => byte_col as u32,
+        },
+        ColumnUnit::Utf16(u16_col) => match line_text {
+            Some(line) => u16_col.min(line.encode_utf16().count()) as u32,
+            None => u16_col as u32,
+        },
+    }
+}
+
+/// 判断是否允许执行文本编码转换，避免覆盖图片、二进制或草稿缓冲。
+pub(crate) fn can_convert_encoding(
+    showing_diff: bool,
+    is_scratch: bool,
+    is_image: bool,
+    is_binary: bool,
+) -> Result<(), &'static str> {
+    if showing_diff {
+        return Err("当前处于 Diff 视图，无法转换文件编码");
+    }
+    if is_scratch {
+        return Err("草稿缓冲区没有磁盘文件，无法转码");
+    }
+    if is_image || is_binary {
+        return Err("二进制或图片文件不支持编码转换");
+    }
+    Ok(())
+}
+
 /// 一次「光标处是什么」的快照。
 ///
 /// 抽成独立结构而不是在处理器里就地取，是为了让**符号提取**能脱离 GPUI
@@ -351,6 +392,7 @@ impl TabHost {
         if self.diff_view.is_some() {
             self.diff_open = true;
             self.showing_diff = true;
+            self.emit_active_tab(cx);
             cx.notify();
         }
     }
@@ -482,6 +524,7 @@ impl TabHost {
         });
         if activate_tab || self.tabs.tabs.len() == 1 {
             self.tabs.active = self.tabs.tabs.len() - 1;
+            self.showing_diff = false;
         }
         self.showing_diff = false;
         self.emit_active_tab(cx);
@@ -562,6 +605,7 @@ impl TabHost {
         });
         if activate_tab || self.tabs.tabs.len() == 1 {
             self.tabs.active = self.tabs.tabs.len() - 1;
+            self.showing_diff = false;
         }
         self.showing_diff = false;
         self.emit_active_tab(cx);
@@ -980,6 +1024,7 @@ impl TabHost {
         });
         if activate_tab || self.tabs.tabs.len() == 1 {
             self.tabs.active = self.tabs.tabs.len() - 1;
+            self.showing_diff = false;
         }
         self.evict_excess_editors(cx);
         self.emit_active_tab(cx);
@@ -1044,6 +1089,30 @@ impl TabHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_path_at_unit(path, line_number, ColumnUnit::Utf8Byte(column), window, cx);
+    }
+
+    /// 与 [`Self::open_path_at`] 相同，但列偏移已是 **UTF-16 码元偏移**（如符号定义跳转），
+    /// 不再做二次 UTF-8 → UTF-16 换算。
+    pub fn open_path_at_utf16(
+        &mut self,
+        path: &str,
+        line_number: usize,
+        col_utf16: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_path_at_unit(path, line_number, ColumnUnit::Utf16(col_utf16), window, cx);
+    }
+
+    fn open_path_at_unit(
+        &mut self,
+        path: &str,
+        line_number: usize,
+        col: ColumnUnit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // 用绑定的仓库根，而不是空 Path：空路径会让 `root.join(path)` 变成
         // 相对路径，读盘必然失败，表现为「点了搜索结果什么也没发生」。
         let Some(root) = self.repo_root.clone() else {
@@ -1058,19 +1127,8 @@ impl TabHost {
             return;
         };
         let line = line_number.saturating_sub(1) as u32;
-        // 字节偏移 → UTF-16 码元偏移。取该行原文来换算，因为换算依赖
-        // 行内实际字符（同一字节数在不同内容下对应的码元数不同）。
-        let line_text = editor
-            .read(cx)
-            .value()
-            .lines()
-            .nth(line as usize)
-            .map(str::to_string);
-        let character = match line_text.as_deref() {
-            Some(text) => byte_col_to_utf16(text, column) as u32,
-            // 拿不到行文本时退回原值：至少行号是对的，列可能偏但不 panic。
-            None => column as u32,
-        };
+        let text = editor.read(cx).value();
+        let character = resolve_utf16_column(&text, line as usize, col);
         editor.update(cx, |state, cx| {
             state.set_cursor_position(Position { line, character }, window, cx);
         });
@@ -1220,6 +1278,18 @@ impl TabHost {
                     return;
                 }
             };
+            if flint_core::binary::is_binary_bytes(&bytes) {
+                self.binary_views.insert(
+                    path.clone(),
+                    flint_core::binary::BinaryCard::from_bytes(&bytes, bytes.len() as u64),
+                );
+                if let Some(tab) = self.tabs.tabs.get_mut(index) {
+                    tab.lazy = None;
+                }
+                self.emit_active_tab(cx);
+                cx.notify();
+                return;
+            }
             let decoded = flint_core::text::encoding::detect_encoding(&bytes, None);
             let draft = self
                 .session_store
@@ -1309,9 +1379,10 @@ impl TabHost {
         }
         let closed_path = self.tabs.tabs[index].path.clone();
         self.tabs.close(index);
-        // 图片视图状态随 Tab 关闭释放，重开时重新探测文件头。
+        // 图片/二进制/Markdown 状态随 Tab 关闭释放。
         self.image_views.remove(&closed_path);
         self.binary_views.remove(&closed_path);
+        self.md_modes.remove(&closed_path);
         let active_is_lazy = self.tabs.active_tab().is_some_and(|t| {
             t.editor.is_none()
                 && !flint_core::image::is_image_path(&t.path)
@@ -1381,6 +1452,14 @@ impl TabHost {
             if let Some(new_path) = crate::workbench::file_tree::remap_prefix(&key, from, to) {
                 if let Some(card) = self.binary_views.remove(&key) {
                     self.binary_views.insert(new_path, card);
+                }
+            }
+        }
+        let md_keys: Vec<String> = self.md_modes.keys().cloned().collect();
+        for key in md_keys {
+            if let Some(new_path) = crate::workbench::file_tree::remap_prefix(&key, from, to) {
+                if let Some(mode) = self.md_modes.remove(&key) {
+                    self.md_modes.insert(new_path, mode);
                 }
             }
         }
@@ -1657,14 +1736,19 @@ impl TabHost {
         let Some(root) = self.repo_root.clone() else {
             return;
         };
-        let Some(tab) = self.tabs.tabs.get_mut(self.tabs.active) else {
+        let Some(tab) = self.tabs.tabs.get(self.tabs.active) else {
             return;
         };
-        if is_scratch_path(&tab.path) {
-            // 草稿缓冲区没有落盘位置，Convert 无意义。
-            cx.emit(TabHostEvent::Toast(
-                "草稿缓冲区没有磁盘文件，无法转码".to_string(),
-            ));
+        let is_image =
+            self.image_views.contains_key(&tab.path) || flint_core::image::is_image_path(&tab.path);
+        let is_binary = self.binary_views.contains_key(&tab.path);
+        if let Err(msg) = can_convert_encoding(
+            self.showing_diff,
+            is_scratch_path(&tab.path),
+            is_image,
+            is_binary,
+        ) {
+            cx.emit(TabHostEvent::Toast(msg.to_string()));
             return;
         }
 
@@ -1676,7 +1760,15 @@ impl TabHost {
             None => {
                 let full = root.join(&path);
                 match std::fs::read(&full) {
-                    Ok(bytes) => flint_core::text::encoding::detect_encoding(&bytes, None).text,
+                    Ok(bytes) => {
+                        if flint_core::binary::is_binary_bytes(&bytes) {
+                            cx.emit(TabHostEvent::Toast(
+                                "二进制文件不支持编码转换".to_string(),
+                            ));
+                            return;
+                        }
+                        flint_core::text::encoding::detect_encoding(&bytes, None).text
+                    }
                     Err(e) => {
                         cx.emit(TabHostEvent::Toast(format!("读取 {path} 失败：{e}")));
                         return;
@@ -1820,9 +1912,8 @@ impl TabHost {
             },
             lazy: None,
         });
-        if self.tabs.tabs.len() == 1 {
-            self.tabs.active = 0;
-        }
+        self.tabs.active = self.tabs.tabs.len() - 1;
+        self.showing_diff = false;
         self.emit_active_tab(cx);
         self.sync_blame_for_active(cx);
         cx.notify();
@@ -1897,6 +1988,16 @@ impl TabHost {
     }
 
     fn emit_active_tab(&self, cx: &mut Context<Self>) {
+        if self.showing_diff {
+            cx.emit(TabHostEvent::CursorChanged(None));
+            cx.emit(TabHostEvent::ActiveTabChanged {
+                path: None,
+                encoding: None,
+                line_ending: None,
+                large_file: false,
+            });
+            return;
+        }
         cx.emit(TabHostEvent::CursorChanged(self.active_cursor_position(cx)));
         if let Some(tab) = self.tabs.active_tab() {
             // 惰性 Tab 的编码/EOL 还没解码过（`encoding` 为空串）。
@@ -3257,5 +3358,26 @@ mod tests {
     fn utf16_to_byte_past_end_returns_len() {
         let line = "abc";
         assert_eq!(utf16_col_to_byte(line, 999), 3);
+    }
+
+    #[test]
+    fn resolve_utf16_column_does_not_double_convert_symbol_locations() {
+        let text = "const 中文变量 = 1;\n";
+        // "const " = 6 bytes, "中文" = 6 bytes -> UTF-8 byte col 12 corresponds to UTF-16 col 8.
+        assert_eq!(
+            resolve_utf16_column(text, 0, ColumnUnit::Utf8Byte(12)),
+            8
+        );
+        // SymbolLocation::col_utf16 is already 8: must remain 8, NOT be converted again.
+        assert_eq!(resolve_utf16_column(text, 0, ColumnUnit::Utf16(8)), 8);
+    }
+
+    #[test]
+    fn convert_encoding_guard_blocks_diff_image_binary_and_scratch() {
+        assert!(can_convert_encoding(true, false, false, false).is_err());
+        assert!(can_convert_encoding(false, true, false, false).is_err());
+        assert!(can_convert_encoding(false, false, true, false).is_err());
+        assert!(can_convert_encoding(false, false, false, true).is_err());
+        assert!(can_convert_encoding(false, false, false, false).is_ok());
     }
 }
