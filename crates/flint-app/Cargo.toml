@@ -83,7 +83,8 @@ features = [
 
 # AI 配置（里程碑 0 选型实测，见 docs/BENCHMARKS.md）：
 # - HTTP 用 ureq 同步阻塞客户端，关默认特性，只开 rustls-no-provider +
-#   webpki-roots，加密 provider 显式装 ring（不引入 aws-lc-rs）。
+#   platform-verifier（系统信任根，不内嵌 Mozilla 根证书表），
+#   加密 provider 显式装 ring（不引入 aws-lc-rs）。
 #   同步模型与现有后台线程调度一致，流式在后台线程逐块读 SSE，
 #   不需要常驻 async 运行时；未配置档案时不构造 Agent，零网络零线程。
 # - 钥匙串不用 keyring 聚合 crate（其 Secret Service 栈与现有依赖树
@@ -93,7 +94,7 @@ features = [
 [dependencies.ureq]
 version = "3.6"
 default-features = false
-features = ["rustls-no-provider", "rustls-webpki-roots"]
+features = ["rustls-no-provider", "platform-verifier"]
 
 [dependencies.rustls]
 version = "0.23"

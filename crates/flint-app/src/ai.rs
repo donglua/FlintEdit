@@ -352,7 +352,11 @@ fn install_ring_provider() {
 
 fn agent(timeout: Duration) -> ureq::Agent {
     install_ring_provider();
+    let tls = ureq::tls::TlsConfig::builder()
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
     ureq::Agent::config_builder()
+        .tls_config(tls)
         .timeout_global(Some(timeout))
         .http_status_as_error(false)
         // 不跟随重定向：避免鉴权头被带到另一主机；端点应填最终地址。

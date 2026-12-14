@@ -26,3 +26,16 @@ lto = true
 codegen-units = 1
 strip = "symbols"
 panic = "abort"
+
+# AI HTTP/TLS 栈按体积优化：这些 crate 不在渲染热路径，opt-level="z"
+# 实测显著减小包体积（见 docs/BENCHMARKS.md），性能影响可忽略。
+[profile.release.package.ureq]
+opt-level = "z"
+[profile.release.package.ureq-proto]
+opt-level = "z"
+[profile.release.package.rustls]
+opt-level = "z"
+[profile.release.package.rustls-webpki]
+opt-level = "z"
+[profile.release.package.ring]
+opt-level = "z"
