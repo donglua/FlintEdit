@@ -53,12 +53,15 @@ pub const UI_FONT_SIZE_MAX: f32 = 18.0;
 pub const MONO_FONT_SIZE_MIN: f32 = 11.0;
 pub const MONO_FONT_SIZE_MAX: f32 = 20.0;
 
+/// 字号默认值（px）：界面与编辑器同为 13，步进器「恢复默认」回到这里。
+pub const DEFAULT_FONT_SIZE_PX: f32 = 13.0;
+
 fn default_font_size() -> f32 {
-    13.0
+    DEFAULT_FONT_SIZE_PX
 }
 
 fn default_mono_font_size() -> f32 {
-    13.0
+    DEFAULT_FONT_SIZE_PX
 }
 
 fn default_inline_blame() -> bool {
@@ -232,12 +235,46 @@ pub enum SettingsCategory {
     Ai,
 }
 
+/// 分段控件键盘切换的下一选中下标（循环：到头绕回，
+/// 与选项数量少、左右键来回切的使用方式匹配）。
+pub fn segmented_next(current: usize, count: usize, delta: isize) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    (current as isize + delta).rem_euclid(count as isize) as usize
+}
+
+/// 字号步进器状态：`(可减小, 可增大, 已是默认值)`。
+/// 上下限禁用与「恢复默认」禁用都由它决定，渲染与点击守卫共用。
+pub fn font_stepper_state(value: f32, min: f32, max: f32, default: f32) -> (bool, bool, bool) {
+    (value > min, value < max, (value - default).abs() < f32::EPSILON)
+}
+
+/// 每个分类可键盘聚焦的控件数（外观：主题/语言/界面字号/
+/// 编辑器字号；Git：Pull 策略/行内 Blame；AI 区是表单，
+/// 焦点归输入框，不参与这套区位导航）。
+pub fn settings_zone_count(category: SettingsCategory) -> usize {
+    match category {
+        SettingsCategory::Appearance => 4,
+        SettingsCategory::Git => 2,
+        SettingsCategory::Ai => 0,
+    }
+}
+
+/// 键盘区位移动（Tab / 上下键）：循环绕回。
+pub fn next_settings_zone(current: usize, count: usize, delta: isize) -> usize {
+    segmented_next(current, count, delta)
+}
+
 pub struct SettingsModal {
     pub open: bool,
     pub focus: Option<FocusHandle>,
     settings: AppSettings,
     /// 当前选中的分类（跨开关保留，回到上次看的页）。
     category: SettingsCategory,
+    /// 键盘聚焦的控件区位（见 `settings_zone_count`）：
+    /// Tab / 上下键移动，左右键调整该控件的值。
+    kbd_zone: usize,
     /// 打开前焦点的往返状态机（与 BranchPopover 同一套写法）。
     overlay_focus: OverlayFocus,
     ai_draft: AiDraft,
@@ -259,6 +296,7 @@ impl SettingsModal {
             focus: None,
             settings: AppSettings::default(),
             category: SettingsCategory::default(),
+            kbd_zone: 0,
             overlay_focus: OverlayFocus::new(),
             ai_draft: AiDraft::default(),
             ai_inputs: Vec::new(),
@@ -365,6 +403,7 @@ impl SettingsModal {
         self.settings = AppSettings::load();
         self.custom_instructions = self.settings.ai.custom_instructions.clone();
         self.ai_draft = AiDraft::default();
+        self.kbd_zone = 0;
         self.plain_fallback_present = KeyVault::new().has_plain_fallback();
         self.sync_ai_inputs(window, cx);
         self.open = true;
@@ -400,173 +439,127 @@ impl SettingsModal {
     /// 主题选项行：6px 实心圆点 + 名称；选中时圆点为强调色。
     ///
     /// 返回 `Stateful<Div>` 而不是 `Div`：行首调了 `.id()`，而 `.id()`
-    /// 返回的就是 `Stateful`（Linux 编译失败后纠正）。
-    fn theme_row(
-        &self,
-        pref: ThemePreference,
-        label: &str,
-        colors: &theme::FlintEditColors,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let selected = self.settings.theme == pref;
-        div()
-            .id(ElementId::Name(SharedString::from(format!(
-                "settings-theme-{}",
-                pref.as_str()
-            ))))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .py_1p5()
-            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-            .cursor_pointer()
-            .text_size(px(crate::ui_kit::theme::ui_font_size()))
-            .text_color(if selected {
-                colors.text
-            } else {
-                colors.text_muted
-            })
-            .when(selected, |d| d.bg(colors.surface_active))
-            .when(!selected, |d| d.hover(|s| s.bg(colors.surface_hover)))
-            .child(
-                div()
-                    .w(px(6.))
-                    .h(px(6.))
-                    .rounded_full()
-                    .flex_shrink_0()
-                    .bg(if selected {
-                        colors.accent
-                    } else {
-                        colors.border
-                    }),
-            )
-            .child(SharedString::from(label.to_string()))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.settings.theme = pref;
-                let _ = this.settings.save();
-                cx.emit(SettingsEvent::ThemeChanged(pref));
-                cx.notify();
-            }))
+    /// 应用主题偏好（分段控件点击与键盘切换共用）。
+    fn apply_theme(&mut self, pref: ThemePreference, cx: &mut Context<Self>) {
+        if self.settings.theme == pref {
+            return;
+        }
+        self.settings.theme = pref;
+        let _ = self.settings.save();
+        cx.emit(SettingsEvent::ThemeChanged(pref));
+        cx.notify();
     }
 
-    /// 语言选项行（与主题行同一样式：6px 实心圆点 + 母语名称）。
-    ///
-    /// 点击后先更新全局语言再发事件：本模态窗随后的 `cx.notify`
-    /// 重渲染即按新语言出文案，`Workbench` 接事件后重建菜单并
-    /// 刷新其余面板。
-    fn language_row(
-        &self,
-        language: Language,
-        colors: &theme::FlintEditColors,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let selected = self.settings.language == language;
-        div()
-            .id(ElementId::Name(SharedString::from(format!(
-                "settings-language-{}",
-                language.as_str()
-            ))))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .py_1p5()
-            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-            .cursor_pointer()
-            .text_size(px(crate::ui_kit::theme::ui_font_size()))
-            .text_color(if selected {
-                colors.text
-            } else {
-                colors.text_muted
-            })
-            .when(selected, |d| d.bg(colors.surface_active))
-            .when(!selected, |d| d.hover(|s| s.bg(colors.surface_hover)))
-            .child(
-                div()
-                    .w(px(6.))
-                    .h(px(6.))
-                    .rounded_full()
-                    .flex_shrink_0()
-                    .bg(if selected {
-                        colors.accent
-                    } else {
-                        colors.border
-                    }),
-            )
-            .child(SharedString::from(language.native_name()))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.settings.language = language;
-                let _ = this.settings.save();
-                i18n::set_current(language);
-                cx.emit(SettingsEvent::LanguageChanged(language));
-                cx.notify();
-            }))
+    /// 应用界面语言：先更新全局语言再发事件，本模态窗随后的
+    /// 重渲染即按新语言出文案。
+    fn apply_language(&mut self, language: Language, cx: &mut Context<Self>) {
+        if self.settings.language == language {
+            return;
+        }
+        self.settings.language = language;
+        let _ = self.settings.save();
+        i18n::set_current(language);
+        cx.emit(SettingsEvent::LanguageChanged(language));
+        cx.notify();
     }
 
-    /// Pull 策略选项行（与主题行同一样式：6px 实心圆点 + 名称）。
-    fn pull_strategy_row(
+    /// 应用 Pull 策略。
+    fn apply_pull_strategy(&mut self, strategy: PullStrategy, cx: &mut Context<Self>) {
+        if self.settings.pull_strategy == strategy {
+            return;
+        }
+        self.settings.pull_strategy = strategy;
+        let _ = self.settings.save();
+        cx.notify();
+    }
+
+    /// 分段控件：一行等宽分段，选中段浮起（浮层底 + 描边 +
+    /// 半粗），未选中段弱化文字、悬停现底。键盘区位落在
+    /// 本控件时整组描边换强调色，提示左右键作用于此。
+    fn segmented<T>(
         &self,
-        strategy: PullStrategy,
-        label: &str,
+        id_prefix: &'static str,
+        options: &[(T, &'static str)],
+        current: T,
+        focused: bool,
         colors: &theme::FlintEditColors,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let selected = self.settings.pull_strategy == strategy;
-        div()
-            .id(ElementId::Name(SharedString::from(format!(
-                "settings-pull-{}",
-                strategy.as_str()
-            ))))
+        apply: fn(&mut Self, T, &mut Context<Self>),
+    ) -> Div
+    where
+        T: std::marker::Copy + PartialEq + 'static,
+    {
+        let mut row = div()
             .flex()
             .flex_row()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .py_1p5()
-            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-            .cursor_pointer()
-            .text_size(px(crate::ui_kit::theme::ui_font_size()))
-            .text_color(if selected {
-                colors.text
+            .gap_1()
+            .mx_2()
+            .mb_1()
+            .p_1()
+            .rounded(px(crate::ui_kit::theme::RADIUS_LG))
+            .bg(colors.surface_input)
+            .border_1()
+            .border_color(if focused {
+                colors.accent
             } else {
-                colors.text_muted
-            })
-            .when(selected, |d| d.bg(colors.surface_active))
-            .when(!selected, |d| d.hover(|s| s.bg(colors.surface_hover)))
-            .child(
+                colors.border_subtle
+            });
+        for (index, (value, label)) in options.iter().enumerate() {
+            let selected = *value == current;
+            let value = *value;
+            row = row.child(
                 div()
-                    .w(px(6.))
-                    .h(px(6.))
-                    .rounded_full()
-                    .flex_shrink_0()
-                    .bg(if selected {
-                        colors.accent
-                    } else {
-                        colors.border
-                    }),
-            )
-            .child(SharedString::from(label.to_string()))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.settings.pull_strategy = strategy;
-                let _ = this.settings.save();
-                cx.notify();
-            }))
+                    .id(ElementId::Name(SharedString::from(format!(
+                        "{id_prefix}-{index}"
+                    ))))
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px_2()
+                    .py_1p5()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                    .cursor_pointer()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                    .when(selected, |d| {
+                        d.bg(colors.surface_overlay)
+                            .border_1()
+                            .border_color(colors.border)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(colors.text)
+                    })
+                    .when(!selected, |d| {
+                        d.text_color(colors.text_muted)
+                            .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
+                    })
+                    .child(SharedString::from(label.to_string()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        apply(this, value, cx);
+                    })),
+            );
+        }
+        row
     }
 
     /// 行内 Blame 开关行（复选框 + 标签，点击整行切换）。
     fn inline_blame_row(
         &self,
+        focused: bool,
         colors: &theme::FlintEditColors,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         div()
             .id("settings-inline-blame")
+            .mx_2()
             .px_2()
             .py_1p5()
             .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+            .border_1()
+            .border_color(if focused {
+                colors.accent
+            } else {
+                transparent_black()
+            })
             .cursor_pointer()
             .hover(|s| s.bg(colors.surface_hover))
             .child(checkbox(
@@ -578,92 +571,182 @@ impl SettingsModal {
                 colors,
             ))
             .on_click(cx.listener(|this, _, _, cx| {
-                this.settings.inline_blame = !this.settings.inline_blame;
-                let _ = this.settings.save();
-                cx.emit(SettingsEvent::InlineBlameChanged(
-                    this.settings.inline_blame,
-                ));
-                cx.notify();
+                this.toggle_inline_blame(cx);
             }))
     }
 
-    /// 字号步进器行：标签 + [−] 数值 [+]，步长 1px，夹取到合法范围。
+    fn toggle_inline_blame(&mut self, cx: &mut Context<Self>) {
+        self.settings.inline_blame = !self.settings.inline_blame;
+        let _ = self.settings.save();
+        cx.emit(SettingsEvent::InlineBlameChanged(
+            self.settings.inline_blame,
+        ));
+        cx.notify();
+    }
+
+    /// 字号步进器行：标签 + 范围提示，右侧 [−] 数值 px [+]
+    /// 与「恢复默认」。到上下限时对应按钮禁用（弱化、无手型、
+    /// 点击无操作），已是默认值时恢复按钮禁用。
     fn font_stepper(
         &self,
         label: &str,
         current: f32,
         is_mono: bool,
+        focused: bool,
         colors: &theme::FlintEditColors,
         cx: &mut Context<Self>,
     ) -> Div {
+        let (min, max) = if is_mono {
+            (MONO_FONT_SIZE_MIN, MONO_FONT_SIZE_MAX)
+        } else {
+            (UI_FONT_SIZE_MIN, UI_FONT_SIZE_MAX)
+        };
+        let (can_dec, can_inc, is_default) =
+            font_stepper_state(current, min, max, DEFAULT_FONT_SIZE_PX);
+        let kind = if is_mono { "mono" } else { "ui" };
+
+        let step_button = |id: String,
+                           glyph: &'static str,
+                           enabled: bool,
+                           delta: f32,
+                           cx: &mut Context<Self>| {
+            div()
+                .id(ElementId::Name(SharedString::from(id)))
+                .w(px(26.))
+                .h(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                .border_1()
+                .border_color(colors.border_subtle)
+                .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                .when(enabled, |d| {
+                    d.bg(colors.surface_hover)
+                        .text_color(colors.text)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(colors.surface_active))
+                })
+                .when(!enabled, |d| {
+                    d.bg(colors.surface_input).text_color(colors.text_muted)
+                })
+                .child(glyph)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if enabled {
+                        this.step_font_size(is_mono, delta, cx);
+                    }
+                }))
+        };
+
         div()
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
+            .gap_3()
+            .mx_2()
             .px_2()
-            .py_1()
+            .py_1p5()
+            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+            .border_1()
+            .border_color(if focused {
+                colors.accent
+            } else {
+                transparent_black()
+            })
             .text_size(px(crate::ui_kit::theme::ui_font_size()))
             .text_color(colors.text)
-            .child(SharedString::from(label.to_string()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(SharedString::from(label.to_string()))
+                    .child(
+                        div()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .child(SharedString::from(format!("{min:.0}–{max:.0} px"))),
+                    ),
+            )
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_2()
+                    .child(step_button(
+                        format!("settings-font-{kind}-minus"),
+                        "−",
+                        can_dec,
+                        -1.0,
+                        cx,
+                    ))
                     .child(
                         div()
-                            .id(ElementId::Name(SharedString::from(format!(
-                                "settings-font-{}-minus",
-                                if is_mono { "mono" } else { "ui" }
-                            ))))
-                            .px_2()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                            .cursor_pointer()
-                            .bg(colors.surface_hover)
-                            .text_color(colors.text_muted)
-                            .child("−")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.step_font_size(is_mono, -1.0, cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .w(px(28.))
+                            .w(px(52.))
                             .flex()
                             .justify_center()
                             .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(colors.text)
-                            .child(SharedString::from(format!("{current:.0}"))),
+                            .child(SharedString::from(format!("{current:.0} px"))),
                     )
+                    .child(step_button(
+                        format!("settings-font-{kind}-plus"),
+                        "+",
+                        can_inc,
+                        1.0,
+                        cx,
+                    ))
                     .child(
                         div()
                             .id(ElementId::Name(SharedString::from(format!(
-                                "settings-font-{}-plus",
-                                if is_mono { "mono" } else { "ui" }
+                                "settings-font-{kind}-reset"
                             ))))
                             .px_2()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                            .cursor_pointer()
-                            .bg(colors.surface_hover)
-                            .text_color(colors.text_muted)
-                            .child("+")
+                            .py_1()
+                            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .when(!is_default, |d| {
+                                d.text_color(colors.accent_text)
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(colors.surface_hover))
+                            })
+                            .when(is_default, |d| d.text_color(colors.text_muted))
+                            .child(i18n::tr("Reset", "恢复默认"))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.step_font_size(is_mono, 1.0, cx);
+                                if !is_default {
+                                    this.reset_font_size(is_mono, cx);
+                                }
                             })),
                     ),
             )
     }
 
-    /// 字号步进（`delta` 为 ±1）：夹取、保存、发事件。
+    /// 字号步进（`delta` 为 ±1）：到界无操作（不保存、不发事件），
+    /// 其余夹取、保存、发事件。
     fn step_font_size(&mut self, is_mono: bool, delta: f32, cx: &mut Context<Self>) {
-        if is_mono {
-            self.settings.mono_font_size_px = (self.settings.mono_font_size_px + delta)
-                .clamp(MONO_FONT_SIZE_MIN, MONO_FONT_SIZE_MAX);
+        let (value, min, max) = if is_mono {
+            (
+                self.settings.mono_font_size_px,
+                MONO_FONT_SIZE_MIN,
+                MONO_FONT_SIZE_MAX,
+            )
         } else {
-            self.settings.font_size_px =
-                (self.settings.font_size_px + delta).clamp(UI_FONT_SIZE_MIN, UI_FONT_SIZE_MAX);
+            (
+                self.settings.font_size_px,
+                UI_FONT_SIZE_MIN,
+                UI_FONT_SIZE_MAX,
+            )
+        };
+        let next = (value + delta).clamp(min, max);
+        if (next - value).abs() < f32::EPSILON {
+            return;
+        }
+        if is_mono {
+            self.settings.mono_font_size_px = next;
+        } else {
+            self.settings.font_size_px = next;
         }
         let _ = self.settings.save();
         cx.emit(SettingsEvent::FontSizeChanged {
@@ -672,6 +755,86 @@ impl SettingsModal {
         });
         cx.notify();
     }
+
+    /// 字号恢复默认（13 px）；已是默认值时无操作。
+    fn reset_font_size(&mut self, is_mono: bool, cx: &mut Context<Self>) {
+        let value = if is_mono {
+            self.settings.mono_font_size_px
+        } else {
+            self.settings.font_size_px
+        };
+        if (value - DEFAULT_FONT_SIZE_PX).abs() < f32::EPSILON {
+            return;
+        }
+        if is_mono {
+            self.settings.mono_font_size_px = DEFAULT_FONT_SIZE_PX;
+        } else {
+            self.settings.font_size_px = DEFAULT_FONT_SIZE_PX;
+        }
+        let _ = self.settings.save();
+        cx.emit(SettingsEvent::FontSizeChanged {
+            ui: self.settings.font_size_px,
+            mono: self.settings.mono_font_size_px,
+        });
+        cx.notify();
+    }
+
+    /// 键盘左右键调整当前区位控件的值（分段切换 / 字号步进 /
+    /// 开关翻转），与点击走同一应用路径。
+    fn adjust_focused(&mut self, delta: isize, cx: &mut Context<Self>) {
+        match (self.category, self.kbd_zone) {
+            (SettingsCategory::Appearance, 0) => {
+                let options = [
+                    ThemePreference::System,
+                    ThemePreference::Dark,
+                    ThemePreference::Light,
+                ];
+                let current = options
+                    .iter()
+                    .position(|pref| *pref == self.settings.theme)
+                    .unwrap_or(0);
+                let next = options[segmented_next(current, options.len(), delta)];
+                self.apply_theme(next, cx);
+            }
+            (SettingsCategory::Appearance, 1) => {
+                let options = [Language::English, Language::SimplifiedChinese];
+                let current = options
+                    .iter()
+                    .position(|lang| *lang == self.settings.language)
+                    .unwrap_or(0);
+                let next = options[segmented_next(current, options.len(), delta)];
+                self.apply_language(next, cx);
+            }
+            (SettingsCategory::Appearance, 2) => {
+                self.step_font_size(false, delta as f32, cx);
+            }
+            (SettingsCategory::Appearance, 3) => {
+                self.step_font_size(true, delta as f32, cx);
+            }
+            (SettingsCategory::Git, 0) => {
+                let options = [PullStrategy::Merge, PullStrategy::Rebase];
+                let current = options
+                    .iter()
+                    .position(|strategy| *strategy == self.settings.pull_strategy)
+                    .unwrap_or(0);
+                let next = options[segmented_next(current, options.len(), delta)];
+                self.apply_pull_strategy(next, cx);
+            }
+            (SettingsCategory::Git, 1) => self.toggle_inline_blame(cx),
+            _ => {}
+        }
+    }
+
+    /// 键盘移动区位（Tab / 上下键），循环绕回。
+    fn move_kbd_zone(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let count = settings_zone_count(self.category);
+        if count == 0 {
+            return;
+        }
+        self.kbd_zone = next_settings_zone(self.kbd_zone, count, delta);
+        cx.notify();
+    }
+
 
     // ---- AI 档案 -------------------------------------------------------
 
@@ -1572,6 +1735,7 @@ impl SettingsModal {
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.category = category;
+                this.kbd_zone = 0;
                 // 切页回到内容顶部，避免沿用上一分类的滚动位置。
                 this.scroll.scroll_to_top_of_item(0);
                 cx.notify();
@@ -1631,7 +1795,7 @@ impl Render for SettingsModal {
                         div()
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
-                            .child(i18n::tr("Esc to close", "Esc 关闭")),
+                            .child(i18n::tr("Tab / arrows to adjust · Esc to close", "Tab / 方向键调整 · Esc 关闭")),
                     )
                     .child(
                         div()
@@ -1669,14 +1833,23 @@ impl Render for SettingsModal {
                 .child(Self::group_card(
                     vec![
                         Self::section_title(i18n::tr("Theme", "主题"), &colors).into_any_element(),
-                        self.theme_row(ThemePreference::System, i18n::tr("Follow System", "跟随系统"), &colors, cx)
-                            .into_any_element(),
-                        Self::row_divider(&colors).into_any_element(),
-                        self.theme_row(ThemePreference::Dark, i18n::tr("Dark", "深色"), &colors, cx)
-                            .into_any_element(),
-                        Self::row_divider(&colors).into_any_element(),
-                        self.theme_row(ThemePreference::Light, i18n::tr("Light", "浅色"), &colors, cx)
-                            .into_any_element(),
+                        self.segmented(
+                            "settings-theme",
+                            &[
+                                (
+                                    ThemePreference::System,
+                                    i18n::tr("Follow System", "跟随系统"),
+                                ),
+                                (ThemePreference::Dark, i18n::tr("Dark", "深色")),
+                                (ThemePreference::Light, i18n::tr("Light", "浅色")),
+                            ],
+                            settings.theme,
+                            self.kbd_zone == 0,
+                            &colors,
+                            cx,
+                            Self::apply_theme,
+                        )
+                        .into_any_element(),
                     ],
                     &colors,
                 ))
@@ -1684,24 +1857,43 @@ impl Render for SettingsModal {
                     vec![
                         Self::section_title(i18n::tr("Language", "语言"), &colors)
                             .into_any_element(),
-                        self.language_row(Language::English, &colors, cx)
-                            .into_any_element(),
-                        Self::row_divider(&colors).into_any_element(),
-                        self.language_row(Language::SimplifiedChinese, &colors, cx)
-                            .into_any_element(),
+                        self.segmented(
+                            "settings-language",
+                            &[
+                                (Language::English, Language::English.native_name()),
+                                (
+                                    Language::SimplifiedChinese,
+                                    Language::SimplifiedChinese.native_name(),
+                                ),
+                            ],
+                            settings.language,
+                            self.kbd_zone == 1,
+                            &colors,
+                            cx,
+                            Self::apply_language,
+                        )
+                        .into_any_element(),
                     ],
                     &colors,
                 ))
                 .child(Self::group_card(
                     vec![
                         Self::section_title(i18n::tr("Font Size", "字号"), &colors).into_any_element(),
-                        self.font_stepper(i18n::tr("Interface Font", "界面字号"), settings.font_size_px, false, &colors, cx)
-                            .into_any_element(),
+                        self.font_stepper(
+                            i18n::tr("Interface Font", "界面字号"),
+                            settings.font_size_px,
+                            false,
+                            self.kbd_zone == 2,
+                            &colors,
+                            cx,
+                        )
+                        .into_any_element(),
                         Self::row_divider(&colors).into_any_element(),
                         self.font_stepper(
                             i18n::tr("Editor Font", "编辑器字号"),
                             settings.mono_font_size_px,
                             true,
+                            self.kbd_zone == 3,
                             &colors,
                             cx,
                         )
@@ -1718,11 +1910,22 @@ impl Render for SettingsModal {
                 .child(Self::group_card(
                     vec![
                         Self::section_title(i18n::tr("Pull Strategy", "Pull 策略"), &colors).into_any_element(),
-                        self.pull_strategy_row(PullStrategy::Merge, i18n::tr("Merge", "合并（Merge）"), &colors, cx)
-                            .into_any_element(),
-                        Self::row_divider(&colors).into_any_element(),
-                        self.pull_strategy_row(PullStrategy::Rebase, i18n::tr("Rebase", "变基（Rebase）"), &colors, cx)
-                            .into_any_element(),
+                        self.segmented(
+                            "settings-pull",
+                            &[
+                                (PullStrategy::Merge, i18n::tr("Merge", "合并（Merge）")),
+                                (
+                                    PullStrategy::Rebase,
+                                    i18n::tr("Rebase", "变基（Rebase）"),
+                                ),
+                            ],
+                            settings.pull_strategy,
+                            self.kbd_zone == 0,
+                            &colors,
+                            cx,
+                            Self::apply_pull_strategy,
+                        )
+                        .into_any_element(),
                         div()
                             .px_2()
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
@@ -1735,7 +1938,8 @@ impl Render for SettingsModal {
                 .child(Self::group_card(
                     vec![
                         Self::section_title(i18n::tr("Inline Blame", "行内 Blame"), &colors).into_any_element(),
-                        self.inline_blame_row(&colors, cx).into_any_element(),
+                        self.inline_blame_row(self.kbd_zone == 1, &colors, cx)
+                            .into_any_element(),
                         div()
                             .px_2()
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
@@ -1795,22 +1999,61 @@ impl Render for SettingsModal {
             card = card.track_focus(focus);
         }
         card = card.on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-            match ev.keystroke.key.as_str() {
-                "escape" => {
-                    cx.stop_propagation();
-                    if this.ai_input_focused {
-                        this.ai_input_focused = false;
-                        if let Some(focus) = &this.focus {
-                            focus.focus(window, cx);
-                        }
-                    } else {
-                        this.hide_and_restore(window, cx);
+            // Esc 永远关闭（AI 输入框聚焦时先退回卡片焦点）。
+            if ev.keystroke.key == "escape" {
+                cx.stop_propagation();
+                if this.ai_input_focused {
+                    this.ai_input_focused = false;
+                    if let Some(focus) = &this.focus {
+                        focus.focus(window, cx);
                     }
-                    cx.notify();
+                } else {
+                    this.hide_and_restore(window, cx);
                 }
-                "enter" if !this.ai_input_focused => {
+                cx.notify();
+                return;
+            }
+            // AI 输入框聚焦时键盘归输入框；AI 分类本身是表单，
+            // 回车关闭沿用旧行为。外观 / Git 分类走区位导航：
+            // Tab 与上下键移动控件，左右键调整值，回车/空格
+            // 激活开关类控件（分段与步进已即时生效）。
+            if this.ai_input_focused {
+                return;
+            }
+            if this.category == SettingsCategory::Ai {
+                if ev.keystroke.key == "enter" {
                     this.hide_and_restore(window, cx);
                     cx.notify();
+                }
+                return;
+            }
+            match ev.keystroke.key.as_str() {
+                "tab" => {
+                    cx.stop_propagation();
+                    let delta = if ev.keystroke.modifiers.shift { -1 } else { 1 };
+                    this.move_kbd_zone(delta, cx);
+                }
+                "down" => {
+                    cx.stop_propagation();
+                    this.move_kbd_zone(1, cx);
+                }
+                "up" => {
+                    cx.stop_propagation();
+                    this.move_kbd_zone(-1, cx);
+                }
+                "left" | "-" => {
+                    cx.stop_propagation();
+                    this.adjust_focused(-1, cx);
+                }
+                "right" | "+" | "=" => {
+                    cx.stop_propagation();
+                    this.adjust_focused(1, cx);
+                }
+                "enter" | "space" => {
+                    cx.stop_propagation();
+                    if this.category == SettingsCategory::Git && this.kbd_zone == 1 {
+                        this.toggle_inline_blame(cx);
+                    }
                 }
                 _ => {}
             }
@@ -2008,5 +2251,39 @@ mod tests {
         let palette = theme::FlintEditColors::darcula();
         let _ = overlay_card(vec![], &palette);
         let _ = overlay_backdrop(&palette);
+    }
+
+    #[test]
+    fn segmented_next_wraps_both_ways() {
+        assert_eq!(segmented_next(0, 3, 1), 1);
+        assert_eq!(segmented_next(2, 3, 1), 0, "到末段绕回首段");
+        assert_eq!(segmented_next(0, 3, -1), 2, "首段左移绕到末段");
+        assert_eq!(segmented_next(0, 0, 1), 0, "空选项不 panic");
+    }
+
+    #[test]
+    fn font_stepper_state_bounds_and_default() {
+        assert_eq!(
+            font_stepper_state(13.0, UI_FONT_SIZE_MIN, UI_FONT_SIZE_MAX, DEFAULT_FONT_SIZE_PX),
+            (true, true, true)
+        );
+        assert_eq!(
+            font_stepper_state(UI_FONT_SIZE_MIN, UI_FONT_SIZE_MIN, UI_FONT_SIZE_MAX, DEFAULT_FONT_SIZE_PX),
+            (false, true, false)
+        );
+        assert_eq!(
+            font_stepper_state(MONO_FONT_SIZE_MAX, MONO_FONT_SIZE_MIN, MONO_FONT_SIZE_MAX, DEFAULT_FONT_SIZE_PX),
+            (true, false, false)
+        );
+    }
+
+    #[test]
+    fn settings_zones_per_category_and_wrap() {
+        assert_eq!(settings_zone_count(SettingsCategory::Appearance), 4);
+        assert_eq!(settings_zone_count(SettingsCategory::Git), 2);
+        assert_eq!(settings_zone_count(SettingsCategory::Ai), 0);
+        assert_eq!(next_settings_zone(3, 4, 1), 0);
+        assert_eq!(next_settings_zone(0, 4, -1), 3);
+        assert_eq!(next_settings_zone(0, 0, 1), 0);
     }
 }
