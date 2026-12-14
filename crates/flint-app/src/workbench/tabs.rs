@@ -104,6 +104,38 @@ pub fn close_active_target(
     }
 }
 
+/// Tab 右键菜单的批量关闭动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabCloseAction {
+    /// 只关被右键的 Tab。
+    Close,
+    /// 关除被右键 Tab 外的全部文件 Tab。
+    CloseOthers,
+    /// 关被右键 Tab 右侧的全部文件 Tab。
+    CloseToRight,
+    /// 关全部文件 Tab。
+    CloseAll,
+}
+
+/// 一次批量关闭要关的下标集合，**从大到小**排列。
+///
+/// 降序是契约的一部分：逐个 `close(i)` 时先关后面的，
+/// 前面的下标不移位，集合里的每个下标在轮到它时仍然有效。
+/// 越界的 `index` 返回空集（菜单打开后 Tab 可能已被关掉）。
+pub fn tab_close_set(action: TabCloseAction, index: usize, tab_count: usize) -> Vec<usize> {
+    if index >= tab_count {
+        return Vec::new();
+    }
+    let mut set: Vec<usize> = match action {
+        TabCloseAction::Close => vec![index],
+        TabCloseAction::CloseOthers => (0..tab_count).filter(|&i| i != index).collect(),
+        TabCloseAction::CloseToRight => (index + 1..tab_count).collect(),
+        TabCloseAction::CloseAll => (0..tab_count).collect(),
+    };
+    set.sort_unstable_by(|a, b| b.cmp(a));
+    set
+}
+
 /// Blame 行的分组信息：连续同 oid 的行构成一组。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlameRowMeta {
@@ -1760,6 +1792,17 @@ impl TabHost {
         }
     }
 
+    /// 执行 Tab 右键菜单的批量关闭（集合与顺序见 [`tab_close_set`]）。
+    ///
+    /// 逐个走 [`Self::close`]：图片 / 二进制 / Markdown 状态清理、
+    /// 激活下标修正与状态栏同步都只有一份实现。脏 Tab 与单关
+    /// 同语义（草稿已防抖落盘，关闭不丢内容）。
+    pub fn close_tabs(&mut self, action: TabCloseAction, index: usize, cx: &mut Context<Self>) {
+        for i in tab_close_set(action, index, self.tabs.tabs.len()) {
+            self.close(i, cx);
+        }
+    }
+
     /// 按方向（`+1` 下一个 / `-1` 上一个）在 Diff 与已打开文件 Tab 间循环切换。
     pub fn step_tab(&mut self, delta: isize, window: Option<&mut Window>, cx: &mut Context<Self>) {
         match next_tab_target(
@@ -3103,6 +3146,72 @@ impl TabHost {
     }
 }
 
+/// 构造文件 Tab 的右键菜单：关闭 / 关闭其他 / 关闭右侧 / 关闭全部。
+///
+/// `PopupMenuItem::on_click` 拿到的是 `&mut App` 与窗口，没有
+/// `Context<TabHost>`；与文件树右键菜单同一解法：捕获宿主的
+/// `WeakEntity`，回调里 `update` 回宿主执行并恢复焦点——被关
+/// Tab 的编辑器卸载后焦点路径为空，不恢复则全局快捷键失效。
+/// 下标是渲染时快照：菜单打开期间 Tab 集合若已变化，
+/// `tab_close_set` 的越界守卫保证不误关。
+fn tab_context_menu(
+    weak: WeakEntity<TabHost>,
+    index: usize,
+    tab_count: usize,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu {
+    move |menu, _window, _app| {
+        let item = |label: &'static str, action: TabCloseAction, disabled: bool| {
+            let weak = weak.clone();
+            PopupMenuItem::new(label)
+                .disabled(disabled)
+                .on_click(move |_, window, app| {
+                    if let Some(host) = weak.upgrade() {
+                        host.update(app, |host, cx| {
+                            host.close_tabs(action, index, cx);
+                            host.focus_active_content(window, cx);
+                        });
+                    }
+                })
+        };
+        menu.item(item(tr("Close", "关闭"), TabCloseAction::Close, false))
+            .separator()
+            .item(item(
+                tr("Close Others", "关闭其他"),
+                TabCloseAction::CloseOthers,
+                tab_count <= 1,
+            ))
+            .item(item(
+                tr("Close Tabs to the Right", "关闭右侧标签页"),
+                TabCloseAction::CloseToRight,
+                index + 1 >= tab_count,
+            ))
+            .item(item(
+                tr("Close All", "关闭全部"),
+                TabCloseAction::CloseAll,
+                false,
+            ))
+    }
+}
+
+/// Diff 芯片的右键菜单：只有「关闭」——批量关闭只作用于文件 Tab，
+/// Diff 内容由变更列表驱动，不随文件 Tab 一起关。
+fn diff_tab_context_menu(
+    weak: WeakEntity<TabHost>,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu {
+    move |menu, _window, _app| {
+        let weak = weak.clone();
+        menu.item(
+            PopupMenuItem::new(tr("Close", "关闭")).on_click(move |_, window, app| {
+                if let Some(host) = weak.upgrade() {
+                    host.update(app, |host, cx| {
+                        host.close_diff(cx);
+                        host.focus_active_content(window, cx);
+                    });
+                }
+            }),
+        )
+    }
+}
 
 impl Render for TabHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3233,6 +3342,15 @@ impl Render for TabHost {
                     this.show_diff(cx);
                     this.focus_active_content(window, cx);
                 }))
+                // 中键关闭与右键菜单，与文件 Tab 同规则。
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.close_diff(cx);
+                        this.focus_active_content(window, cx);
+                    }),
+                )
                 .child(file_badge_element("±", theme::diff_badge_bg()))
                 .child(
                     div()
@@ -3270,6 +3388,8 @@ impl Render for TabHost {
             } else {
                 chip.hover(|s| s.bg(colors.surface_hover))
             };
+            // context_menu 返回包装元素，样式链必须在它之前完成。
+            let chip = chip.context_menu(diff_tab_context_menu(cx.weak_entity()));
             scroll_area = scroll_area.child(motion::fade_in("tab-diff-in", motion::TAB_IN, chip));
         }
 
@@ -3362,6 +3482,16 @@ impl Render for TabHost {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.activate(i, Some(window), cx);
                 }))
+                // 中键直接关闭（不先激活）：与关闭按钮同语义，
+                // 脏 Tab 的草稿已落盘。右键菜单见 `tab_context_menu`。
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.close(i, cx);
+                        this.focus_active_content(window, cx);
+                    }),
+                )
                 .child(file_badge_element(&badge_label, badge_bg))
                 .child(
                     div()
@@ -3383,6 +3513,12 @@ impl Render for TabHost {
             } else {
                 tab_el.hover(|s| s.bg(colors.surface_hover))
             };
+            // context_menu 返回包装元素，样式链必须在它之前完成。
+            let tab_el = tab_el.context_menu(tab_context_menu(
+                cx.weak_entity(),
+                i,
+                self.tabs.tabs.len(),
+            ));
             scroll_area = scroll_area.child(motion::fade_in(
                 ElementId::Name(SharedString::from(format!("tab-in-{}", tab.path))),
                 motion::TAB_IN,
@@ -4081,6 +4217,28 @@ mod tests {
         assert_eq!(close_active_target(false, 0, 0), CloseActiveTarget::None);
         // 无文件 Tab 但 Diff 已打开时仍可关 Diff 回空状态。
         assert_eq!(close_active_target(true, 0, 0), CloseActiveTarget::Diff);
+    }
+
+    #[test]
+    fn tab_close_set_is_descending_and_guarded() {
+        // 降序：逐个关闭时下标不移位。
+        assert_eq!(tab_close_set(TabCloseAction::Close, 2, 5), vec![2]);
+        assert_eq!(
+            tab_close_set(TabCloseAction::CloseOthers, 2, 5),
+            vec![4, 3, 1, 0]
+        );
+        assert_eq!(
+            tab_close_set(TabCloseAction::CloseToRight, 2, 5),
+            vec![4, 3]
+        );
+        assert_eq!(
+            tab_close_set(TabCloseAction::CloseAll, 2, 5),
+            vec![4, 3, 2, 1, 0]
+        );
+        // 最右侧关闭右侧为空集；越界下标（菜单快照过期）不误关。
+        assert!(tab_close_set(TabCloseAction::CloseToRight, 4, 5).is_empty());
+        assert!(tab_close_set(TabCloseAction::CloseAll, 5, 5).is_empty());
+        assert!(tab_close_set(TabCloseAction::Close, 0, 0).is_empty());
     }
 
     #[test]
