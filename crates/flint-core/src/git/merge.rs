@@ -568,8 +568,25 @@ impl GitRepo {
 
     /// 写回解决后的内容并标记为已解决。
     pub fn resolve_merge(&self, path: &str, content: &str) -> Result<()> {
+        let rel = std::path::Path::new(path);
+        if path.trim().is_empty()
+            || rel.is_absolute()
+            || rel.components().any(|c| {
+                matches!(
+                    c,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
+        {
+            return Err(GitError::CommandFailed {
+                code: None,
+                stderr: format!("非法的合并路径 `{path}`：必须在仓库根目录下"),
+            });
+        }
         self.run_exclusive(|| {
-            let full = self.root().join(path);
+            let full = self.root().join(rel);
             if let Some(parent) = full.parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -1211,5 +1228,18 @@ mod tests {
         assert_eq!(repo.status().unwrap().conflicted_count(), 0);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_merge_rejects_path_traversal_and_absolute_paths() {
+        let repo_dir = ConflictRepo::new("resolve_traversal");
+        repo_dir.write("a.txt", "a\n");
+        repo_dir.commit_all("init");
+        let repo = repo_dir.open();
+
+        assert!(repo.resolve_merge("../escape.txt", "x").is_err());
+        assert!(repo.resolve_merge("sub/../../escape.txt", "x").is_err());
+        assert!(repo.resolve_merge("/tmp/escape.txt", "x").is_err());
+        assert!(repo.resolve_merge("", "x").is_err());
     }
 }

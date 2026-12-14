@@ -79,6 +79,11 @@ pub(crate) fn inject_noninteractive_env(cmd: &mut Command) {
         .env("GCM_INTERACTIVE", "never")
         .env("SSH_ASKPASS", "echo")
         .env("SSH_ASKPASS_REQUIRE", "never")
+        // 锁定消息语言为英文，避免非英文系统下 git 本地化提示导致
+        // `read_index_blob` / `history_page` / `merge` 等错误匹配失效；
+        // 不设 `LC_ALL` / `LC_CTYPE` 以保留 UTF-8 文件名处理。
+        .env("LC_MESSAGES", "C")
+        .env("LANGUAGE", "C")
         // 编辑器一律置为 `true`：它是会立即以 0 退出的空操作。
         //
         // 没有这两行时，以下命令会在 GUI 进程里**永久挂死**——它们都可能在
@@ -505,14 +510,21 @@ impl GitRepo {
         rel_path: &str,
         edited_text: &str,
     ) -> Result<Option<FileDiff>> {
+        static MEMDIFF_SEQ: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0);
+        struct TempDirGuard(PathBuf);
+        impl Drop for TempDirGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
         let base_bytes = self.read_index_blob(rel_path)?.unwrap_or_default();
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
+        let seq = MEMDIFF_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp_dir =
-            std::env::temp_dir().join(format!("flint_memdiff_{}_{}", std::process::id(), nonce));
+            std::env::temp_dir().join(format!("flint_memdiff_{}_{}", std::process::id(), seq));
         std::fs::create_dir_all(&tmp_dir)?;
+        let _guard = TempDirGuard(tmp_dir.clone());
         let old_path = tmp_dir.join("old");
         let new_path = tmp_dir.join("new");
         std::fs::write(&old_path, &base_bytes)?;
@@ -529,7 +541,7 @@ impl GitRepo {
         .arg(&old_path)
         .arg(&new_path);
         let output = self.run_command(cmd, TimeoutClass::Read, &["diff", "--no-index"])?;
-        let _ = std::fs::remove_dir_all(&tmp_dir);
+        drop(_guard);
 
         // `git diff --no-index` 有差异时退出码为 1，无差异为 0，>1 才是真错误。
         if !output.status.success() && output.status.code() != Some(1) {
@@ -541,10 +553,19 @@ impl GitRepo {
         let raw = String::from_utf8(output.stdout)?;
         let mut parsed = parse_unified_diff(&raw);
         if let Some(mut diff) = parsed.pop() {
-            // `--no-index` 给出的路径是临时文件名，必须改回仓库相对路径，
-            // 否则行级暂存合成的补丁头会指向 `/var/folders/.../new`。
+            // `--no-index` 给出的路径是临时文件名，必须连同 `raw_headers` 一起改回
+            // 仓库相对路径，否则行级暂存合成的补丁头仍会指向 `/var/folders/.../new`。
             diff.old_path = rel_path.to_string();
             diff.new_path = rel_path.to_string();
+            for hdr in &mut diff.raw_headers {
+                if hdr.starts_with("diff --git ") {
+                    *hdr = format!("diff --git a/{rel_path} b/{rel_path}");
+                } else if hdr.starts_with("--- ") && hdr != "--- /dev/null" {
+                    *hdr = format!("--- a/{rel_path}");
+                } else if hdr.starts_with("+++ ") && hdr != "+++ /dev/null" {
+                    *hdr = format!("+++ b/{rel_path}");
+                }
+            }
             return Ok(Some(diff));
         }
         Ok(None)
@@ -1973,6 +1994,18 @@ mod tests {
         assert!(
             !repo.path().join("fresh.txt").exists(),
             "内存 Diff 不得在工作区落文件"
+        );
+        assert!(
+            diff.raw_headers
+                .iter()
+                .any(|h| h == "diff --git a/fresh.txt b/fresh.txt"),
+            "raw_headers 必须重写为仓库相对路径: {:?}",
+            diff.raw_headers
+        );
+        assert!(
+            diff.raw_headers.iter().all(|h| !h.contains("flint_memdiff_")),
+            "raw_headers 不得残留临时文件路径: {:?}",
+            diff.raw_headers
         );
     }
 }

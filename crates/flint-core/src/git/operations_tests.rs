@@ -533,6 +533,25 @@ mod tests {
         assert!(repo.add_to_gitignore("   ").is_err());
     }
 
+    #[test]
+    fn add_to_gitignore_does_not_overwrite_non_utf8_file() {
+        let r = TempRepo::new("gitignore_invalid_utf8");
+        r.commit_file("a.txt", "hi\n", "first");
+        let repo = r.open();
+        let raw_bytes = b"*.log\n\xff\xfe\xfd\n".to_vec();
+        std::fs::write(repo.root().join(".gitignore"), &raw_bytes).unwrap();
+
+        assert!(
+            repo.add_to_gitignore("*.tmp").is_err(),
+            "无法读取/解码现有 .gitignore 时应报错而不是静默覆盖"
+        );
+        assert_eq!(
+            std::fs::read(repo.root().join(".gitignore")).unwrap(),
+            raw_bytes,
+            "原有 .gitignore 字节内容必须完整保留"
+        );
+    }
+
     // ------------------------------------------------- 锁定约定回归
 
     /// 所有新增写命令都不许自带排他锁。

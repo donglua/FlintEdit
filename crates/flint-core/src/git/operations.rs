@@ -218,7 +218,11 @@ impl GitRepo {
             });
         }
         let path = self.root().join(".gitignore");
-        let existing = std::fs::read_to_string(&path).unwrap_or_default();
+        let existing = match std::fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e.into()),
+        };
 
         // 去重：逐行比较，忽略行尾空白。
         if existing
