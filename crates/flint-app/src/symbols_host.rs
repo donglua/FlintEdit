@@ -135,6 +135,13 @@ impl SymbolsHost {
         if self.phase == IndexPhase::Ready || self.building.load(Ordering::SeqCst) {
             return false;
         }
+        struct ResetFlag(Arc<AtomicBool>);
+        impl Drop for ResetFlag {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+
         let index = self.index.clone();
         let flag = self.building.clone();
         let this_gen = self.generation.next();
@@ -142,16 +149,22 @@ impl SymbolsHost {
         flag.store(true, Ordering::SeqCst);
 
         let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("flint-symbols-build".to_string())
             .spawn(move || {
+                let _guard = ResetFlag(flag);
                 index.rebuild_from_files(files);
                 let status = index.status();
                 // 只有最新一代允许回写；旧代的计数已无意义（由调用方判定）。
                 let _ = tx.send((this_gen, status));
-                flag.store(false, Ordering::SeqCst);
-            })
-            .ok();
+            });
+
+        if spawned.is_err() {
+            self.building.store(false, Ordering::SeqCst);
+            self.phase = IndexPhase::Idle;
+            self.pending = None;
+            return false;
+        }
 
         // 把接收端交给调用方轮询（见 `poll_build`）。
         self.pending = Some(rx);
@@ -181,7 +194,8 @@ impl SymbolsHost {
                 None
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                // 线程 panic 或退出：退回 Idle 以便下次重试。
+                // 线程 panic 或退出：复位 building 并退回 Idle 以便下次重试。
+                self.building.store(false, Ordering::SeqCst);
                 self.phase = IndexPhase::Idle;
                 None
             }
@@ -470,6 +484,38 @@ mod tests {
         // 已就绪后再次 ensure_built 不应重复发起。
         assert!(!host.ensure_built(vec!["src/a.rs".to_string()]));
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn disconnected_build_clears_building_flag_and_allows_retry() {
+        let root = std::env::temp_dir().join(format!(
+            "flint-symbols-host-disc-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let mut host = SymbolsHost::new(&root);
+        let (tx, rx) = std::sync::mpsc::channel();
+        drop(tx);
+        host.building.store(true, Ordering::SeqCst);
+        host.phase = IndexPhase::Building;
+        host.pending = Some(rx);
+
+        assert!(host.poll_build().is_none());
+        assert_eq!(host.phase(), IndexPhase::Idle);
+        assert!(!host.building.load(Ordering::SeqCst));
+        assert!(host.ensure_built(Vec::new()));
+
+        // Wait briefly for empty build to finish before removing root.
+        for _ in 0..50 {
+            if host.poll_build().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }
