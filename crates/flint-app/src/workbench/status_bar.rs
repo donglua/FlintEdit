@@ -369,18 +369,12 @@ impl Render for StatusBar {
         // 展开的编码选择器（绝对定位悬浮在状态栏上方，避免被 h(24px) 裁剪或挤压右侧布局）。
         let mut encoding_panel = None;
         if self.encoding_menu_open {
-            let mut panel = div()
+            let mut panel = overlay_card(vec![], &colors)
                 .absolute()
                 .bottom(px(28.))
                 .right_2()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .p_2()
-                .bg(colors.sidebar_bg)
-                .border_1()
-                .border_color(colors.border)
-                .rounded(px(crate::ui_kit::theme::RADIUS_XL))
+                .gap_1p5()
+                .p_3()
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
@@ -398,15 +392,11 @@ impl Render for StatusBar {
                             .child("Reopen = 只改解码不改盘；Convert = 转码覆盖写盘"),
                     )
                     .child(
-                        div()
+                        FlintButton::new("关闭")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .render(&colors)
                             .id("encoding-menu-close")
-                            .px_1()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                            .cursor_pointer()
-                            .bg(colors.diff_hunk_bg)
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .child("关闭")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.encoding_menu_open = false;
                                 this.pending_convert = None;
@@ -435,18 +425,13 @@ impl Render for StatusBar {
                             .child(SharedString::from(label)),
                     )
                     .child(
-                        div()
+                        FlintButton::new("Reopen")
+                            .variant(ButtonVariant::Secondary)
+                            .size(ButtonSize::Xs)
+                            .render(&colors)
                             .id(ElementId::Name(SharedString::from(format!(
                                 "encoding-reopen-{i}"
                             ))))
-                            .px_2()
-                            .py_0p5()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                            .cursor_pointer()
-                            .bg(colors.diff_hunk_bg)
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.accent_text)
-                            .child("Reopen")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.encoding_menu_open = false;
                                 this.pending_convert = None;
@@ -460,19 +445,13 @@ impl Render for StatusBar {
                     // 且**默认焦点不落在确认上**（用户可能正在敲回车）。
                     row = row
                         .child(
-                            div()
+                            FlintButton::new("确认转码")
+                                .variant(ButtonVariant::Danger)
+                                .size(ButtonSize::Xs)
+                                .render(&colors)
                                 .id(ElementId::Name(SharedString::from(format!(
                                     "encoding-convert-confirm-{i}"
                                 ))))
-                                .px_2()
-                                .py_0p5()
-                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                .cursor_pointer()
-                                .bg(colors.danger_bg)
-                                .hover(|s| s.bg(colors.danger_bg_hover))
-                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                .text_color(colors.accent_fg)
-                                .child("确认转码")
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let Some(choice) = this.pending_convert.clone() else {
                                         return;
@@ -484,18 +463,13 @@ impl Render for StatusBar {
                                 })),
                         )
                         .child(
-                            div()
+                            FlintButton::new("取消")
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Xs)
+                                .render(&colors)
                                 .id(ElementId::Name(SharedString::from(format!(
                                     "encoding-convert-cancel-{i}"
                                 ))))
-                                .px_2()
-                                .py_0p5()
-                                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                                .cursor_pointer()
-                                .bg(colors.diff_hunk_bg)
-                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                .text_color(colors.text_muted)
-                                .child("取消")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.pending_convert = None;
                                     cx.notify();
@@ -503,18 +477,14 @@ impl Render for StatusBar {
                         );
                 } else {
                     row = row.child(
-                        div()
+                        FlintButton::new("Convert")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .render(&colors)
                             .id(ElementId::Name(SharedString::from(format!(
                                 "encoding-convert-{i}"
                             ))))
-                            .px_2()
-                            .py_0p5()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                            .cursor_pointer()
-                            .bg(colors.diff_hunk_bg)
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.warning)
-                            .child("Convert")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.pending_convert = Some(convert_choice.clone());
                                 cx.notify();

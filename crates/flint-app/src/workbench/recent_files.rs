@@ -193,123 +193,103 @@ impl Render for RecentFiles {
 
         for (i, path) in visible.iter().enumerate() {
             let is_active = i == self.active;
-            let bg = if is_active {
-                colors.selection_bg
-            } else {
-                colors.editor_bg
-            };
             let path_for_click = path.clone();
             list = list.child(
-                div()
-                    .id(ElementId::Name(SharedString::from(format!("rf-{i}"))))
-                    .px_2()
-                    .py_1()
-                    .cursor_pointer()
-                    .bg(bg)
-                    .hover(|s| s.bg(colors.surface_hover))
-                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                    .text_color(if is_active {
-                        colors.text
-                    } else {
-                        colors.text_muted
-                    })
-                    .child(SharedString::from(path.clone()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.hide();
-                        cx.emit(RecentFilesEvent::OpenFile(path_for_click.clone()));
-                        cx.notify();
-                    })),
+                crate::workbench::dialog_shell::list_row(
+                    SharedString::from(format!("rf-{i}")),
+                    is_active,
+                    cx,
+                )
+                .text_color(if is_active {
+                    colors.text
+                } else {
+                    colors.text_secondary
+                })
+                .child(SharedString::from(path.clone()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.hide();
+                    cx.emit(RecentFilesEvent::OpenFile(path_for_click.clone()));
+                    cx.notify();
+                })),
             );
         }
 
-        // 输入框放在最上方（与 QuickOpen 视觉一致），因此先拼内层卡片再包遮罩：
-        // `overlay` 返回 `AnyElement`，不能在其上继续链式 `.child()`。
-        let mut inner = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .w(px(crate::workbench::dialog::DIALOG_WIDTH))
-            .p_2()
-            .bg(colors.sidebar_bg)
-            .border_1()
-            .border_color(colors.border)
-            .rounded(px(crate::ui_kit::theme::RADIUS_XL))
-            .occlude()
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                if !this.open {
-                    if ev.keystroke.key == "enter" {
-                        this.overlay_focus.restore_to(window, cx);
-                    }
-                    return;
+        let mut inner = crate::workbench::dialog_shell::card(
+            "recent-files-card",
+            crate::workbench::dialog::DIALOG_WIDTH,
+            cx,
+        )
+        .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+            if !this.open {
+                if ev.keystroke.key == "enter" {
+                    this.overlay_focus.restore_to(window, cx);
                 }
-                if ev.keystroke.key == "escape" {
-                    cx.stop_propagation();
+                return;
+            }
+            if ev.keystroke.key == "escape" {
+                cx.stop_propagation();
+            }
+            match ev.keystroke.key.as_str() {
+                "up" => {
+                    this.move_up();
+                    cx.notify();
                 }
-                match ev.keystroke.key.as_str() {
-                    "up" => {
-                        this.move_up();
-                        cx.notify();
-                    }
-                    "down" => {
-                        this.move_down();
-                        cx.notify();
-                    }
-                    "escape" => {
+                "down" => {
+                    this.move_down();
+                    cx.notify();
+                }
+                "escape" => {
+                    this.hide_and_restore(window, cx);
+                    cx.emit(RecentFilesEvent::Dismiss);
+                    cx.notify();
+                }
+                "enter" => {
+                    if let Some(p) = this.accept() {
                         this.hide_and_restore(window, cx);
-                        cx.emit(RecentFilesEvent::Dismiss);
+                        cx.emit(RecentFilesEvent::OpenFile(p));
                         cx.notify();
                     }
-                    "enter" => {
-                        if let Some(p) = this.accept() {
-                            this.hide_and_restore(window, cx);
-                            cx.emit(RecentFilesEvent::OpenFile(p));
-                            cx.notify();
-                        }
-                    }
-                    _ => {}
                 }
-            }));
+                _ => {}
+            }
+        }))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .px_2()
+                .py_1()
+                .child(
+                    div()
+                        .text_size(px(crate::ui_kit::theme::TEXT_MD))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.text)
+                        .child(SharedString::from(format!(
+                            "最近打开 · {} 个",
+                            self.candidates.len()
+                        ))),
+                )
+                .child(
+                    FlintButton::new("Esc 关闭")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .render(&colors)
+                        .id("rf-close")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.hide();
+                            cx.emit(RecentFilesEvent::Dismiss);
+                            cx.notify();
+                        })),
+                ),
+        );
 
         if let Some(input) = &self.input {
             inner = inner.child(Input::new(input));
         }
 
-        let card = inner
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .px_2()
-                    .py_1()
-                    .child(
-                        div()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .child(SharedString::from(format!(
-                                "最近打开：{} 个",
-                                self.candidates.len()
-                            ))),
-                    )
-                    .child(
-                        div()
-                            .id("rf-close")
-                            .px_1()
-                            .cursor_pointer()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .child("Esc 关闭")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.hide();
-                                cx.emit(RecentFilesEvent::Dismiss);
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(list);
-
-        card.into_any_element()
+        inner.child(list).into_any_element()
     }
 }
 

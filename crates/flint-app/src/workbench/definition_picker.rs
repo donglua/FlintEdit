@@ -289,48 +289,43 @@ impl Render for DefinitionPicker {
             .max_h(px(320.))
             .overflow_y_scroll()
             .track_scroll(&self.scroll_handle);
+        let mono = theme::mono_font_family(cx);
         for (i, row) in rows.iter().enumerate() {
             let is_active = i == self.active;
-            let bg = if is_active {
-                colors.selection_bg
-            } else {
-                colors.editor_bg
-            };
             list = list.child(
-                div()
-                    .id(ElementId::Name(SharedString::from(format!("def-{i}"))))
-                    .px_2()
-                    .py_1()
-                    .cursor_pointer()
-                    .bg(bg)
-                    .hover(|s| s.bg(colors.surface_hover))
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                            .text_color(if is_active {
-                                colors.text
-                            } else {
-                                colors.text_muted
-                            })
-                            .child(row.label.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .child(row.detail.clone()),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.active = i;
-                        if let Some(loc) = this.accept() {
-                            this.hide();
-                            cx.emit(DefinitionPickerEvent::Jump(loc));
-                            cx.notify();
-                        }
-                    })),
+                crate::workbench::dialog_shell::list_row(
+                    SharedString::from(format!("def-{i}")),
+                    is_active,
+                    cx,
+                )
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                        .text_color(if is_active {
+                            colors.text
+                        } else {
+                            colors.text_secondary
+                        })
+                        .child(row.label.clone()),
+                )
+                .child(
+                    div()
+                        .font_family(mono)
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .child(row.detail.clone()),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.active = i;
+                    if let Some(loc) = this.accept() {
+                        this.hide();
+                        cx.emit(DefinitionPickerEvent::Jump(loc));
+                        cx.notify();
+                    }
+                })),
             );
         }
 
@@ -348,64 +343,49 @@ impl Render for DefinitionPicker {
             );
         }
 
-        div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .w(px(560.))
-                    .p_2()
-                    .bg(colors.sidebar_bg)
-                    .border_1()
-                    .border_color(colors.border)
-            .rounded(px(crate::ui_kit::theme::RADIUS_XL))
-            .occlude()
-                    // `track_focus` 是让 `.on_key_down` 生效的前提：
-                    // 没有焦点句柄的元素永远收不到键盘事件。
-                    .when_some(self.focus.clone(), |el, focus| el.track_focus(&focus))
-                    .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-
-                        if ev.keystroke.key == "escape" {
-
-                            cx.stop_propagation();
-
-                        }
-                        match ev.keystroke.key.as_str() {
-                            "up" => {
-                                this.move_up();
-                                cx.notify();
-                            }
-                            "down" => {
-                                this.move_down();
-                                cx.notify();
-                            }
-                            "escape" => {
-                                this.hide_and_restore(window, cx);
-                                cx.emit(DefinitionPickerEvent::Dismiss);
-                                cx.notify();
-                            }
-                            "enter" => {
-                                if let Some(loc) = this.accept() {
-                                    this.hide();
-                                    cx.emit(DefinitionPickerEvent::Jump(loc));
-                                    cx.notify();
-                                }
-                            }
-                            _ => {}
-                        }
-                    }))
-                    .child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .child(SharedString::from(format!(
-                                "「{}」有 {} 处定义，选择要跳转的位置",
-                                self.symbol, total
-                            ))),
-                    )
-            .child(list)
-            .into_any_element()
+        crate::workbench::dialog_shell::card(
+            "definition-picker-card",
+            crate::workbench::dialog_shell::DIALOG_WIDTH,
+            cx,
+        )
+        // `track_focus` 是让 `.on_key_down` 生效的前提：
+        // 没有焦点句柄的元素永远收不到键盘事件。
+        .when_some(self.focus.clone(), |el, focus| el.track_focus(&focus))
+        .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+            if ev.keystroke.key == "escape" {
+                cx.stop_propagation();
+            }
+            match ev.keystroke.key.as_str() {
+                "up" => {
+                    this.move_up();
+                    cx.notify();
+                }
+                "down" => {
+                    this.move_down();
+                    cx.notify();
+                }
+                "escape" => {
+                    this.hide_and_restore(window, cx);
+                    cx.emit(DefinitionPickerEvent::Dismiss);
+                    cx.notify();
+                }
+                "enter" => {
+                    if let Some(loc) = this.accept() {
+                        this.hide();
+                        cx.emit(DefinitionPickerEvent::Jump(loc));
+                        cx.notify();
+                    }
+                }
+                _ => {}
+            }
+        }))
+        .child(crate::workbench::dialog_shell::header(
+            format!("{} · {} 处定义", self.symbol, total),
+            "↑↓ 选择 · 回车跳转 · Esc 关闭",
+            cx,
+        ))
+        .child(list)
+        .into_any_element()
     }
 }
 

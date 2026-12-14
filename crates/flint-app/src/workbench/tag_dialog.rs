@@ -362,7 +362,7 @@ impl Render for TagDialog {
                 .text_color(if is_active {
                     colors.text
                 } else {
-                    colors.text_muted
+                    colors.text_secondary
                 })
                 .child(
                     div()
@@ -395,7 +395,7 @@ impl Render for TagDialog {
             list = list.child(motion::selection_transition(
                 SharedString::from(format!("tag-row-{i}")),
                 is_active,
-                colors.editor_bg,
+                colors.surface_overlay,
                 colors.selection_bg,
                 row,
             ));
@@ -557,18 +557,13 @@ fn confirm_chip(
     cx: &mut Context<TagDialog>,
     intent: TagIntent,
 ) -> impl IntoElement {
-    div()
+    FlintButton::new(label)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Xs)
+        .render(&colors)
         .id(ElementId::Name(SharedString::from(format!(
             "{prefix}-{row}"
         ))))
-        .px_1()
-        .py_0p5()
-        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-        .cursor_pointer()
-        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-        .text_color(colors.text_muted)
-        .hover(|s| s.bg(colors.surface_hover))
-        .child(label)
         .on_click(cx.listener(move |this, _, window, cx| {
             // 高亮先移到被点的行，保证「确认的就是点的那一行」。
             this.active = row;

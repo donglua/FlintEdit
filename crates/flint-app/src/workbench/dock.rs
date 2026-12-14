@@ -4373,6 +4373,7 @@ impl Render for Workbench {
                                 .top_0()
                                 .left_0()
                                 .size_full()
+                                .bg(colors.backdrop)
                                 .on_click(cx.listener(move |_, _, window, cx| {
                                     qo_for_backdrop.update(cx, |qo, cx| {
                                         qo.hide_and_restore(window, cx);

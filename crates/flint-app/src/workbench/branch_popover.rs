@@ -386,7 +386,7 @@ impl Render for BranchPopover {
                     .text_color(if is_active {
                         colors.text
                     } else {
-                        colors.text_muted
+                        colors.text_secondary
                     })
                     .child(div().flex_1().child(SharedString::from(match &upstream {
                         Some(up) => format!("{}  →  {up}", b.name),
@@ -394,12 +394,7 @@ impl Render for BranchPopover {
                     })));
 
             if is_head {
-                row = row.child(
-                    div()
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.text_muted)
-                        .child("当前"),
-                );
+                row = row.child(pill("当前", PillTone::Accent, &colors));
             }
 
             if is_remote {
@@ -466,7 +461,7 @@ impl Render for BranchPopover {
             list = list.child(motion::selection_transition(
                 SharedString::from(format!("branch-row-{i}")),
                 is_active,
-                colors.editor_bg,
+                colors.surface_overlay,
                 colors.selection_bg,
                 row,
             ));
@@ -643,18 +638,13 @@ fn confirm_chip(
     cx: &mut Context<BranchPopover>,
     kind: ConfirmKind,
 ) -> impl IntoElement {
-    div()
+    FlintButton::new(label)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Xs)
+        .render(&colors)
         .id(ElementId::Name(SharedString::from(format!(
             "{prefix}-{row}"
         ))))
-        .px_1()
-        .py_0p5()
-        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-        .cursor_pointer()
-        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-        .text_color(colors.text_muted)
-        .hover(|s| s.bg(colors.surface_hover))
-        .child(label)
         .on_click(cx.listener(move |this, _, window, cx| {
             // 点击行内按钮时先把高亮移到该行，保证「确认的就是点的那一行」。
             this.active = row;
@@ -688,18 +678,13 @@ fn action_chip(
     cx: &mut Context<BranchPopover>,
     event: BranchPopoverEvent,
 ) -> impl IntoElement {
-    div()
+    FlintButton::new(label)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Xs)
+        .render(&colors)
         .id(ElementId::Name(SharedString::from(format!(
             "{prefix}-{row}"
         ))))
-        .px_1()
-        .py_0p5()
-        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-        .cursor_pointer()
-        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-        .text_color(colors.text_muted)
-        .hover(|s| s.bg(colors.surface_hover))
-        .child(label)
         .on_click(cx.listener(move |this, _, window, cx| {
             // 切换/合并都是「点一下就发生」的：先关弹窗再发事件，
             // 避免操作完成后弹窗还盖在结果上面；关闭时焦点还给触发者。

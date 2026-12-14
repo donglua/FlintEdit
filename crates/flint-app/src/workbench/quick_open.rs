@@ -12,6 +12,7 @@ use crate::ui_kit::prelude::*;
 
 use crate::state::rank_paths;
 use crate::ui_kit::theme;
+use crate::workbench::dialog_shell as shell;
 
 /// 弹窗里最多显示的候选行数。
 ///
@@ -198,51 +199,29 @@ impl Render for QuickOpen {
 
         for (i, (path, _score)) in self.ranked.iter().enumerate() {
             let is_active = i == self.active;
-            let bg = if is_active {
-                colors.selection_bg
-            } else {
-                colors.editor_bg
-            };
             let path_for_click = path.clone();
-            let row = div()
-                    .id(ElementId::Name(SharedString::from(format!("qo-{i}"))))
-                    .px_2()
-                    .py_1()
-                    .cursor_pointer()
-                    .bg(bg)
-                    .hover(|s| s.bg(colors.surface_hover))
-                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                    .text_color(if is_active {
-                        colors.text
-                    } else {
-                        colors.text_muted
-                    })
-                    .child(SharedString::from(path.clone()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.hide();
-                        cx.emit(QuickOpenEvent::OpenFile(path_for_click.clone()));
-                        cx.notify();
-                    }));
+            let row = shell::list_row(SharedString::from(format!("qo-{i}")), is_active, cx)
+                .text_color(if is_active {
+                    colors.text
+                } else {
+                    colors.text_secondary
+                })
+                .child(SharedString::from(path.clone()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.hide();
+                    cx.emit(QuickOpenEvent::OpenFile(path_for_click.clone()));
+                    cx.notify();
+                }));
             list = list.child(motion::selection_transition(
                 SharedString::from(format!("qo-{i}")),
                 is_active,
-                colors.editor_bg,
+                colors.surface_overlay,
                 colors.selection_bg,
                 row,
             ));
         }
 
-        let mut card = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .w(px(560.))
-            .p_2()
-            .bg(colors.sidebar_bg)
-            .border_1()
-            .border_color(colors.border)
-            .rounded(px(crate::ui_kit::theme::RADIUS_XL))
-            .occlude()
+        let mut card = shell::card("quick-open-card", shell::DIALOG_WIDTH, cx)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape" {
                     cx.stop_propagation();
@@ -281,21 +260,20 @@ impl Render for QuickOpen {
                     .py_1()
                     .child(
                         div()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
+                            .text_size(px(crate::ui_kit::theme::TEXT_MD))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(colors.text)
                             .child(SharedString::from(format!(
-                                "快速打开：{} 个候选",
+                                "快速打开 · {} 个候选",
                                 self.candidates.len()
                             ))),
                     )
                     .child(
-                        div()
+                        FlintButton::new("Esc 关闭")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .render(&colors)
                             .id("qo-close")
-                            .px_1()
-                            .cursor_pointer()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .child("Esc 关闭")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.hide();
                                 cx.emit(QuickOpenEvent::Dismiss);
