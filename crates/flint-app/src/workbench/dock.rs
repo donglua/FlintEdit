@@ -221,6 +221,10 @@ pub struct Workbench {
     history_limit: usize,
     /// 当前仓库的文件监听停止开关（切仓/销毁时置 true 释放 FSEvents/inotify）。
     watcher_stop: Option<Arc<AtomicBool>>,
+    /// 顶部栏项目下拉菜单是否展开。
+    project_menu_open: bool,
+    /// 项目菜单展开时读到的最近项目路径（展开瞬间快照）。
+    project_menu_recent: Vec<String>,
 }
 
 impl Drop for Workbench {
@@ -363,6 +367,8 @@ impl Workbench {
             last_stash_count: 0,
             history_limit: HISTORY_PAGE_SIZE,
             watcher_stop: None,
+            project_menu_open: false,
+            project_menu_recent: Vec::new(),
         };
 
         // Phase 4：Diff 进 TabHost（单层 TabBar），而不是中心 Dock 组的
@@ -2230,6 +2236,24 @@ impl Workbench {
     }
 
     /// 打开仓库目录选择器（顶部栏项目名点击 / OpenRepo 动作共用）。
+    /// 展开 / 收起顶部栏项目下拉菜单。展开时先关其它小型下拉
+    /// 并刷新最近项目快照（`windows.json` 由各窗口合并写入，
+    /// 展开瞬间读到的才是最新顺序）。
+    fn toggle_project_menu(&mut self, cx: &mut Context<Self>) {
+        if self.project_menu_open {
+            self.project_menu_open = false;
+        } else {
+            self.close_dropdown_menus(cx);
+            self.project_menu_recent =
+                SessionStore::new(crate::ui_kit::app_data_dir())
+                    .load_windows()
+                    .recent_repos;
+            self.project_menu_open = true;
+        }
+        cx.notify();
+    }
+
+    /// 打开仓库目录选择器（项目菜单 Open… / OpenRepo 动作共用）。
     fn open_repo_picker(&mut self, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -2384,7 +2408,12 @@ impl Workbench {
             return true;
         }
         dismiss!(quick_open);
-        // 小型下拉：提交历史弹出层、编码菜单与 Diff 范围菜单。
+        // 小型下拉：项目菜单、提交历史弹出层、编码菜单与 Diff 范围菜单。
+        if self.project_menu_open {
+            self.project_menu_open = false;
+            cx.notify();
+            return true;
+        }
         let closed_history = self.changes_panel.update(cx, |panel, cx| {
             let closed = panel.close_history();
             if closed {
@@ -2419,9 +2448,20 @@ impl Workbench {
         false
     }
 
-    /// 点击浮层外部时关闭小型下拉（编码 / Diff 范围菜单）。
-    /// 弹窗类浮层由各自遮罩的点击关闭，不在此处理。
+    /// 点击浮层外部时关闭小型下拉（项目菜单 / 提交历史 /
+    /// 编码 / Diff 范围菜单）。弹窗类浮层由各自遮罩的点击关闭，
+    /// 不在此处理。各下拉的切换按钮与面板自身都拦 `mouse_down`
+    /// 冒泡，点到它们不会走到这里。
     fn close_dropdown_menus(&mut self, cx: &mut Context<Self>) {
+        let closed_project = self.project_menu_open;
+        self.project_menu_open = false;
+        let closed_history = self.changes_panel.update(cx, |panel, cx| {
+            let closed = panel.close_history();
+            if closed {
+                cx.notify();
+            }
+            closed
+        });
         let closed_encoding = self.status_bar.update(cx, |bar, cx| {
             let closed = bar.close_encoding_menu();
             if closed {
@@ -2431,7 +2471,7 @@ impl Workbench {
         });
         let tab_host = self.tab_host.clone();
         let closed_scope = tab_host.update(cx, |host, cx| host.close_diff_scope_menu(cx));
-        if closed_encoding || closed_scope {
+        if closed_project || closed_history || closed_encoding || closed_scope {
             cx.notify();
         }
     }
@@ -3922,6 +3962,65 @@ fn project_switcher_label(project_name: &str) -> String {
     }
 }
 
+/// 项目下拉菜单的「最近项目」条目：`(路径, 是否当前项目)`。
+///
+/// 当前项目始终在列并打勾——它可能不在最近列表里（普通目录、
+/// 首次打开尚未落盘），此时插到最前；其余按最近顺序去重，
+/// 总数截断到 `limit`，菜单内滚动查看。
+fn project_menu_entries(
+    recent: &[String],
+    current: Option<&str>,
+    limit: usize,
+) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+    if let Some(current) = current.filter(|c| !c.is_empty()) {
+        out.push((current.to_string(), true));
+    }
+    for path in recent {
+        if path.is_empty() || out.iter().any(|(p, _)| p == path) {
+            continue;
+        }
+        out.push((path.clone(), false));
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out.truncate(limit);
+    out
+}
+
+/// 项目路径的父目录短标签：只留最后两级，前缀省略号表示
+/// 前面还有层级。同名项目靠它区分，又不把整条长路径塞进菜单。
+fn project_parent_label(path: &str) -> String {
+    let parent = std::path::Path::new(path).parent();
+    let Some(parent) = parent else {
+        return String::new();
+    };
+    let parts: Vec<String> = parent
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(os) => Some(os.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    match parts.len() {
+        0 => String::new(),
+        1 => parts[0].clone(),
+        2 => parts.join("/"),
+        n => format!("…/{}/{}", parts[n - 2], parts[n - 1]),
+    }
+}
+
+/// 项目路径的显示名：最后一级目录名；取不到时回退整条路径。
+fn project_path_name(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| path.to_string())
+}
+
+
 /// 切回编辑器后的 NavRail 高亮。
 ///
 /// GitLog 高亮对应的是中心拓扑图，不是左栏面板；离开拓扑图后
@@ -4242,8 +4341,8 @@ impl Render for Workbench {
                 None => (None, 0, 0),
             }
         };
-        // 项目名：仓库根目录名；为空表示未打开项目。点击打开
-        // 目录选择器打开或切换项目。
+        // 项目名：仓库根目录名；为空表示未打开项目。点击展开
+        // 项目下拉菜单（Open… / New Window / 最近项目）。
         let project_name = self
             .repo_store
             .read(cx)
@@ -4325,7 +4424,12 @@ impl Render for Workbench {
                 .child(
                     attach_tooltip(
                         div().id("project-switcher"),
-                        i18n::tr("Open or switch project", "打开或切换项目"),
+                        // 菜单展开时抑制 tooltip，避免压住菜单顶部。
+                        if self.project_menu_open {
+                            ""
+                        } else {
+                            i18n::tr("Open or switch project", "打开或切换项目")
+                        },
                     )
                     .flex()
                     .flex_row()
@@ -4335,7 +4439,11 @@ impl Render for Workbench {
                     .px_2p5()
                     .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                     .cursor_pointer()
-                    .bg(colors.surface_hover)
+                    .bg(if self.project_menu_open {
+                        colors.surface_active
+                    } else {
+                        colors.surface_hover
+                    })
                     .hover(|s| s.bg(colors.surface_active))
                     .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -4346,13 +4454,14 @@ impl Render for Workbench {
                         FlintIconName::FolderGit2
                     }))
                     .child(SharedString::from(project_switcher_label(&project_name)))
-                    // 下拉箭头只在有项目时出现：空状态是打开动作，
-                    // 不是可展开的项目菜单。
-                    .when(!project_name.is_empty(), |d| {
-                        d.child(icon(FlintIconName::ChevronDown))
+                    .child(icon(FlintIconName::ChevronDown))
+                    // 拦 mouse_down 冒泡：根节点的点外关闭不能在
+                    // click 切换之前先把菜单关掉。
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.open_repo_picker(cx);
+                        this.toggle_project_menu(cx);
                     })),
                 )
                 .when_some(branch_pill, |bar, label| {
@@ -4539,6 +4648,214 @@ impl Render for Workbench {
                         })),
                 )
         };
+
+        let current_root = self
+            .repo_store
+            .read(cx)
+            .root()
+            .map(|r| r.to_string_lossy().into_owned());
+        // 项目下拉菜单：锚定顶栏项目名下方展开。Open… / New
+        // Window 在上，最近项目（当前打勾）居中，Open in New
+        // Window 列表在下；点选即关，Esc / 点击外部由根节点
+        // 兜底关闭（同其它小型下拉）。
+        let project_menu = self.project_menu_open.then(|| {
+            let entries =
+                project_menu_entries(&self.project_menu_recent, current_root.as_deref(), 12);
+            let section = |label: &'static str| {
+                div()
+                    .px_2()
+                    .pt_1()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_color(colors.text_muted)
+                    .child(label)
+            };
+            let action_row = |id: &'static str,
+                              icon_name: FlintIconName,
+                              label: &'static str,
+                              shortcut: String| {
+                div()
+                    .id(id)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .h(px(28.))
+                    .px_2()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                    .cursor_pointer()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                    .text_color(colors.text)
+                    .hover(|st| st.bg(colors.surface_hover))
+                    .child(icon(icon_name))
+                    .child(div().flex_1().child(label))
+                    .child(
+                        div()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .child(SharedString::from(shortcut)),
+                    )
+            };
+            let project_row = |id: String,
+                               leading: Option<FlintIconName>,
+                               path: &str,
+                               current: bool| {
+                div()
+                    .id(ElementId::Name(SharedString::from(id)))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .h(px(28.))
+                    .px_2()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                    .cursor_pointer()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                    .text_color(colors.text)
+                    .hover(|st| st.bg(colors.surface_hover))
+                    .child(
+                        div()
+                            .w(px(16.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .children(leading.map(icon)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .when(current, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(SharedString::from(project_path_name(path))),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(150.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .child(SharedString::from(project_parent_label(path))),
+                    )
+            };
+            let mut recent_list = div()
+                .id("project-menu-recent")
+                .flex()
+                .flex_col()
+                .max_h(px(252.))
+                .overflow_y_scroll();
+            if entries.is_empty() {
+                recent_list = recent_list.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .child(i18n::tr("No recent projects", "暂无最近项目")),
+                );
+            }
+            for (idx, (path, current)) in entries.iter().enumerate() {
+                let target = PathBuf::from(path);
+                let is_current = *current;
+                recent_list = recent_list.child(
+                    project_row(
+                        format!("project-recent-{idx}"),
+                        is_current.then_some(FlintIconName::Check),
+                        path,
+                        is_current,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.project_menu_open = false;
+                        if !is_current {
+                            cx.emit(WorkbenchEvent::OpenRepo(target.clone()));
+                        }
+                        cx.notify();
+                    })),
+                );
+            }
+            let mut card = overlay_card(vec![], &colors)
+                .id("project-menu")
+                .w(px(360.))
+                .p_2()
+                .gap_1()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    action_row(
+                        "project-menu-open",
+                        FlintIconName::FolderOpen,
+                        i18n::tr("Open…", "打开…"),
+                        crate::platform::shortcut_label(false, false, "O"),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.project_menu_open = false;
+                        this.open_repo_picker(cx);
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    action_row(
+                        "project-menu-new-window",
+                        FlintIconName::Plus,
+                        i18n::tr("New Window", "新建窗口"),
+                        crate::platform::shortcut_label(false, false, "N"),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.project_menu_open = false;
+                        cx.emit(WorkbenchEvent::NewWindow);
+                        cx.notify();
+                    })),
+                )
+                .child(div().h(px(1.)).mx_1().bg(colors.border_subtle))
+                .child(section(i18n::tr("Recent Projects", "最近项目")))
+                .child(recent_list);
+            let others: Vec<&(String, bool)> =
+                entries.iter().filter(|(_, current)| !current).collect();
+            if !others.is_empty() {
+                let mut new_window_list = div()
+                    .id("project-menu-new-window-list")
+                    .flex()
+                    .flex_col()
+                    .max_h(px(196.))
+                    .overflow_y_scroll();
+                for (idx, (path, _)) in others.iter().enumerate() {
+                    let target = PathBuf::from(path.as_str());
+                    new_window_list = new_window_list.child(
+                        project_row(
+                            format!("project-new-window-{idx}"),
+                            Some(FlintIconName::Plus),
+                            path,
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.project_menu_open = false;
+                            cx.emit(WorkbenchEvent::OpenRepo(target.clone()));
+                            cx.notify();
+                        })),
+                    );
+                }
+                card = card
+                    .child(div().h(px(1.)).mx_1().bg(colors.border_subtle))
+                    .child(section(i18n::tr(
+                        "Open in New Window",
+                        "在新窗口打开",
+                    )))
+                    .child(new_window_list);
+            }
+            div()
+                .id("project-menu-anchor")
+                .absolute()
+                .top(px(44.))
+                .left(px(if cfg!(target_os = "macos") && !window.is_fullscreen() {
+                    78.
+                } else {
+                    12.
+                }))
+                .child(motion::pop_in("project-menu-pop", card))
+        });
 
         let mut root = div()
             .track_focus(&self.focus)
@@ -5061,6 +5378,10 @@ impl Render for Workbench {
             )
             .child(self.status_bar.clone());
 
+        if let Some(menu) = project_menu {
+            root = root.child(menu);
+        }
+
         if qo_open {
             if let Some(qo) = self.quick_open.clone() {
                 let qo_for_backdrop = qo.clone();
@@ -5414,6 +5735,48 @@ mod tests {
         assert_eq!(project_switcher_label("FlintEdit"), "FlintEdit");
         assert_eq!(project_switcher_label(""), "Open Project…");
     }
+
+    #[test]
+    fn project_menu_entries_checks_current_dedupes_and_caps() {
+        let recent = vec![
+            "/work/alpha".to_string(),
+            "/work/beta".to_string(),
+            "/work/alpha".to_string(),
+            String::new(),
+            "/work/gamma".to_string(),
+        ];
+        // 当前不在最近列表：插最前打勾，其余去重保序。
+        assert_eq!(
+            project_menu_entries(&recent, Some("/work/current"), 12),
+            vec![
+                ("/work/current".to_string(), true),
+                ("/work/alpha".to_string(), false),
+                ("/work/beta".to_string(), false),
+                ("/work/gamma".to_string(), false),
+            ]
+        );
+        // 当前已在列表：不重复出现，仍打勾并置顶。
+        assert_eq!(
+            project_menu_entries(&recent, Some("/work/beta"), 2),
+            vec![
+                ("/work/beta".to_string(), true),
+                ("/work/alpha".to_string(), false),
+            ]
+        );
+        // 无当前项目：纯最近列表。
+        assert_eq!(project_menu_entries(&recent, None, 12).len(), 3);
+        assert!(project_menu_entries(&[], None, 12).is_empty());
+    }
+
+    #[test]
+    fn project_parent_label_keeps_last_two_levels() {
+        assert_eq!(project_parent_label("/a/b/c/proj"), "…/b/c");
+        assert_eq!(project_parent_label("/a/proj"), "a");
+        assert_eq!(project_parent_label("/proj"), "");
+        assert_eq!(project_path_name("/a/b/proj"), "proj");
+        assert_eq!(project_path_name("/"), "/");
+    }
+
 
     /// 单面板组切换判定：同面板不重建，异面板重建，强制必重建。
     #[test]
