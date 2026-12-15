@@ -48,6 +48,8 @@ impl PullStrategy {
     }
 
     /// 解析配置字面量；无法识别时回落到默认 `Merge`，绝不 panic。
+    // 回落语义与 `FromStr` 的 `Result` 契约不同，故不实现该 trait。
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "rebase" => Self::Rebase,
@@ -265,9 +267,18 @@ impl GitRepo {
             let exclude = format!("--remotes={remote}");
             let out = self.run_logged(&["rev-list", "--count", "HEAD", "--not", &exclude])?;
             if !out.success {
-                return Ok((0, 0));
+                // 失败不能伪装成已同步 (0,0)：错误必须上抛显示。
+                return Err(crate::error::GitError::CommandFailed {
+                    code: out.exit_code,
+                    stderr: out.stderr,
+                });
             }
-            let ahead: usize = out.stdout.trim().parse().unwrap_or(0);
+            let ahead: usize = out.stdout.trim().parse().map_err(|_| {
+                crate::error::GitError::CommandFailed {
+                    code: out.exit_code,
+                    stderr: format!("无法解析 rev-list 输出: {}", out.stdout.trim()),
+                }
+            })?;
             return Ok((ahead, 0));
         }
         let out = self.run_logged(&[
@@ -277,11 +288,21 @@ impl GitRepo {
             &format!("{target}...HEAD"),
         ])?;
         if !out.success {
-            return Ok((0, 0));
+            return Err(crate::error::GitError::CommandFailed {
+                code: out.exit_code,
+                stderr: out.stderr,
+            });
         }
         let mut it = out.stdout.split_whitespace();
-        let behind: usize = it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-        let ahead: usize = it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        let parse_count = |v: Option<&str>| -> Result<usize> {
+            v.and_then(|s| s.parse().ok())
+                .ok_or_else(|| crate::error::GitError::CommandFailed {
+                    code: out.exit_code,
+                    stderr: format!("无法解析 rev-list 输出: {}", out.stdout.trim()),
+                })
+        };
+        let behind: usize = parse_count(it.next())?;
+        let ahead: usize = parse_count(it.next())?;
         Ok((ahead, behind))
     }
 
@@ -783,5 +804,13 @@ mod tests {
         assert_eq!(r.head_summary(), "local advance");
         assert_eq!(r.read("local.txt").as_deref(), Some("local\n"));
         assert_eq!(r.read("remote.txt").as_deref(), Some("remote\n"));
+    }
+
+    /// rev-list 失败（空仓库无 HEAD）必须上抛，不能伪装已同步 (0,0)。
+    #[test]
+    fn push_preview_surfaces_rev_list_failure() {
+        let r = TempRepo::new("push_empty");
+        let repo = r.open();
+        assert!(repo.push_preview(Some("origin")).is_err());
     }
 }

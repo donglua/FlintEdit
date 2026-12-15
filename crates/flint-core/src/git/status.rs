@@ -60,12 +60,40 @@ pub struct FileStatusEntry {
     pub staged: FileStatusKind,
     pub unstaged: FileStatusKind,
     pub is_conflicted: bool,
+    /// Index 中只有 intent-to-add 占位（空 blob），尚无真实暂存内容。
+    ///
+    /// porcelain v2 以 `1 .A ... 000000 000000 <mW> 000... 000...` 呈现：
+    /// 工作区侧是 Added，但 Index 模式与 OID 均为零。把它与真实暂存
+    /// 区分开是数据安全要求——占位条目会让 `git stash` 全仓失败，
+    /// 也不能算作可提交的暂存内容。
+    #[serde(default)]
+    pub intent_to_add: bool,
 }
 
 impl FileStatusEntry {
-    /// 该文件是否在暂存区有内容（可被 Unstage）。
+    /// Index 中是否只有 intent-to-add 占位、没有真实暂存内容。
+    ///
+    /// 全仓唯一的 intent-to-add 判定入口：分组、Commit 按钮、Discard、
+    /// 打开 Diff 等调用点都必须经此谓词（或 [`Self::is_untracked_like`]），
+    /// 不得再各自按 `staged` / `unstaged` 猜测。
+    pub fn is_intent_to_add(&self) -> bool {
+        self.intent_to_add
+    }
+
+    /// 语义上是否仍是未跟踪文件：纯未跟踪，或只有 intent-to-add 占位。
+    ///
+    /// Discard / 打开 Diff / 加入 .gitignore 等按「未跟踪」分流的路径
+    /// 统一用此谓词；把占位文件当已跟踪文件做补丁回滚会清空其内容。
+    pub fn is_untracked_like(&self) -> bool {
+        self.intent_to_add || self.unstaged == FileStatusKind::Untracked
+    }
+
+    /// 该文件是否在暂存区有真实内容（可被 Unstage、可被 Commit）。
+    ///
+    /// intent-to-add 占位不算：`git diff --cached` 对它输出为空，
+    /// 计入会让 Commit 按钮错亮、提交却不带该文件。
     pub fn has_staged_changes(&self) -> bool {
-        self.staged != FileStatusKind::Unmodified
+        !self.intent_to_add && self.staged != FileStatusKind::Unmodified
     }
 
     /// 该文件是否在工作区有内容（可被 Stage 或 Rollback）。
@@ -189,12 +217,17 @@ pub fn parse_porcelain_v2_z(raw: &[u8]) -> RepoStatus {
             // 8 个字段，最后一个是路径（路径内允许空格，故用 splitn 限次）。
             if let Some(parts) = split_n(rest, ' ', 8) {
                 let (x, y) = xy_pair(parts[0]);
+                // intent-to-add：Index 模式（parts[3]）为 000000 且工作区
+                // 侧为 Added。真实暂存的新文件 Index 模式非零，不会误判；
+                // 部分暂存后占位被真实内容替换，同样自动退出此状态。
+                let intent_to_add = parts[3] == "000000" && y == b'A';
                 status.entries.push(FileStatusEntry {
                     path: parts[7].to_string(),
                     orig_path: None,
                     staged: FileStatusKind::from_xy(x),
                     unstaged: FileStatusKind::from_xy(y),
                     is_conflicted: false,
+                    intent_to_add,
                 });
             }
         } else if let Some(rest) = line.strip_prefix("2 ") {
@@ -210,6 +243,7 @@ pub fn parse_porcelain_v2_z(raw: &[u8]) -> RepoStatus {
                     staged: FileStatusKind::from_xy(x),
                     unstaged: FileStatusKind::from_xy(y),
                     is_conflicted: false,
+                    intent_to_add: false,
                 });
             }
         } else if let Some(rest) = line.strip_prefix("u ") {
@@ -221,6 +255,7 @@ pub fn parse_porcelain_v2_z(raw: &[u8]) -> RepoStatus {
                     staged: FileStatusKind::Conflicted,
                     unstaged: FileStatusKind::Conflicted,
                     is_conflicted: true,
+                    intent_to_add: false,
                 });
             }
         } else if let Some(path) = line.strip_prefix("? ") {
@@ -230,6 +265,7 @@ pub fn parse_porcelain_v2_z(raw: &[u8]) -> RepoStatus {
                 staged: FileStatusKind::Unmodified,
                 unstaged: FileStatusKind::Untracked,
                 is_conflicted: false,
+                intent_to_add: false,
             });
         }
         // `!` 仅在 --ignored 时出现，这里不收集。
@@ -341,5 +377,27 @@ mod tests {
         assert_eq!(st.entries[0].path, "conflict.rs");
         assert_eq!(st.entries[1].unstaged, FileStatusKind::Untracked);
         assert_eq!(st.conflicted_count(), 1);
+    }
+
+    #[test]
+    fn parses_intent_to_add_as_untracked_like_without_staged_content() {
+        // `git add -N` 后的真实 porcelain v2 输出（SHA-1 仓库）。
+        let raw = b"1 .A N... 000000 000000 100644 0000000000000000000000000000000000000000 0000000000000000000000000000000000000000 new.txt\0";
+        let st = parse_porcelain_v2_z(raw);
+        let e = &st.entries[0];
+        assert!(e.is_intent_to_add());
+        assert!(e.is_untracked_like());
+        assert!(!e.has_staged_changes(), "占位不是可提交的暂存内容");
+        assert!(e.has_unstaged_changes());
+    }
+
+    #[test]
+    fn real_staged_new_file_is_not_intent_to_add() {
+        let raw = b"1 A. N... 000000 100644 100644 0000000000000000000000000000000000000000 abcdef new.txt\0";
+        let st = parse_porcelain_v2_z(raw);
+        let e = &st.entries[0];
+        assert!(!e.is_intent_to_add());
+        assert!(!e.is_untracked_like());
+        assert!(e.has_staged_changes());
     }
 }

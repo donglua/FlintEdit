@@ -112,6 +112,32 @@ pub struct MergeFile {
     /// 该冲突是否为二进制内容。
     #[serde(default)]
     pub is_binary: bool,
+    /// 原文件行尾（"\n" 或 "\r\n"），写回时保留，不得全改 LF。
+    #[serde(default = "default_line_ending")]
+    pub line_ending: String,
+    /// 原文件末尾是否有换行，写回时保留，不得无条件补。
+    #[serde(default = "default_final_newline")]
+    pub final_newline: bool,
+}
+
+fn default_line_ending() -> String {
+    "\n".to_string()
+}
+
+fn default_final_newline() -> bool {
+    true
+}
+
+impl Default for MergeFile {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            regions: Vec::new(),
+            is_binary: false,
+            line_ending: default_line_ending(),
+            final_newline: true,
+        }
+    }
 }
 
 impl MergeFile {
@@ -125,13 +151,16 @@ impl MergeFile {
 
     /// 汇总所有区域，得到最终文件内容。仍有未解决冲突时返回 `None`。
     pub fn render(&self) -> Option<String> {
-        let mut out = String::new();
+        let mut all: Vec<String> = Vec::new();
         for region in &self.regions {
-            let lines = region.resolved_lines()?;
-            for line in lines {
-                out.push_str(&line);
-                out.push('\n');
-            }
+            all.extend(region.resolved_lines()?);
+        }
+        if all.is_empty() {
+            return Some(String::new());
+        }
+        let mut out = all.join(&self.line_ending);
+        if self.final_newline {
+            out.push_str(&self.line_ending);
         }
         Some(out)
     }
@@ -520,6 +549,7 @@ impl GitRepo {
                 path: path.to_string(),
                 regions: Vec::new(),
                 is_binary: true,
+                ..MergeFile::default()
             });
         }
 
@@ -529,10 +559,27 @@ impl GitRepo {
             b.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                 .unwrap_or_default()
         };
+        let base_text = decode(base);
+        let ours_text = decode(ours);
+        let theirs_text = decode(theirs);
+        // 行尾与末尾换行以 ours 为准（缺失时 theirs、再 base）：
+        // 写回不得把 CRLF 全改 LF，也不得给无末尾换行文件补换行。
+        let reference = [&ours_text, &theirs_text, &base_text]
+            .into_iter()
+            .find(|t| !t.is_empty());
+        let (line_ending, final_newline) = match reference {
+            Some(t) => (
+                if t.contains("\r\n") { "\r\n" } else { "\n" }.to_string(),
+                t.ends_with('\n'),
+            ),
+            None => (default_line_ending(), true),
+        };
         Ok(MergeFile {
             path: path.to_string(),
-            regions: build_merge_regions(&decode(base), &decode(ours), &decode(theirs)),
+            regions: build_merge_regions(&base_text, &ours_text, &theirs_text),
             is_binary: false,
+            line_ending,
+            final_newline,
         })
     }
 
@@ -606,7 +653,8 @@ impl GitRepo {
                 return Err(e.into());
             }
 
-            let out = self.run_logged(&["add", "--", path])?;
+            let spec = crate::git::repo::literal_pathspec(path);
+            let out = self.run_logged(&["add", "--", &spec])?;
             if !out.success {
                 return Err(crate::error::GitError::CommandFailed {
                     code: out.exit_code,
@@ -739,6 +787,7 @@ mod tests {
             path: "f".into(),
             regions,
             is_binary: false,
+            ..MergeFile::default()
         };
         assert_eq!(merged.render().unwrap(), "a\nX\nc\n");
         assert_eq!(merged.unresolved_count(), 0);
@@ -755,6 +804,7 @@ mod tests {
             path: "f".into(),
             regions,
             is_binary: false,
+            ..MergeFile::default()
         };
         assert_eq!(merged.render().unwrap(), "a\nY\nc\n");
     }
@@ -770,6 +820,7 @@ mod tests {
             path: "f".into(),
             regions,
             is_binary: false,
+            ..MergeFile::default()
         };
         assert_eq!(merged.unresolved_count(), 1);
         assert!(merged.render().is_none(), "未解决时不应能写回");
@@ -785,6 +836,7 @@ mod tests {
             path: "f".into(),
             regions: build_merge_regions(&base, &ours, &theirs),
             is_binary: false,
+            ..MergeFile::default()
         };
         merged.accept_all(true);
         assert_eq!(merged.unresolved_count(), 0);
@@ -801,6 +853,7 @@ mod tests {
             path: "f".into(),
             regions: build_merge_regions(&base, &ours, &theirs),
             is_binary: false,
+            ..MergeFile::default()
         };
         merged.accept_all(false);
         assert_eq!(merged.render().unwrap(), "a\nTHEIRS\nc\n");
@@ -816,6 +869,7 @@ mod tests {
             path: "f".into(),
             regions: build_merge_regions(&base, &ours, &theirs),
             is_binary: false,
+            ..MergeFile::default()
         };
         for region in &mut merged.regions {
             if region.kind == MergeRegionKind::Conflict {
@@ -835,6 +889,7 @@ mod tests {
             path: "f".into(),
             regions: build_merge_regions(&base, &ours, &theirs),
             is_binary: false,
+            ..MergeFile::default()
         };
         for region in &mut merged.regions {
             if region.kind == MergeRegionKind::Conflict {
@@ -866,6 +921,7 @@ mod tests {
             path: "f".into(),
             regions: build_merge_regions(&base, &ours, &theirs),
             is_binary: false,
+            ..MergeFile::default()
         };
         for region in &mut merged.regions {
             if region.kind == MergeRegionKind::Conflict {
@@ -886,6 +942,7 @@ mod tests {
             path: "f".into(),
             regions,
             is_binary: false,
+            ..MergeFile::default()
         };
         assert_eq!(merged.render().unwrap(), "a\nb\nc\n");
     }
@@ -927,6 +984,7 @@ mod tests {
             path: "f".into(),
             regions,
             is_binary: false,
+            ..MergeFile::default()
         };
         assert_eq!(merged.unresolved_count(), 0, "互不重叠的改动不应判为冲突");
         assert_eq!(
@@ -1241,5 +1299,18 @@ mod tests {
         assert!(repo.resolve_merge("sub/../../escape.txt", "x").is_err());
         assert!(repo.resolve_merge("/tmp/escape.txt", "x").is_err());
         assert!(repo.resolve_merge("", "x").is_err());
+    }
+
+    #[test]
+    fn render_preserves_crlf_and_missing_final_newline() {
+        let regions = build_merge_regions("a\r\nb\r\nc", "a\r\nX\r\nc", "a\r\nb\r\nc");
+        let merged = MergeFile {
+            path: "f".into(),
+            regions,
+            is_binary: false,
+            line_ending: "\r\n".into(),
+            final_newline: false,
+        };
+        assert_eq!(merged.render().unwrap(), "a\r\nX\r\nc");
     }
 }

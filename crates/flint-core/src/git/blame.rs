@@ -130,7 +130,10 @@ impl GitRepo {
         // 也能挡住用户把 `color.ui` 设成 `always` 时把 ANSI 转义写进 Diff。
         //
         // 显式传 `--` 分隔路径：文件名以 `-` 开头时不会被当成选项。
+        // blame 不接受 :(literal) pathspec magic，改用全局
+        // --literal-pathspecs 达到同样的字面路径语义。
         let args = [
+            "--literal-pathspecs",
             "-c",
             "color.ui=false",
             "blame",

@@ -114,6 +114,9 @@ impl GitRepo {
         message: Option<&str>,
         include_untracked: bool,
     ) -> Result<crate::git::actions::CommandOutcome> {
+        // intent-to-add 占位会让 stash push 全仓失败，先配对清理；
+        // 文件本身回到纯未跟踪，include_untracked 时照常入 stash。
+        self.clear_all_intent_to_add()?;
         let mut args: Vec<&str> = vec!["stash", "push"];
         if include_untracked {
             args.push("--include-untracked");
@@ -127,11 +130,18 @@ impl GitRepo {
 
     /// 预览一条 stash 的完整 Diff（多文件）。
     ///
-    /// 用 `git stash show -p` 而不是 `git diff stash@{N}^ stash@{N}`：
-    /// 前者对 untracked 部分（`-u` 创建的第三条 parent）也能正确展开。
+    /// 用 `git stash show -p --include-untracked`：不带该选项时
+    /// `-u` 收进的未跟踪文件不会出现在预览里，与实际 stash 内容不符。
     pub fn stash_show_diff(&self, index: usize) -> Result<Vec<FileDiff>> {
         let reference = format!("stash@{{{index}}}");
-        let out = self.run_logged(&["stash", "show", "-p", "--no-color", &reference])?;
+        let out = self.run_logged(&[
+            "stash",
+            "show",
+            "-p",
+            "--include-untracked",
+            "--no-color",
+            &reference,
+        ])?;
         if !out.success {
             return Err(GitError::CommandFailed {
                 code: out.exit_code,
@@ -339,6 +349,11 @@ mod tests {
             "含 -u 的 stash 后工作区应完全干净: {:?}",
             st.entries.iter().map(|e| &e.path).collect::<Vec<_>>()
         );
+        // 预览必须包含未跟踪文件，与 stash 实际内容一致。
+        let diffs = repo.stash_show_diff(0).unwrap();
+        let paths: Vec<&str> = diffs.iter().map(|d| d.new_path.as_str()).collect();
+        assert!(paths.contains(&"brand_new.txt"), "预览漏未跟踪文件: {paths:?}");
+        assert!(paths.contains(&"tracked.txt"), "预览漏已跟踪文件: {paths:?}");
     }
 
     /// `apply` 不删栈，可以反复应用；`drop` 才真正移除。

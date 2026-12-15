@@ -82,6 +82,21 @@ pub fn select_by_file_lines(
                 i += 1;
             }
             let pair_count = deletes.len().min(adds.len());
+            // 无末尾换行边界：删除行带 no_newline 时，选中块内任意
+            // 新增行都必须连带选中该删除行与其配对新增行。否则补丁
+            // 把旧行降级为上下文并带 \ No newline 标记，apply 成功
+            // 却把两行粘成一行（静默改坏）。反向（unstage/discard）
+            // 同理，新增行带标记时连带其配对删除行。
+            let block_hit = deletes.iter().any(|l| {
+                l.old_lineno
+                    .is_some_and(|n| selected_old_lines.contains(&n))
+            }) || adds.iter().any(|l| {
+                l.new_lineno
+                    .is_some_and(|n| selected_new_lines.contains(&n))
+            });
+            let boundary_pairs: Vec<usize> = (0..pair_count)
+                .filter(|&k| deletes[k].no_newline || adds[k].no_newline)
+                .collect();
             for k in 0..deletes.len().max(adds.len()) {
                 let del = deletes.get(k);
                 let add = adds.get(k);
@@ -95,6 +110,9 @@ pub fn select_by_file_lines(
                 });
                 // 配对行任一侧命中，两侧一起入选；纯删/纯增行只看自己。
                 let paired = k < pair_count;
+                let boundary_forced = block_hit && boundary_pairs.contains(&k);
+                let del_hit = del_hit || boundary_forced;
+                let add_hit = add_hit || boundary_forced;
                 if del_hit || (paired && add_hit) {
                     if let Some(l) = del {
                         selection
@@ -200,7 +218,17 @@ pub fn build_partial_patch(
                 body.push(prefix);
                 body.push_str(&line.content);
                 body.push('\n');
-                if line.no_newline {
+                // \ No newline 标记只在行前缀保持原侧极性时输出：
+                // Context 原行、选中的 Delete（-）、选中的 Add（+）。
+                // 未选中行降级为上下文时标记会让 apply 把下一行
+                // 粘到本行尾（静默改坏），必须丢弃；此时补丁至多
+                // apply 失败，不会写坏 Index/工作区。
+                let keep_marker = match line.kind {
+                    DiffLineKind::Context => prefix == ' ',
+                    DiffLineKind::Delete => prefix == '-',
+                    DiffLineKind::Add => prefix == '+',
+                };
+                if line.no_newline && keep_marker {
                     body.push_str("\\ No newline at end of file\n");
                 }
             }
@@ -649,5 +677,40 @@ deleted file mode 100644
         assert!(!patch.contains("+++ /dev/null"), "patch was:\n{patch}");
         assert!(patch.contains("+++ b/gone.txt"), "patch was:\n{patch}");
         assert!(patch.contains("@@ -1,2 +1,1 @@"), "patch was:\n{patch}");
+    }
+
+    /// 无末尾换行边界：旧文件 `x`（无换行）→ `x\ny\n`，只勾 +y 时
+    /// 必须连带 -x/+x，否则补丁把 x 降级为上下文并带标记，
+    /// apply 后 Index 变成 `xy\n`（静默改坏）。
+    #[test]
+    fn no_newline_boundary_forces_pair_selection() {
+        let raw = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1,2 @@\n-x\n\\ No newline at end of file\n+x\n+y\n";
+        let diff = parse_unified_diff(raw).remove(0);
+        // 只勾 +y（新行号 2）：连带 -x（index 0）与 +x（index 1）。
+        let sel = select_by_file_lines(&diff, &HashSet::new(), &HashSet::from([2usize]));
+        assert_eq!(sel.get(&0).unwrap(), &HashSet::from([0usize, 1, 2]));
+        let patch = build_partial_patch(&diff, &sel, PatchDirection::Forward).unwrap();
+        assert!(patch.contains("-x\n\\ No newline at end of file\n+x\n+y\n"), "{patch}");
+        // Reverse（unstage/discard）同口径。
+        let patch = build_partial_patch(&diff, &sel, PatchDirection::Reverse).unwrap();
+        assert!(patch.contains("-x\n\\ No newline at end of file\n+x\n+y\n"), "{patch}");
+    }
+
+    /// 直接构造选中集绕过配对时，降级为上下文的行不得输出标记。
+    #[test]
+    fn degraded_line_drops_no_newline_marker() {
+        let raw = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1,2 @@\n-x\n\\ No newline at end of file\n+x\n+y\n";
+        let diff = parse_unified_diff(raw).remove(0);
+        let mut sel = LineSelection::new();
+        sel.insert(0, HashSet::from([2usize])); // 只选 +y
+        let patch = build_partial_patch(&diff, &sel, PatchDirection::Forward).unwrap();
+        assert!(!patch.contains("No newline"), "{patch}");
+        // Reverse：未选中 Add 降级为上下文，同样丢标记。
+        let raw2 = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1 @@\n-x\n-y\n\\ No newline at end of file\n+x\n";
+        let diff2 = parse_unified_diff(raw2).remove(0);
+        let mut sel2 = LineSelection::new();
+        sel2.insert(0, HashSet::from([0usize])); // 只选 -x，+y 降级
+        let patch2 = build_partial_patch(&diff2, &sel2, PatchDirection::Reverse).unwrap();
+        assert!(!patch2.contains("No newline"), "{patch2}");
     }
 }

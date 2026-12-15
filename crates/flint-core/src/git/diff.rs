@@ -207,12 +207,16 @@ pub fn parse_unified_diff(raw: &str) -> Vec<FileDiff> {
                 file.is_binary = true;
                 file.raw_headers.push(line.to_string());
             } else if let Some(p) = line.strip_prefix("--- ") {
+                // git 在含空格文件名的 ---/+++ 头尾追加制表符分隔，
+                // 不是路径的一部分；并入路径会让高亮与补丁头全错。
+                let p = p.strip_suffix('\t').unwrap_or(p);
                 // `/dev/null` 表示新增文件，保留 old_path 原值（通常是同名新路径）。
                 if p != "/dev/null" {
                     file.old_path = p.strip_prefix("a/").unwrap_or(p).to_string();
                 }
                 file.raw_headers.push(line.to_string());
             } else if let Some(p) = line.strip_prefix("+++ ") {
+                let p = p.strip_suffix('\t').unwrap_or(p);
                 if p != "/dev/null" {
                     file.new_path = p.strip_prefix("b/").unwrap_or(p).to_string();
                 }
@@ -444,5 +448,14 @@ diff --git a/next.txt b/next.txt
         assert_eq!(files.len(), 2);
         assert_eq!(files[1].new_path, "next.txt");
         assert_eq!(files[1].stats(), (1, 1));
+    }
+
+    #[test]
+    fn space_filename_trailing_tab_not_part_of_path() {
+        // git 对含空格文件名在 ---/+++ 头尾追加制表符。
+        let raw = "diff --git a/my file.txt b/my file.txt\n--- a/my file.txt\t\n+++ b/my file.txt\t\n@@ -1 +1 @@\n-a\n+b\n";
+        let files = parse_unified_diff(raw);
+        assert_eq!(files[0].old_path, "my file.txt");
+        assert_eq!(files[0].new_path, "my file.txt");
     }
 }

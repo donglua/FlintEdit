@@ -33,6 +33,7 @@ pub use git::{
     // P1 起的内核增量：进阶 Git 操作与远端同步。
     detect_in_progress_op,
     inline_spans,
+    literal_pathspec,
     parse_blame_porcelain,
     parse_log_output,
     parse_porcelain_v2_z,

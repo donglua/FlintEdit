@@ -339,13 +339,15 @@ impl GitRepo {
     /// 缩进的提交消息会被 `parse_unified_diff` 当成文件头垃圾吞进上一个
     /// 文件的 `raw_headers`，虽然不影响 Hunk，但会污染预览。
     ///
-    /// 根提交（无 parent）与合并提交都由 `git show` 自行处理：
-    /// 前者与空树比对，后者默认输出 combined diff（我们用 `-m` 的替代
-    /// `--first-parent` 语义会让用户困惑，因此保持 git 默认行为）。
+    /// 根提交与空树比对。合并提交用 `-m --first-parent` 给出相对
+    /// 第一父提交的普通 diff：默认 combined diff（`--cc`/`@@@`）
+    /// 解析器不认，且对无冲突合并输出为空，Graph 会误报无变更。
     pub fn commit_diffs(&self, oid: &str) -> Result<Vec<crate::git::diff::FileDiff>> {
         crate::git::repo::validate_non_flag(oid, "提交")?;
         let out = self.run_logged(&[
             "show",
+            "-m",
+            "--first-parent",
             "--no-color",
             "--no-ext-diff",
             "--format=",
@@ -410,6 +412,7 @@ impl GitRepo {
         // 多取 1 条精确判断是否还有下一页，与 `history_page` 同一策略。
         let limit_arg = format!("--max-count={}", limit + 1);
 
+        let spec = crate::git::repo::literal_pathspec(rel_path);
         let out = self.run_logged(&[
             "log",
             "--follow",
@@ -418,7 +421,7 @@ impl GitRepo {
             &limit_arg,
             &format,
             "--",
-            rel_path,
+            &spec,
         ])?;
 
         // 空仓库 / 文件从未提交过：git 报「路径不存在」，这是正常空结果。
@@ -781,6 +784,23 @@ mod tests {
         let diffs2 = repo.commit_diffs(second).unwrap();
         assert_eq!(diffs2.len(), 1);
         assert_eq!(diffs2[0].new_path, "a.txt");
+    }
+
+    /// 合并提交的 Diff 相对第一父提交，不能为空。
+    #[test]
+    fn merge_commit_diffs_show_first_parent_changes() {
+        let r = TempRepo::new("merge_diff");
+        r.write_commit("f.txt", "a\n", "base");
+        r.git(&["checkout", "-b", "feat"]);
+        r.write_commit("g.txt", "feat\n", "feat");
+        r.git(&["checkout", "main"]);
+        r.write_commit("h.txt", "main\n", "main2");
+        r.git(&["merge", "--no-edit", "feat"]);
+        let repo = GitRepo::open(&r.dir).unwrap();
+        let head = repo.history_page(0, 1).unwrap().rows[0].oid.clone();
+        let diffs = repo.commit_diffs(&head).unwrap();
+        let paths: Vec<&str> = diffs.iter().map(|d| d.new_path.as_str()).collect();
+        assert!(paths.contains(&"g.txt"), "合并提交 diff 应含 feat 文件: {paths:?}");
     }
 
     /// 根提交（无 parent）也要能出 Diff。

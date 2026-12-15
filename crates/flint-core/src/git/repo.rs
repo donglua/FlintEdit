@@ -41,6 +41,16 @@ fn pick_remote_ref(refs: &str, head: &str) -> Option<String> {
     fallback
 }
 
+/// 把仓库相对路径包装成字面 pathspec。
+///
+/// `--` 只能挡选项注入，挡不住 glob：仓库同时有 `a*.txt` 与 `ab.txt` 时，
+/// `git add -- 'a*.txt'` 会把两者都暂存，`git checkout -- 'a*.txt'`
+/// 更会直接抹掉 `ab.txt` 的未提交改动。所有把文件路径传给 git 的
+/// 调用点都必须经此函数（`--` 保留，应对前导 `-` 的文件名）。
+pub fn literal_pathspec(rel_path: &str) -> String {
+    format!(":(literal){rel_path}")
+}
+
 /// 轮询子进程退出状态的起始间隔与上限。
 ///
 /// 固定间隔轮询会给每条快速命令都加上接近一个间隔的等待：`rev-parse`
@@ -188,6 +198,8 @@ pub struct GitRepo {
     /// 出来的实例必须共享同一份探测结果 —— 否则每 clone 一次就多跑一次
     /// `git rev-parse`。`OnceLock` 本身不可 `Clone`，包一层 `Arc` 即可。
     git_dir: Arc<OnceLock<PathBuf>>,
+    /// 空树 OID 的惰性缓存，见 [`Self::empty_tree_oid`]。
+    empty_tree: Arc<OnceLock<Option<String>>>,
 }
 
 impl GitRepo {
@@ -273,6 +285,7 @@ impl GitRepo {
             read_timeout: DEFAULT_READ_TIMEOUT,
             network_timeout: DEFAULT_NETWORK_TIMEOUT,
             git_dir: Arc::new(OnceLock::new()),
+            empty_tree: Arc::new(OnceLock::new()),
         })
     }
 
@@ -398,7 +411,19 @@ impl GitRepo {
                 .ok_or(GitError::EmptyPatch)?;
             let selection = pick(&diff);
             let patch = build_partial_patch(&diff, &selection, PatchDirection::Forward)?;
-            self.apply_patch(&patch, true, false)
+            // 未跟踪文件的预览 diff 是只读的（--no-index），Index 里
+            // 还没有条目；只有真正暂存选中行时才建立 intent-to-add
+            // 占位供 apply --cached 落点。暂存失败则配对清理占位，
+            // 不把污染留给后续 stash。
+            let created_intent = self.is_untracked_path(rel_path);
+            if created_intent {
+                self.add_intent_to_add(rel_path)?;
+            }
+            let result = self.apply_patch(&patch, true, false);
+            if result.is_err() && created_intent {
+                let _ = self.clear_intent_to_add(rel_path);
+            }
+            result
         })
     }
 
@@ -476,15 +501,147 @@ impl GitRepo {
         context_lines: usize,
     ) -> Result<Option<FileDiff>> {
         let unified = format!("--unified={context_lines}");
+        let spec = literal_pathspec(rel_path);
         let mut args = vec!["diff", "--no-color", "--no-ext-diff", unified.as_str()];
         if staged {
             args.push("--cached");
         }
         args.push("--");
-        args.push(rel_path);
+        args.push(&spec);
 
         let raw = self.run_string(&args)?;
-        Ok(parse_unified_diff(&raw).into_iter().next())
+        let diff = parse_unified_diff(&raw).into_iter().next();
+        if diff.is_none() && !staged {
+            // 未跟踪文件不在 Index 里，普通 diff 恒为空。预览必须只读：
+            // 用 --no-index 对比 /dev/null，绝不能为看一眼就 git add -N
+            // 写 Index——占位条目会让 git stash 全仓失败。
+            return self.diff_untracked_file(rel_path, context_lines);
+        }
+        Ok(diff)
+    }
+
+    /// 该路径是否未进入 Index（纯未跟踪；intent-to-add 占位已在
+    /// Index 中，返回 `false`）。
+    pub fn is_untracked_path(&self, rel_path: &str) -> bool {
+        let spec = literal_pathspec(rel_path);
+        self.run(&["ls-files", "--error-unmatch", "--", &spec])
+            .is_err()
+    }
+
+    /// 未跟踪文件的只读预览 Diff：`git diff --no-index /dev/null <path>`。
+    ///
+    /// 已跟踪文件返回 `None`（其 diff 由 [`Self::diff_file`] 负责），
+    /// 避免把干净的已跟踪文件误报为全新增。不写 Index、不写工作区。
+    pub fn diff_untracked_file(
+        &self,
+        rel_path: &str,
+        context_lines: usize,
+    ) -> Result<Option<FileDiff>> {
+        if !self.is_untracked_path(rel_path) {
+            return Ok(None);
+        }
+        let full = self.root.join(rel_path);
+        if !full.is_file() {
+            return Ok(None);
+        }
+        let unified = format!("--unified={context_lines}");
+        let mut cmd = self.git_command();
+        cmd.args([
+            "diff",
+            "--no-index",
+            "--no-color",
+            "--no-ext-diff",
+            unified.as_str(),
+            "--",
+            "/dev/null",
+        ])
+        .arg(&full);
+        let output = self.run_command(cmd, TimeoutClass::Read, &["diff", "--no-index"])?;
+        // --no-index 有差异时退出码为 1，无差异为 0，>1 才是真错误。
+        if !output.status.success() && output.status.code() != Some(1) {
+            return Err(GitError::CommandFailed {
+                code: output.status.code(),
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            });
+        }
+        let raw = String::from_utf8(output.stdout)?;
+        let mut parsed = parse_unified_diff(&raw);
+        if let Some(mut diff) = parsed.pop() {
+            // --no-index 给出的新侧路径是绝对路径，必须连同 raw_headers
+            // 一起改回仓库相对路径，否则行级暂存合成的补丁头会指向
+            // 工作区外的绝对路径。旧侧保持 /dev/null 语义。
+            diff.old_path = rel_path.to_string();
+            diff.new_path = rel_path.to_string();
+            for hdr in &mut diff.raw_headers {
+                if hdr.starts_with("diff --git ") {
+                    *hdr = format!("diff --git a/{rel_path} b/{rel_path}");
+                } else if hdr.starts_with("+++ ") && hdr != "+++ /dev/null" {
+                    *hdr = format!("+++ b/{rel_path}");
+                }
+            }
+            return Ok(Some(diff));
+        }
+        Ok(None)
+    }
+
+    /// 清理指定路径的 intent-to-add 占位（若有），恢复为纯未跟踪。
+    ///
+    /// 只在状态确认为占位时才 `restore --staged`：已部分暂存真实
+    /// 内容的文件绝不能被这里误清。所有退出路径（丢弃、stash、
+    /// 行级暂存失败）统一经此配对清理。
+    pub fn clear_intent_to_add(&self, rel_path: &str) -> Result<()> {
+        let status = self.status()?;
+        let is_intent = status
+            .entries
+            .iter()
+            .any(|e| e.path == rel_path && e.is_intent_to_add());
+        if is_intent {
+            let spec = literal_pathspec(rel_path);
+            self.run(&["restore", "--staged", "--", &spec])?;
+        }
+        Ok(())
+    }
+
+    /// 清理全仓所有 intent-to-add 占位。stash 前必须调用：占位条目
+    /// 会让 `git stash push` 以 Entry not uptodate 全仓失败。
+    pub fn clear_all_intent_to_add(&self) -> Result<()> {
+        let status = self.status()?;
+        for e in status.entries.iter().filter(|e| e.is_intent_to_add()) {
+            let spec = literal_pathspec(&e.path);
+            self.run(&["restore", "--staged", "--", &spec])?;
+        }
+        Ok(())
+    }
+
+    /// 本仓库对象格式下的空树 OID，惰性解析并缓存。
+    ///
+    /// 不能硬编码 SHA-1 空树：SHA-256 仓库里它是非法 revision。
+    /// `git hash-object -t tree --stdin` 喂空输入，git 按仓库的
+    /// 对象格式算出对应空树（不写对象库，hash-object 默认不落盘）。
+    pub fn empty_tree_oid(&self) -> Result<String> {
+        let cached = self.empty_tree.get_or_init(|| {
+            let mut cmd = self.git_command();
+            cmd.args(["hash-object", "-t", "tree", "--stdin"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let output = run_command_with_timeout(
+                cmd,
+                Some(Vec::new()),
+                self.read_timeout,
+                "git hash-object -t tree --stdin".to_string(),
+            )
+            .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let oid = String::from_utf8(output.stdout).ok()?.trim().to_string();
+            (!oid.is_empty()).then_some(oid)
+        });
+        cached.clone().ok_or_else(|| GitError::CommandFailed {
+            code: None,
+            stderr: "无法解析空树 OID".to_string(),
+        })
     }
 
     /// 读取单文件未提交 Diff：工作区与 HEAD 的差异（暂存与未暂存合并）。
@@ -496,6 +653,7 @@ impl GitRepo {
         context_lines: usize,
     ) -> Result<Option<FileDiff>> {
         let unified = format!("--unified={context_lines}");
+        let spec = literal_pathspec(rel_path);
         let raw = match self.run_string(&[
             "diff",
             "--no-color",
@@ -503,21 +661,29 @@ impl GitRepo {
             unified.as_str(),
             "HEAD",
             "--",
-            rel_path,
+            &spec,
         ]) {
             Ok(raw) => raw,
-            Err(_) => self.run_string(&[
-                "diff",
-                "--no-color",
-                "--no-ext-diff",
-                unified.as_str(),
-                // Git 空树对象，空仓库时作为 HEAD 的替代基准。
-                "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-                "--",
-                rel_path,
-            ])?,
+            Err(_) => {
+                // 空仓库无 HEAD：以本仓库对象格式的空树为基准。
+                let empty_tree = self.empty_tree_oid()?;
+                self.run_string(&[
+                    "diff",
+                    "--no-color",
+                    "--no-ext-diff",
+                    unified.as_str(),
+                    &empty_tree,
+                    "--",
+                    &spec,
+                ])?
+            }
         };
-        Ok(parse_unified_diff(&raw).into_iter().next())
+        let diff = parse_unified_diff(&raw).into_iter().next();
+        if diff.is_none() {
+            // 未跟踪文件不出现在 HEAD diff 里，预览走只读 --no-index。
+            return self.diff_untracked_file(rel_path, context_lines);
+        }
+        Ok(diff)
     }
 
     /// 读取暂存区全量 Diff（`git diff --cached`，index vs HEAD）。
@@ -665,23 +831,29 @@ impl GitRepo {
         Ok(None)
     }
 
-    /// 整文件暂存。未跟踪文件用 `git add -N` 先纳入 Index，
-    /// 之后才能用 `diff_file` + `stage_lines` 做行级暂存。
+    /// 整文件暂存。
     pub fn stage_file(&self, rel_path: &str) -> Result<()> {
-        self.run(&["add", "--", rel_path])?;
+        let spec = literal_pathspec(rel_path);
+        self.run(&["add", "--", &spec])?;
         Ok(())
     }
 
-    /// 为未跟踪文件建立 intent-to-add 记录，使其立刻拥有可解析的 Diff。
+    /// 为未跟踪文件建立 intent-to-add 占位。
+    ///
+    /// 只允许在真正暂存该文件部分行时调用（见 `stage_lines_fresh`）：
+    /// 占位会写 Index 并让 `git stash` 全仓失败，预览 Diff 绝不能
+    /// 调用本方法。
     pub fn add_intent_to_add(&self, rel_path: &str) -> Result<()> {
-        self.run(&["add", "-N", "--", rel_path])?;
+        let spec = literal_pathspec(rel_path);
+        self.run(&["add", "-N", "--", &spec])?;
         Ok(())
     }
 
-    /// 整文件取消暂存。
+    /// 整文件取消暂存。intent-to-add 占位经此同样被清除。
     pub fn unstage_file(&self, rel_path: &str) -> Result<()> {
-        self.run(&["restore", "--staged", "--", rel_path])
-            .or_else(|_| self.run(&["reset", "HEAD", "--", rel_path]))?;
+        let spec = literal_pathspec(rel_path);
+        self.run(&["restore", "--staged", "--", &spec])
+            .or_else(|_| self.run(&["reset", "HEAD", "--", &spec]))?;
         Ok(())
     }
 
@@ -1116,8 +1288,40 @@ mod tests {
             repo
         }
 
+        fn new_sha256(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "flint_core_{tag}_{}_{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("create temp repo dir");
+            let repo = Self { dir };
+            repo.git(&["init", "-b", "main", "--object-format=sha256"]);
+            repo.git(&["config", "user.email", "test@flint.invalid"]);
+            repo.git(&["config", "user.name", "FlintEdit Test"]);
+            repo.git(&["config", "commit.gpgsign", "false"]);
+            repo
+        }
+
         fn path(&self) -> &Path {
             &self.dir
+        }
+
+        fn git_output(&self, args: &[&str]) -> String {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&self.dir)
+                .args(args)
+                .output()
+                .expect("spawn git");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).into_owned()
         }
 
         fn git(&self, args: &[&str]) {
@@ -1402,22 +1606,35 @@ mod tests {
             .is_some());
     }
 
-    /// 未跟踪文件经 `add -N` 后可做行级暂存。
+    /// 未跟踪文件预览 Diff 只读：不写 Index，预览后 stash 仍可用；
+    /// 真正行级暂存时才建立占位并落真实内容。
     #[test]
-    fn untracked_file_supports_line_staging_after_intent_to_add() {
+    fn untracked_preview_is_readonly_and_line_staging_still_works() {
         let repo = TempRepo::new("untracked");
         repo.write("seed.txt", "seed\n");
         repo.commit_all("init");
         repo.write("brand_new.txt", "keep\npartially\n");
 
         let gr = GitRepo::open(repo.path()).unwrap();
-        // 未跟踪时没有 diff。
-        assert!(gr.diff_file("brand_new.txt", false, 3).unwrap().is_none());
-
-        gr.add_intent_to_add("brand_new.txt").unwrap();
-        let wt = gr.diff_file("brand_new.txt", false, 3).unwrap().unwrap();
+        let wt = gr
+            .diff_file("brand_new.txt", false, 3)
+            .unwrap()
+            .expect("untracked preview diff");
         assert!(wt.has_changes());
+        // 预览不得写 Index：无条目、状态仍是纯未跟踪。
+        assert!(gr.is_untracked_path("brand_new.txt"));
+        let st = gr.status().unwrap();
+        let e = st.entries.iter().find(|e| e.path == "brand_new.txt").unwrap();
+        assert!(e.is_untracked_like());
+        assert!(!e.is_intent_to_add());
+        assert!(!e.has_staged_changes());
+        // 预览后 stash（含未跟踪）必须可用，不能被占位条目堵死。
+        let out = gr.stash_save(Some("preview"), true).unwrap();
+        assert!(out.success, "stash after preview failed: {}", out.stderr);
+        gr.stash_apply(0, true).unwrap();
+        assert_eq!(repo.read("brand_new.txt"), "keep\npartially\n");
 
+        // 真正暂存选中行：占位只在此刻建立，暂存后是真实内容。
         let only_keep = wt
             .hunks
             .iter()
@@ -1425,9 +1642,10 @@ mod tests {
             .find(|l| l.kind == DiffLineKind::Add && l.content == "keep")
             .and_then(|l| l.new_lineno)
             .unwrap();
-        let sel = select_by_file_lines(&wt, &HashSet::new(), &HashSet::from([only_keep]));
-        gr.stage_lines(&wt, &sel).unwrap();
-
+        gr.stage_lines_fresh("brand_new.txt", |_| {
+            select_by_file_lines(&wt, &HashSet::new(), &HashSet::from([only_keep]))
+        })
+        .unwrap();
         let staged = gr.diff_file("brand_new.txt", true, 3).unwrap().unwrap();
         let adds: Vec<&str> = staged
             .hunks
@@ -1437,6 +1655,102 @@ mod tests {
             .map(|l| l.content.as_str())
             .collect();
         assert_eq!(adds, vec!["keep"]);
+        let st = gr.status().unwrap();
+        let e = st.entries.iter().find(|e| e.path == "brand_new.txt").unwrap();
+        assert!(!e.is_intent_to_add(), "部分暂存后占位应被真实内容替换");
+        assert!(e.has_staged_changes());
+    }
+
+    /// intent-to-add 占位：不算暂存内容，清理后恢复纯未跟踪且内容完好；
+    /// stash 前自动清理占位，不再全仓失败。
+    #[test]
+    fn intent_to_add_is_not_staged_and_is_cleaned_before_stash() {
+        let repo = TempRepo::new("intent");
+        repo.write("seed.txt", "seed\n");
+        repo.commit_all("init");
+        repo.write("new.txt", "IMPORTANT WORK\n");
+        let gr = GitRepo::open(repo.path()).unwrap();
+        gr.add_intent_to_add("new.txt").unwrap();
+
+        let st = gr.status().unwrap();
+        let e = st.entries.iter().find(|e| e.path == "new.txt").unwrap();
+        assert!(e.is_intent_to_add());
+        assert!(e.is_untracked_like());
+        assert!(!e.has_staged_changes(), "占位不能让 Commit 按钮错亮");
+
+        let out = gr.stash_save(Some("t"), true).unwrap();
+        assert!(out.success, "stash with intent entry failed: {}", out.stderr);
+        gr.stash_apply(0, true).unwrap();
+        assert_eq!(repo.read("new.txt"), "IMPORTANT WORK\n");
+        assert!(gr.is_untracked_path("new.txt"));
+    }
+
+    /// 无末尾换行旧文件只勾新增行：Index 必须是 `x\ny\n`，
+    /// 不能被补丁粘成 `xy\n`。
+    #[test]
+    fn stage_added_line_after_no_newline_file_keeps_lines_separate() {
+        let repo = TempRepo::new("nonewline");
+        repo.write("f.txt", "x");
+        repo.commit_all("init");
+        repo.write("f.txt", "x\ny\n");
+        let gr = GitRepo::open(repo.path()).unwrap();
+        gr.stage_lines_fresh("f.txt", |diff| {
+            select_by_file_lines(diff, &HashSet::new(), &HashSet::from([2usize]))
+        })
+        .unwrap();
+        assert_eq!(repo.git_output(&["show", ":f.txt"]), "x\ny\n");
+    }
+
+    /// 路径含 glob 字符时只作用于字面文件，不波及同模式的其他文件。
+    #[test]
+    fn glob_characters_in_path_are_literal() {
+        let repo = TempRepo::new("glob");
+        repo.write("seed.txt", "seed\n");
+        repo.commit_all("init");
+        repo.write("a*.txt", "star\n");
+        repo.write("ab.txt", "bee\n");
+        let gr = GitRepo::open(repo.path()).unwrap();
+
+        gr.stage_file("a*.txt").unwrap();
+        let staged = repo.git_output(&["diff", "--cached", "--name-only"]);
+        assert_eq!(staged.trim(), "a*.txt", "ab.txt 不得被 glob 波及暂存");
+        assert!(gr.is_untracked_path("ab.txt"));
+
+        // 预览 diff 同样只看字面文件。
+        let d = gr.diff_file("ab.txt", false, 3).unwrap().unwrap();
+        assert_eq!(d.new_path, "ab.txt");
+
+        gr.unstage_file("a*.txt").unwrap();
+        assert!(gr.is_untracked_path("a*.txt"));
+        assert_eq!(repo.read("ab.txt"), "bee\n");
+    }
+
+    /// 空仓库未提交 Diff：SHA-1 与 SHA-256 对象格式都显示全部新增。
+    #[test]
+    fn empty_repo_uncommitted_diff_works_for_sha1_and_sha256() {
+        for repo in [TempRepo::new("empty1"), TempRepo::new_sha256("empty256")] {
+            repo.write("new.txt", "line1\nline2\n");
+            let gr = GitRepo::open(repo.path()).unwrap();
+            let d = gr
+                .diff_file_uncommitted("new.txt", 3)
+                .unwrap()
+                .expect("uncommitted diff in empty repo");
+            let adds: Vec<&str> = d
+                .hunks
+                .iter()
+                .flat_map(|h| h.lines.iter())
+                .filter(|l| l.kind == DiffLineKind::Add)
+                .map(|l| l.content.as_str())
+                .collect();
+            assert_eq!(adds, vec!["line1", "line2"]);
+            // 已暂存文件在空仓库同样走空树基准，不报错。
+            gr.stage_file("new.txt").unwrap();
+            let d = gr
+                .diff_file_uncommitted("new.txt", 3)
+                .unwrap()
+                .expect("staged uncommitted diff in empty repo");
+            assert!(d.has_changes());
+        }
     }
 
     /// 事故回归：`rev-parse` 返回空路径时必须直接失败，绝不能回退到当前目录。
