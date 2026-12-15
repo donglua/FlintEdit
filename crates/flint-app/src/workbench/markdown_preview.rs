@@ -324,10 +324,7 @@ pub fn resolve_md_link(
     let joined = if path.is_absolute() {
         path
     } else {
-        match base_dir {
-            Some(base) => base.join(path),
-            None => return None,
-        }
+        base_dir?.join(path)
     };
     Some(MdLinkTarget::Local {
         path: normalize_lexical(&joined),
@@ -417,6 +414,7 @@ pub fn find_heading_line(source: &str, anchor: &str) -> Option<usize> {
 /// 渲染整篇预览（可滚动列）。`scroll` 由 TabHost 持有，切换模式
 /// 不丢滚动位置。`base_dir` 是 Markdown 文件所在目录，
 /// 本地图片的相对路径以它为基准解析。
+#[allow(clippy::too_many_arguments)]
 pub fn render_preview(
     source: &str,
     colors: &FlintEditColors,
@@ -923,6 +921,7 @@ struct LeafStyle {
 /// 把 span 树展平成 (文本, 高亮区间, 等宽字体区间, 链接区间)。
 /// 区间按字节偏移、升序、不重叠，满足 `StyledText` 的契约；
 /// 链接区间供点击命中测试（字节偏移 → 链接地址）。
+#[allow(clippy::type_complexity)]
 fn flatten_spans(
     spans: &[MdSpan],
     colors: &FlintEditColors,

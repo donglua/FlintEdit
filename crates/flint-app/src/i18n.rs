@@ -37,6 +37,8 @@ impl Language {
     }
 
     /// 解析配置字面量；无法识别时回落到默认 `English`，绝不 panic。
+    // 回落语义与 `FromStr` 的 `Result` 契约不同，故不实现该 trait。
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "zh-cn" | "zh" | "zh-hans" => Self::SimplifiedChinese,

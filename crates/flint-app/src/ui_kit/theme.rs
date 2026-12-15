@@ -569,6 +569,8 @@ impl ThemePreference {
     }
 
     /// 解析配置字面量；无法识别时回落到 `System`，绝不 panic。
+    // 回落语义与 `FromStr` 的 `Result` 契约不同，故不实现该 trait。
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "dark" => Self::Dark,
@@ -1168,6 +1170,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(clippy::assertions_on_constants)]
     fn design_tokens_form_ordered_scales() {
         // 圆角阶梯严格递增（外层 ≥ 内层的前提）。
         assert_eq!([RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_XL], [5., 7., 10., 14.]);

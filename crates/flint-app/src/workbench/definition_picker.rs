@@ -253,6 +253,7 @@ pub fn query_hover_definition(
 /// 触发惰性构建——hover 本身就是明确意图，与首次 F12 同待遇；
 /// 构建完成后再 hover 即可命中。查询是同步的只读 `RwLock`，
 /// 在 UI 线程执行无解析开销。
+#[allow(clippy::type_complexity)]
 pub struct IndexDefinitionProvider {
     index: Arc<SymbolIndex>,
     root: PathBuf,
@@ -266,6 +267,7 @@ pub struct IndexDefinitionProvider {
 }
 
 impl IndexDefinitionProvider {
+    #[allow(clippy::type_complexity)]
     pub fn new(
         index: Arc<SymbolIndex>,
         root: PathBuf,

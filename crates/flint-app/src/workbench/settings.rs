@@ -183,12 +183,12 @@ pub enum SettingsEvent {
 // 缺了它编译不过。此前无人跑过构建所以没被发现，本次随改名补上。
 impl EventEmitter<SettingsEvent> for SettingsModal {}
 
-/// 设置模态窗（NavRail 底部 Settings 图标 / `⌘,` / 菜单“设置…”打开）。
-///
-/// 打开时 `show_and_focus` 从盘上重读一份设置快照、记住打开前焦点、
-///
-/// 把焦点移进卡片；关闭（Esc / 回车 / 关闭按钮 / 点击遮罩）时经
-/// `hide_and_restore` 把焦点还回去。改动即保存、即生效，与面板时代一致。
+// 设置模态窗（NavRail 底部 Settings 图标 / `⌘,` / 菜单“设置…”打开）。
+//
+// 打开时 `show_and_focus` 从盘上重读一份设置快照、记住打开前焦点、
+//
+// 把焦点移进卡片；关闭（Esc / 回车 / 关闭按钮 / 点击遮罩）时经
+// `hide_and_restore` 把焦点还回去。改动即保存、即生效，与面板时代一致。
 
 /// AI 档案编辑草稿（未保存前不进 settings.json）。
 #[derive(Debug, Clone, Default)]
@@ -497,6 +497,7 @@ impl SettingsModal {
     /// 分段控件：一行等宽分段，选中段浮起（浮层底 + 描边 +
     /// 半粗），未选中段弱化文字、悬停现底。键盘区位落在
     /// 本控件时整组描边换强调色，提示左右键作用于此。
+    #[allow(clippy::too_many_arguments)]
     fn segmented<T>(
         &self,
         id_prefix: &'static str,
@@ -1422,11 +1423,11 @@ impl SettingsModal {
                     .gap_1()
                     .px_2()
                     .pl(px(126.));
-                for model in self.ai_draft.fetched_models.iter().take(12).cloned() {
+                for model in self.ai_draft.fetched_models.iter().take(12) {
                     let m = model.clone();
                     models = models.child(self.small_button(
                         format!("ai-model-{model}"),
-                        &model,
+                        model,
                         colors,
                         cx,
                         move |this, window, cx| {

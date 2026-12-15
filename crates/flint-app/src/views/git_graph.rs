@@ -1391,6 +1391,7 @@ fn column_header(
 }
 
 /// 渲染一行：左泳道 Canvas + 右侧提交信息。
+#[allow(clippy::too_many_arguments)]
 fn render_graph_row(
     this: &GitGraphView,
     row: &GraphRow,
@@ -1985,6 +1986,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::assertions_on_constants)]
     fn default_ratios_give_diff_the_largest_share() {
         let diff = 1.0 - GRAPH_LIST_RATIO_DEFAULT - GRAPH_FILES_RATIO_DEFAULT;
         assert!(diff > GRAPH_LIST_RATIO_DEFAULT);

@@ -164,6 +164,12 @@ pub struct FileOpsDialog {
     overlay_focus: OverlayFocus,
 }
 
+impl Default for FileOpsDialog {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl FileOpsDialog {
     pub fn new() -> Self {
         Self {
@@ -536,6 +542,8 @@ impl Render for FileOpsDialog {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     fn temp_root(tag: &str) -> PathBuf {
@@ -545,10 +553,10 @@ mod tests {
         dir
     }
 
-    fn dialog(root: &PathBuf, mode: Mode, name: &str) -> FileOpsDialog {
+    fn dialog(root: &Path, mode: Mode, name: &str) -> FileOpsDialog {
         let mut d = FileOpsDialog::new();
         d.open = true;
-        d.root = Some(root.clone());
+        d.root = Some(root.to_path_buf());
         d.mode = Some(mode);
         d.name = name.to_string();
         d

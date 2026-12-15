@@ -163,8 +163,6 @@ fn parse_blocks(lines: &[&str], top_level: bool) -> Vec<MdBlock> {
                 if let Some(rest) = t.strip_prefix('>') {
                     inner.push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
                     i += 1;
-                } else if t.is_empty() {
-                    break;
                 } else {
                     break;
                 }
@@ -243,7 +241,7 @@ fn parse_blocks(lines: &[&str], top_level: bool) -> Vec<MdBlock> {
                 break;
             }
             if !spans.is_empty() {
-                if t.chars().all(|c| c == '=') && t.len() >= 1 {
+                if t.chars().all(|c| c == '=') && !t.is_empty() {
                     setext = Some(1);
                     i += 1;
                     break;
@@ -299,7 +297,7 @@ fn fence_start(trimmed: &str) -> Option<(&'static str, Option<String>)> {
             if marker == "```" && rest.contains('`') {
                 return None;
             }
-            let lang = rest.trim().split_whitespace().next().map(str::to_string);
+            let lang = rest.split_whitespace().next().map(str::to_string);
             return Some((marker, lang));
         }
     }

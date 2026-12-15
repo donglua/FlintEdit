@@ -285,7 +285,7 @@ impl AiError {
         if let Some(d) = detail {
             let d = redact(&d, secrets);
             if !d.trim().is_empty() {
-                message.push_str("：");
+                message.push('：');
                 message.push_str(&truncate_chars(d.trim(), 200));
             }
         }
@@ -721,10 +721,7 @@ impl SseParser {
         self.buffer.push_str(chunk);
         let mut events = Vec::new();
         // 以空行分隔事件块；保留未完整的尾块在 buffer。
-        loop {
-            let Some(sep) = find_event_sep(&self.buffer) else {
-                break;
-            };
+        while let Some(sep) = find_event_sep(&self.buffer) {
             let block: String = self.buffer.drain(..sep.0).collect();
             self.buffer.drain(..sep.1 - sep.0);
             if let Some(ev) = self.parse_block(&block) {
@@ -1202,12 +1199,14 @@ mod tests {
 
     #[test]
     fn settings_sanitized_and_default_profile() {
-        let mut s = AiSettings::default();
-        s.profiles = vec![
-            profile(ProviderKind::OpenAiCompatible, "https://x/v1"),
-            profile(ProviderKind::OpenAiCompatible, "https://x/v1"),
-        ];
-        s.default_profile_id = Some("missing".into());
+        let s = AiSettings {
+            profiles: vec![
+                profile(ProviderKind::OpenAiCompatible, "https://x/v1"),
+                profile(ProviderKind::OpenAiCompatible, "https://x/v1"),
+            ],
+            default_profile_id: Some("missing".into()),
+            ..AiSettings::default()
+        };
         let s = s.sanitized();
         assert_eq!(s.profiles.len(), 1, "重复 id 应去重");
         assert_eq!(s.default_profile().map(|p| p.id.as_str()), Some("p1"));

@@ -655,6 +655,10 @@ impl Render for PushDialog {
     }
 }
 
+fn is_space_key(key: &str) -> bool {
+    matches!(key, "space" | " ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -916,6 +920,3 @@ mod tests {
     }
 }
 
-fn is_space_key(key: &str) -> bool {
-    matches!(key, "space" | " ")
-}
