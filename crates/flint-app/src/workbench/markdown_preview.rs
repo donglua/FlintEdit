@@ -169,8 +169,17 @@ fn slice_on_char_boundaries(text: &str, range: Range<usize>) -> Option<&str> {
 /// 双击选词：`index` 附近的连续字母数字 / 下划线 / CJK 字符段。
 /// 落在空白或标点上时只选该字符本身。
 fn word_range(text: &str, index: usize) -> Range<usize> {
-    let index = index.min(text.len());
+    let mut index = index.min(text.len());
+    while index > 0 && !text.is_char_boundary(index) {
+        index -= 1;
+    }
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    // 落在标点上只选标点本身，不并入相邻单词。
+    if let Some(next) = text[index..].chars().next() {
+        if !is_word(next) && !next.is_whitespace() {
+            return index..index + next.len_utf8();
+        }
+    }
     let mut start = index;
     while start > 0 {
         let prev = text[..start].chars().next_back().unwrap();
@@ -1298,7 +1307,8 @@ mod tests {
     fn word_range_selection() {
         assert_eq!(word_range("hello world", 2), 0..5);
         assert_eq!(word_range("hello world", 8), 6..11);
-        assert_eq!(word_range("中文 词语", 4), 3..9);
+        assert_eq!(word_range("中文 词语", 4), 0..6);
+        assert_eq!(word_range("中文 词语", 8), 7..13);
         // 标点只选自身；行尾不越界。
         assert_eq!(word_range("a, b", 1), 1..2);
         assert_eq!(word_range("ab ", 3), 2..3);
