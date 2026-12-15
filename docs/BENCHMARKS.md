@@ -955,3 +955,20 @@ xz `-9e`）：release 二进制 61,741,104 B，
 `FlintEdit-0.1.0-linux-x86_64.tar.xz` 11,868,404 B
 （11.32 MiB）≤ 15 MiB ✅，较归档预览落地时（10.99 MiB）
 增加约 0.33 MiB。macOS `.dmg` 待真机打包确认。
+
+## 十八、macOS 真机复测（2026-12-15）
+
+Apple Silicon Mac，release 构建（裸二进制 40.08 MiB），
+`scripts/bench_gpui.sh` 口径（内存为 `footprint -p` 的
+`phys_footprint`）。全量测试 849 通过。
+
+| 指标 | 门禁 | 实测 | 判定 |
+|---|---|---|---|
+| 热启动 `first_render_done`（warm，n=3）| ≤ 220 ms | **151 / 154 / 160 ms** | ✅ 通过 |
+| 10 Tab 稳态内存（惰性恢复，`phys_footprint`）| ≤ 50 MB | **43 / 48 / 48 MB** | ✅ 通过 |
+| 10 Tab 稳态内存（eager 恢复，`phys_footprint`）| ≤ 50 MB | **49 MB** | ✅ 通过 |
+| macOS `.dmg`（`scripts/package_macos.sh`）| ≤ 15 MiB | **11.09 MiB**，ad-hoc 签名校验有效 | ✅ 通过 |
+
+此前 Linux 无 GPU VM 的 10 Tab 132 MB PSS 含约 40 MB
+软件渲染栈，与 macOS `phys_footprint` 不是同一口径，
+不可互比；真机 Linux 内存仍待复测。

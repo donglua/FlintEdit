@@ -17,13 +17,13 @@ FlintEdit 源自 [`donglua/JetGit`](https://github.com/donglua/JetGit) 深化而
 
 ## 性能门禁
 
-门禁与实测（明细见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)；JetGit 基线为迁移来的历史数据，FlintEdit 自己的实测目前只有 Linux 无 GPU VM 一组，**Mac 实测尚未跑出**）：
+门禁与实测（明细见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)；JetGit 基线为迁移来的历史数据，FlintEdit 自己的实测含 Linux 无 GPU VM 一组与 2026-12-15 macOS 真机一组）：
 
 | 指标 | 门禁 | FlintEdit 实测 |
 | :--- | :--- | :--- |
-| 热启动 | ≤ 220 ms | 115 ms（Linux 无 GPU VM、软件渲染，参考值；JetGit 基线 206 ms） |
-| 10 Tab 稳态内存 | ≤ 50 MB | 132 MB PSS（同上 VM，含约 40 MB 软件渲染栈）——**未通过**，真 GPU 机器待复测，门禁口径暂不动（JetGit 基线 41 MB） |
-| Release `.dmg`（macOS） | ≤ 15 MiB | 约 9.92 MiB（仓外脚本数字，待 Mac 实机回填；旧 < 8.5 MB 门禁已 superseded，见 RFC-001 附录 H） |
+| 热启动 | ≤ 220 ms | **151 / 154 / 160 ms**（macOS 真机，2026-12-15）✅；Linux 无 GPU VM 参考值 115 ms |
+| 10 Tab 稳态内存 | ≤ 50 MB | **43–49 MB** `phys_footprint`（macOS 真机，惰性 43 / 48 / 48 MB、eager 49 MB，2026-12-15）✅；Linux 无 GPU VM 为 132 MB PSS（含约 40 MB 软件渲染栈，不可互比） |
+| Release `.dmg`（macOS） | ≤ 15 MiB | **11.09 MiB**（macOS 真机打包实测，2026-12-15，签名校验有效）✅ |
 | Release `.tar.xz`（Linux） | ≤ 15 MiB | 10.99 MiB（xz -9e 实测，2026-12-14；门禁调整见 `docs/BENCHMARKS.md` 第十六节） |
 
 门禁脚本：`scripts/bench_gpui.sh`（启动耗时、10 Tab 内存与 `.dmg` 包体；`--linux` 变体改测 `.tar.xz` 体积门禁）。
@@ -62,9 +62,9 @@ FlintEdit/
 
 功能对齐审计与修复批次 1–4 的逐项判定见 [docs/FEATURE_AUDIT.md](docs/FEATURE_AUDIT.md)。
 **v0.1.0 已发布**（2026-12-14），macOS arm64 `.dmg` 与
-Linux x86_64 `.tar.xz` 见 GitHub Releases。已知限制：内存门禁
-（10 Tab 稳态 ≤ 50 MB）在 macOS 上口径待重新定标，
-`phys_footprint` 实测高于该门禁；macOS `.dmg` 内 `.app` 为
+Linux x86_64 `.tar.xz` 见 GitHub Releases。性能门禁
+2026-12-15 macOS 真机复测：热启动 151 / 154 / 160 ms、
+10 Tab 稳态 43–49 MB、`.dmg` 11.09 MiB，均通过门禁；macOS `.dmg` 内 `.app` 为
 ad-hoc 签名、未公证，首次打开会被 Gatekeeper 按「无法验证
 开发者」拦截，将 `FlintEdit.app` 移入「应用程序」后右键
 「打开」放行，或执行
@@ -89,7 +89,7 @@ macOS 沉浸头部、菜单、动效与整体观感待人工实机验收。
 
 - [ ] `cargo test` 全绿、`flint` 可编译运行（`flint <file>` / `flint <dir>` / 无参数恢复窗口）
 - [ ] `Cmd+N` 新建窗口与文件菜单「新建窗口」（代码分支已实现，未在 Mac 上验证）
-- [ ] 热启动 ≤ 220 ms、10 Tab 内存 ≤ 50 MB、Release `.dmg` ≤ 15 MiB（执行 `bash scripts/bench_gpui.sh` 实测回填；`packaging/macos/Info.plist` 与 `scripts/package_macos.sh` 已入仓，打包尚未在 Mac 实机运行验证）
+- [x] 热启动 ≤ 220 ms、10 Tab 内存 ≤ 50 MB、Release `.dmg` ≤ 15 MiB（2026-12-15 Mac 真机实测：151 / 154 / 160 ms、43–49 MB、11.09 MiB，均通过；打包脚本已在 Mac 实机运行，签名校验有效）
 - macOS 打包：`bash scripts/package_macos.sh`（仓库快照推送不保留脚本可执行位，统一用 `bash` 运行）组装 `FlintEdit.app` 并产出 `release-assets/FlintEdit-<ver>-macos-<arch>.dmg`，脚本按 ≤ 15 MiB 门禁判定；`.app` 经 ad-hoc 签名封口并校验、未公证
 - [ ] 实机探针：Overlay Titlebar（`appears_transparent` + 红绿灯定位）与毛玻璃（`Blurred`）稳定性；毛玻璃默认不开
 - [ ] 中英文 IME 人工验收

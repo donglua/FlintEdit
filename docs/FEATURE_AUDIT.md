@@ -81,9 +81,9 @@
 
 | 指标 | 门禁 | 实测 | 判定 |
 |---|---|---|---|
-| 热启动 | ≤220ms | 115ms（instabox 无 GPU VM，软件渲染） | ✅ 参考值通过 |
-| 10 Tab 内存 | ≤50MB | 132MB PSS（扣软件渲染栈仍 ~90MB 量级） | ❌ 未通过，真机待复测；口径决定暂不动 |
-| 包体积 macOS `.dmg` | ≤15MiB | 约 9.92MiB（仓外脚本数字） | ⚠️ 待 Mac 实测回填 |
+| 热启动 | ≤220ms | 151 / 154 / 160ms（macOS 真机，2026-12-15）；115ms（Linux 无 GPU VM 参考值） | ✅ 通过 |
+| 10 Tab 内存 | ≤50MB | 43–49MB `phys_footprint`（macOS 真机，惰性 43 / 48 / 48MB、eager 49MB，2026-12-15）；Linux 无 GPU VM 132MB PSS 不可互比 | ✅ 通过（macOS 口径） |
+| 包体积 macOS `.dmg` | ≤15MiB | 11.09MiB（macOS 真机打包实测，2026-12-15，签名校验有效） | ✅ |
 | 包体积 Linux `.tar.xz` | ≤15MiB | 10.99MiB 实测（2026-12-14） | ✅ |
 
 ## 修复批次进度（初审后）
@@ -96,7 +96,7 @@
 ## v0.1.0 前必须补的项（剩余）
 
 1. **macOS 实机验证**：构建运行、`Cmd+N` 与菜单、Overlay Titlebar 探针、`.dmg` 打包（Info.plist 与打包脚本）、IME、视觉基线；没有 Mac 验证不应发 macOS 包。
-2. **内存门禁**：真 GPU 机器复测后定口径或优化；当前 VM 实测 132 MB PSS 与 50 MB 门禁差距过大，口径暂不动。
+2. **内存门禁**：2026-12-15 macOS 真机复测 43–49 MB（`phys_footprint`）已通过 ≤ 50 MB；Linux 无 GPU VM 的 132 MB PSS 含软件渲染栈，与 macOS 口径不可互比，真机 Linux 仍待复测。
 3. **Linux 桌面验收**：Wayland / X11 各一遍清单（字体、IME、xdg-desktop-portal、Vulkan、inotify、WM 快捷键、任务栏图标）。
 4. **两个仓库窗口退出 → 无参数重启恢复**完整 GUI 循环复验（逻辑已有单测，`Ctrl+N` 与退出落盘已 GUI 验证）。
 
