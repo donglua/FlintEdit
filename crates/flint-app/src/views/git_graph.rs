@@ -182,6 +182,32 @@ pub fn split_commit_message(message: &str) -> (&str, &str) {
     }
 }
 
+/// 提交行定宽列宽：作者 / 相对日期 / 短 OID。
+/// 列头与行共用同一组常数，逐行对齐不靠目测。
+pub const AUTHOR_COL_WIDTH: f32 = 88.0;
+pub const DATE_COL_WIDTH: f32 = 72.0;
+pub const OID_COL_WIDTH: f32 = 56.0;
+
+/// 变更文件的状态字母：新增 `A` / 删除 `D` / 修改 `M`。
+/// 由新旧路径是否为空推断，与 Diff 头的 `/dev/null` 语义一致。
+pub fn file_status_label(diff: &FileDiff) -> &'static str {
+    if diff.old_path.is_empty() {
+        "A"
+    } else if diff.new_path.is_empty() {
+        "D"
+    } else {
+        "M"
+    }
+}
+
+/// 选中提交的增删行总数（详情栏汇总用）。
+pub fn diff_totals(diffs: &[FileDiff]) -> (usize, usize) {
+    diffs.iter().fold((0, 0), |(a, d), diff| {
+        let (adds, dels) = diff.stats();
+        (a + adds, d + dels)
+    })
+}
+
 /// Commit 拓扑图视图状态。
 pub struct GitGraphView {
     pub(crate) focus: Option<FocusHandle>,
@@ -616,10 +642,9 @@ impl Render for GitGraphView {
                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(colors.text_secondary)
-                        .child(SharedString::from(match &self.selected_oid {
-                            Some(_) => tr("Changed Files", "变更文件").to_string(),
-                            None => tr("Commit Details", "提交详情").to_string(),
-                        })),
+                        .child(SharedString::from(
+                            tr("Commit Details", "提交详情").to_string(),
+                        )),
                 )
                 .children(self.selected_oid.as_ref().map(|oid| {
                     div()
@@ -661,17 +686,39 @@ impl Render for GitGraphView {
                             .child(SharedString::from(body.to_string())),
                     );
                 }
-                files = files.child(
-                    block.child(
-                        div()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .child(SharedString::from(format!(
-                                "{} · {}",
-                                detail.author, detail.date
-                            ))),
-                    ),
+                // 元信息行：作者（次级色）· 日期（弱化色），与标题、正文
+                // 三档层级分开，不再整段同色。
+                block = block.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(colors.text_secondary)
+                                .child(SharedString::from(detail.author.clone())),
+                        )
+                        .child(div().text_color(colors.text_muted).child("·"))
+                        .child(
+                            div()
+                                .text_color(colors.text_muted)
+                                .child(SharedString::from(detail.date.clone())),
+                        ),
                 );
+                // 引用徽标行：与列表行同一套徽标，详情里不限量展示。
+                if let Some(row) = self.rows.iter().find(|r| r.oid == detail.oid) {
+                    if !row.refs.is_empty() {
+                        let mut badges = div().flex().flex_row().flex_wrap().gap_1().pt_0p5();
+                        for r in &row.refs {
+                            badges = badges.child(ref_badge(r, &colors));
+                        }
+                        block = block.child(badges);
+                    }
+                }
+                files = files.child(block);
             }
         }
         if self.selected_oid.is_none() {
@@ -684,6 +731,48 @@ impl Render for GitGraphView {
                 ),
                 &colors,
             ));
+        }
+        if self.selected_oid.is_some() {
+            let (total_adds, total_dels) = diff_totals(&self.commit_diffs);
+            files = files.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .pt_2()
+                    .pb_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(colors.text_secondary)
+                            .child(SharedString::from(if crate::i18n::is_zh() {
+                                format!("变更文件 {}", self.commit_diffs.len())
+                            } else {
+                                format!("Changed Files {}", self.commit_diffs.len())
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_family(theme::mono_font_family(cx))
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.status_added)
+                            .child(SharedString::from(format!("+{total_adds}"))),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_family(theme::mono_font_family(cx))
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.status_deleted)
+                            .child(SharedString::from(format!("-{total_dels}"))),
+                    ),
+            );
         }
         let mut prev_dir: Option<String> = None;
         for (i, diff) in self.commit_diffs.iter().enumerate() {
@@ -746,6 +835,21 @@ impl Render for GitGraphView {
                     })
                     .child(
                         div()
+                            .w(px(14.))
+                            .flex_shrink_0()
+                            .text_center()
+                            .font_family(theme::mono_font_family(cx))
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(match file_status_label(diff) {
+                                "A" => colors.status_added,
+                                "D" => colors.status_deleted,
+                                _ => colors.status_modified,
+                            })
+                            .child(file_status_label(diff)),
+                    )
+                    .child(
+                        div()
                             .flex_1()
                             .min_w_0()
                             .whitespace_nowrap()
@@ -755,22 +859,30 @@ impl Render for GitGraphView {
                             .text_color(colors.text)
                             .child(SharedString::from(base)),
                     )
-                    .child(
-                        div()
+                    .children(if diff.is_binary {
+                        vec![div()
                             .flex_shrink_0()
-                            .font_family(theme::mono_font_family(cx))
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.status_added)
-                            .child(SharedString::from(format!("+{adds}"))),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .font_family(theme::mono_font_family(cx))
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.status_deleted)
-                            .child(SharedString::from(format!("-{dels}"))),
-                    )
+                            .text_color(colors.text_muted)
+                            .child(SharedString::from(
+                                tr("binary", "二进制").to_string(),
+                            ))]
+                    } else {
+                        vec![
+                            div()
+                                .flex_shrink_0()
+                                .font_family(theme::mono_font_family(cx))
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                                .text_color(colors.status_added)
+                                .child(SharedString::from(format!("+{adds}"))),
+                            div()
+                                .flex_shrink_0()
+                                .font_family(theme::mono_font_family(cx))
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                                .text_color(colors.status_deleted)
+                                .child(SharedString::from(format!("-{dels}"))),
+                        ]
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_file(i, cx);
                         cx.notify();
@@ -878,6 +990,7 @@ impl Render for GitGraphView {
                 d.w(relative(self.list_ratio)).flex_shrink_0()
             })
             .when(!diff_shown, |d| d.flex_1())
+            .child(column_header(lane_w, &colors))
             .child(div().flex_1().min_h_0().child(list))
             .children(show_more.then(|| {
                 div()
@@ -1090,6 +1203,94 @@ fn branch_menu_item(
         })
 }
 
+/// 引用徽标：HEAD 用强调色实底，其余中性底 + 细边框。
+/// 列表行与详情栏共用，保证同一引用两处长得一样。
+fn ref_badge(label: &str, colors: &theme::FlintEditColors) -> impl IntoElement {
+    let is_head = label.contains("HEAD");
+    div()
+        .flex_shrink_0()
+        .max_w(px(150.))
+        .px_1p5()
+        .py_0p5()
+        .rounded(px(theme::RADIUS_SM))
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .overflow_hidden()
+        .bg(if is_head {
+            colors.accent
+        } else {
+            colors.surface_hover
+        })
+        .border_1()
+        .border_color(if is_head {
+            colors.accent
+        } else {
+            colors.border_subtle
+        })
+        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(if is_head {
+            colors.accent_fg
+        } else {
+            colors.text_secondary
+        })
+        .child(SharedString::from(label.to_string()))
+}
+
+/// 提交列表列头：与行共用泳道宽与定宽列常数，标签与数据对齐。
+fn column_header(lane_width: f32, colors: &theme::FlintEditColors) -> impl IntoElement {
+    let label = |text: String, width: Option<f32>, right: bool| {
+        let mut d = div()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .overflow_hidden()
+            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(colors.text_muted)
+            .child(SharedString::from(text));
+        d = match width {
+            Some(w) => d.w(px(w)).flex_shrink_0(),
+            None => d.flex_1().min_w_0(),
+        };
+        if right {
+            d = d.text_right();
+        }
+        d
+    };
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_shrink_0()
+        .h(px(22.))
+        .px_1()
+        .border_b_1()
+        .border_color(colors.border_hairline)
+        .child(div().w(px(lane_width)).flex_shrink_0())
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .flex_1()
+                .min_w_0()
+                .pr_2()
+                .child(label(tr("Commit", "提交").to_string(), None, false))
+                .child(label(
+                    tr("Author", "作者").to_string(),
+                    Some(AUTHOR_COL_WIDTH),
+                    false,
+                ))
+                .child(label(
+                    tr("Date", "日期").to_string(),
+                    Some(DATE_COL_WIDTH),
+                    false,
+                ))
+                .child(label("Hash".to_string(), Some(OID_COL_WIDTH), true)),
+        )
+}
+
 /// 渲染一行：左泳道 Canvas + 右侧提交信息。
 fn render_graph_row(
     this: &GitGraphView,
@@ -1114,6 +1315,7 @@ fn render_graph_row(
         let outgoing: Vec<GraphEdge> = row.outgoing_edges.clone();
         let passes = pass_through_lanes(row, lane_count);
         let lane = row.lane;
+        let is_selected_node = is_selected;
         let palette = *colors;
         canvas(
             move |bounds, _window, _cx| bounds,
@@ -1189,7 +1391,7 @@ fn render_graph_row(
                 // 出差异，而 `fill` 走的是带圆角半径的 quad 快速路径，
                 // 5,000 行 × 每帧数十个节点时差的是实打实的填充率。
                 let node_x = origin_x + px(lane_x(lane));
-                let r = NODE_RADIUS;
+                let r = if is_selected_node { NODE_RADIUS + 1.2 } else { NODE_RADIUS };
                 let quad = fill(
                     Bounds {
                         origin: point(node_x - px(r), mid_y - px(r)),
@@ -1205,77 +1407,57 @@ fn render_graph_row(
         .flex_shrink_0()
     };
 
-    // 提交信息列：徽标（定宽上限）+ 标题（弹性、单行省略）+
-    // 作者（定宽列）+ 短 OID（定宽右对齐）。列宽固定后逐行对齐，
-    // 标题再长也只省略自己，不再换行把行高撑乱、把作者顶到
-    // 每行不同的位置。
-    let mut info = div()
+    // 提交信息列：标题（弹性、单行省略，起始位置逐行对齐）+
+    // 引用徽标（紧随标题）+ 作者 / 相对日期 / 短 OID 三个定宽列。
+    // 徽标放标题之后而不是之前：徽标总宽逐行不同，放前面会让
+    // 标题起始位置参差，扫读时找不到对齐线。
+    let mut title_row = div()
         .flex()
         .flex_row()
         .items_center()
-        .gap_2()
+        .gap_1p5()
         .flex_1()
         .min_w_0()
-        .pr_2();
-
-    // 引用徽标（HEAD / 本地分支 / 远端分支 / tag），超量折叠为 +n。
-    let (shown_refs, hidden_refs) = visible_refs(&row.refs);
-    for r in shown_refs {
-        let is_head = r.contains("HEAD");
-        info = info.child(
+        .child(
             div()
-                .flex_shrink_0()
-                .max_w(px(150.))
-                .px_1p5()
-                .py_0p5()
-                .rounded(px(theme::RADIUS_SM))
+                .flex_shrink_1()
+                .min_w_0()
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .overflow_hidden()
-                .bg(if is_head {
-                    colors.accent
-                } else {
-                    colors.surface_hover
-                })
-                .border_1()
-                .border_color(if is_head {
-                    colors.accent
-                } else {
-                    colors.border_subtle
-                })
-                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(if is_head {
-                    colors.accent_fg
-                } else {
-                    colors.text_secondary
-                })
-                .child(SharedString::from(r.clone())),
+                .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                .when(is_selected, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .text_color(colors.text)
+                .child(SharedString::from(row.summary.clone())),
         );
+    let (shown_refs, hidden_refs) = visible_refs(&row.refs);
+    for r in shown_refs {
+        title_row = title_row.child(ref_badge(r, colors));
     }
     if hidden_refs > 0 {
-        info = info.child(pill(
+        title_row = title_row.child(pill(
             format!("+{hidden_refs}"),
             PillTone::Neutral,
             colors,
         ));
     }
 
-    info = info
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(row.timestamp);
+    let info = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .flex_1()
+        .min_w_0()
+        .pr_2()
+        .child(title_row)
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .overflow_hidden()
-                .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                .text_color(colors.text)
-                .child(SharedString::from(row.summary.clone())),
-        )
-        .child(
-            div()
-                .w(px(96.))
+                .w(px(AUTHOR_COL_WIDTH))
                 .flex_shrink_0()
                 .whitespace_nowrap()
                 .text_ellipsis()
@@ -1286,7 +1468,20 @@ fn render_graph_row(
         )
         .child(
             div()
-                .w(px(64.))
+                .w(px(DATE_COL_WIDTH))
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .overflow_hidden()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                .text_color(colors.text_muted)
+                .child(SharedString::from(
+                    crate::workbench::tabs::relative_time_label(row.timestamp, now),
+                )),
+        )
+        .child(
+            div()
+                .w(px(OID_COL_WIDTH))
                 .flex_shrink_0()
                 .text_right()
                 .font_family(theme::mono_font_family(cx))
@@ -1687,5 +1882,20 @@ mod tests {
         let mut slot: Option<String> = Some("abc12345".into());
         assert_eq!(slot.take().as_deref(), Some("abc12345"));
         assert!(slot.is_none(), "确认后必须清空待确认 OID");
+    }
+
+    #[test]
+    fn file_status_label_and_totals() {
+        let mk = |old: &str, new: &str| FileDiff {
+            old_path: old.to_string(),
+            new_path: new.to_string(),
+            raw_headers: vec![],
+            is_binary: false,
+            hunks: vec![],
+        };
+        assert_eq!(file_status_label(&mk("", "a.rs")), "A");
+        assert_eq!(file_status_label(&mk("a.rs", "")), "D");
+        assert_eq!(file_status_label(&mk("a.rs", "a.rs")), "M");
+        assert_eq!(diff_totals(&[mk("", "a.rs"), mk("b.rs", "")]), (0, 0));
     }
 }
