@@ -260,9 +260,9 @@ impl FlintEditColors {
             selection_bg: c(0x1e3852),
             surface_rail: c(0x0b0f15),
             rail_fg: c(0xffffff),
-            rail_fg_muted: c(0xaeb8c6),
+            rail_fg_muted: c(0xcbd5e1),
             rail_hover_bg: c(0x171e28),
-            rail_active_bg: c(0x212b38),
+            rail_active_bg: c(0x2563eb),
             surface_overlay: c(0x1c232e),
             surface_card: c(0x212a36),
             surface_input: c(0x1a212c),
@@ -359,9 +359,9 @@ impl FlintEditColors {
             // 前景走 rail_* 浅色 token（见字段注释）。
             surface_rail: c(0x1e2430),
             rail_fg: c(0xffffff),
-            rail_fg_muted: c(0xaeb8c6),
+            rail_fg_muted: c(0xcbd5e1),
             rail_hover_bg: c(0x2a3342),
-            rail_active_bg: c(0x344155),
+            rail_active_bg: c(0x2563eb),
             surface_overlay: c(0xffffff),
             surface_card: c(0xeef1f5),
             surface_input: c(0xffffff),
@@ -1663,8 +1663,8 @@ mod tests {
     #[test]
     fn wcag_aa_rail_foreground_and_selection() {
         for (theme, rail_bgs) in [
-            ("dark", ["#0b0f15", "#171e28", "#212b38"]),
-            ("light", ["#1e2430", "#2a3342", "#344155"]),
+            ("dark", ["#0b0f15", "#171e28"]),
+            ("light", ["#1e2430", "#2a3342"]),
         ] {
             for bg in rail_bgs {
                 assert!(
@@ -1672,11 +1672,13 @@ mod tests {
                     "{theme} rail_fg 在 {bg} 上低于 AA"
                 );
                 assert!(
-                    contrast_ratio("#aeb8c6", bg) >= 4.5,
+                    contrast_ratio("#cbd5e1", bg) >= 4.5,
                     "{theme} rail_fg_muted 在 {bg} 上低于 AA"
                 );
             }
         }
+        // 激活蓝胶囊上白图标过 AA。
+        assert!(contrast_ratio("#ffffff", "#2563eb") >= 4.5);
         assert!(contrast_ratio("#e6eaf0", SURFACE_SELECTED_DARK) >= 4.5);
         assert!(contrast_ratio("#a7b0bd", SURFACE_SELECTED_DARK) >= 4.5);
         assert!(contrast_ratio("#1e2430", SURFACE_SELECTED_LIGHT) >= 4.5);

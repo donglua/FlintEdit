@@ -7,15 +7,13 @@
 //! 顺序（RFC 定死，不许凭感觉调换）：
 //!
 //! 顶部：`Files / Project (⌘1)`、`Changes / Commit (⌘0)`、`Stash (⌘2)`；
-//! 底部：`Git Log (⌘9)`、`Settings (⌘,)`。
+//! 底部：`Git Log (⌘9)`、`Search (⌘⇧F)`、`Settings (⌘,)`。
 //!
 //! 非 Git 模式（单文件 / 草稿 / 普通目录）下，Git 专属项
 //! （`Changes`、`Stash`、`Git Log`）自动收起，只留 `Files` 与 `Settings`。
 //!
-//! 图标（Phase 4）：轨上只画 `FlintIcons` 图标 + 标签
-//! （随界面语言：Files / Commit / Stash / Log / Settings 或
-//! 文件 / 提交 / Stash / 日志 / 设置），不显示快捷键小字；
-//! 快捷键信息保留在菜单标注与键位绑定中。
+//! 图标：轨上只画 `FlintIcons` 图标（纯图标模式），名称与快捷键
+//! 收进悬停 Tooltip，菜单标注与键位绑定不变。
 
 use crate::ui_kit::icons::FlintIconName;
 
@@ -48,8 +46,8 @@ impl WorkspaceMode {
     }
 }
 
-/// NavRail 宽度（RFC §4.3：48px，`surface_rail` 底）。
-pub const NAV_RAIL_WIDTH_PX: f32 = 48.0;
+/// NavRail 宽度（52px，`surface_rail` 底）。
+pub const NAV_RAIL_WIDTH_PX: f32 = 52.0;
 
 /// NavRail 上的一项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,26 +60,30 @@ pub enum NavRailItem {
     Stash,
     /// Git Log（底部）。
     GitLog,
+    /// 全局搜索（在文件中查找，底部，中心面板）。
+    Search,
     /// 设置（底部）。
     Settings,
 }
 
 impl NavRailItem {
     /// RFC 顺序：顶部 Files / Changes / Stash，底部 GitLog / Settings。
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Files,
         Self::Changes,
         Self::Stash,
         Self::GitLog,
+        Self::Search,
         Self::Settings,
     ];
 
-    /// 轨上图标下方的标签（随当前界面语言）。
+    /// Tooltip 中的名称（随当前界面语言）。
     pub fn label(self) -> &'static str {
         match self {
             Self::Files => crate::i18n::tr("Files", "文件"),
             Self::Changes => crate::i18n::tr("Commit", "提交"),
             Self::Stash => "Stash",
+            Self::Search => crate::i18n::tr("Find in Files", "在文件中查找"),
             Self::GitLog => crate::i18n::tr("Log", "日志"),
             Self::Settings => crate::i18n::tr("Settings", "设置"),
         }
@@ -98,6 +100,7 @@ impl NavRailItem {
             Self::Files => FlintIconName::Folder,
             Self::Changes => FlintIconName::GitBranch,
             Self::Stash => FlintIconName::Clock,
+            Self::Search => FlintIconName::Search,
             Self::GitLog => FlintIconName::ClockArrowUp,
             Self::Settings => FlintIconName::Settings,
         }
@@ -109,14 +112,21 @@ impl NavRailItem {
     /// `⌘1`，Linux/Windows 显示 `Ctrl+1`，与 `main.rs::bind_keys` 的
     /// 实际绑定（macOS `cmd-`、其它平台 `ctrl-`）一致。
     pub fn shortcut(self) -> String {
+        if self == Self::Search {
+            return crate::platform::shortcut_label(true, false, "F");
+        }
         let key = match self {
             Self::Files => "1",
             Self::Changes => "0",
             Self::Stash => "2",
+            Self::Search => "f",
             Self::GitLog => "9",
             Self::Settings => ",",
         };
-        format!("{}{key}", crate::platform::PrimaryModifier::current().label())
+        format!(
+            "{}{key}",
+            crate::platform::PrimaryModifier::current().label()
+        )
     }
 
     /// 是否只在 Git 模式下出现（非 Git 时自动收起）。
@@ -139,7 +149,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rail_order_is_files_changes_stash_gitlog_settings() {
+    fn rail_order_is_files_changes_stash_gitlog_search_settings() {
         assert_eq!(
             NavRailItem::ALL,
             [
@@ -147,6 +157,7 @@ mod tests {
                 NavRailItem::Changes,
                 NavRailItem::Stash,
                 NavRailItem::GitLog,
+                NavRailItem::Search,
                 NavRailItem::Settings,
             ]
         );
@@ -156,8 +167,8 @@ mod tests {
     fn git_mode_shows_all_items() {
         assert_eq!(
             NavRailItem::visible_items(WorkspaceMode::GitRepo).len(),
-            5,
-            "Git 模式下 5 项全显示"
+            6,
+            "Git 模式下 6 项全显示"
         );
     }
 
@@ -170,8 +181,12 @@ mod tests {
         ] {
             assert_eq!(
                 NavRailItem::visible_items(mode),
-                vec![NavRailItem::Files, NavRailItem::Settings],
-                "{mode:?} 下只应留 Files 与 Settings"
+                vec![
+                    NavRailItem::Files,
+                    NavRailItem::Search,
+                    NavRailItem::Settings
+                ],
+                "{mode:?} 下只应留 Files、Search 与 Settings"
             );
         }
     }
@@ -181,6 +196,7 @@ mod tests {
         assert_eq!(NavRailItem::Files.label(), "Files");
         assert_eq!(NavRailItem::Changes.label(), "Commit");
         assert_eq!(NavRailItem::Stash.label(), "Stash");
+        assert_eq!(NavRailItem::Search.label(), "Find in Files");
         assert_eq!(NavRailItem::GitLog.label(), "Log");
         assert_eq!(NavRailItem::Settings.label(), "Settings");
     }
@@ -189,12 +205,20 @@ mod tests {
     fn shortcuts_match_rfc() {
         // 键位本身按 RFC；前缀按平台：macOS `⌘`、其它平台 `Ctrl+`，
         // 与实际绑定一致（Linux 上不能再显示 `⌘`）。
-        let prefix = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+        let prefix = if cfg!(target_os = "macos") {
+            "⌘"
+        } else {
+            "Ctrl+"
+        };
         assert_eq!(NavRailItem::Files.shortcut(), format!("{prefix}1"));
         assert_eq!(NavRailItem::Changes.shortcut(), format!("{prefix}0"));
         assert_eq!(NavRailItem::Stash.shortcut(), format!("{prefix}2"));
         assert_eq!(NavRailItem::GitLog.shortcut(), format!("{prefix}9"));
         assert_eq!(NavRailItem::Settings.shortcut(), format!("{prefix},"));
+        assert_eq!(
+            NavRailItem::Search.shortcut(),
+            crate::platform::shortcut_label(true, false, "F")
+        );
     }
 
     #[test]
@@ -202,14 +226,32 @@ mod tests {
         // 只用本仓库测试已验证过的 `IconName::path()`（见 `icons.rs`）：
         // 路径形如 `icons/folder.svg`，不假定上游的派生实现。
         let path = |item: NavRailItem| item.icon().path();
-        assert!(path(NavRailItem::Files).contains("folder"), "Files 应为 Folder");
-        assert!(path(NavRailItem::Changes).contains("git-branch"), "Changes 应为 GitBranch");
-        assert!(path(NavRailItem::Stash).contains("clock"), "Stash 应为 Clock");
-        assert!(path(NavRailItem::GitLog).contains("clock-arrow-up"), "GitLog 应为 ClockArrowUp");
-        assert!(path(NavRailItem::Settings).contains("settings"), "Settings 应为 Settings");
-        // 五项图标互不相同，否则轨上两项长得一样、无法区分。
-        let icons: Vec<FlintIconName> =
-            NavRailItem::ALL.iter().map(|item| item.icon()).collect();
+        assert!(
+            path(NavRailItem::Files).contains("folder"),
+            "Files 应为 Folder"
+        );
+        assert!(
+            path(NavRailItem::Changes).contains("git-branch"),
+            "Changes 应为 GitBranch"
+        );
+        assert!(
+            path(NavRailItem::Stash).contains("clock"),
+            "Stash 应为 Clock"
+        );
+        assert!(
+            path(NavRailItem::Search).contains("search"),
+            "Search 应为 Search"
+        );
+        assert!(
+            path(NavRailItem::GitLog).contains("clock-arrow-up"),
+            "GitLog 应为 ClockArrowUp"
+        );
+        assert!(
+            path(NavRailItem::Settings).contains("settings"),
+            "Settings 应为 Settings"
+        );
+        // 六项图标互不相同，否则轨上两项长得一样、无法区分。
+        let icons: Vec<FlintIconName> = NavRailItem::ALL.iter().map(|item| item.icon()).collect();
         for i in 0..icons.len() {
             for j in (i + 1)..icons.len() {
                 assert_ne!(
@@ -223,14 +265,8 @@ mod tests {
 
     #[test]
     fn mode_from_repo() {
-        assert_eq!(
-            WorkspaceMode::from_repo(true),
-            WorkspaceMode::GitRepo
-        );
-        assert_eq!(
-            WorkspaceMode::from_repo(false),
-            WorkspaceMode::Directory
-        );
+        assert_eq!(WorkspaceMode::from_repo(true), WorkspaceMode::GitRepo);
+        assert_eq!(WorkspaceMode::from_repo(false), WorkspaceMode::Directory);
         assert!(WorkspaceMode::GitRepo.is_git());
         assert!(!WorkspaceMode::Directory.is_git());
     }

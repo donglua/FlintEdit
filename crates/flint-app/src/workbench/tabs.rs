@@ -203,7 +203,7 @@ pub fn relative_time_label(timestamp: i64, now: i64) -> String {
     }
 }
 
-/// 行内 Blame 注释文案：`作者, 相对时间 • 提交摘要`。
+/// 行内 Blame 注释文案：`作者 · 相对时间 · 提交摘要`。
 ///
 /// 未提交行只显示未提交标记（作者与摘要是 git 的占位文本，
 /// 显示出来只会误导）。摘要截断到 60 个字符，避免长标题
@@ -219,11 +219,7 @@ pub fn inline_blame_label(line: &flint_core::git::blame::BlameLine, now: i64) ->
         line.summary.clone()
     };
     let when = relative_time_label(line.timestamp, now);
-    if crate::i18n::is_zh() {
-        format!("{}，{} • {}", line.author, when, summary)
-    } else {
-        format!("{}, {} • {}", line.author, when, summary)
-    }
+    format!("{} · {} · {}", line.author, when, summary)
 }
 
 /// TabHost 向工作台发出的事件。
@@ -3574,6 +3570,8 @@ impl Render for TabHost {
             let mut tab_el = div()
                 .id(ElementId::Name(SharedString::from(format!("tab-{i}"))))
                 .group(group_name)
+                .relative()
+                .overflow_hidden()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -3613,10 +3611,18 @@ impl Render for TabHost {
                 )
                 .child(trailing);
             tab_el = if is_active {
-                tab_el
-                    .bg(colors.editor_bg)
-                    .border_t_2()
-                    .border_color(colors.accent)
+                // 顶部强调线内缩到圆角弧内并收圆头，避免直角边框
+                // 在 RADIUS_LG 圆角处探出。
+                tab_el.bg(colors.editor_bg).child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(theme::RADIUS_LG))
+                        .right(px(theme::RADIUS_LG))
+                        .h(px(2.))
+                        .rounded_full()
+                        .bg(colors.accent),
+                )
             } else {
                 tab_el.hover(|s| s.bg(colors.surface_hover))
             };
@@ -3726,7 +3732,8 @@ impl Render for TabHost {
         }
 
         // 面包屑栏：26px，位于编辑区底部（紧邻底部面板上沿），
-        // chrome_bg 轻底 + 上发丝边框，路径层级与状态栏解耦。
+        // editor_bg 融入编辑区底边 + 上沿发丝线，路径只在此显示，
+        // 状态栏不再重复完整路径。
         // 无活动文件时只显示项目名；两者皆无时不画（返回空元素
         // 占位会留一条空栏，故用 Option 控制各分支是否挂载）。
         let breadcrumb = {
@@ -3749,9 +3756,9 @@ impl Render for TabHost {
                         .flex_shrink_0()
                         .h(px(26.))
                         .px_3()
-                        .bg(colors.chrome_bg)
+                        .bg(colors.editor_bg)
                         .border_t_1()
-                        .border_color(colors.border)
+                        .border_color(colors.border_hairline)
                         .text_size(px(theme::ui_font_size_xs()))
                         .text_color(colors.text_secondary)
                         .child(
@@ -4502,7 +4509,7 @@ mod tests {
         line.summary = "fix parser".to_string();
         assert_eq!(
             inline_blame_label(&line, now),
-            "Alice, 2 days ago \u{2022} fix parser"
+            "Alice \u{00b7} 2 days ago \u{00b7} fix parser"
         );
         // 长摘要截断到 60 字符（含省略号）。
         line.summary = "x".repeat(100);
@@ -4510,7 +4517,7 @@ mod tests {
         assert!(label.ends_with('…'));
         assert_eq!(
             label.chars().count(),
-            "Alice, 2 days ago \u{2022} ".chars().count() + 60
+            "Alice \u{00b7} 2 days ago \u{00b7} ".chars().count() + 60
         );
         // 未提交行只显示标记，不带 git 占位作者/摘要。
         let local = blame_line("0000000000000000000000000000000000000000", 2);

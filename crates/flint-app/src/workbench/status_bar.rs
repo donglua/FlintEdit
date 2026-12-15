@@ -130,11 +130,7 @@ pub struct StatusBar {
     pub loading: bool,
     /// 当前分支名（状态栏右侧 `Git: <branch>`）；无仓库时为空。
     pub branch: String,
-    /// 当前文件面包屑（项目名 › 目录 › 文件名，深层折叠）；无活动文件时为空。
-    pub breadcrumb: String,
-    /// 未折叠的完整面包屑，悬停 Tooltip 用。
-    pub breadcrumb_full: String,
-    /// 活动编辑器文件（相对路径）；面包屑优先用它，其次 Diff 路径。
+    /// 活动编辑器文件（相对路径）。
     pub active_file: Option<String>,
     /// 编码选择器是否展开。
     pub encoding_menu_open: bool,
@@ -159,8 +155,6 @@ impl StatusBar {
             cursor: None,
             loading: false,
             branch: String::new(),
-            breadcrumb: String::new(),
-            breadcrumb_full: String::new(),
             active_file: None,
             encoding_menu_open: false,
             pending_convert: None,
@@ -212,12 +206,6 @@ impl StatusBar {
         self.loading = store.loading_status;
         self.branch = store.branch_name().to_string();
         self.can_undo_discard = !store.undo_ring.is_empty();
-        let project = store
-            .root()
-            .and_then(|r| r.file_name().map(|n| n.to_string_lossy().into_owned()));
-        let active = self.active_file.as_deref().or(store.active_path.as_deref());
-        self.breadcrumb = breadcrumb_label(project.as_deref(), active);
-        self.breadcrumb_full = breadcrumb_full(project.as_deref(), active);
         self.degrade_reason = if store.large_file_mode {
             Some(tr("Large file mode", "大文件模式").to_string())
         } else {
@@ -296,23 +284,6 @@ impl Render for StatusBar {
         let colors = theme::colors(cx);
 
         let mut left = div().flex().flex_row().items_center().gap_3();
-
-        if !self.breadcrumb.is_empty() {
-            // 折叠后仍可能很长（长项目名/文件名）：限宽 + 省略号，
-            // 完整路径悬停可见，不挤压右侧状态信息。
-            left = left.child(attach_tooltip(
-                div()
-                    .id("statusbar-breadcrumb")
-                    .max_w(px(320.))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.text_secondary)
-                    .child(SharedString::from(self.breadcrumb.clone())),
-                self.breadcrumb_full.clone(),
-            ));
-        }
 
         left = left.child(
             div()

@@ -1724,6 +1724,12 @@ impl Workbench {
             cx.notify();
             return;
         }
+        self.restore_left_panel(window, cx);
+        cx.notify();
+    }
+
+    /// 按 `left_shown` 恢复左栏面板（工具窗恢复与顶栏开关共用）。
+    fn restore_left_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.left_shown {
             NavRailItem::Changes if self.effective_mode(cx).is_git() => {
                 let panel = self.changes_panel.clone();
@@ -1737,6 +1743,18 @@ impl Workbench {
                 let panel = self.left_panel.clone();
                 self.show_left_panel(NavRailItem::Files, panel, true, window, cx);
             }
+        }
+    }
+
+    /// 顶栏侧栏开关：只收起 / 恢复左栏，不动底栏抽屉。
+    fn toggle_left_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.left_open {
+            self.dock_area.update(cx, |area, cx| {
+                area.remove_dock(DockPlacement::Left, window, cx);
+            });
+            self.left_open = false;
+        } else {
+            self.restore_left_panel(window, cx);
         }
         cx.notify();
     }
@@ -2519,6 +2537,7 @@ impl Workbench {
 
     /// 打开全局搜索面板并聚焦输入框。
     fn open_find_in_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.nav_rail_active = NavRailItem::Search;
         let panel = self.ensure_find_in_files(window, cx);
         // 仓库可能刚切换：每次都重新对齐，保证搜的是当前仓库。
         let root = self.repo_store.read(cx).root().map(|p| p.to_path_buf());
@@ -3743,6 +3762,16 @@ impl Workbench {
                 let stash = self.ensure_stash_panel(window, cx);
                 self.show_left_panel(NavRailItem::Stash, stash, false, window, cx);
             }
+            NavRailItem::Search => {
+                // 中心面板已开着搜索时再点一次关闭回编辑器，
+                // 高亮回到左栏面板（与 Git Log 抽屉同一语义）。
+                if self.center_shown == CenterKind::FindInFiles {
+                    self.show_editor(window, cx);
+                    window.focus(&self.focus, cx);
+                } else {
+                    self.open_find_in_files(window, cx);
+                }
+            }
             NavRailItem::GitLog => {
                 // 抽屉已开着 Git Log 时再点一次关闭，高亮回到左栏面板。
                 let graph_open = self.bottom_open
@@ -3765,15 +3794,14 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 渲染 48px NavRail（RFC-001 §4.3）。
+    /// 渲染 52px NavRail。
     ///
-    /// 顶部 Files / Commit / Stash，底部 Log / Settings；非 Git 模式
-    /// 下 Git 专属项不画（`NavRailItem::visible_items`）。轨上只画
-    /// `FlintIcons` 图标 + 英文标签，不显示快捷键小字。
+    /// 顶部 Files / Commit / Stash，底部 Log / Search / Settings；
+    /// 非 Git 模式下 Git 专属项不画（`NavRailItem::visible_items`）。
+    /// 轨上只画图标，名称与快捷键收进 Tooltip。
     ///
-    /// `focused` 为 false（窗口失焦）时激活项退平：背景与未激活项相同、
-    /// 图标用次要文字色——macOS 非激活侧栏的常规做法。
-    fn render_nav_rail(&mut self, focused: bool, cx: &mut Context<Self>) -> Div {
+    /// 激活项蓝胶囊不随窗口焦点退平，失焦时仍可辨当前面板。
+    fn render_nav_rail(&mut self, cx: &mut Context<Self>) -> Div {
         let colors = theme::colors(cx);
         let mode = self.effective_mode(cx);
         let active = self.nav_rail_active;
@@ -3781,12 +3809,22 @@ impl Workbench {
         let top: Vec<NavRailItem> = visible
             .iter()
             .copied()
-            .filter(|i| !matches!(i, NavRailItem::GitLog | NavRailItem::Settings))
+            .filter(|i| {
+                !matches!(
+                    i,
+                    NavRailItem::GitLog | NavRailItem::Search | NavRailItem::Settings
+                )
+            })
             .collect();
         let bottom: Vec<NavRailItem> = visible
             .iter()
             .copied()
-            .filter(|i| matches!(i, NavRailItem::GitLog | NavRailItem::Settings))
+            .filter(|i| {
+                matches!(
+                    i,
+                    NavRailItem::GitLog | NavRailItem::Search | NavRailItem::Settings
+                )
+            })
             .collect();
 
         // 角标计数：Changes 显示变更文件数，Stash 显示 stash 数；为 0 不画。
@@ -3817,28 +3855,27 @@ impl Workbench {
             .border_r_1()
             .border_color(colors.border);
         for item in top {
-            let button = self.nav_rail_button(item, active, focused, badge_for(item), &colors, cx);
+            let button = self.nav_rail_button(item, active, badge_for(item), &colors, cx);
             rail = rail.child(button);
         }
         rail = rail.child(div().flex_1());
         for item in bottom {
-            let button = self.nav_rail_button(item, active, focused, badge_for(item), &colors, cx);
+            let button = self.nav_rail_button(item, active, badge_for(item), &colors, cx);
             rail = rail.child(button);
         }
         rail
     }
 
-    /// NavRail 上的一项按钮（只画图标 + 英文标签）。
+    /// NavRail 上的一项按钮（纯图标，名称与快捷键在 Tooltip）。
     ///
     /// 图标继承父级的 `text_color`（与 Changes 面板的图标按钮同一写法）；
     /// 尺寸走 `Icon` 默认值，外层 20px 框只负责居中约束。选中态是
-    /// 内缩圆角的柔和高亮，不再整轨宽亮蓝。快捷键不在轨上显示，
+    /// 蓝胶囊底 + 白图标，非激活为银白图标。快捷键不在轨上显示，
     /// 只保留在菜单标注与键位绑定中。
     fn nav_rail_button(
         &mut self,
         item: NavRailItem,
         active: NavRailItem,
-        focused: bool,
         badge: Option<String>,
         colors: &theme::FlintEditColors,
         cx: &mut Context<Self>,
@@ -3846,17 +3883,19 @@ impl Workbench {
         // 轨底在深浅两套下都是深色（浅色为深炭灰锚点），前景与
         // hover / active 底一律走 rail_* token，不复用正文色阶。
         let is_active = item == active;
-        let bg = if is_active && focused {
+        // 激活蓝胶囊不随窗口焦点退平：轨是主导航锚点，
+        // 当前面板位置在失焦时也要一眼可辨。
+        let bg = if is_active {
             colors.rail_active_bg
         } else {
             colors.surface_rail
         };
-        let hover_bg = if is_active && focused {
+        let hover_bg = if is_active {
             colors.rail_active_bg
         } else {
             colors.rail_hover_bg
         };
-        let fg = if is_active && focused {
+        let fg = if is_active {
             colors.rail_fg
         } else {
             colors.rail_fg_muted
@@ -3869,13 +3908,12 @@ impl Workbench {
         )
         .relative()
         .flex()
-        .flex_col()
         .items_center()
         .justify_center()
-        .w(px(42.))
+        .w(px(40.))
+        .h(px(34.))
         .my_1()
-        .py_1()
-        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+        .rounded_full()
         .cursor_pointer()
         .bg(bg)
         .hover(move |style| style.bg(hover_bg))
@@ -3890,13 +3928,12 @@ impl Workbench {
                 .justify_center()
                 .child(icon(item.icon())),
         )
-        .child(div().text_size(px(9.)).text_color(fg).child(item.label()))
         .when_some(badge, |d, badge| {
             d.child(
                 div()
                     .absolute()
-                    .top(px(2.))
-                    .right(px(4.))
+                    .top(px(1.))
+                    .right(px(1.))
                     .min_w(px(16.))
                     .h(px(16.))
                     .px_1()
@@ -3904,6 +3941,8 @@ impl Workbench {
                     .items_center()
                     .justify_center()
                     .rounded_full()
+                    .border_1()
+                    .border_color(colors.surface_rail)
                     .bg(colors.accent)
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.accent_fg)
@@ -4026,7 +4065,7 @@ fn project_path_name(path: &str) -> String {
 /// GitLog 高亮对应的是中心拓扑图，不是左栏面板；离开拓扑图后
 /// 回到左栏当前面板。其它高亮本来就与左栏一致，保持不变。
 fn nav_active_after_show_editor(active: NavRailItem, left_shown: NavRailItem) -> NavRailItem {
-    if active == NavRailItem::GitLog {
+    if matches!(active, NavRailItem::GitLog | NavRailItem::Search) {
         left_shown
     } else {
         active
@@ -4058,7 +4097,7 @@ fn parse_left_panel(id: &str, is_git: bool) -> NavRailItem {
     }
 }
 
-/// NavRail 角标文案：0 不画，超过 99 显示 `99+`，避免撑宽 48px 轨。
+/// NavRail 角标文案：0 不画，超过 99 显示 `99+`，避免撑宽 52px 轨。
 fn badge_label(count: usize) -> Option<String> {
     match count {
         0 => None,
@@ -4249,9 +4288,9 @@ impl Render for Workbench {
         let colors = theme::colors(cx);
         // 弹窗未构造时不可能处于打开状态，因此 `None` 直接等价于「不画」。
         let qo_open = self.quick_open.as_ref().is_some_and(|qo| qo.read(cx).open);
-        // 48px NavRail（RFC-001 §4.3）：渲染在主体行最左侧，DockArea 之外。
+        // 52px NavRail：渲染在主体行最左侧，DockArea 之外。
         // 失焦态弱化（Phase 4）：把窗口聚焦态传进去，失焦时激活项退平。
-        let nav_rail = self.render_nav_rail(window.is_window_active(), cx);
+        let nav_rail = self.render_nav_rail(cx);
 
         // 非 Git 目录的提示横幅（决策 #50 的后续）。
         //
@@ -4634,17 +4673,17 @@ impl Render for Workbench {
                         })),
                 )
                 .child(
-                    FlintButton::icon_only(FlintIconName::Search)
+                    FlintButton::icon_only(FlintIconName::PanelLeft)
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Md)
                         .muted(true)
                         .tooltip(tooltip_label(
-                            i18n::tr("Find in Files", "在文件中查找"),
-                            Some(&crate::platform::shortcut_label(true, false, "F")),
+                            i18n::tr("Toggle Sidebar", "切换侧栏"),
+                            None,
                         ))
-                        .render_stateful("top-search", &colors, window, cx)
+                        .render_stateful("top-panel-toggle", &colors, window, cx)
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_find_in_files(window, cx);
+                            this.toggle_left_panel(window, cx);
                         })),
                 )
         };
@@ -5351,7 +5390,7 @@ impl Render for Workbench {
                 store_entity.update(cx, |_, cx| handle.refresh_stashes(cx));
             }))
             .child(
-                // 主体列：初始化横幅（有才画）+ 主体行（48px NavRail +
+                // 主体列：初始化横幅（有才画）+ 主体行（52px NavRail +
                 // DockArea 吃掉剩余宽度与高度），状态栏固定 24px 贴在底部。
                 div()
                     .flex()

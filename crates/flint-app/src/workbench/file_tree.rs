@@ -419,6 +419,7 @@ fn render_tree_row(
         .flex()
         .flex_row()
         .items_center()
+        .w_full()
         .mx(px(4.))
         .h(px(TREE_ROW_HEIGHT_PX))
         .pl(indent)
@@ -469,20 +470,6 @@ fn render_tree_row(
                 .bg(colors.border_hairline),
         );
     }
-    // 选中行左缘强调条，与 TabBar 激活线同一语言。
-    if selected {
-        line = line.child(
-            div()
-                .absolute()
-                .left_0()
-                .top(px(4.))
-                .bottom(px(4.))
-                .w(px(2.))
-                .rounded_full()
-                .bg(colors.accent),
-        );
-    }
-
     // 目录展开箭头 / 文件占位，保持左右对齐。
     // 展开箭头用 `FlintIcons` 的 Chevron 图标（Phase 3：消灭 Unicode 替身）。
     line = line.child(
@@ -568,7 +555,10 @@ fn render_tree_row(
     line.child(
         div()
             .flex_1()
+            .min_w_0()
             .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
             .text_size(px(crate::ui_kit::theme::ui_font_size()))
             .font_weight(if is_dir && !is_hidden {
                 FontWeight::SEMIBOLD
@@ -581,6 +571,7 @@ fn render_tree_row(
     .child(
         div()
             .w(px(10.))
+            .flex_shrink_0()
             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
             .text_color(status_color)
             .child(SharedString::from(glyph)),
