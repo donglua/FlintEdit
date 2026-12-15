@@ -25,7 +25,7 @@
 | 编辑器 | `editor_bg` | 主内容区、激活 Tab 底色 |
 | 侧栏 | `sidebar_bg` | 文件树、变更列表、提交详情等面板 |
 | NavRail | `surface_rail` | 左侧导航轨（浅色为深炭灰锚点，深色为最暗基准层） |
-| Chrome | `chrome_bg` | 顶栏、TabBar、面板头、面包屑栏、状态栏 |
+| Chrome | `chrome_bg` | 顶栏、TabBar、面板头、状态栏 |
 | 浮层 | `surface_overlay` | 弹窗、Popover、菜单、Tooltip |
 | 分组卡片 | `surface_card` | 浮层 / 面板之上的分组卡片（`group_card` 原语）、空状态图标圈 |
 | 输入 | `surface_input` | 顶栏命令框、搜索框、提交信息输入框 |
@@ -153,23 +153,25 @@ Markdown 标题按编辑器字号等比偏移；Diff/合并行高为编辑器
     `border_subtle` 描边 + `RADIUS_MD`，占位提示「搜索文件、符号、
     提交或命令... (`⌘P`)」，点击唤起命令面板）；
   - **右侧**：Fetch / Pull / Push 紧凑图文 Ghost 动作 + 设置、
-    搜索/视图切换图标按钮，与变更面板同步按钮同一收口。
+    侧栏开关图标按钮，与变更面板同步按钮同一收口。全局文本
+    搜索入口在 NavRail，不与居中命令框重复。
   - macOS 为 Overlay Titlebar：系统标题栏透明，红绿灯融入顶部栏
     （左侧预留 78px、全屏收回，按钮纵向居中于 40px 栏），空白区
     拖拽移窗、双击走系统标题栏双击语义；Linux 保持原生标题栏。
     毛玻璃/半透明背景默认不开，无实机性能数据前不引入。
-- **NavRail**：48px 宽，`surface_rail` 底。图标 + 英文标签
-  （9px，48px 轨宽约束下的例外），不显示快捷键小字，悬停通过
-  Tooltip 展示名称与快捷键；上下分区：顶部为主视图切换（文件、
-  提交/变更、Stash），底部为辅助入口（Git 日志面板开关、设置）。
-  项为内缩 `RADIUS_MD` 圆角块；轨底深浅两套均为深色（浅色为
-  高对比深炭灰锚点、深色为最暗基准层），前景走 `rail_fg` /
-  `rail_fg_muted`，悬停与激活底走 `rail_hover_bg` /
-  `rail_active_bg` 轨内微亮层，激活态图标与标签为 `rail_fg`；
-  计数角标为 `accent` 全圆胶囊。
+- **NavRail**：52px 宽，`surface_rail` 底。纯图标模式，不显示
+  文字标签，悬停通过 Tooltip 展示名称与快捷键；上下分区：
+  顶部为主视图切换（文件、提交/变更、Stash），底部为辅助入口
+  （Git 日志、全局搜索、设置）。项为居中 40×34px 全圆胶囊；
+  轨底深浅两套均为深色（浅色为高对比深炭灰锚点、深色为最暗
+  基准层），非激活图标银白 `rail_fg_muted`（`#CBD5E1`），
+  悬停底 `rail_hover_bg`，激活为蓝胶囊 `rail_active_bg`
+  （`#2563EB`）+ 白图标 `rail_fg`；计数角标为 `accent`
+  全圆胶囊，压在项右上角。
 - **TabBar 与编辑器辅助层**：
   - **TabBar**：40px，`chrome_bg` 底。激活 Tab 为圆角卡片式：
-    `editor_bg` 底、顶部 2px `accent` 线、顶部 `RADIUS_LG` 圆角、
+    `editor_bg` 底、顶部 2px `accent` 线（内缩至圆角弧内、圆头
+    收口，不在圆角处探出直角）、顶部 `RADIUS_LG` 圆角、
     底部与编辑区连通（无下边框分隔）、标题加粗。非激活 Tab 透明
     底、`text_muted` 文字，悬停 `surface_hover`。关闭按钮仅在
     激活或悬停时显形；脏标记为 8px `accent` 圆点，与关闭按钮
@@ -179,10 +181,10 @@ Markdown 标题按编辑器字号等比偏移；Diff/合并行高为编辑器
     切换或 Markdown 模式分段控件。
   - **行内 Blame**：当前行或首行尾随低对比 `text_muted` 注释
     （如 `<作者> · <相对时间> · <提交标题>`），不干扰代码排版。
-  - **面包屑栏**：26px，位于编辑区底部（紧邻底部面板上沿）或
-    TabBar 下方，`chrome_bg` / `editor_bg` 轻底 + 发丝边框，
+  - **面包屑栏**：26px，位于编辑区底部（紧邻底部面板上沿），
+    `editor_bg` 融入编辑区底边 + 上沿 `border_hairline` 发丝线，
     展示 `仓库 > 目录 > 文件` 路径层级，文字 `TEXT_XS` +
-    `text_secondary`，将路径导航与底部状态栏解耦。
+    `text_secondary`。完整路径只在此显示，状态栏不重复。
 - **面板头**：40px，`chrome_bg` 底 + 下 `border` 线，标题
   `TEXT_SM` 半粗正文色，右侧操作（新建文件/目录、全部折叠、
   刷新等）为弱化 Ghost 图标按钮。
@@ -192,7 +194,7 @@ Markdown 标题按编辑器字号等比偏移；Diff/合并行高为编辑器
   `surface_active`；旁置次要入口（标签等）用透明或 `surface_hover`
   底 + `text_secondary`。
 - **状态栏**：24px，`chrome_bg` 底 + 上 `border` 线，
-  `TEXT_XS` 次要文字。左侧显示工作区路径与就绪状态，右侧统一
+  `TEXT_XS` 次要文字。左侧只显示就绪 / 后台任务状态，右侧统一
   收口编辑器与仓库元信息（`Ln / Col · UTF-8 · LF · Git: <branch>`）；
   状态片段用 `RADIUS_SM` 小块，语义色只作文字色或浅底。
 - **按钮**：`RADIUS_MD`，统一走 `FlintButton` 原语。Primary 为
@@ -236,8 +238,10 @@ Markdown 标题按编辑器字号等比偏移；Diff/合并行高为编辑器
   `backdrop`。BranchPopover、Settings 模态与各类弹窗共用
   `overlay_card` 原语，不自建卡片样式。
 - **列表行**（文件树、变更、搜索、快速打开、分支列表）：
-  选中 `selection_bg` + `RADIUS_MD` 内缩底（文件树点击文件
-  即选中高亮），悬停 `surface_hover`；VCS 状态色只染状态字形
+  选中 `selection_bg` + `RADIUS_MD` 整行内缩底（左右统一内缩
+  4px、与缩进深度无关，不另画左缘强调条；文件树点击文件即
+  选中高亮），悬停 `surface_hover`；长名称单行省略号截断并
+  保留右侧内边距，不硬裁切；VCS 状态色只染状态字形
   与文件名，不染整行底。文件树目录用线框文件夹图标，展开态提供
   `border_hairline` 纵向缩进引导线；**点文件、隐藏目录与被忽略项
   （如 `.idea`、`.DS_Store`）统一降权为 `text_muted`**，让业务
