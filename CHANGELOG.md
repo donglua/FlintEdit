@@ -9,6 +9,11 @@
   父目录短标签区分同名项目）、Open in New Window 列表；
   点选、Esc 或点击外部关闭，中英双语文案。
 
+- **Markdown 预览文本选中复制**：预览文本可拖拽选中（跨段落 /
+  列表 / 表格 / 代码行），双击选词、三击选整段、Shift+点击
+  扩展选区；Cmd/Ctrl+C 复制、Cmd/Ctrl+A 全选、Esc 清除。
+  复制内容为渲染后的纯文本，段间以换行分隔；拖拽选中后
+  松开不触发链接跳转。
 - **语法高亮语言扩充**：Kotlin 专用 grammar 默认启用（此前为
   可选构建 feature）；新增 Proto、CMake、Make、Lua、GraphQL、
   Astro、Svelte、EJS、ERB、Zig、Diff/Patch 专用高亮与
@@ -64,6 +69,18 @@
 
 ### Changed
 
+- **Git Log 界面统一**：分支过滤由一排 chip 改为下拉选择
+  （菜单列全部引用与全部分支，超量分支不再选不到，点外 /
+  Esc 关闭）；搜索框定宽。提交行标题单行省略、引用徽标
+  最多 2 个超量折叠 `+n`，作者与短 OID 定宽列对齐，
+  选中底内缩圆角与文件树同规格。详情栏统一面板表面，
+  提交标题半粗、正文次级色，变更文件增删数右对齐并用
+  VCS 语义色。
+- **Commit 面板简化**：默认只保留提交信息输入框、Commit /
+  Commit & Push、历史与 AI 生成；Conventional Commits 类型
+  前缀、Amend、全部改动 (-a)、AI 档案切换与 AI 禁用提示
+  收进标题行 ⋯ 菜单（Amend / -a 生效时按钮高亮，菜单内
+  以勾选标记状态；Esc / 点击外部关闭）。
 - **macOS 打包改用 diskutil**：`scripts/package_macos.sh` 默认以
   `diskutil image create/attach` 与 `diskutil eject` 打包并校验
   `.dmg`（staging 含 `FlintEdit.app` 与 Applications 链接，
@@ -89,9 +106,6 @@
 
 ### Fixed
 
-- **变更列表长文件名换行错乱**：变更、文件树与 Stash 列表行
-  标签改为单行截断省略（`min_w_0` + 不换行 + 省略号），
-  长文件名不再折行与相邻行重叠。
 - **关闭 Tab 后快捷键失效**：关闭 / 切换 Tab 落到 Markdown
   Preview、图片、Diff 等无编辑器内容时，焦点恢复到 TabHost
   本体（可编辑内容回编辑器），全局快捷键不再因焦点元素
