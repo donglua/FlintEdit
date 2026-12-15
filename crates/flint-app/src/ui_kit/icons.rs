@@ -1,12 +1,12 @@
 //! FlintEdit 图标源（Phase 1，RFC §4.2 / §5）。
 //!
-//! 用 `gpui_kit::assets::icon_assets!` 按名选取 47 个 Lucide 图标，
+//! 用 `gpui_kit::assets::icon_assets!` 按名选取 48 个 Lucide 图标，
 //! 与 gpui-kit 默认的 101 个组件图标组合成唯一的 [`AppAssets`]，
 //! 在 `main.rs` 里经 `.with_assets(AppAssets)` 注册。
 //!
 //! ## 体积门禁
 //!
-//! - 本文件只选 47 个图标；按 gpui-kit 官方实测（Lucide 1.43.0、
+//! - 本文件只选 48 个图标；按 gpui-kit 官方实测（Lucide 1.43.0、
 //!   Linux x86_64、release、strip），+10 图标约 +19 KiB，47 图标
 //!   预计增量约 +80 KiB，**< 100 KB 门禁**（Mac 实测复核，见下）。
 //! - **`AllAssets`（1,830 图标，+1.02 MiB）禁用**：本文件不得出现
@@ -30,7 +30,7 @@
 
 use std::borrow::Cow;
 
-use gpui_kit::assets::{icon_assets, Assets as ComponentAssets, IconName};
+use gpui_kit::assets::{Assets as ComponentAssets, IconName, icon_assets};
 use gpui_kit::component::Icon;
 use gpui_kit::{AssetSource, Result, SharedString};
 
@@ -41,10 +41,11 @@ pub use gpui_kit::assets::IconName as FlintIconName;
 /// Phase 1 选取的图标数量（退出标准之一：增量 < 100 KB）。
 ///
 /// Phase 3 +3（`ArrowDownToLine` 拉取、`ArrowUpFromLine` 推送、
-/// `Ban` 加入 .gitignore），共 47 个；图标增量仍须在 Mac 上实测复核。
-pub const FLINT_ICON_COUNT: usize = 47;
+/// `Ban` 加入 .gitignore），其后 +1（`Ellipsis` 更多菜单），
+/// 共 48 个；图标增量仍须在 Mac 上实测复核。
+pub const FLINT_ICON_COUNT: usize = 48;
 
-// FlintEdit 额外图标源（47 个 Lucide 图标，编译期选取）。
+// FlintEdit 额外图标源（48 个 Lucide 图标，编译期选取）。
 //
 // 选型覆盖工作台的五类用途，全部是通用 UI 语义，不绑定任何业务：
 //
@@ -59,7 +60,7 @@ pub const FLINT_ICON_COUNT: usize = 47;
 //   `Download` `Upload` `Eye` `EyeOff` `Funnel` `Ban`
 //   `ArrowDownToLine` `ArrowUpFromLine`
 // - 状态与面板：`CircleDot` `TriangleAlert` `Info` `Terminal`
-//   `StickyNote` `PanelLeft`
+//   `StickyNote` `PanelLeft` `Ellipsis`
 icon_assets!(
     pub FlintIcons,
     [
@@ -110,6 +111,7 @@ icon_assets!(
         Terminal,
         StickyNote,
         PanelLeft,
+        Ellipsis,
     ]
 );
 
@@ -157,12 +159,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flint_icons_declares_47_icons() {
+    fn flint_icons_declares_48_icons() {
         let listed = FlintIcons.list("icons/").expect("FlintIcons.list 应成功");
         assert_eq!(
             listed.len(),
             FLINT_ICON_COUNT,
-            "FlintIcons 应恰好声明 47 个图标，当前 {} 个",
+            "FlintIcons 应恰好声明 48 个图标，当前 {} 个",
             listed.len()
         );
         // 每个声明的图标都必须能按路径取到字节。
@@ -216,9 +218,9 @@ mod tests {
         let listed = assets.list("icons/").expect("AppAssets.list 应成功");
         assert!(listed.iter().any(|p| &**p == "icons/search.svg"));
         assert!(listed.iter().any(|p| &**p == "icons/inbox.svg"));
-        // 合并后去重：47 个额外图标可能与默认 101 部分重叠（如 Search），
-        // 因此只断言下界（≥ 默认 101）与上界（≤ 101 + 47），不写死总数；
-        // 但 47 个额外路径必须全部在列。
+        // 合并后去重：48 个额外图标可能与默认 101 部分重叠（如 Search），
+        // 因此只断言下界（≥ 默认 101）与上界（≤ 101 + 48），不写死总数；
+        // 但 48 个额外路径必须全部在列。
         assert!(listed.len() >= 101, "合并列表不应少于默认 101 个");
         assert!(listed.len() <= 101 + FLINT_ICON_COUNT);
         for path in FlintIcons.list("icons/").expect("FlintIcons.list 应成功") {

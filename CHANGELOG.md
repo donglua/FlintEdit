@@ -59,6 +59,11 @@
 
 ### Changed
 
+- **Commit 面板简化**：默认只保留提交信息输入框、Commit /
+  Commit & Push、历史与 AI 生成；Conventional Commits 类型
+  前缀、Amend、全部改动 (-a)、AI 档案切换与 AI 禁用提示
+  收进标题行 ⋯ 菜单（Amend / -a 生效时按钮高亮，菜单内
+  以勾选标记状态；Esc / 点击外部关闭）。
 - **macOS 打包改用 diskutil**：`scripts/package_macos.sh` 默认以
   `diskutil image create/attach` 与 `diskutil eject` 打包并校验
   `.dmg`（staging 含 `FlintEdit.app` 与 Applications 链接，

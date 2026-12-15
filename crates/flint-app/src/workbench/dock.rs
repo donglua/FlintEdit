@@ -2369,7 +2369,8 @@ impl Workbench {
             return true;
         }
         dismiss!(quick_open);
-        // 小型下拉：提交历史弹出层、编码菜单与 Diff 范围菜单。
+        // 小型下拉：提交历史弹出层、Commit「更多」菜单、编码菜单
+        // 与 Diff 范围菜单。
         let closed_history = self.changes_panel.update(cx, |panel, cx| {
             let closed = panel.close_history();
             if closed {
@@ -2378,6 +2379,16 @@ impl Workbench {
             closed
         });
         if closed_history {
+            return true;
+        }
+        let closed_more = self.changes_panel.update(cx, |panel, cx| {
+            let closed = panel.close_more_menu();
+            if closed {
+                cx.notify();
+            }
+            closed
+        });
+        if closed_more {
             return true;
         }
         let closed_encoding = self.status_bar.update(cx, |bar, cx| {
@@ -2404,9 +2415,16 @@ impl Workbench {
         false
     }
 
-    /// 点击浮层外部时关闭小型下拉（编码 / Diff 范围菜单）。
-    /// 弹窗类浮层由各自遮罩的点击关闭，不在此处理。
+    /// 点击浮层外部时关闭小型下拉（Commit「更多」/ 编码 /
+    /// Diff 范围菜单）。弹窗类浮层由各自遮罩的点击关闭，不在此处理。
     fn close_dropdown_menus(&mut self, cx: &mut Context<Self>) {
+        let closed_more = self.changes_panel.update(cx, |panel, cx| {
+            let closed = panel.close_more_menu();
+            if closed {
+                cx.notify();
+            }
+            closed
+        });
         let closed_encoding = self.status_bar.update(cx, |bar, cx| {
             let closed = bar.close_encoding_menu();
             if closed {
@@ -2416,7 +2434,7 @@ impl Workbench {
         });
         let tab_host = self.tab_host.clone();
         let closed_scope = tab_host.update(cx, |host, cx| host.close_diff_scope_menu(cx));
-        if closed_encoding || closed_scope {
+        if closed_more || closed_encoding || closed_scope {
             cx.notify();
         }
     }
