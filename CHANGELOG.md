@@ -118,6 +118,13 @@
 
 ### Fixed
 
+- **macOS `.dmg` 打开报「已损坏」**：打包脚本组装 `.app` 后
+  增加 ad-hoc 签名（`codesign --force --deep --sign -`）封口
+  bundle 并校验，挂载校验时复验签名；本地打包与 Release
+  工作流共用同一脚本。ad-hoc 签名、未公证的产物带隔离标记
+  时 Gatekeeper 按「无法验证开发者」拦截，可右键「打开」
+  放行，不再误报损坏。
+
 - **Markdown 预览选区接线缺失**：TabHost 补回预览选区状态
   与重绘通知回调，`render_preview` 调用与选区签名一致，
   修复编译错误，选中复制恢复可用。
