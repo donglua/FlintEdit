@@ -68,7 +68,7 @@ pub fn language_for_path(path: &str) -> Option<&'static str> {
         "ts" | "mts" | "cts" | "ets" | "arkts" => "typescript",
         "tsx" => "tsx",
         "js" | "mjs" | "cjs" | "jsx" => "javascript",
-        // `gpui-component 0.13.0` 的 `tree-sitter` feature 本身就依赖
+        // `gpui-component 1.0.0` 的 `tree-sitter` feature 本身就依赖
         // `tree-sitter-json 0.24.8`（见其 Cargo.toml.orig 第 26 行），
         // 因此 `"json"` 是真实可用的语法名，不必退化成 javascript。
         // `.jsonc` / `.json5` 仍走 javascript：两者允许注释（JSON5 另有
@@ -131,7 +131,7 @@ pub fn language_for_path(path: &str) -> Option<&'static str> {
         // 配置类文本走 toml 近似（键值/节/注释可上色）。
         "ini" | "conf" | "properties" | "env" => "toml",
         // 无专用语法时的合理回退：纯文本比乱高亮好。
-        // dart 暂缓（决策 #9）：gpui-kit 0.13 无对应 feature，不在此映射，
+        // dart 暂缓（决策 #9）：gpui-kit 1.0 无对应 feature，不在此映射，
         // 落进 `None` 走纯文本而不是标一个不存在的语法名。
         _ => return None,
     };

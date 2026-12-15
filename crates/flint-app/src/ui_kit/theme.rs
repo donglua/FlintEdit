@@ -69,7 +69,7 @@ pub struct FlintEditColors {
     /// 浮层遮罩（RFC §4.2 `backdrop_rgba`）。
     pub backdrop: Hsla,
     /// 浮层阴影色（RFC §4.2 `shadow_rgba`；阴影形状见
-    /// `theme::overlay_shadow`，Phase 2 已按 gpui-kit 0.13 的
+    /// `theme::overlay_shadow`，Phase 2 已按 gpui-kit 的
     /// `BoxShadow` 接线）。
     pub shadow: Hsla,
     /// RFC §4.2 VCS 语义色（文件树 / 变更列表的状态字形直接用它们上色）。
