@@ -258,6 +258,8 @@ pub mod app_actions {
         [
             /// 打开/关闭命令面板（Cmd/Ctrl+Shift+P）。
             OpenCommandPalette,
+            /// 选中当前词 / 添加下一个相同词选区（Cmd/Ctrl+D，多光标）。
+            SelectNextOccurrence,
         ]
     );
 
@@ -334,6 +336,10 @@ pub fn install(cx: &mut App) {
         MenuItem::action(tr("Recent Files…", "最近打开的文件…"), RecentFiles),
         MenuItem::separator(),
         MenuItem::action(tr("Go to Definition", "跳转到定义"), GotoDefinition),
+        MenuItem::action(
+            tr("Select Next Occurrence", "选中下一个相同词"),
+            SelectNextOccurrence,
+        ),
     ]);
 
     let git_menu = Menu::new("Git").items([

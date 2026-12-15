@@ -36,6 +36,7 @@ pub enum CommandId {
     RecentFiles,
     FindInFiles,
     GotoDefinition,
+    SelectNextOccurrence,
     NextTab,
     PrevTab,
     ToggleMarkdownPreview,
@@ -319,6 +320,17 @@ pub const COMMANDS: &[CommandSpec] = &[
         true
     ),
     // ---- 视图 ----
+    cmd!(
+        SelectNextOccurrence,
+        "edit.select-next-occurrence",
+        "Select Next Occurrence",
+        "选中下一个相同词",
+        "Edit",
+        "编辑",
+        "multi cursor select next occurrence word dg b xzxygxtc duoguangbiao xuanzhong xiayige xiangtong ci",
+        Some(p("D")),
+        false
+    ),
     cmd!(
         NextTab,
         "view.next-tab",

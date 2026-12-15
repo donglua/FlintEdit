@@ -2843,6 +2843,7 @@ impl Workbench {
             CommandId::RecentFiles => Box::new(RecentFiles),
             CommandId::FindInFiles => Box::new(FindInFiles),
             CommandId::GotoDefinition => Box::new(GotoDefinition),
+            CommandId::SelectNextOccurrence => Box::new(SelectNextOccurrence),
             CommandId::NextTab => Box::new(NextTab),
             CommandId::PrevTab => Box::new(PrevTab),
             CommandId::ToggleMarkdownPreview => Box::new(ToggleMarkdownPreview),
@@ -5162,6 +5163,10 @@ impl Render for Workbench {
             }))
             .on_action(cx.listener(|this, _: &GotoDefinition, window, cx| {
                 this.goto_definition_at_cursor(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectNextOccurrence, _window, cx| {
+                this.tab_host
+                    .update(cx, |host, cx| host.select_next_occurrence(cx));
             }))
             .on_action(cx.listener(|this, _: &QuickOpen, window, cx| {
                 this.toggle_quick_open(window, cx);

@@ -43,6 +43,130 @@ pub const MD_SPLIT_RATIO_MAX: f32 = 0.85;
 /// 磁盘；撤销栈与折叠状态随实体释放）。脏 Tab 与草稿永不淘汰。
 pub const MAX_MATERIALIZED_EDITORS: usize = 6;
 
+/// 多光标选区上限。组件层选区集合本身不设限；应用层在此收口，
+/// 避免连续添加选区到极端数量后拖慢渲染与编辑。达到上限后
+/// `Cmd/Ctrl+D` 不再添加，状态栏计数即为上限值。
+pub const MAX_SELECTIONS: usize = 100;
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// `offset`（UTF-8 字节偏移）处单词的字节范围；光标落在词尾
+/// （紧跟单词之后）时取左侧单词，与双击选词的直觉一致。
+/// 不在单词上（空白、标点、空文本）返回 `None`。
+pub fn word_range_at(text: &str, offset: usize) -> Option<std::ops::Range<usize>> {
+    let offset = offset.min(text.len());
+    // 偏移可能落在多字节字符内部（调用方一般给光标位置，不会如此）；
+    // 向左退到字符边界，保证切片不 panic。
+    let mut offset = offset;
+    while offset > 0 && !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    let mut start = offset;
+    for (i, c) in text[..offset].char_indices().rev() {
+        if is_word_char(c) {
+            start = i;
+        } else {
+            break;
+        }
+    }
+    let mut end = offset;
+    for (i, c) in text[offset..].char_indices() {
+        if is_word_char(c) {
+            end = offset + i + c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    (start < end).then_some(start..end)
+}
+
+/// 在 `text` 中找 `needle` 的下一个出现位置（字节范围）：从
+/// `from` 向后找，找不到则回绕到文首。跳过与 `existing` 任一
+/// 选区重叠的命中（组件层会把重叠选区合并，静默吞掉光标）。
+/// 全部命中都已被选时返回 `None`。
+pub fn next_occurrence_range(
+    text: &str,
+    needle: &str,
+    existing: &[std::ops::Range<usize>],
+    from: usize,
+) -> Option<std::ops::Range<usize>> {
+    if needle.is_empty() || needle.len() > text.len() {
+        return None;
+    }
+    let from = from.min(text.len());
+    let overlaps = |range: &std::ops::Range<usize>| {
+        existing
+            .iter()
+            .any(|sel| range.start < sel.end && sel.start < range.end)
+    };
+    let mut search_from = from;
+    loop {
+        let found = text[search_from..]
+            .find(needle)
+            .map(|i| search_from + i..search_from + i + needle.len());
+        match found {
+            Some(range) if !overlaps(&range) => return Some(range),
+            Some(range) => {
+                // 跳过本次命中继续找；步进一个字符而非整个 needle，
+                // 保证重叠出现（如 "aa" 在 "aaa" 中）不被漏掉。
+                let next = range.start
+                    + text[range.start..]
+                        .chars()
+                        .next()
+                        .map_or(1, |c| c.len_utf8());
+                if next >= text.len() {
+                    if search_from == 0 {
+                        return None;
+                    }
+                    // 回绕只找 `from` 之前的部分，避免死循环重复扫描。
+                    return next_occurrence_before(text, needle, existing, from);
+                }
+                search_from = next;
+            }
+            None => {
+                if search_from == 0 || from == 0 {
+                    return None;
+                }
+                return next_occurrence_before(text, needle, existing, from);
+            }
+        }
+    }
+}
+
+/// 回绕段：在 `[0, before)` 内找第一个不与既有选区重叠的命中。
+fn next_occurrence_before(
+    text: &str,
+    needle: &str,
+    existing: &[std::ops::Range<usize>],
+    before: usize,
+) -> Option<std::ops::Range<usize>> {
+    let mut search_from = 0;
+    loop {
+        let range = text[search_from..]
+            .find(needle)
+            .map(|i| search_from + i..search_from + i + needle.len())?;
+        if range.start >= before {
+            return None;
+        }
+        if !existing
+            .iter()
+            .any(|sel| range.start < sel.end && sel.start < range.end)
+        {
+            return Some(range);
+        }
+        search_from = range.start
+            + text[range.start..]
+                .chars()
+                .next()
+                .map_or(1, |c| c.len_utf8());
+        if search_from >= before {
+            return None;
+        }
+    }
+}
+
 /// 选出应淘汰的 Tab 下标：已建实体、干净、非草稿、非激活，
 /// 按与激活 Tab 的距离从远到近，直到实体数降到上限。
 pub fn editor_eviction_candidates(
@@ -247,8 +371,9 @@ pub enum TabHostEvent {
         symbol: String,
         path: String,
     },
-    /// 活动编辑器光标变化（1-based 行/列），供状态栏显示 Ln/Col。
-    CursorChanged(Option<(usize, usize)>),
+    /// 活动编辑器光标变化（1-based 行/列 + 选区数量），供状态栏
+    /// 显示 Ln/Col 与多光标计数。
+    CursorChanged(Option<(usize, usize, usize)>),
     /// 点击 Blame 行：请求在 Git Log 中定位该提交。
     BlameCommit(String),
     Toast(String, super::status_bar::ToastKind),
@@ -2709,11 +2834,60 @@ impl TabHost {
         self.tabs.active_tab().map(|t| t.path.clone())
     }
 
-    /// 活动编辑器的光标位置（1-based 行/列）；无活动编辑器时为 `None`。
-    pub fn active_cursor_position(&self, cx: &App) -> Option<(usize, usize)> {
+    /// 活动编辑器的光标位置（1-based 行/列 + 选区数量）；
+    /// 无活动编辑器时为 `None`。
+    pub fn active_cursor_position(&self, cx: &App) -> Option<(usize, usize, usize)> {
         let editor = self.tabs.active_tab()?.editor.as_ref()?;
-        let pos = editor.read(cx).cursor_position();
-        Some((pos.line as usize + 1, pos.character as usize + 1))
+        let state = editor.read(cx);
+        let pos = state.cursor_position();
+        Some((
+            pos.line as usize + 1,
+            pos.character as usize + 1,
+            state.selections().len(),
+        ))
+    }
+
+    /// 多光标入口（`Cmd/Ctrl+D`）：活动选区为空时选中光标处单词；
+    /// 非空时把下一个相同文本出现位置添加为新选区（回绕查找，
+    /// 跳过已选位置）。`Alt+Click` 加光标、`Alt+Shift+拖拽` 列选、
+    /// `Esc` 收起为单光标、多光标输入/删除/粘贴与撤销分组均由
+    /// 编辑器组件层处理，这里只补应用层的选词推进与选区上限。
+    pub fn select_next_occurrence(&mut self, cx: &mut Context<Self>) {
+        if self.showing_diff {
+            return;
+        }
+        let Some(editor) = self.tabs.active_tab().and_then(|tab| tab.editor.clone()) else {
+            return;
+        };
+        editor.update(cx, |state, cx| {
+            let selections = state.selections();
+            if selections.len() >= MAX_SELECTIONS {
+                return;
+            }
+            let text = state.value().to_string();
+            let active = state.selected_range();
+            if active.is_empty() {
+                let Some(word) = word_range_at(&text, active.start) else {
+                    return;
+                };
+                if selections.len() > 1 {
+                    // 已有多个光标时不塌缩既有选区，只把当前词并入。
+                    state.add_selection(word, cx);
+                } else {
+                    state.set_selected_range(word, cx);
+                }
+                return;
+            }
+            let Some(needle) = text.get(active.clone()) else {
+                return;
+            };
+            let existing: Vec<std::ops::Range<usize>> =
+                selections.into_iter().map(|(range, _)| range).collect();
+            if let Some(next) = next_occurrence_range(&text, needle, &existing, active.end) {
+                state.add_selection(next, cx);
+            }
+        });
+        cx.notify();
     }
 
     fn emit_active_tab(&self, cx: &mut Context<Self>) {
@@ -4389,6 +4563,44 @@ impl Render for TabHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn word_range_at_finds_word_and_word_tail() {
+        let text = "let needle = needle + 1;";
+        assert_eq!(word_range_at(text, 5), Some(4..10));
+        // 光标在词尾（紧跟单词之后）取左侧单词。
+        assert_eq!(word_range_at(text, 10), Some(4..10));
+        assert_eq!(word_range_at(text, 0), Some(0..3));
+        // 空白、标点与空文本不在单词上。
+        assert_eq!(word_range_at(text, 11), None);
+        assert_eq!(word_range_at("", 0), None);
+        // 下划线与数字是词字符；Unicode 字母同样。
+        assert_eq!(word_range_at("a_b2 c", 2), Some(0..4));
+        assert_eq!(word_range_at("名字 变量", 3), Some(0..6));
+    }
+
+    #[test]
+    fn next_occurrence_advances_wraps_and_skips_selected() {
+        let text = "foo bar foo baz foo";
+        assert_eq!(next_occurrence_range(text, "foo", &[0..3], 3), Some(8..11));
+        assert_eq!(
+            next_occurrence_range(text, "foo", &[0..3, 8..11], 11),
+            Some(16..19)
+        );
+        // 末尾之后回绕到文首第一个未选位置。
+        assert_eq!(
+            next_occurrence_range(text, "foo", &[8..11, 16..19], 19),
+            Some(0..3)
+        );
+        // 全部已选则无下一个。
+        assert_eq!(
+            next_occurrence_range(text, "foo", &[0..3, 8..11, 16..19], 19),
+            None
+        );
+        // 与既有选区部分重叠的命中跳过，避免组件层合并吞光标。
+        assert_eq!(next_occurrence_range("aaa", "aa", &[0..2], 2), None);
+        assert_eq!(next_occurrence_range(text, "", &[], 0), None);
+    }
 
     #[test]
     fn editor_eviction_keeps_active_dirty_and_scratch() {

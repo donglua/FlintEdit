@@ -124,8 +124,9 @@ pub struct StatusBar {
     toast_generation: u64,
     /// 撤销栈是否非空（非空时在状态栏显示「撤销回滚」）。
     pub can_undo_discard: bool,
-    /// 活动编辑器光标（1-based 行/列）；无活动编辑器时隐藏 Ln/Col。
-    pub cursor: Option<(usize, usize)>,
+    /// 活动编辑器光标（1-based 行/列 + 选区数量）；无活动编辑器
+    /// 时隐藏 Ln/Col，选区多于一个时附带多光标计数。
+    pub cursor: Option<(usize, usize, usize)>,
     /// 是否正在加载状态。
     pub loading: bool,
     /// 仓库状态读取错误（可见展示，不得只赋值不渲染）。
@@ -271,9 +272,15 @@ fn breadcrumb_parts<'a>(project: Option<&'a str>, active_path: Option<&'a str>) 
     parts
 }
 
-/// 光标位置标签（1-based）。
-pub fn cursor_label(cursor: Option<(usize, usize)>) -> Option<String> {
-    cursor.map(|(line, col)| format!("Ln {line}, Col {col}"))
+/// 光标位置标签（1-based）；多光标时附带选区数量。
+pub fn cursor_label(cursor: Option<(usize, usize, usize)>) -> Option<String> {
+    cursor.map(|(line, col, selections)| {
+        if selections > 1 {
+            format!("Ln {line}, Col {col} · {selections} cursors")
+        } else {
+            format!("Ln {line}, Col {col}")
+        }
+    })
 }
 
 /// EOL 标签。`Mixed` 必须显式提示——混行是很多补丁冲突的根因。
@@ -696,8 +703,19 @@ mod tests {
 
     #[test]
     fn cursor_label_is_one_based_and_hidden_without_editor() {
-        assert_eq!(cursor_label(Some((3, 7))).as_deref(), Some("Ln 3, Col 7"));
+        assert_eq!(
+            cursor_label(Some((3, 7, 1))).as_deref(),
+            Some("Ln 3, Col 7")
+        );
         assert_eq!(cursor_label(None), None);
+    }
+
+    #[test]
+    fn cursor_label_shows_multi_cursor_count() {
+        assert_eq!(
+            cursor_label(Some((3, 7, 4))).as_deref(),
+            Some("Ln 3, Col 7 · 4 cursors")
+        );
     }
 
     #[test]

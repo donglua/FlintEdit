@@ -947,6 +947,10 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         ),
         // 视图
         KeyBinding::new(k(MS, "d"), ToggleDiffMode, None),
+        // 多光标：选中当前词 / 添加下一个相同词选区。编辑器组件未占用
+        // Cmd/Ctrl+D；Alt+Click 加光标、Alt+Shift 列选与 Esc 收起均由
+        // 组件层处理，此处只补应用层入口。
+        KeyBinding::new(k(M, "d"), SelectNextOccurrence, None),
         KeyBinding::new(k(MS, "v"), ToggleMarkdownPreview, None),
         KeyBinding::new(k(M, "j"), ToggleBottomBar, None),
         KeyBinding::new(k(MS, "f12"), ToggleToolWindows, None),
@@ -1110,6 +1114,7 @@ mod key_binding_tests {
             ("t", "flint::Pull"),
             ("shift-k", "flint::OpenPushDialog"),
             ("shift-p", "flint::OpenCommandPalette"),
+            ("d", "flint::SelectNextOccurrence"),
             ("shift-m", "flint::OpenMergeResolver"),
             ("alt-m", "flint::ToggleAmend"),
             ("shift-f12", "flint::ToggleToolWindows"),
