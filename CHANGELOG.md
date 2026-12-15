@@ -4,11 +4,11 @@
 
 ### Added
 
-- **Markdown 预览文本选中复制**：预览文本可拖拽选中（跨段落 /
-  列表 / 表格 / 代码行），双击选词、三击选整段、Shift+点击
-  扩展选区；Cmd/Ctrl+C 复制、Cmd/Ctrl+A 全选、Esc 清除。
-  复制内容为渲染后的纯文本，段间以换行分隔；拖拽选中后
-  松开不触发链接跳转。
+- **顶部栏项目下拉菜单**：点击项目名展开菜单——Open… /
+  New Window（带快捷键标注）、最近项目列表（当前项目打勾，
+  父目录短标签区分同名项目）、Open in New Window 列表；
+  点选、Esc 或点击外部关闭，中英双语文案。
+
 - **语法高亮语言扩充**：Kotlin 专用 grammar 默认启用（此前为
   可选构建 feature）；新增 Proto、CMake、Make、Lua、GraphQL、
   Astro、Svelte、EJS、ERB、Zig、Diff/Patch 专用高亮与
