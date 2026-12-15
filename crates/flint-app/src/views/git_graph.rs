@@ -52,12 +52,13 @@ pub const LANE_AREA_MAX_WIDTH: f32 = 160.0;
 /// 用比例而不是固定像素：窗口缩放时三栏等比伸缩，不会出现某一栏
 /// 被挤到 0 或溢出容器。默认把最大份额给 Diff（0.43）：并排模式
 /// 左右各占一半，Diff 栏太窄时两侧代码都只剩行首几个词；提交
-/// 列表靠压缩定宽列与徽标数保住标题可读宽度，文件栏只放目录
-/// 分组与文件名，0.19 足够。
-pub const GRAPH_LIST_RATIO_DEFAULT: f32 = 0.38;
-pub const GRAPH_FILES_RATIO_DEFAULT: f32 = 0.19;
+/// 列表靠压缩定宽列与徽标数保住标题可读宽度。文件栏同时承载
+/// 提交详情、引用徽标与变更文件统计，低于约四分之一时标题行
+/// 与文件名会被徽标和增删数挤到不可读，故默认 0.24、下限 0.18。
+pub const GRAPH_LIST_RATIO_DEFAULT: f32 = 0.36;
+pub const GRAPH_FILES_RATIO_DEFAULT: f32 = 0.24;
 pub const GRAPH_LIST_RATIO_MIN: f32 = 0.22;
-pub const GRAPH_FILES_RATIO_MIN: f32 = 0.12;
+pub const GRAPH_FILES_RATIO_MIN: f32 = 0.18;
 pub const GRAPH_DIFF_RATIO_MIN: f32 = 0.24;
 
 /// 拖拽「列表 | 文件」分隔条后的 `(列表占比, 文件占比)`。
@@ -703,9 +704,7 @@ impl Render for GitGraphView {
                                 .font_family(theme::mono_font_family(cx))
                                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.text_muted)
-                                .child(SharedString::from(
-                                    oid[..oid.len().min(8)].to_string(),
-                                )),
+                                .child(SharedString::from(oid[..oid.len().min(8)].to_string())),
                         )
                         .child(
                             FlintButton::icon_only(FlintIconName::Copy)
@@ -760,11 +759,13 @@ impl Render for GitGraphView {
                     div()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
                         .gap_1()
                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .child(
                             div()
+                                .whitespace_nowrap()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(colors.text_secondary)
                                 .child(SharedString::from(detail.author.clone())),
@@ -805,44 +806,46 @@ impl Render for GitGraphView {
             files = files.child(
                 div()
                     .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
+                    .flex_col()
+                    .gap_1p5()
                     .px_3()
                     .pt_2()
                     .pb_1()
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(colors.text_secondary)
-                            .child(SharedString::from(if crate::i18n::is_zh() {
-                                format!("变更文件 {}", self.commit_diffs.len())
-                            } else {
-                                format!("Changed Files {}", self.commit_diffs.len())
-                            })),
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                // 标题不收缩、不换行：窄栏时徽标换到
+                                // 下一行，而不是把中文标题挤成竖排。
+                                div()
+                                    .flex_shrink_0()
+                                    .whitespace_nowrap()
+                                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(colors.text_secondary)
+                                    .child(SharedString::from(if crate::i18n::is_zh() {
+                                        format!("变更文件 {}", self.commit_diffs.len())
+                                    } else {
+                                        format!("Changed Files {}", self.commit_diffs.len())
+                                    })),
+                            )
+                            .child(pill(format!("+{total_adds}"), PillTone::Added, &colors))
+                            .child(pill(format!("-{total_dels}"), PillTone::Deleted, &colors)),
                     )
-                    .child(pill(
-                        format!("+{total_adds}"),
-                        PillTone::Added,
-                        &colors,
-                    ))
-                    .child(pill(
-                        format!("-{total_dels}"),
-                        PillTone::Deleted,
-                        &colors,
-                    ))
-                    // Diff 比例条：全圆红绿分段，宽度按增删占比；
-                    // 全为 0 时画中性底条占位，避免标题行跳动。
+                    // Diff 比例条：标题行下方整宽全圆红绿分段，
+                    // 不与标题、徽标抢同一行宽度；全为 0 时画
+                    // 中性底条占位，避免标题区跳动。
                     .child({
                         let total = (total_adds + total_dels).max(1) as f32;
                         let add_ratio = total_adds as f32 / total;
                         div()
                             .flex()
                             .flex_row()
-                            .w(px(64.))
+                            .w_full()
                             .h(px(6.))
                             .flex_shrink_0()
                             .rounded_full()
@@ -899,10 +902,10 @@ impl Render for GitGraphView {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap_2()
+                    .gap_1p5()
                     .h(px(26.))
                     .mx_1()
-                    .px_2()
+                    .px_1p5()
                     .rounded(px(theme::RADIUS_MD))
                     .cursor_pointer()
                     .bg(if is_active {
@@ -955,15 +958,13 @@ impl Render for GitGraphView {
                             .flex_shrink_0()
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .text_color(colors.text_muted)
-                            .child(SharedString::from(
-                                tr("binary", "二进制").to_string(),
-                            ))]
+                            .child(SharedString::from(tr("binary", "二进制").to_string()))]
                     } else {
                         // 增删数定宽右对齐：位数不同时两列仍逐行对齐，
                         // 扫读时不用逐行找数字起点。
                         vec![
                             div()
-                                .w(px(44.))
+                                .w(px(38.))
                                 .flex_shrink_0()
                                 .text_right()
                                 .font_family(theme::mono_font_family(cx))
@@ -971,7 +972,7 @@ impl Render for GitGraphView {
                                 .text_color(colors.status_added)
                                 .child(SharedString::from(format!("+{adds}"))),
                             div()
-                                .w(px(36.))
+                                .w(px(32.))
                                 .flex_shrink_0()
                                 .text_right()
                                 .font_family(theme::mono_font_family(cx))
@@ -1241,10 +1242,7 @@ pub fn next_selection_index(current: Option<usize>, delta: isize, len: usize) ->
 /// 下拉用组件库的 `DropdownMenu`（定位、点击外部关闭、Esc、键盘
 /// 导航都已实现），与提交行右键菜单同一套浮层语义；菜单项回调
 /// 拿的是 `&mut App`，借 `WeakEntity` 回到视图发事件。
-fn branch_filter_dropdown(
-    this: &GitGraphView,
-    cx: &mut Context<GitGraphView>,
-) -> impl IntoElement {
+fn branch_filter_dropdown(this: &GitGraphView, cx: &mut Context<GitGraphView>) -> impl IntoElement {
     let label = branch_filter_label(this.branch_filter.as_deref()).to_string();
     let branches = this.branches.clone();
     let current = this.branch_filter.clone();
@@ -1550,11 +1548,7 @@ fn render_graph_row(
         title_row = title_row.child(ref_badge(r, colors));
     }
     if hidden_refs > 0 {
-        title_row = title_row.child(pill(
-            format!("+{hidden_refs}"),
-            PillTone::Added,
-            colors,
-        ));
+        title_row = title_row.child(pill(format!("+{hidden_refs}"), PillTone::Added, colors));
     }
 
     let now = std::time::SystemTime::now()
@@ -1668,64 +1662,64 @@ fn render_graph_row(
                     .on_click(move |_, _, app| e1(GitGraphEvent::CherryPick(o1.clone()), app)),
             )
             .item(
-                PopupMenuItem::new(tr("Revert This Commit", "Revert 此提交")).on_click(move |_, _, app| {
-                    e2(
-                        GitGraphEvent::Revert {
-                            oid: o2.clone(),
-                            is_merge,
+                PopupMenuItem::new(tr("Revert This Commit", "Revert 此提交")).on_click(
+                    move |_, _, app| {
+                        e2(
+                            GitGraphEvent::Revert {
+                                oid: o2.clone(),
+                                is_merge,
+                            },
+                            app,
+                        )
+                    },
+                ),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new(tr(
+                    "Reset Soft to This Commit (changes back to staged)",
+                    "Reset Soft 到此提交（改动回到已暂存）",
+                ))
+                .on_click(move |_, _, app| {
+                    e6(
+                        GitGraphEvent::Reset {
+                            oid: o6.clone(),
+                            mode: ResetMode::Soft,
                         },
                         app,
                     )
                 }),
             )
-            .separator()
             .item(
                 PopupMenuItem::new(tr(
-                            "Reset Soft to This Commit (changes back to staged)",
-                            "Reset Soft 到此提交（改动回到已暂存）",
-                        )).on_click(
-                    move |_, _, app| {
-                        e6(
-                            GitGraphEvent::Reset {
-                                oid: o6.clone(),
-                                mode: ResetMode::Soft,
-                            },
-                            app,
-                        )
-                    },
-                ),
+                    "Reset Mixed to This Commit (changes back to unstaged)",
+                    "Reset Mixed 到此提交（改动回到未暂存）",
+                ))
+                .on_click(move |_, _, app| {
+                    e3(
+                        GitGraphEvent::Reset {
+                            oid: o3.clone(),
+                            mode: ResetMode::Mixed,
+                        },
+                        app,
+                    )
+                }),
             )
             .item(
                 PopupMenuItem::new(tr(
-                            "Reset Mixed to This Commit (changes back to unstaged)",
-                            "Reset Mixed 到此提交（改动回到未暂存）",
-                        )).on_click(
-                    move |_, _, app| {
-                        e3(
-                            GitGraphEvent::Reset {
-                                oid: o3.clone(),
-                                mode: ResetMode::Mixed,
-                            },
-                            app,
-                        )
-                    },
-                ),
-            )
-            .item(
-                PopupMenuItem::new(tr(
-                            "Reset Hard to This Commit (discard changes)",
-                            "Reset Hard 到此提交（丢弃改动）",
-                        ))
-                    .danger()
-                    .on_click(move |_, _, app| {
-                        // 破坏性操作先进入视图内的二次确认条，绝不直接 reset --hard。
-                        if let Some(view) = weak_reset.upgrade() {
-                            view.update(app, |this, cx| {
-                                this.request_hard_reset(o4.clone());
-                                cx.notify();
-                            });
-                        }
-                    }),
+                    "Reset Hard to This Commit (discard changes)",
+                    "Reset Hard 到此提交（丢弃改动）",
+                ))
+                .danger()
+                .on_click(move |_, _, app| {
+                    // 破坏性操作先进入视图内的二次确认条，绝不直接 reset --hard。
+                    if let Some(view) = weak_reset.upgrade() {
+                        view.update(app, |this, cx| {
+                            this.request_hard_reset(o4.clone());
+                            cx.notify();
+                        });
+                    }
+                }),
             )
             .separator()
             .item(

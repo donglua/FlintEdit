@@ -48,6 +48,8 @@ pub fn pill(text: impl Into<SharedString>, tone: PillTone, palette: &FlintEditCo
     let (bg, fg) = pill_style(tone, palette);
     div()
         .flex()
+        .flex_shrink_0()
+        .whitespace_nowrap()
         .items_center()
         .justify_center()
         .px_2()
