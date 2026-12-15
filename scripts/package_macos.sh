@@ -15,8 +15,11 @@ set -euo pipefail
 #              Contents/Resources/FlintEdit.icns
 #
 # 说明:
-# - 只能在 macOS 上运行。脚本不做代码签名与公证，
-#   产出的 .app / .dmg 未签名，首次打开需在系统设置中放行。
+# - 只能在 macOS 上运行。脚本对 .app 做 ad-hoc 签名
+#   （codesign --sign -），不做开发者签名与公证。ad-hoc
+#   签名封口 bundle 内容，带隔离标记下载时 Gatekeeper
+#   按「无法验证开发者」拦截（右键「打开」或系统设置中
+#   放行）；无签名封口时会被误报为「已损坏」。
 # - 仓库快照推送不保留文件可执行位，克隆后请用 bash 运行本脚本，
 #   不要依赖 ./scripts/package_macos.sh 的执行位。
 # - 版本缺省从根 Cargo.toml 的 workspace.package.version 提取，
@@ -54,7 +57,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h|--help)
-      sed -n '4,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '4,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -143,6 +146,16 @@ if command -v plutil >/dev/null 2>&1; then
     || die "Info.plist 校验失败"
 fi
 
+# ad-hoc 签名封口整个 bundle（Info.plist 改写后必须最后签）。
+# 无签名封口的 .app 带隔离标记时 Gatekeeper 报「已损坏」；
+# ad-hoc 签名后改为「无法验证开发者」，可右键「打开」放行。
+command -v codesign >/dev/null 2>&1 || die "未找到 codesign"
+printf '==> ad-hoc 签名 FlintEdit.app\n'
+codesign --force --deep --sign - "$APP_DIR" \
+  || die "ad-hoc 签名失败"
+codesign --verify --deep --strict "$APP_DIR" \
+  || die "签名校验失败"
+
 BIN_BYTES="$(stat -f %z "$BIN_SRC")"
 printf '    二进制: %s bytes\n' "$BIN_BYTES"
 
@@ -194,8 +207,12 @@ if [[ ! -x "$MOUNT_DIR/FlintEdit.app/Contents/MacOS/flint" ]]; then
   detach_dmg || true
   die ".dmg 校验失败：根目录缺少 FlintEdit.app/Contents/MacOS/flint"
 fi
+if ! codesign --verify --deep --strict "$MOUNT_DIR/FlintEdit.app"; then
+  detach_dmg || true
+  die ".dmg 校验失败：FlintEdit.app 签名校验未通过"
+fi
 detach_dmg
-printf '    .dmg 校验: FlintEdit.app 存在\n'
+printf '    .dmg 校验: FlintEdit.app 存在且签名有效\n'
 
 DMG_BYTES="$(stat -f %z "$DMG_PATH")"
 DMG_MIB="$(awk -v b="$DMG_BYTES" 'BEGIN { printf "%.2f", b / 1048576 }')"
@@ -211,4 +228,4 @@ else
   exit 1
 fi
 
-printf '完成: %s（未签名、未公证）\n' "$DMG_PATH"
+printf '完成: %s（ad-hoc 签名、未公证）\n' "$DMG_PATH"
