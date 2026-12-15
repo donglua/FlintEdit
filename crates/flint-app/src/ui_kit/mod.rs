@@ -81,7 +81,10 @@ pub mod prelude {
     // 右键菜单：GitGraph 提交行需要它（checkout / cherry-pick / revert /
     // tag / reset）。用库提供的能力而不是自建浮层 —— 定位、点击外部关闭、
     // 键盘导航（Shift+F10）都已实现好，自己写一遍只会漏掉其中几项。
-    pub use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+    pub use gpui_kit::component::menu::{
+        ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem,
+    };
+    pub use gpui_kit::component::Sizable as _;
     pub use gpui_kit::component::theme::Theme;
     pub use gpui_kit::{ScrollStrategy, UniformListScrollHandle};
     // 双击标题栏缩放（macOS Overlay Titlebar 拖拽区）。

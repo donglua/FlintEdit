@@ -155,6 +155,33 @@ pub fn pass_through_lanes(row: &GraphRow, _lane_count: usize) -> Vec<usize> {
     lanes
 }
 
+/// 分支过滤下拉的触发按钮文案：`None` 为全部引用。
+pub fn branch_filter_label(filter: Option<&str>) -> &str {
+    filter.unwrap_or("All Branches")
+}
+
+/// 提交行内最多直接展示的引用徽标数，其余折叠为 `+n`。
+/// 徽标不限量会把标题挤到只剩几个字，行高固定又不允许换行。
+pub const MAX_VISIBLE_REFS: usize = 2;
+
+/// 把引用列表拆成 `(展示的徽标, 折叠数量)`。
+pub fn visible_refs(refs: &[String]) -> (&[String], usize) {
+    if refs.len() > MAX_VISIBLE_REFS {
+        (&refs[..MAX_VISIBLE_REFS], refs.len() - MAX_VISIBLE_REFS)
+    } else {
+        (refs, 0)
+    }
+}
+
+/// 把完整提交信息拆成 `(标题, 正文)`：首行是标题，
+/// 其余非空内容是正文（去掉首尾空行）。无正文时第二项为空串。
+pub fn split_commit_message(message: &str) -> (&str, &str) {
+    match message.split_once('\n') {
+        Some((title, body)) => (title.trim_end(), body.trim()),
+        None => (message.trim_end(), ""),
+    }
+}
+
 /// Commit 拓扑图视图状态。
 pub struct GitGraphView {
     pub(crate) focus: Option<FocusHandle>,
@@ -428,6 +455,11 @@ impl Render for GitGraphView {
             bar = bar
                 .child(
                     div()
+                        .flex_shrink_1()
+                        .min_w_0()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .overflow_hidden()
                         .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(colors.text)
@@ -449,27 +481,24 @@ impl Render for GitGraphView {
                 ))
                 .child(div().flex_1());
 
-            // 分支选择器：全部 + 各分支 chip。文件历史模式下不显示
-            // （文件历史按路径拉取，分支过滤不适用）。
+            // 分支过滤下拉：单选语义用下拉而不是一排 chip —— chip 数量
+            // 随分支数增长会挤占搜索框，且超过上限的分支根本选不到；
+            // 下拉只占一个触发按钮的宽度，菜单里列全部分支可滚动。
+            // 文件历史模式下不显示（按路径拉取，分支过滤不适用）。
             if self.file_filter.is_none() {
-                let mut chips = div().flex().flex_row().items_center().gap_1();
-                let all_active = self.branch_filter.is_none();
-                chips = chips.child(branch_chip("All Branches", all_active, None, &colors, cx));
-                for name in self.branches.iter().take(8) {
-                    let active = self.branch_filter.as_deref() == Some(name.as_str());
-                    chips = chips.child(branch_chip(
-                        name.clone(),
-                        active,
-                        Some(name.clone()),
-                        &colors,
-                        cx,
-                    ));
-                }
-                bar = bar.child(chips);
+                bar = bar.child(branch_filter_dropdown(self, cx));
             }
 
             if let Some(input) = &self.input {
-                bar = bar.child(div().flex_1().min_w_0().child(Input::new(input)));
+                // 搜索框定宽上限：面板再宽也不无限拉长，
+                // 与触发按钮同为面板头右侧的定宽控件组。
+                bar = bar.child(
+                    div()
+                        .w(px(280.))
+                        .flex_shrink_1()
+                        .min_w(px(140.))
+                        .child(Input::new(input)),
+                );
             }
 
             if self.loading {
@@ -554,7 +583,8 @@ impl Render for GitGraphView {
         .track_scroll(&self.scroll_handle)
         .size_full();
 
-        // 选中提交的文件列表。
+        // 选中提交的文件列表。详情栏是面板表面（sidebar_bg），
+        // 与左侧编辑器底的拓扑列表分层，不再逐行刷底色拼色块。
         let mut files = div()
             .id("git-graph-commit-details")
             .flex()
@@ -564,61 +594,94 @@ impl Render for GitGraphView {
             .min_w_0()
             .h_full()
             .min_h_0()
+            .bg(colors.sidebar_bg)
             .overflow_y_scroll();
         files = files.child(
             div()
-                .px_2()
-                .py_1()
-                .bg(colors.chrome_bg)
-                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                .text_color(colors.text_muted)
-                .child(SharedString::from(match &self.selected_oid {
-                    Some(oid) => {
-                        if crate::i18n::is_zh() {
-                            format!("提交 {} 的变更", &oid[..oid.len().min(8)])
-                        } else {
-                            format!("Changes in commit {}", &oid[..oid.len().min(8)])
-                        }
-                    }
-                    None => tr("Commit Details", "提交详情").to_string(),
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .border_b_1()
+                .border_color(colors.border_hairline)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .overflow_hidden()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.text_secondary)
+                        .child(SharedString::from(match &self.selected_oid {
+                            Some(_) => tr("Changed Files", "变更文件").to_string(),
+                            None => tr("Commit Details", "提交详情").to_string(),
+                        })),
+                )
+                .children(self.selected_oid.as_ref().map(|oid| {
+                    div()
+                        .flex_shrink_0()
+                        .font_family(theme::mono_font_family(cx))
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .child(SharedString::from(oid[..oid.len().min(8)].to_string()))
                 })),
         );
         // 完整提交信息（标题 + 正文、作者、日期）：详情与选中一致才画，
-        // 异步到达前不显示上一提交的内容。
+        // 异步到达前不显示上一提交的内容。标题半粗、正文次级色，
+        // 与列表行标题同一层级，不再整段同字号同色堆在一起。
         if let Some(detail) = &self.commit_detail {
             if self.selected_oid.as_deref() == Some(detail.oid.as_str()) {
+                let (title, body) = split_commit_message(&detail.message);
+                let mut block = div()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(colors.border_hairline)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                            .line_height(px(crate::ui_kit::theme::ui_font_size() * 1.45))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(colors.text)
+                            .child(SharedString::from(title.to_string())),
+                    );
+                if !body.is_empty() {
+                    block = block.child(
+                        div()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .line_height(px(crate::ui_kit::theme::ui_font_size_xs() * 1.45))
+                            .text_color(colors.text_secondary)
+                            .child(SharedString::from(body.to_string())),
+                    );
+                }
                 files = files.child(
-                    div()
-                        .px_2()
-                        .py_1()
-                        .border_b_1()
-                        .border_color(colors.border)
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                .text_color(colors.text)
-                                .child(SharedString::from(detail.message.clone())),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                .text_color(colors.text_muted)
-                                .child(SharedString::from(format!(
-                                    "{} · {}",
-                                    detail.author, detail.date
-                                ))),
-                        ),
+                    block.child(
+                        div()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .child(SharedString::from(format!(
+                                "{} · {}",
+                                detail.author, detail.date
+                            ))),
+                    ),
                 );
             }
         }
         if self.selected_oid.is_none() {
             files = files.child(empty_state(
                 FlintIconName::Clock,
-                "Select a commit",
-                "Inspect its message, author, and changed files here.",
+                tr("Select a commit", "选择一个提交"),
+                tr(
+                    "Inspect its message, author, and changed files here.",
+                    "在这里查看提交信息、作者与变更文件。",
+                ),
                 &colors,
             ));
         }
@@ -639,36 +702,75 @@ impl Render for GitGraphView {
                 if !dir.is_empty() {
                     files = files.child(
                         div()
-                            .px_2()
-                            .pt_1()
+                            .px_3()
+                            .pt_2()
+                            .pb_0p5()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .overflow_hidden()
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(colors.text_muted)
                             .child(SharedString::from(format!("{dir}/"))),
                     );
                 }
             }
-            let _ = base;
             let is_active = Some(i) == self.selected_file;
             let (adds, dels) = diff.stats();
-            let label = format!("{base}  +{adds} -{dels}");
+            // 文件行与文件树同规格：26px 行高、左右内缩 4px 的
+            // RADIUS_MD 选中底；增删数右对齐并用 VCS 语义色，
+            // 不再拼进文件名同一串灰字。
             files = files.child(
                 div()
                     .id(ElementId::Name(SharedString::from(format!("cg-file-{i}"))))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .h(px(26.))
+                    .mx_1()
                     .px_2()
-                    .py_1()
+                    .rounded(px(theme::RADIUS_MD))
                     .cursor_pointer()
                     .bg(if is_active {
                         colors.selection_bg
                     } else {
                         colors.sidebar_bg
                     })
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(if is_active {
-                        colors.text
-                    } else {
-                        colors.text_muted
+                    .hover(|s| {
+                        s.bg(if is_active {
+                            colors.selection_bg
+                        } else {
+                            colors.surface_hover
+                        })
                     })
-                    .child(SharedString::from(label))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .overflow_hidden()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text)
+                            .child(SharedString::from(base)),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_family(theme::mono_font_family(cx))
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.status_added)
+                            .child(SharedString::from(format!("+{adds}"))),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_family(theme::mono_font_family(cx))
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.status_deleted)
+                            .child(SharedString::from(format!("-{dels}"))),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_file(i, cx);
                         cx.notify();
@@ -922,48 +1024,70 @@ pub fn next_selection_index(current: Option<usize>, delta: isize, len: usize) ->
     }
 }
 
-/// 分支选择器 chip：点击切换分支过滤并通知工作台重新拉历史。
-fn branch_chip(
+/// 分支过滤下拉：触发按钮显示当前过滤，菜单列全部引用 + 全部分支。
+///
+/// 单选语义不用一排 chip：分支越多 chip 越挤，超上限的分支还选不到。
+/// 下拉用组件库的 `DropdownMenu`（定位、点击外部关闭、Esc、键盘
+/// 导航都已实现），与提交行右键菜单同一套浮层语义；菜单项回调
+/// 拿的是 `&mut App`，借 `WeakEntity` 回到视图发事件。
+fn branch_filter_dropdown(
+    this: &GitGraphView,
+    cx: &mut Context<GitGraphView>,
+) -> impl IntoElement {
+    let label = branch_filter_label(this.branch_filter.as_deref()).to_string();
+    let branches = this.branches.clone();
+    let current = this.branch_filter.clone();
+    let weak = cx.weak_entity();
+    Button::new("graph-branch-filter")
+        .label(label)
+        .icon(FlintIconName::GitBranch)
+        .dropdown_caret(true)
+        .outline()
+        .small()
+        .max_w(px(220.))
+        .dropdown_menu(move |menu, _window, _cx| {
+            let mut menu = menu.item(branch_menu_item(
+                "All Branches",
+                current.is_none(),
+                None,
+                weak.clone(),
+            ));
+            if !branches.is_empty() {
+                menu = menu.separator();
+                for name in &branches {
+                    menu = menu.item(branch_menu_item(
+                        name.clone(),
+                        current.as_deref() == Some(name.as_str()),
+                        Some(name.clone()),
+                        weak.clone(),
+                    ));
+                }
+            }
+            menu
+        })
+}
+
+/// 分支下拉的一项：勾选标记当前过滤，选中后通知工作台重新拉历史。
+/// 与当前过滤相同则不重复发事件（避免无谓刷新）。
+fn branch_menu_item(
     label: impl Into<SharedString>,
     active: bool,
     filter: Option<String>,
-    colors: &theme::FlintEditColors,
-    cx: &mut Context<GitGraphView>,
-) -> impl IntoElement {
-    let label: SharedString = label.into();
-    div()
-        .id(ElementId::Name(SharedString::from(format!(
-            "graph-branch-{label}"
-        ))))
-        .px_2()
-        .py_0p5()
-        .rounded_full()
-        .cursor_pointer()
-        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-        .bg(if active {
-            colors.selection_bg
-        } else {
-            colors.surface_hover
+    weak: WeakEntity<GitGraphView>,
+) -> PopupMenuItem {
+    PopupMenuItem::new(label)
+        .checked(active)
+        .on_click(move |_, _, app| {
+            if let Some(view) = weak.upgrade() {
+                view.update(app, |this, cx| {
+                    if this.branch_filter != filter {
+                        this.branch_filter = filter.clone();
+                        cx.emit(GitGraphEvent::BranchFilter(filter.clone()));
+                    }
+                    cx.notify();
+                });
+            }
         })
-        .text_color(if active {
-            colors.text
-        } else {
-            colors.text_secondary
-        })
-        .hover(|s| {
-            s.bg(if active {
-                colors.selection_bg
-            } else {
-                colors.surface_active
-            })
-            .text_color(colors.text)
-        })
-        .child(label)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.branch_filter = filter.clone();
-            cx.emit(GitGraphEvent::BranchFilter(filter.clone()));
-            cx.notify();
-        }))
 }
 
 /// 渲染一行：左泳道 Canvas + 右侧提交信息。
@@ -1081,6 +1205,10 @@ fn render_graph_row(
         .flex_shrink_0()
     };
 
+    // 提交信息列：徽标（定宽上限）+ 标题（弹性、单行省略）+
+    // 作者（定宽列）+ 短 OID（定宽右对齐）。列宽固定后逐行对齐，
+    // 标题再长也只省略自己，不再换行把行高撑乱、把作者顶到
+    // 每行不同的位置。
     let mut info = div()
         .flex()
         .flex_row()
@@ -1088,28 +1216,49 @@ fn render_graph_row(
         .gap_2()
         .flex_1()
         .min_w_0()
-        .px_1();
+        .pr_2();
 
-    // 引用徽标（HEAD / 本地分支 / 远端分支 / tag）。
-    for r in &row.refs {
+    // 引用徽标（HEAD / 本地分支 / 远端分支 / tag），超量折叠为 +n。
+    let (shown_refs, hidden_refs) = visible_refs(&row.refs);
+    for r in shown_refs {
         let is_head = r.contains("HEAD");
         info = info.child(
             div()
-                .px_1()
-                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                .flex_shrink_0()
+                .max_w(px(150.))
+                .px_1p5()
+                .py_0p5()
+                .rounded(px(theme::RADIUS_SM))
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .overflow_hidden()
                 .bg(if is_head {
                     colors.accent
                 } else {
-                    colors.diff_hunk_bg
+                    colors.surface_hover
+                })
+                .border_1()
+                .border_color(if is_head {
+                    colors.accent
+                } else {
+                    colors.border_subtle
                 })
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if is_head {
                     colors.accent_fg
                 } else {
-                    colors.text
+                    colors.text_secondary
                 })
                 .child(SharedString::from(r.clone())),
         );
+    }
+    if hidden_refs > 0 {
+        info = info.child(pill(
+            format!("+{hidden_refs}"),
+            PillTone::Neutral,
+            colors,
+        ));
     }
 
     info = info
@@ -1117,20 +1266,29 @@ fn render_graph_row(
             div()
                 .flex_1()
                 .min_w_0()
+                .whitespace_nowrap()
+                .text_ellipsis()
                 .overflow_hidden()
-                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                .text_size(px(crate::ui_kit::theme::ui_font_size()))
                 .text_color(colors.text)
                 .child(SharedString::from(row.summary.clone())),
         )
         .child(
             div()
+                .w(px(96.))
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .overflow_hidden()
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
                 .child(SharedString::from(row.author.clone())),
         )
         .child(
             div()
+                .w(px(64.))
                 .flex_shrink_0()
+                .text_right()
                 .font_family(theme::mono_font_family(cx))
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
@@ -1150,16 +1308,9 @@ fn render_graph_row(
         .id(ElementId::Name(SharedString::from(format!(
             "graph-row-{idx}"
         ))))
-        .flex()
-        .flex_row()
-        .items_center()
         .w_full()
         .h(px(ROW_HEIGHT))
-        .bg(if is_selected {
-            colors.selection_bg
-        } else {
-            colors.editor_bg
-        })
+        .px_1()
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| {
             this.select_commit(oid_click.clone(), cx);
@@ -1270,8 +1421,30 @@ fn render_graph_row(
                     .on_click(move |_, _, app| e5(GitGraphEvent::TagAt(o5.clone()), app)),
             )
         })
-        .child(lanes)
-        .child(info)
+        .child(
+            // 选中底左右内缩 4px + RADIUS_MD，与文件树/变更列表行
+            // 同一规格（设计规范 §5/§8），不再整行铺满。
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .size_full()
+                .rounded(px(theme::RADIUS_MD))
+                .bg(if is_selected {
+                    colors.selection_bg
+                } else {
+                    colors.editor_bg
+                })
+                .hover(|s| {
+                    s.bg(if is_selected {
+                        colors.selection_bg
+                    } else {
+                        colors.surface_hover
+                    })
+                })
+                .child(lanes)
+                .child(info),
+        )
         .into_any_element()
 }
 
@@ -1475,6 +1648,37 @@ mod tests {
         assert_eq!(graph_drag_files_ratio(0.0, 0.42), GRAPH_FILES_RATIO_MIN);
         let files = graph_drag_files_ratio(0.99, 0.42);
         assert!((files - (1.0 - 0.42 - GRAPH_DIFF_RATIO_MIN)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn branch_filter_label_defaults_to_all_branches() {
+        assert_eq!(branch_filter_label(None), "All Branches");
+        assert_eq!(branch_filter_label(Some("origin/main")), "origin/main");
+    }
+
+    #[test]
+    fn visible_refs_caps_badges_and_counts_hidden() {
+        let refs: Vec<String> = ["main", "origin/main", "origin/HEAD", "v1"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let (shown, hidden) = visible_refs(&refs);
+        assert_eq!(shown, &refs[..MAX_VISIBLE_REFS]);
+        assert_eq!(hidden, 2);
+        let (shown, hidden) = visible_refs(&refs[..1]);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(hidden, 0);
+        assert_eq!(visible_refs(&[]), (&[][..], 0));
+    }
+
+    #[test]
+    fn split_commit_message_separates_title_and_body() {
+        assert_eq!(
+            split_commit_message("feat: x\n\nbody line\nsecond"),
+            ("feat: x", "body line\nsecond")
+        );
+        assert_eq!(split_commit_message("feat: x"), ("feat: x", ""));
+        assert_eq!(split_commit_message("feat: x\n\n\n"), ("feat: x", ""));
     }
 
     #[test]
