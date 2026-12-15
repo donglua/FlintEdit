@@ -15,7 +15,7 @@
 | 架构 | Linux x86_64（首批；aarch64 随打包脚本架构分支预留，未验证） |
 | 会话 | Wayland 与 X11 双会话，各跑一遍验收（未验证，见 §6） |
 | glibc | ≥ 2.35（Ubuntu 22.04 / Debian 12+） |
-| 渲染后端 | `gpui-pre-linux`（默认同时启用 wayland 与 x11）+ Vulkan / wgpu |
+| 渲染后端 | 官方 `gpui_platform` Linux 后端（默认同时启用 wayland 与 x11）+ Vulkan / wgpu |
 | 二进制 / CLI | 与 macOS 一致：`FlintEdit` / `flint`（不改名） |
 | app_id | `io.github.donglua.flintedit`（三处逐字一致，见 §4） |
 | 快捷键 | Linux 用 `Ctrl`（如 `Ctrl+N` 新建窗口、`Ctrl+Shift+V` 切换 Markdown 模式），macOS 用 `Cmd`；代码以 `Modifiers::primary` 判断，界面文案按平台显示 `Ctrl+` / `⌘`。NavRail 不显示快捷键小字，菜单保留快捷键标注 |
