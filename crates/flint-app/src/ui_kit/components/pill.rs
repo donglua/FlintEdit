@@ -34,7 +34,7 @@ pub enum PillTone {
 pub fn pill_style(tone: PillTone, palette: &FlintEditColors) -> (Hsla, Hsla) {
     match tone {
         PillTone::Neutral => (palette.surface_hover, palette.text_muted),
-        PillTone::Accent => (palette.selection_bg, palette.text),
+        PillTone::Accent => (palette.accent, palette.accent_fg),
         PillTone::Modified => (palette.diff_hunk_bg, palette.vcs_modified),
         PillTone::Added => (palette.diff_add_bg, palette.vcs_added),
         PillTone::Untracked => (palette.diff_hunk_bg, palette.vcs_untracked),
@@ -52,8 +52,10 @@ pub fn pill(text: impl Into<SharedString>, tone: PillTone, palette: &FlintEditCo
         .justify_center()
         .px_2()
         .py_0()
-        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+        .rounded_full()
         .bg(bg)
+        .border_1()
+        .border_color(palette.border_subtle)
         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
         .text_color(fg)
         .child(text.into())

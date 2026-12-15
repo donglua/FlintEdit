@@ -139,7 +139,11 @@ pub fn validate_entry_name(raw: &str) -> Result<String, String> {
         return Err(tr("Name cannot be . or ..", "名称不能是 . 或 ..").to_string());
     }
     if name.contains('/') || name.contains('\\') || name.contains('\0') {
-        return Err(tr("Name cannot contain path separators", "名称不能包含路径分隔符").to_string());
+        return Err(tr(
+            "Name cannot contain path separators",
+            "名称不能包含路径分隔符",
+        )
+        .to_string());
     }
     if name == ".git" {
         return Err(tr(".git is reserved by Git", ".git 是 Git 保留名，不能使用").to_string());
@@ -222,11 +226,7 @@ pub enum TreeKeyOutcome {
 /// 已展开时进入第一个子项；左键收起展开的目录、否则回到
 /// 父目录；回车激活；`F2` 重命名；`Delete` 删除。
 /// 无选中时上下/回车先选中第一行，给键盘一个确定起点。
-pub fn tree_key_outcome(
-    rows: &[TreeRow],
-    selected: Option<usize>,
-    key: TreeKey,
-) -> TreeKeyOutcome {
+pub fn tree_key_outcome(rows: &[TreeRow], selected: Option<usize>, key: TreeKey) -> TreeKeyOutcome {
     if rows.is_empty() {
         return TreeKeyOutcome::None;
     }
@@ -458,8 +458,7 @@ fn render_tree_row(
     // 缩进参考线：每个祖先层级一根竖线，深层目录的归属
     // 不用数缩进。最内一根（直接父级）加深一档。
     let guide_xs = indent_guide_xs(row.depth);
-    let guide_count = guide_xs.len();
-    for (level, x) in guide_xs.into_iter().enumerate() {
+    for x in guide_xs {
         line = line.child(
             div()
                 .absolute()
@@ -467,11 +466,7 @@ fn render_tree_row(
                 .top_0()
                 .bottom_0()
                 .w(px(1.))
-                .bg(if level + 1 == guide_count {
-                    colors.border
-                } else {
-                    colors.border_hairline
-                }),
+                .bg(colors.border_hairline),
         );
     }
     // 选中行左缘强调条，与 TabBar 激活线同一语言。
@@ -563,25 +558,20 @@ fn render_tree_row(
     });
 
     let is_hidden = row.label.starts_with('.');
-    let label_color = if selected {
-        colors.text
-    } else if is_hidden {
+    // 源码目录与文件名用正文色（目录半粗），点文件 / 隐藏项降权
+    // 为 text_muted，让业务层级一眼清晰。
+    let label_color = if is_hidden && !selected {
         colors.text_muted
-    } else if is_dir {
-        colors.text_secondary
     } else {
         colors.text
     };
     line.child(
         div()
             .flex_1()
-            .min_w_0()
             .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
             .text_size(px(crate::ui_kit::theme::ui_font_size()))
             .font_weight(if is_dir && !is_hidden {
-                FontWeight::MEDIUM
+                FontWeight::SEMIBOLD
             } else {
                 FontWeight::NORMAL
             })
@@ -750,7 +740,9 @@ impl FileTreePanel {
     /// 当前选中行在可见行中的下标（键盘导航的起点）。
     fn selected_index(&self) -> Option<usize> {
         let selected = self.selected_path.as_deref()?;
-        self.visible_rows.iter().position(|row| row.path == selected)
+        self.visible_rows
+            .iter()
+            .position(|row| row.path == selected)
     }
 
     /// 选中一行并把它滚进可见区（最小滚动，已可见时不动）。
@@ -1158,7 +1150,10 @@ impl Render for FileTreePanel {
                 .child(if self.loading_files {
                     tr("Scanning repository files…", "正在扫描仓库文件…")
                 } else if self.repo_store.read(cx).has_repo() {
-                    tr("Repository is empty or files are not loaded yet", "仓库为空或尚未加载文件")
+                    tr(
+                        "Repository is empty or files are not loaded yet",
+                        "仓库为空或尚未加载文件",
+                    )
                 } else {
                     tr("No repository open", "尚未打开仓库")
                 })
@@ -1190,25 +1185,26 @@ impl Render for FileTreePanel {
         // 面板头快捷图标：新建文件 / 新建目录 / 折叠全部 / 刷新。
         // 无仓库时新建与刷新禁用（没有落盘与扫描目标），
         // 折叠全部只动展开状态，始终可用。
-        let header_action = |id: &'static str,
-                             icon_name: FlintIconName,
-                             disabled: bool,
-                             cx: &mut Context<Self>,
-                             on_click: fn(&mut Self, &mut Context<Self>)| {
-            FlintButton::icon_only(icon_name)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Sm)
-                .muted(true)
-                .disabled(disabled)
-                .render(&colors)
-                .id(id)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !disabled {
-                        on_click(this, cx);
-                    }
-                }))
-                .into_any_element()
-        };
+        let header_action =
+            |id: &'static str,
+             icon_name: FlintIconName,
+             disabled: bool,
+             cx: &mut Context<Self>,
+             on_click: fn(&mut Self, &mut Context<Self>)| {
+                FlintButton::icon_only(icon_name)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .muted(true)
+                    .disabled(disabled)
+                    .render(&colors)
+                    .id(id)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !disabled {
+                            on_click(this, cx);
+                        }
+                    }))
+                    .into_any_element()
+            };
         let header_actions = vec![
             header_action(
                 "tree-new-file",
@@ -1260,67 +1256,67 @@ impl Render for FileTreePanel {
         motion::panel_in(
             "panel-files-in",
             div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .bg(colors.sidebar_bg)
-            // 键盘导航入口：面板 track_focus 后 on_key_down 才收得到
-            // 事件；点击行或空白处都会把焦点送进来（见行 on_click）。
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
-                // 带主修饰键的组合是全局快捷键（快速打开、保存等），
-                // 不在这里截胡；Shift 允许（Shift+Delete 同 Delete）。
-                if ev.keystroke.modifiers.platform
-                    || ev.keystroke.modifiers.control
-                    || ev.keystroke.modifiers.alt
-                {
-                    return;
-                }
-                let key = match ev.keystroke.key.as_str() {
-                    "up" => TreeKey::Up,
-                    "down" => TreeKey::Down,
-                    "left" => TreeKey::Left,
-                    "right" => TreeKey::Right,
-                    "enter" => TreeKey::Enter,
-                    "f2" => TreeKey::Rename,
-                    "delete" => TreeKey::Delete,
-                    "home" => TreeKey::Home,
-                    "end" => TreeKey::End,
-                    "pageup" => TreeKey::PageUp,
-                    "pagedown" => TreeKey::PageDown,
-                    _ => return,
-                };
-                cx.stop_propagation();
-                this.handle_tree_key(key, cx);
-            }))
-            // 面板头（效果图 `FILES · PROJECT`）：Dock 分组条已消掉，
-            // 面板标题由这里承担。列表包一层 flex_1 容器拿到剩余高度，
-            // 否则 uniform_list 的可见区间会塌陷（上一轮空白的根因）。
-            .child(panel_header(
-                tr("FILES · PROJECT", "文件 · 项目"),
-                header_actions,
-                &colors,
-            ))
-            .child(
-                div()
-                    .id("file-tree-blank")
-                    .flex_1()
-                    .min_h_0()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                            this.focus.focus(window, cx);
-                        }),
-                    )
-                    // 空白处右键：新建落在仓库根，重命名无目标而禁用。
-                    // 行上的右键由行自己的 context_menu 处理（内层优先）。
-                    .context_menu(tree_context_menu(
-                        cx.weak_entity(),
-                        TreeMenuTarget::Root,
-                        has_root,
-                    ))
-                    .child(list),
-            ),
+                .flex()
+                .flex_col()
+                .size_full()
+                .bg(colors.sidebar_bg)
+                // 键盘导航入口：面板 track_focus 后 on_key_down 才收得到
+                // 事件；点击行或空白处都会把焦点送进来（见行 on_click）。
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
+                    // 带主修饰键的组合是全局快捷键（快速打开、保存等），
+                    // 不在这里截胡；Shift 允许（Shift+Delete 同 Delete）。
+                    if ev.keystroke.modifiers.platform
+                        || ev.keystroke.modifiers.control
+                        || ev.keystroke.modifiers.alt
+                    {
+                        return;
+                    }
+                    let key = match ev.keystroke.key.as_str() {
+                        "up" => TreeKey::Up,
+                        "down" => TreeKey::Down,
+                        "left" => TreeKey::Left,
+                        "right" => TreeKey::Right,
+                        "enter" => TreeKey::Enter,
+                        "f2" => TreeKey::Rename,
+                        "delete" => TreeKey::Delete,
+                        "home" => TreeKey::Home,
+                        "end" => TreeKey::End,
+                        "pageup" => TreeKey::PageUp,
+                        "pagedown" => TreeKey::PageDown,
+                        _ => return,
+                    };
+                    cx.stop_propagation();
+                    this.handle_tree_key(key, cx);
+                }))
+                // 面板头（效果图 `FILES · PROJECT`）：Dock 分组条已消掉，
+                // 面板标题由这里承担。列表包一层 flex_1 容器拿到剩余高度，
+                // 否则 uniform_list 的可见区间会塌陷（上一轮空白的根因）。
+                .child(panel_header(
+                    tr("FILES · PROJECT", "文件 · 项目"),
+                    header_actions,
+                    &colors,
+                ))
+                .child(
+                    div()
+                        .id("file-tree-blank")
+                        .flex_1()
+                        .min_h_0()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                                this.focus.focus(window, cx);
+                            }),
+                        )
+                        // 空白处右键：新建落在仓库根，重命名无目标而禁用。
+                        // 行上的右键由行自己的 context_menu 处理（内层优先）。
+                        .context_menu(tree_context_menu(
+                            cx.weak_entity(),
+                            TreeMenuTarget::Root,
+                            has_root,
+                        ))
+                        .child(list),
+                ),
         )
     }
 }
@@ -1690,11 +1686,26 @@ mod tests {
     #[test]
     fn tree_key_up_down_clamp_without_wrapping() {
         let rows = sample_rows();
-        assert_eq!(tree_key_outcome(&rows, Some(0), TreeKey::Up), TreeKeyOutcome::Select(0));
-        assert_eq!(tree_key_outcome(&rows, Some(3), TreeKey::Down), TreeKeyOutcome::Select(3));
-        assert_eq!(tree_key_outcome(&rows, Some(1), TreeKey::Down), TreeKeyOutcome::Select(2));
-        assert_eq!(tree_key_outcome(&rows, None, TreeKey::Down), TreeKeyOutcome::Select(0));
-        assert_eq!(tree_key_outcome(&[], None, TreeKey::Down), TreeKeyOutcome::None);
+        assert_eq!(
+            tree_key_outcome(&rows, Some(0), TreeKey::Up),
+            TreeKeyOutcome::Select(0)
+        );
+        assert_eq!(
+            tree_key_outcome(&rows, Some(3), TreeKey::Down),
+            TreeKeyOutcome::Select(3)
+        );
+        assert_eq!(
+            tree_key_outcome(&rows, Some(1), TreeKey::Down),
+            TreeKeyOutcome::Select(2)
+        );
+        assert_eq!(
+            tree_key_outcome(&rows, None, TreeKey::Down),
+            TreeKeyOutcome::Select(0)
+        );
+        assert_eq!(
+            tree_key_outcome(&[], None, TreeKey::Down),
+            TreeKeyOutcome::None
+        );
     }
 
     #[test]
@@ -1704,31 +1715,67 @@ mod tests {
             tree_key_outcome(&rows, Some(1), TreeKey::Right),
             TreeKeyOutcome::Expand("src/git".to_string())
         );
-        assert_eq!(tree_key_outcome(&rows, Some(0), TreeKey::Right), TreeKeyOutcome::Select(1));
-        assert_eq!(tree_key_outcome(&rows, Some(2), TreeKey::Right), TreeKeyOutcome::None);
+        assert_eq!(
+            tree_key_outcome(&rows, Some(0), TreeKey::Right),
+            TreeKeyOutcome::Select(1)
+        );
+        assert_eq!(
+            tree_key_outcome(&rows, Some(2), TreeKey::Right),
+            TreeKeyOutcome::None
+        );
         assert_eq!(
             tree_key_outcome(&rows, Some(0), TreeKey::Left),
             TreeKeyOutcome::Collapse("src".to_string())
         );
-        assert_eq!(tree_key_outcome(&rows, Some(2), TreeKey::Left), TreeKeyOutcome::Select(0));
-        assert_eq!(tree_key_outcome(&rows, Some(3), TreeKey::Left), TreeKeyOutcome::None);
+        assert_eq!(
+            tree_key_outcome(&rows, Some(2), TreeKey::Left),
+            TreeKeyOutcome::Select(0)
+        );
+        assert_eq!(
+            tree_key_outcome(&rows, Some(3), TreeKey::Left),
+            TreeKeyOutcome::None
+        );
     }
 
     #[test]
     fn tree_key_enter_rename_delete_and_paging() {
         let rows = sample_rows();
-        assert_eq!(tree_key_outcome(&rows, Some(2), TreeKey::Enter), TreeKeyOutcome::Activate(2));
-        assert_eq!(tree_key_outcome(&rows, Some(2), TreeKey::Rename), TreeKeyOutcome::Rename(2));
-        assert_eq!(tree_key_outcome(&rows, Some(2), TreeKey::Delete), TreeKeyOutcome::Delete(2));
-        assert_eq!(tree_key_outcome(&rows, Some(0), TreeKey::End), TreeKeyOutcome::Select(3));
-        assert_eq!(tree_key_outcome(&rows, Some(3), TreeKey::PageUp), TreeKeyOutcome::Select(0));
-        assert_eq!(tree_key_outcome(&rows, Some(0), TreeKey::PageDown), TreeKeyOutcome::Select(3));
+        assert_eq!(
+            tree_key_outcome(&rows, Some(2), TreeKey::Enter),
+            TreeKeyOutcome::Activate(2)
+        );
+        assert_eq!(
+            tree_key_outcome(&rows, Some(2), TreeKey::Rename),
+            TreeKeyOutcome::Rename(2)
+        );
+        assert_eq!(
+            tree_key_outcome(&rows, Some(2), TreeKey::Delete),
+            TreeKeyOutcome::Delete(2)
+        );
+        assert_eq!(
+            tree_key_outcome(&rows, Some(0), TreeKey::End),
+            TreeKeyOutcome::Select(3)
+        );
+        assert_eq!(
+            tree_key_outcome(&rows, Some(3), TreeKey::PageUp),
+            TreeKeyOutcome::Select(0)
+        );
+        assert_eq!(
+            tree_key_outcome(&rows, Some(0), TreeKey::PageDown),
+            TreeKeyOutcome::Select(3)
+        );
     }
 
     #[test]
     fn collapse_selection_and_indent_guides() {
-        assert_eq!(selection_after_collapse(Some("src/git/diff.rs")).as_deref(), Some("src"));
-        assert_eq!(selection_after_collapse(Some("README.md")).as_deref(), Some("README.md"));
+        assert_eq!(
+            selection_after_collapse(Some("src/git/diff.rs")).as_deref(),
+            Some("src")
+        );
+        assert_eq!(
+            selection_after_collapse(Some("README.md")).as_deref(),
+            Some("README.md")
+        );
         assert_eq!(selection_after_collapse(None), None);
         assert!(indent_guide_xs(0).is_empty());
         assert_eq!(indent_guide_xs(2), vec![12.0, 26.0]);

@@ -1938,6 +1938,24 @@ impl Workbench {
                         handle.load_history_page(rev, 0, HISTORY_PAGE_SIZE, false, cx);
                     });
                 }
+                GitGraphEvent::Refresh => {
+                    this.history_limit = HISTORY_PAGE_SIZE;
+                    let (filter, rev) = match &this.graph_view {
+                        Some(g) => {
+                            let g = g.read(cx);
+                            (g.file_filter().map(str::to_string), g.branch_filter.clone())
+                        }
+                        None => (None, None),
+                    };
+                    let store_entity = this.repo_store.clone();
+                    let handle = StoreHandle::from_store(store_entity.read(cx));
+                    store_entity.update(cx, |_, cx| match filter {
+                        Some(path) => {
+                            handle.load_file_history(path, 0, HISTORY_PAGE_SIZE, false, cx)
+                        }
+                        None => handle.load_history_page(rev, 0, HISTORY_PAGE_SIZE, false, cx),
+                    });
+                }
                 GitGraphEvent::TagAt(oid) => {
                     // 在该提交上建标签：复用 TagDialog，但把目标提交记下来，
                     // 避免用户建出来的是 HEAD 而不是他右键的那个提交。
@@ -3785,21 +3803,23 @@ impl Workbench {
         colors: &theme::FlintEditColors,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        // 轨底在深浅两套下都是深色（浅色为深炭灰锚点），前景与
+        // hover / active 底一律走 rail_* token，不复用正文色阶。
         let is_active = item == active;
         let bg = if is_active && focused {
-            colors.surface_active
+            colors.rail_active_bg
         } else {
             colors.surface_rail
         };
         let hover_bg = if is_active && focused {
-            colors.surface_active
+            colors.rail_active_bg
         } else {
-            colors.surface_hover
+            colors.rail_hover_bg
         };
         let fg = if is_active && focused {
-            colors.text
+            colors.rail_fg
         } else {
-            colors.text_muted
+            colors.rail_fg_muted
         };
         attach_tooltip(
             div().id(ElementId::Name(SharedString::from(format!(
@@ -4380,7 +4400,8 @@ impl Render for Workbench {
                 })
                 // 空白拖拽区：macOS Overlay Titlebar 下拖拽移窗与
                 // 双击缩放/最小化（系统设置语义）；Linux 原生标题栏
-                // 已承担拖拽，本区仅作间隔。
+                // 已承担拖拽，本区仅作间隔。命令框两侧各一段，
+                // 使命令框在剩余空间内居中。
                 .child(div().id("top-bar-drag").flex_1().h_full().when(
                     cfg!(target_os = "macos"),
                     |d| {
@@ -4398,20 +4419,97 @@ impl Render for Workbench {
                             })
                     },
                 ))
+                // 居中全局命令框：点击唤起命令面板（与快速打开
+                // 快捷键同一入口），占位文案含快捷键提示。
                 .child(
-                    FlintButton::icon_only(FlintIconName::Search)
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Md)
-                        .muted(true)
-                        .tooltip(tooltip_label(
-                            i18n::tr("Find in Files", "在文件中查找"),
-                            Some(&crate::platform::shortcut_label(true, false, "F")),
-                        ))
-                        .render_stateful("top-search", &colors, window, cx)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_find_in_files(window, cx);
-                        })),
+                    attach_tooltip(
+                        div().id("top-command-box"),
+                        tooltip_label(
+                            i18n::tr("Quick Open", "快速打开"),
+                            Some(&crate::platform::shortcut_label(false, false, "P")),
+                        ),
+                    )
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .w(px(420.))
+                    .min_w(px(180.))
+                    .flex_shrink_1()
+                    .h(px(28.))
+                    .px_3()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                    .cursor_pointer()
+                    .bg(colors.surface_input)
+                    .border_1()
+                    .border_color(colors.border_subtle)
+                    .hover(|style| style.border_color(colors.border_strong))
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_color(colors.text_muted)
+                    .child(icon(FlintIconName::Search))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .overflow_hidden()
+                            .child(SharedString::from(format!(
+                                "{} ({})",
+                                i18n::tr(
+                                    "Search files, symbols, commits or commands...",
+                                    "搜索文件、符号、提交或命令...",
+                                ),
+                                crate::platform::shortcut_label(false, false, "P"),
+                            ))),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_quick_open(window, cx);
+                    })),
                 )
+                .child(div().id("top-bar-drag-2").flex_1().h_full().when(
+                    cfg!(target_os = "macos"),
+                    |d| {
+                        d.window_control_area(WindowControlArea::Drag)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|_, event: &MouseDownEvent, window, _| {
+                                    if event.click_count == 1 {
+                                        window.start_window_move();
+                                    }
+                                }),
+                            )
+                            .on_double_click(|_, window, _| {
+                                window.titlebar_double_click();
+                            })
+                    },
+                ))
+                .when(has_branch, |bar| {
+                    bar.child(sync_button(
+                        "top-fetch",
+                        FlintIconName::Download,
+                        "Fetch".to_string(),
+                        SyncAction::Fetch,
+                        window,
+                        cx,
+                    ))
+                    .child(sync_button(
+                        "top-pull",
+                        FlintIconName::ArrowDownToLine,
+                        crate::workbench::sync_count_label("Pull", '↓', sync_behind),
+                        SyncAction::Pull,
+                        window,
+                        cx,
+                    ))
+                    .child(sync_button(
+                        "top-push",
+                        FlintIconName::ArrowUpFromLine,
+                        crate::workbench::sync_count_label("Push", '↑', sync_ahead),
+                        SyncAction::Push,
+                        window,
+                        cx,
+                    ))
+                })
                 .child(
                     FlintButton::icon_only(FlintIconName::Settings)
                         .variant(ButtonVariant::Ghost)
@@ -4426,33 +4524,20 @@ impl Render for Workbench {
                             this.open_settings(window, cx);
                         })),
                 )
-                .when(has_branch, |bar| {
-                    bar.child(div().w(px(1.)).h(px(16.)).bg(colors.border))
-                        .child(sync_button(
-                            "top-fetch",
-                            FlintIconName::Download,
-                            "Fetch".to_string(),
-                            SyncAction::Fetch,
-                            window,
-                            cx,
+                .child(
+                    FlintButton::icon_only(FlintIconName::Search)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Md)
+                        .muted(true)
+                        .tooltip(tooltip_label(
+                            i18n::tr("Find in Files", "在文件中查找"),
+                            Some(&crate::platform::shortcut_label(true, false, "F")),
                         ))
-                        .child(sync_button(
-                            "top-pull",
-                            FlintIconName::ArrowDownToLine,
-                            crate::workbench::sync_count_label("Pull", '↓', sync_behind),
-                            SyncAction::Pull,
-                            window,
-                            cx,
-                        ))
-                        .child(sync_button(
-                            "top-push",
-                            FlintIconName::ArrowUpFromLine,
-                            crate::workbench::sync_count_label("Push", '↑', sync_ahead),
-                            SyncAction::Push,
-                            window,
-                            cx,
-                        ))
-                })
+                        .render_stateful("top-search", &colors, window, cx)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_find_in_files(window, cx);
+                        })),
+                )
         };
 
         let mut root = div()

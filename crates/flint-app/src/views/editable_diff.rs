@@ -1786,17 +1786,17 @@ fn render_diff_toolbar(
                 } else {
                     format!("Unstage {selected_count} Lines")
                 })
-                    .variant(ButtonVariant::Primary)
-                    .size(ButtonSize::Xs)
-                    .render(colors)
-                    .id("diff-unstage-selected")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.emit(DiffEvent::UnstageLines {
-                            path: this.path.clone(),
-                            old_lines: this.selection.old_lines.clone(),
-                            new_lines: this.selection.new_lines.clone(),
-                        });
-                    })),
+                .variant(ButtonVariant::Primary)
+                .size(ButtonSize::Xs)
+                .render(colors)
+                .id("diff-unstage-selected")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.emit(DiffEvent::UnstageLines {
+                        path: this.path.clone(),
+                        old_lines: this.selection.old_lines.clone(),
+                        new_lines: this.selection.new_lines.clone(),
+                    });
+                })),
             );
         } else {
             right = right
@@ -1806,17 +1806,17 @@ fn render_diff_toolbar(
                     } else {
                         format!("Stage {selected_count} Lines")
                     })
-                        .variant(ButtonVariant::Primary)
-                        .size(ButtonSize::Xs)
-                        .render(colors)
-                        .id("diff-stage-selected")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.emit(DiffEvent::StageLines {
-                                path: this.path.clone(),
-                                old_lines: this.selection.old_lines.clone(),
-                                new_lines: this.selection.new_lines.clone(),
-                            });
-                        })),
+                    .variant(ButtonVariant::Primary)
+                    .size(ButtonSize::Xs)
+                    .render(colors)
+                    .id("diff-stage-selected")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.emit(DiffEvent::StageLines {
+                            path: this.path.clone(),
+                            old_lines: this.selection.old_lines.clone(),
+                            new_lines: this.selection.new_lines.clone(),
+                        });
+                    })),
                 )
                 .child(
                     FlintButton::new(if crate::i18n::is_zh() {
@@ -1824,24 +1824,23 @@ fn render_diff_toolbar(
                     } else {
                         format!("Discard {selected_count} Lines")
                     })
-                        .variant(ButtonVariant::Danger)
-                        .size(ButtonSize::Xs)
-                        .render(colors)
-                        .id("diff-discard-selected")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let count =
-                                this.selection.old_lines.len() + this.selection.new_lines.len();
-                            cx.emit(DiffEvent::DiscardLines {
-                                path: this.path.clone(),
-                                old_lines: this.selection.old_lines.clone(),
-                                new_lines: this.selection.new_lines.clone(),
-                                label: if crate::i18n::is_zh() {
-                                    format!("回滚 {} 的 {} 行", this.path, count)
-                                } else {
-                                    format!("Discard {count} lines in {}", this.path)
-                                },
-                            });
-                        })),
+                    .variant(ButtonVariant::Danger)
+                    .size(ButtonSize::Xs)
+                    .render(colors)
+                    .id("diff-discard-selected")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let count = this.selection.old_lines.len() + this.selection.new_lines.len();
+                        cx.emit(DiffEvent::DiscardLines {
+                            path: this.path.clone(),
+                            old_lines: this.selection.old_lines.clone(),
+                            new_lines: this.selection.new_lines.clone(),
+                            label: if crate::i18n::is_zh() {
+                                format!("回滚 {} 的 {} 行", this.path, count)
+                            } else {
+                                format!("Discard {count} lines in {}", this.path)
+                            },
+                        });
+                    })),
                 );
         }
         right = right.child(
@@ -1939,19 +1938,53 @@ fn render_diff_toolbar(
         );
     }
 
+    // 统一 | 并排分段控件：浅底槽 + 选中滑块，当前模式一眼可读，
+    // 不用单按钮文案猜当前态。
+    let mode_segment = |id: &'static str, label: &'static str, mode: DiffMode| {
+        let selected = this.mode == mode;
+        div()
+            .id(id)
+            .px_2()
+            .py_0p5()
+            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+            .cursor_pointer()
+            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+            .when(selected, |d| {
+                d.bg(colors.surface_overlay)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(colors.text)
+            })
+            .when(!selected, |d| d.text_color(colors.text_muted))
+            .hover(|style| style.text_color(colors.text))
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.mode != mode {
+                    this.toggle_mode();
+                    cx.notify();
+                }
+            }))
+    };
     right = right.child(
-        FlintButton::new(match this.mode {
-            DiffMode::SideBySide => tr("Side by Side", "并排"),
-            DiffMode::Unified => tr("Unified", "统一"),
-        })
-        .variant(ButtonVariant::Secondary)
-        .size(ButtonSize::Xs)
-        .render(colors)
-        .id("diff-mode-toggle")
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.toggle_mode();
-            cx.notify();
-        })),
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_0p5()
+            .p_0p5()
+            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+            .bg(colors.surface_hover)
+            .border_1()
+            .border_color(colors.border_subtle)
+            .child(mode_segment(
+                "diff-mode-unified",
+                tr("Unified", "统一"),
+                DiffMode::Unified,
+            ))
+            .child(mode_segment(
+                "diff-mode-side-by-side",
+                tr("Side by Side", "并排"),
+                DiffMode::SideBySide,
+            )),
     );
 
     let toolbar = div()
@@ -2766,7 +2799,11 @@ diff --git a/demo.rs b/demo.rs
 
         // F7 / Shift+F7 落点就在 Hunk 头，因此 Hunk 头同样应返回所属 Hunk 下标。
         diff.current_row = 0;
-        assert_eq!(diff.current_hunk_index(), Some(0), "Hunk 头应返回所属 Hunk 下标");
+        assert_eq!(
+            diff.current_hunk_index(),
+            Some(0),
+            "Hunk 头应返回所属 Hunk 下标"
+        );
     }
 
     #[test]

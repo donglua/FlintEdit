@@ -43,7 +43,7 @@ pub mod prelude {
     //
     // `fill` 是自由函数（画矩形 quad），`PathBuilder` 负责折线与曲线；
     // 两者配合即可画出泳道连线和提交节点，无需自建 Element。
-    pub use gpui_kit::{canvas, fill, PathBuilder};
+    pub use gpui_kit::{canvas, fill, Corners, Edges, PathBuilder};
 
     // 窗口句柄与标题栏选项在 `window.rs` / `platform.rs`，经 app::* 与
     // platform::* 导出到 gpui 根命名空间。

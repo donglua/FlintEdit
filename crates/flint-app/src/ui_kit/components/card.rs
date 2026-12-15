@@ -84,7 +84,7 @@ pub struct NavItemStyle {
 }
 
 /// 导航项样式：选中用 `surface_active` 底（与 NavRail 激活项
-/// 同一语义，不用钢蓝 `selection_bg`，避免导航抢内容焦点）。
+/// 同一语义，不用选中蓝灰 `selection_bg`，避免导航抢内容焦点）。
 pub fn nav_item_style(selected: bool, palette: &FlintEditColors) -> NavItemStyle {
     if selected {
         NavItemStyle {
@@ -105,11 +105,7 @@ pub fn nav_item_style(selected: bool, palette: &FlintEditColors) -> NavItemStyle
 
 /// 分类导航项：`nav_item("外观", selected, &palette)`，调用方
 /// 链式挂 `.id(...)` 与 `.on_click(...)`。
-pub fn nav_item(
-    label: impl Into<SharedString>,
-    selected: bool,
-    palette: &FlintEditColors,
-) -> Div {
+pub fn nav_item(label: impl Into<SharedString>, selected: bool, palette: &FlintEditColors) -> Div {
     let style = nav_item_style(selected, palette);
     div()
         .flex()

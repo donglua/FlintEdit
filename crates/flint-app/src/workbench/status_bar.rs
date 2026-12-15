@@ -1,8 +1,7 @@
 //! 状态栏：就绪状态、编码（Reopen / Convert）、EOL（LF / CRLF）。
 //!
-//! 分支与 ahead/behind 只在顶部胶囊显示一次，状态栏不再重复；左边
-//! 放就绪 / 失败 / 撤销等操作状态，右边放当前文件信息（光标、编码、
-//! 换行符、大文件降级）。
+//! 左边放工作区路径、就绪 / 失败 / 撤销等操作状态，右边统一收口
+//! 编辑器与仓库元信息（光标、编码、换行符、Git 分支、大文件降级）。
 //!
 //! 编码的两个动作要区分清楚，这是最容易混淆的地方：
 //!
@@ -129,6 +128,8 @@ pub struct StatusBar {
     pub cursor: Option<(usize, usize)>,
     /// 是否正在加载状态。
     pub loading: bool,
+    /// 当前分支名（状态栏右侧 `Git: <branch>`）；无仓库时为空。
+    pub branch: String,
     /// 当前文件面包屑（项目名 › 目录 › 文件名，深层折叠）；无活动文件时为空。
     pub breadcrumb: String,
     /// 未折叠的完整面包屑，悬停 Tooltip 用。
@@ -157,6 +158,7 @@ impl StatusBar {
             can_undo_discard: false,
             cursor: None,
             loading: false,
+            branch: String::new(),
             breadcrumb: String::new(),
             breadcrumb_full: String::new(),
             active_file: None,
@@ -208,6 +210,7 @@ impl StatusBar {
         self.encoding = store.active_encoding.clone().unwrap_or_default();
         self.line_ending = store.active_line_ending.unwrap_or("").to_string();
         self.loading = store.loading_status;
+        self.branch = store.branch_name().to_string();
         self.can_undo_discard = !store.undo_ring.is_empty();
         let project = store
             .root()
@@ -357,17 +360,17 @@ impl Render for StatusBar {
             // 底色倾向 + 圆点（见 `ToastKind::style`）。
             let (bg, dot) = kind.style(&colors);
             let toast_el = div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1p5()
-                    .px_2()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                    .bg(bg)
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.text)
-                    .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(dot))
-                    .child(SharedString::from(toast));
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1p5()
+                .px_2()
+                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                .bg(bg)
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                .text_color(colors.text)
+                .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(dot))
+                .child(SharedString::from(toast));
             left = left.child(motion::toast_in(
                 ElementId::NamedInteger("statusbar-toast".into(), self.toast_generation),
                 toast_el,
@@ -595,6 +598,17 @@ impl Render for StatusBar {
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.emit(StatusBarEvent::ToggleLineEnding);
                     })),
+            );
+        }
+
+        if !self.branch.is_empty() {
+            right = right.child(
+                div()
+                    .px_2()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_color(colors.text_muted)
+                    .child(SharedString::from(format!("Git: {}", self.branch))),
             );
         }
 

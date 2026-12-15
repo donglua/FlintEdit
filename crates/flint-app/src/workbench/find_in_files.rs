@@ -105,7 +105,9 @@ impl FindInFilesPanel {
     }
 
     pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Find in files…", "在文件中查找…")));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr("Find in files…", "在文件中查找…"))
+        });
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| {
             if let InputEvent::Change = event {
                 let q = state.read(cx).value().to_string();
@@ -391,7 +393,14 @@ impl Render for FindInFilesPanel {
             .border_color(colors.border);
 
         if let Some(input) = &self.input {
-            header = header.child(div().flex_1().min_w_0().child(Input::new(input)));
+            header = header.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                    .bg(colors.surface_input)
+                    .child(Input::new(input)),
+            );
         }
 
         let summary = if self.searching {
@@ -408,7 +417,11 @@ impl Render for FindInFilesPanel {
             }
         } else {
             if crate::i18n::is_zh() {
-                let extra = if self.state.truncated { "（已截断）" } else { "" };
+                let extra = if self.state.truncated {
+                    "（已截断）"
+                } else {
+                    ""
+                };
                 format!(
                     "{} 个匹配 / 扫描 {} 个文件{}",
                     self.state.matches.len(),
@@ -416,7 +429,11 @@ impl Render for FindInFilesPanel {
                     extra
                 )
             } else {
-                let extra = if self.state.truncated { " (truncated)" } else { "" };
+                let extra = if self.state.truncated {
+                    " (truncated)"
+                } else {
+                    ""
+                };
                 format!(
                     "{} matches / {} files scanned{}",
                     self.state.matches.len(),

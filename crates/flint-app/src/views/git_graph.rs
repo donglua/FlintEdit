@@ -521,7 +521,7 @@ impl Render for GitGraphView {
                 )
                 .child(pill(
                     format!("{}", self.rows.len()),
-                    PillTone::Neutral,
+                    PillTone::Accent,
                     &colors,
                 ))
                 .child(div().flex_1());
@@ -542,9 +542,24 @@ impl Render for GitGraphView {
                         .w(px(280.))
                         .flex_shrink_1()
                         .min_w(px(140.))
+                        .rounded(px(theme::RADIUS_MD))
+                        .bg(colors.surface_input)
                         .child(Input::new(input)),
                 );
             }
+
+            bar = bar.child(
+                FlintButton::icon_only(FlintIconName::RefreshCw)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .muted(true)
+                    .tooltip(tr("Refresh", "刷新"))
+                    .render(&colors)
+                    .id("git-log-refresh")
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(GitGraphEvent::Refresh);
+                    })),
+            );
 
             if self.loading {
                 bar = bar.child(
@@ -676,12 +691,36 @@ impl Render for GitGraphView {
                         )),
                 )
                 .children(self.selected_oid.as_ref().map(|oid| {
+                    let full_oid = oid.clone();
                     div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
                         .flex_shrink_0()
-                        .font_family(theme::mono_font_family(cx))
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.text_muted)
-                        .child(SharedString::from(oid[..oid.len().min(8)].to_string()))
+                        .child(
+                            div()
+                                .font_family(theme::mono_font_family(cx))
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                                .text_color(colors.text_muted)
+                                .child(SharedString::from(
+                                    oid[..oid.len().min(8)].to_string(),
+                                )),
+                        )
+                        .child(
+                            FlintButton::icon_only(FlintIconName::Copy)
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Xs)
+                                .muted(true)
+                                .tooltip(tr("Copy commit hash", "复制提交 Hash"))
+                                .render(&colors)
+                                .id("git-log-copy-oid")
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        full_oid.clone(),
+                                    ));
+                                })),
+                        )
                 })),
         );
         // 完整提交信息（标题 + 正文、作者、日期）：详情与选中一致才画，
@@ -785,22 +824,38 @@ impl Render for GitGraphView {
                                 format!("Changed Files {}", self.commit_diffs.len())
                             })),
                     )
-                    .child(
+                    .child(pill(
+                        format!("+{total_adds}"),
+                        PillTone::Added,
+                        &colors,
+                    ))
+                    .child(pill(
+                        format!("-{total_dels}"),
+                        PillTone::Deleted,
+                        &colors,
+                    ))
+                    // Diff 比例条：全圆红绿分段，宽度按增删占比；
+                    // 全为 0 时画中性底条占位，避免标题行跳动。
+                    .child({
+                        let total = (total_adds + total_dels).max(1) as f32;
+                        let add_ratio = total_adds as f32 / total;
                         div()
+                            .flex()
+                            .flex_row()
+                            .w(px(64.))
+                            .h(px(6.))
                             .flex_shrink_0()
-                            .font_family(theme::mono_font_family(cx))
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.status_added)
-                            .child(SharedString::from(format!("+{total_adds}"))),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .font_family(theme::mono_font_family(cx))
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.status_deleted)
-                            .child(SharedString::from(format!("-{total_dels}"))),
-                    ),
+                            .rounded_full()
+                            .overflow_hidden()
+                            .bg(colors.surface_hover)
+                            .child(
+                                div()
+                                    .w(relative(add_ratio))
+                                    .h_full()
+                                    .bg(colors.status_added),
+                            )
+                            .child(div().flex_1().h_full().bg(colors.status_deleted))
+                    }),
             );
         }
         let mut prev_dir: Option<String> = None;
@@ -864,9 +919,16 @@ impl Render for GitGraphView {
                     })
                     .child(
                         div()
-                            .w(px(14.))
+                            .w(px(16.))
+                            .h(px(16.))
                             .flex_shrink_0()
-                            .text_center()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(theme::RADIUS_SM))
+                            .bg(colors.surface_hover)
+                            .border_1()
+                            .border_color(colors.border_subtle)
                             .font_family(theme::mono_font_family(cx))
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -1159,6 +1221,8 @@ pub enum GitGraphEvent {
     TagAt(String),
     /// 分支选择器切换：`None` 为全部引用。
     BranchFilter(Option<String>),
+    /// 面板头刷新：按当前过滤重载第一页历史。
+    Refresh,
 }
 
 impl EventEmitter<GitGraphEvent> for GitGraphView {}
@@ -1237,41 +1301,34 @@ fn branch_menu_item(
         })
 }
 
-/// 引用徽标：HEAD 用强调色实底，其余中性底 + 细边框。
-/// 列表行与详情栏共用，保证同一引用两处长得一样。
+/// 引用徽标：浅底 + `border_subtle` 描边微胶囊，禁止高饱和实底。
+/// 本地分支淡蓝灰底、远程 / HEAD 中性灰底；列表行与详情栏共用，
+/// 保证同一引用两处长得一样。
 fn ref_badge(label: &str, colors: &theme::FlintEditColors) -> impl IntoElement {
-    let is_head = label.contains("HEAD");
+    let is_remote = label.contains('/');
     div()
         // 长分支名徽标截断封顶且可收缩：不封顶时一个徽标
         // 就能把同行标题挤到只剩几个字，收缩让标题与徽标
         // 按比例共享剩余宽度。
         .flex_shrink_1()
-        .min_w(px(60.))
-        .max_w(px(100.))
+        .min_w(px(0.))
+        .max_w(px(160.))
         .px_1p5()
         .py_0p5()
         .rounded(px(theme::RADIUS_SM))
         .whitespace_nowrap()
         .text_ellipsis()
         .overflow_hidden()
-        .bg(if is_head {
-            colors.accent
-        } else {
+        .bg(if is_remote {
             colors.surface_hover
+        } else {
+            colors.selection_bg
         })
         .border_1()
-        .border_color(if is_head {
-            colors.accent
-        } else {
-            colors.border_subtle
-        })
+        .border_color(colors.border_subtle)
         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(if is_head {
-            colors.accent_fg
-        } else {
-            colors.text_secondary
-        })
+        .text_color(colors.text)
         .child(SharedString::from(label.to_string()))
 }
 
@@ -1430,20 +1487,33 @@ fn render_graph_row(
                     }
                 }
 
-                // 4. 提交节点：用 `fill` 画一个内切正方形近似圆点。
-                //
-                // 不用 PathBuilder 画圆：折线近似的圆在 7px 直径下已经看不
-                // 出差异，而 `fill` 走的是带圆角半径的 quad 快速路径，
-                // 5,000 行 × 每帧数十个节点时差的是实打实的填充率。
+                // 4. 提交节点：圆点（全圆角 quad）；选中节点加一圈
+                // 同色外环区分。用 `fill` 的圆角 quad 快速路径，
+                // 不用 PathBuilder 折线近似圆。
                 let node_x = origin_x + px(lane_x(lane));
-                let r = if is_selected_node { NODE_RADIUS + 1.2 } else { NODE_RADIUS };
-                let quad = fill(
+                if is_selected_node {
+                    let ring_r = NODE_RADIUS + 3.0;
+                    let mut ring = fill(
+                        Bounds {
+                            origin: point(node_x - px(ring_r), mid_y - px(ring_r)),
+                            size: size(px(ring_r * 2.0), px(ring_r * 2.0)),
+                        },
+                        palette.editor_bg,
+                    );
+                    ring.corner_radii = Corners::all(px(ring_r));
+                    ring.border_widths = Edges::all(px(1.5));
+                    ring.border_color = node_color;
+                    window.paint_quad(ring);
+                }
+                let r = NODE_RADIUS;
+                let mut quad = fill(
                     Bounds {
                         origin: point(node_x - px(r), mid_y - px(r)),
                         size: size(px(r * 2.0), px(r * 2.0)),
                     },
                     node_color,
                 );
+                quad.corner_radii = Corners::all(px(r));
                 window.paint_quad(quad);
             },
         )
@@ -1482,7 +1552,7 @@ fn render_graph_row(
     if hidden_refs > 0 {
         title_row = title_row.child(pill(
             format!("+{hidden_refs}"),
-            PillTone::Neutral,
+            PillTone::Added,
             colors,
         ));
     }

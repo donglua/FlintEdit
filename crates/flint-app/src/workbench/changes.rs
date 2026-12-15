@@ -1807,6 +1807,8 @@ impl Render for ChangesPanel {
                 div()
                     .h(px(64.))
                     .w_full()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                    .bg(colors.surface_input)
                     .child(Textarea::new(input).h(px(64.))),
             );
         } else {

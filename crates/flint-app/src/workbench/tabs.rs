@@ -176,7 +176,11 @@ pub fn relative_time_label(timestamp: i64, now: i64) -> String {
     let delta = now.saturating_sub(timestamp);
     let zh = crate::i18n::is_zh();
     let (value, en_unit, zh_unit) = if delta < 60 {
-        return if zh { "刚刚".to_string() } else { "just now".to_string() };
+        return if zh {
+            "刚刚".to_string()
+        } else {
+            "just now".to_string()
+        };
     } else if delta < 3_600 {
         (delta / 60, "minute", "分钟")
     } else if delta < 86_400 {
@@ -243,7 +247,10 @@ pub enum TabHostEvent {
     /// Go to Definition）：按符号名跳转。编辑器内部点击命中
     /// hover 定义时不移动光标，宿主无法从光标反推符号，
     /// 因此符号与所在文件由 hover 查询直接带过来。
-    GotoDefinitionSymbol { symbol: String, path: String },
+    GotoDefinitionSymbol {
+        symbol: String,
+        path: String,
+    },
     /// 活动编辑器光标变化（1-based 行/列），供状态栏显示 Ln/Col。
     CursorChanged(Option<(usize, usize)>),
     /// 点击 Blame 行：请求在 Git Log 中定位该提交。
@@ -353,7 +360,12 @@ fn kbd_chip(label: &str, colors: &theme::FlintEditColors) -> Div {
 
 /// 渲染一组键帽（主修饰键 + 按键）。
 fn kbd_row(keys: &[&str], colors: &theme::FlintEditColors) -> Div {
-    let mut row = div().flex().flex_row().items_center().gap_1().flex_shrink_0();
+    let mut row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .flex_shrink_0();
     for label in kbd_labels(crate::platform::shortcut_hint_name(), keys) {
         row = row.child(kbd_chip(&label, colors));
     }
@@ -706,23 +718,24 @@ impl TabHost {
         let stash = self.hover_stash.clone();
         let routed = self.hover_routed.clone();
         let weak = cx.weak_entity();
-        let show_document: Rc<dyn Fn(&lsp_types::ShowDocumentParams, &mut Window, &mut App) -> bool> =
-            Rc::new(move |_params, _window, app| {
-                let Some(target) = stash.borrow().clone() else {
-                    return false;
-                };
-                let Some(host) = weak.upgrade() else {
-                    return false;
-                };
-                routed.set(true);
-                host.update(app, |_, cx| {
-                    cx.emit(TabHostEvent::GotoDefinitionSymbol {
-                        symbol: target.symbol,
-                        path: target.path,
-                    });
+        let show_document: Rc<
+            dyn Fn(&lsp_types::ShowDocumentParams, &mut Window, &mut App) -> bool,
+        > = Rc::new(move |_params, _window, app| {
+            let Some(target) = stash.borrow().clone() else {
+                return false;
+            };
+            let Some(host) = weak.upgrade() else {
+                return false;
+            };
+            routed.set(true);
+            host.update(app, |_, cx| {
+                cx.emit(TabHostEvent::GotoDefinitionSymbol {
+                    symbol: target.symbol,
+                    path: target.path,
                 });
-                true
             });
+            true
+        });
         editor.update(cx, |state, _| {
             state.lsp_mut().definition_provider = Some(provider);
             state.lsp_mut().show_document = Some(show_document);
@@ -797,10 +810,7 @@ impl TabHost {
     pub fn focus_active_content(&self, window: &mut Window, cx: &mut Context<Self>) {
         let markdown_preview = self.active_is_markdown()
             && self.markdown_mode() == super::markdown_preview::MdMode::Preview;
-        let editor = self
-            .tabs
-            .active_tab()
-            .and_then(|tab| tab.editor.clone());
+        let editor = self.tabs.active_tab().and_then(|tab| tab.editor.clone());
         match focus_target(self.showing_diff, editor.is_some(), markdown_preview) {
             FocusTarget::Editor => {
                 if let Some(editor) = editor {
@@ -942,9 +952,7 @@ impl TabHost {
         let Some(kind) = flint_core::archive::archive_kind_for_path(path) else {
             return;
         };
-        let Some(state) =
-            super::archive_view::ArchiveTabState::load(root.join(path), kind)
-        else {
+        let Some(state) = super::archive_view::ArchiveTabState::load(root.join(path), kind) else {
             return;
         };
         self.archive_views.insert(path.to_string(), state);
@@ -1514,7 +1522,12 @@ impl TabHost {
     /// 注意本函数**拿不到 `&mut Window`**（它是 Dock 面板的 `set_active` /
     /// 点击回调路径）。因此 materialize 走「先异步读盘，回到主线程时用
     /// `WindowHandle` 换出窗口」的分支，与 [`Self::open_path_in_window`] 同构。
-    pub fn activate(&mut self, index: usize, mut window: Option<&mut Window>, cx: &mut Context<Self>) {
+    pub fn activate(
+        &mut self,
+        index: usize,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         if index >= self.tabs.tabs.len() {
             return;
         }
@@ -1629,7 +1642,9 @@ impl TabHost {
         match resolve_md_link(url, base_dir.as_deref(), current_file.as_deref()) {
             Some(MdLinkTarget::External(external)) => {
                 if !crate::platform::open_external_url(&external) {
-                    cx.emit(TabHostEvent::toast_error(format!("无法打开外部链接：{external}")));
+                    cx.emit(TabHostEvent::toast_error(format!(
+                        "无法打开外部链接：{external}"
+                    )));
                 }
             }
             Some(MdLinkTarget::Unsupported(raw)) => {
@@ -2397,7 +2412,9 @@ impl TabHost {
                                 meta.snapshot.is_dirty = false;
                             }
                         }
-                        cx.emit(TabHostEvent::toast_success(format!("已按 {label} 转码写回 {path}")));
+                        cx.emit(TabHostEvent::toast_success(format!(
+                            "已按 {label} 转码写回 {path}"
+                        )));
                         host.emit_active_tab(cx);
                     }
                     Err(e) => {
@@ -2626,8 +2643,7 @@ impl TabHost {
                 .text_size(px(theme::editor_font_size_sm()))
                 .text_color(colors.text_muted)
                 .when(clickable, |d| {
-                    d.cursor_pointer()
-                        .hover(|s| s.text_color(colors.accent))
+                    d.cursor_pointer().hover(|s| s.text_color(colors.accent))
                 })
                 .child(SharedString::from(label))
                 .on_click(cx.listener(move |_, _, _, cx| {
@@ -2850,11 +2866,7 @@ impl TabHost {
     /// 最近项目、最近文件。主操作只发 [`WelcomeAction`] 事件，
     /// 执行方是 `Workbench`；最近文件点击直接走 `open_path`，
     /// 与文件树打开同一条路径（最近表记录、图片/归档分流都在那里）。
-    fn render_welcome(
-        &self,
-        colors: &theme::FlintEditColors,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn render_welcome(&self, colors: &theme::FlintEditColors, cx: &mut Context<Self>) -> Div {
         let current = self
             .repo_root
             .as_ref()
@@ -2892,7 +2904,9 @@ impl TabHost {
                 .py_2p5()
                 .rounded(px(theme::RADIUS_LG))
                 .cursor_pointer()
-                .when(primary, |d| d.bg(colors.accent).hover(|s| s.bg(colors.accent_hover)))
+                .when(primary, |d| {
+                    d.bg(colors.accent).hover(|s| s.bg(colors.accent_hover))
+                })
                 .when(!primary, |d| d.hover(|s| s.bg(colors.surface_hover)))
                 .child(
                     div()
@@ -2994,7 +3008,10 @@ impl TabHost {
                 "welcome-open-folder",
                 FlintIconName::FolderOpen,
                 tr("Open Folder…", "打开目录…"),
-                tr("Choose a project directory to work in", "选择要工作的项目目录"),
+                tr(
+                    "Choose a project directory to work in",
+                    "选择要工作的项目目录",
+                ),
                 &["O"],
                 WelcomeAction::OpenFolder,
                 true,
@@ -3004,7 +3021,10 @@ impl TabHost {
                 "welcome-quick-open",
                 FlintIconName::Search,
                 tr("Quick Open…", "快速打开…"),
-                tr("Find a file by name in this project", "按文件名在本项目中查找"),
+                tr(
+                    "Find a file by name in this project",
+                    "按文件名在本项目中查找",
+                ),
                 &["P"],
                 WelcomeAction::QuickOpen,
                 false,
@@ -3014,7 +3034,10 @@ impl TabHost {
                 "welcome-find-in-files",
                 FlintIconName::FileText,
                 tr("Find in Files…", "在文件中查找…"),
-                tr("Search file contents across the project", "在整个项目中搜索文件内容"),
+                tr(
+                    "Search file contents across the project",
+                    "在整个项目中搜索文件内容",
+                ),
                 &["Shift", "F"],
                 WelcomeAction::FindInFiles,
                 false,
@@ -3024,7 +3047,10 @@ impl TabHost {
                 "welcome-recent-files",
                 FlintIconName::Clock,
                 tr("Recent Files…", "最近打开的文件…"),
-                tr("Jump back to a file you edited recently", "回到最近编辑过的文件"),
+                tr(
+                    "Jump back to a file you edited recently",
+                    "回到最近编辑过的文件",
+                ),
                 &["E"],
                 WelcomeAction::RecentFiles,
                 false,
@@ -3179,9 +3205,7 @@ impl TabHost {
                                 d.child(
                                     div()
                                         .overflow_hidden()
-                                        .text_size(px(
-                                            crate::ui_kit::theme::ui_font_size_xs(),
-                                        ))
+                                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                         .text_color(colors.text_muted)
                                         .child(SharedString::from(dir)),
                                 )
@@ -3208,30 +3232,24 @@ impl TabHost {
                 .text_center()
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
-                .child(tr(
-                    "Drop files here to open them",
-                    "把文件拖到这里打开",
-                )),
+                .child(tr("Drop files here to open them", "把文件拖到这里打开")),
         );
 
         // 外层 Div 与 Render 的其余分支同型；滚动区需要 id
         // 保存滚动状态，单独一层 Stateful 放在里面。
-        div()
-            .size_full()
-            .bg(colors.editor_bg)
-            .child(
-                div()
-                    .id("welcome-panel")
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .size_full()
-                    .overflow_y_scroll()
-                    .px_6()
-                    .child(div().flex_1().min_h(px(24.)))
-                    .child(panel)
-                    .child(div().flex_1().min_h(px(24.))),
-            )
+        div().size_full().bg(colors.editor_bg).child(
+            div()
+                .id("welcome-panel")
+                .flex()
+                .flex_col()
+                .items_center()
+                .size_full()
+                .overflow_y_scroll()
+                .px_6()
+                .child(div().flex_1().min_h(px(24.)))
+                .child(panel)
+                .child(div().flex_1().min_h(px(24.))),
+        )
     }
 }
 
@@ -3443,7 +3461,7 @@ impl Render for TabHost {
                 .child(file_badge_element("±", theme::diff_badge_bg()))
                 .child(
                     div()
-                        .text_size(px(theme::TEXT_SM))
+                        .text_size(px(theme::ui_font_size()))
                         .text_color(fg)
                         .when(is_active, |d| d.font_weight(FontWeight::BOLD))
                         .child("Diff"),
@@ -3459,7 +3477,7 @@ impl Render for TabHost {
                         .justify_center()
                         .rounded(px(theme::RADIUS_SM))
                         .cursor_pointer()
-                        .text_size(px(theme::TEXT_SM))
+                        .text_size(px(theme::ui_font_size()))
                         .text_color(close_fg)
                         .group_hover("tab-group-diff", |s| s.text_color(colors.text_muted))
                         .hover(|s| s.bg(colors.surface_active).text_color(colors.text))
@@ -3532,7 +3550,7 @@ impl Render for TabHost {
                         .justify_center()
                         .rounded(px(theme::RADIUS_SM))
                         .cursor_pointer()
-                        .text_size(px(theme::TEXT_SM))
+                        .text_size(px(theme::ui_font_size()))
                         .text_color(close_fg)
                         .group_hover(group_name.clone(), |s| s.text_color(colors.text_muted))
                         .hover(|s| s.bg(colors.surface_active).text_color(colors.text))
@@ -3588,7 +3606,7 @@ impl Render for TabHost {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .text_size(px(theme::TEXT_SM))
+                        .text_size(px(theme::ui_font_size()))
                         .text_color(fg)
                         .when(is_active, |d| d.font_weight(FontWeight::BOLD))
                         .child(tab.title()),
@@ -3603,11 +3621,8 @@ impl Render for TabHost {
                 tab_el.hover(|s| s.bg(colors.surface_hover))
             };
             // context_menu 返回包装元素，样式链必须在它之前完成。
-            let tab_el = tab_el.context_menu(tab_context_menu(
-                cx.weak_entity(),
-                i,
-                self.tabs.tabs.len(),
-            ));
+            let tab_el =
+                tab_el.context_menu(tab_context_menu(cx.weak_entity(), i, self.tabs.tabs.len()));
             scroll_area = scroll_area.child(motion::fade_in(
                 ElementId::Name(SharedString::from(format!("tab-in-{}", tab.path))),
                 motion::TAB_IN,
@@ -3710,6 +3725,47 @@ impl Render for TabHost {
             bar = bar.child(segmented);
         }
 
+        // 面包屑栏：26px，位于编辑区底部（紧邻底部面板上沿），
+        // chrome_bg 轻底 + 上发丝边框，路径层级与状态栏解耦。
+        // 无活动文件时只显示项目名；两者皆无时不画（返回空元素
+        // 占位会留一条空栏，故用 Option 控制各分支是否挂载）。
+        let breadcrumb = {
+            let project = self
+                .repo_root
+                .as_ref()
+                .and_then(|r| r.file_name().map(|n| n.to_string_lossy().into_owned()));
+            let label = super::status_bar::breadcrumb_label(
+                project.as_deref(),
+                self.active_path().as_deref(),
+            );
+            if label.is_empty() {
+                None
+            } else {
+                Some(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .flex_shrink_0()
+                        .h(px(26.))
+                        .px_3()
+                        .bg(colors.chrome_bg)
+                        .border_t_1()
+                        .border_color(colors.border)
+                        .text_size(px(theme::ui_font_size_xs()))
+                        .text_color(colors.text_secondary)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .overflow_hidden()
+                                .child(SharedString::from(label)),
+                        ),
+                )
+            }
+        };
+
         // Diff 页：直接画注入的 Diff 视图，不走下面的编辑器体。
         // `showing_diff` 为真时 `diff_view` 一定存在（芯片只在注入后
         // 才画，`show_diff` 也守了同一条件），`None` 分支只是兜底。
@@ -3727,7 +3783,8 @@ impl Render for TabHost {
                     .size_full()
                     .bg(colors.editor_bg)
                     .child(bar)
-                    .child(body);
+                    .child(body)
+                    .when_some(breadcrumb, |d, b| d.child(b));
             }
         }
 
@@ -3873,7 +3930,8 @@ impl Render for TabHost {
                         .bg(colors.editor_bg)
                         .child(bar)
                         .child(toolbar)
-                        .child(viewport);
+                        .child(viewport)
+                        .when_some(breadcrumb, |d, b| d.child(b));
                 }
             }
         }
@@ -3903,7 +3961,8 @@ impl Render for TabHost {
                         .size_full()
                         .bg(colors.editor_bg)
                         .child(bar)
-                        .child(body);
+                        .child(body)
+                        .when_some(breadcrumb, |d, b| d.child(b));
                 }
             }
         }
@@ -3941,7 +4000,8 @@ impl Render for TabHost {
                         hex = hex.child(div().child(line.clone()));
                     }
                     if card.truncated {
-                        hex = hex.child(div().child(tr("… (preview truncated)", "…（预览已截断）")));
+                        hex =
+                            hex.child(div().child(tr("… (preview truncated)", "…（预览已截断）")));
                     }
                     body = body.child(hex);
                     return div()
@@ -3950,7 +4010,8 @@ impl Render for TabHost {
                         .size_full()
                         .bg(colors.editor_bg)
                         .child(bar)
-                        .child(body);
+                        .child(body)
+                        .when_some(breadcrumb, |d, b| d.child(b));
                 }
             }
         }
@@ -4000,9 +4061,7 @@ impl Render for TabHost {
                                 // （下划线异步到达前就点击）：编辑器
                                 // 没路由，光标已移到点击处，按命中
                                 // 符号补跳，与路由路径结果一致。
-                                if let Some(target) =
-                                    this.hover_stash.borrow_mut().take()
-                                {
+                                if let Some(target) = this.hover_stash.borrow_mut().take() {
                                     cx.emit(TabHostEvent::GotoDefinitionSymbol {
                                         symbol: target.symbol,
                                         path: target.path,
@@ -4294,6 +4353,7 @@ impl Render for TabHost {
             .bg(colors.editor_bg)
             .child(bar)
             .child(body)
+            .when_some(breadcrumb, |d, b| d.child(b))
     }
 }
 
@@ -4448,7 +4508,10 @@ mod tests {
         line.summary = "x".repeat(100);
         let label = inline_blame_label(&line, now);
         assert!(label.ends_with('…'));
-        assert_eq!(label.chars().count(), "Alice, 2 days ago \u{2022} ".chars().count() + 60);
+        assert_eq!(
+            label.chars().count(),
+            "Alice, 2 days ago \u{2022} ".chars().count() + 60
+        );
         // 未提交行只显示标记，不带 git 占位作者/摘要。
         let local = blame_line("0000000000000000000000000000000000000000", 2);
         assert_eq!(inline_blame_label(&local, now), "Uncommitted changes");
@@ -4748,10 +4811,7 @@ mod tests {
     fn resolve_utf16_column_does_not_double_convert_symbol_locations() {
         let text = "const 中文变量 = 1;\n";
         // "const " = 6 bytes, "中文" = 6 bytes -> UTF-8 byte col 12 corresponds to UTF-16 col 8.
-        assert_eq!(
-            resolve_utf16_column(text, 0, ColumnUnit::Utf8Byte(12)),
-            8
-        );
+        assert_eq!(resolve_utf16_column(text, 0, ColumnUnit::Utf8Byte(12)), 8);
         // SymbolLocation::col_utf16 is already 8: must remain 8, NOT be converted again.
         assert_eq!(resolve_utf16_column(text, 0, ColumnUnit::Utf16(8)), 8);
     }
@@ -4839,6 +4899,9 @@ mod tests {
     #[test]
     fn kbd_labels_put_modifier_first() {
         assert_eq!(kbd_labels("Ctrl", &["P"]), vec!["Ctrl", "P"]);
-        assert_eq!(kbd_labels("Cmd", &["Shift", "F"]), vec!["Cmd", "Shift", "F"]);
+        assert_eq!(
+            kbd_labels("Cmd", &["Shift", "F"]),
+            vec!["Cmd", "Shift", "F"]
+        );
     }
 }
