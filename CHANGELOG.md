@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-15
+
+### Known limitations
+
+- macOS `.dmg` 为 ad-hoc 签名、未公证。首次打开会被
+  Gatekeeper 按「无法验证开发者」拦截，将 `FlintEdit.app`
+  移入「应用程序」后右键「打开」放行，或执行
+  `xattr -dr com.apple.quarantine /Applications/FlintEdit.app`
+  再打开。
+- macOS 沉浸头部、菜单、动效与整体观感待人工实机验收。
+- 界面语言切换覆盖主要界面，次要长尾文案（部分错误消息与
+  日志）仍可能为中文。
+- 无命令面板、内置终端与多光标，排期见 `docs/ROADMAP.md`。
+
 ### Fixed
 
 - **左侧栏宽度钳制恢复**：左栏拖拽宽度重新钳制在
@@ -53,6 +67,13 @@
   远程跟踪分支（优先 `origin`）只读比对 ahead/behind，
   分支胶囊同样显示 `↑a ↓b`；不写 git 配置、不伪装跟踪关系。
 
+- **AI 配置与 AI Commit**：Settings 新增 AI 区，多模型档案
+  （OpenAI 兼容 / Anthropic / Gemini 三类线协议、预设、
+  拉取模型、默认档案与生成时临时切换）；Commit 面板可基于
+  staged diff 流式生成提交信息（Conventional Commits 格式与
+  语言选项、自定义补充指令、取消保留已生成部分、可撤销回
+  生成前内容），失败时保留原输入并给出可读提示，不自动
+  commit / push。API key 只存本地文件，界面只显示掩码。
 - **JSON5 语法高亮**：`.json5` 按 JavaScript grammar 上色
   （注释、单引号字符串、无引号键与尾随逗号均可解析），
   文件树徽标与 `.json` / `.jsonc` 一致。
