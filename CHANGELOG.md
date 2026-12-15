@@ -4,6 +4,12 @@
 
 ### Added
 
+- **可 Pull / Push 数量显示**：顶栏与 Changes 面板的 Pull /
+  Push 按钮在有待拉取 / 待推送提交时带计数（`Pull ↓N` /
+  `Push ↑N`），为 0 不显示。分支未配置 upstream 时按同名
+  远程跟踪分支（优先 `origin`）只读比对 ahead/behind，
+  分支胶囊同样显示 `↑a ↓b`；不写 git 配置、不伪装跟踪关系。
+
 - **JSON5 语法高亮**：`.json5` 按 JavaScript grammar 上色
   （注释、单引号字符串、无引号键与尾随逗号均可解析），
   文件树徽标与 `.json` / `.jsonc` 一致。
