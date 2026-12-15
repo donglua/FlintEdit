@@ -689,14 +689,6 @@ impl ChangesPanel {
             .or_else(|| self.ai_default_profile_id.clone())
     }
 
-    fn ai_active_profile_name(&self) -> Option<String> {
-        let id = self.ai_active_profile_id()?;
-        self.ai_profiles
-            .iter()
-            .find(|(pid, _)| *pid == id)
-            .map(|(_, name)| name.clone())
-    }
-
     /// 程序化填入生成文本（与用户编辑区分，见订阅里的守卫）。
     fn apply_ai_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.ai_last_applied = text.to_string();
