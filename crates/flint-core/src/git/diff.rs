@@ -65,11 +65,9 @@ impl FileDiff {
 
     /// 该文件是否真的含可暂存/可回滚的行。
     pub fn has_changes(&self) -> bool {
-        self.hunks.iter().any(|h| {
-            h.lines
-                .iter()
-                .any(|l| l.kind != DiffLineKind::Context)
-        })
+        self.hunks
+            .iter()
+            .any(|h| h.lines.iter().any(|l| l.kind != DiffLineKind::Context))
     }
 }
 
@@ -232,11 +230,7 @@ pub fn parse_unified_diff(raw: &str) -> Vec<FileDiff> {
     files
 }
 
-fn flush_file(
-    files: &mut Vec<FileDiff>,
-    file: &mut Option<FileDiff>,
-    hunk: &mut Option<DiffHunk>,
-) {
+fn flush_file(files: &mut Vec<FileDiff>, file: &mut Option<FileDiff>, hunk: &mut Option<DiffHunk>) {
     if let Some(f) = file.as_mut() {
         if let Some(h) = hunk.take() {
             f.hunks.push(h);
@@ -254,10 +248,7 @@ fn flush_file(
 fn parse_diff_git_paths(line: &str) -> (String, String) {
     let rest = line.strip_prefix("diff --git ").unwrap_or("");
     if let Some((a, b)) = rest.rsplit_once(" b/") {
-        return (
-            a.strip_prefix("a/").unwrap_or(a).to_string(),
-            b.to_string(),
-        );
+        return (a.strip_prefix("a/").unwrap_or(a).to_string(), b.to_string());
     }
     (String::new(), String::new())
 }
@@ -269,7 +260,13 @@ fn parse_hunk_header(line: &str) -> Option<(usize, usize, usize, usize, String)>
     let (old_part, new_part) = ranges.split_once(" +")?;
     let (old_start, old_count) = parse_range(old_part)?;
     let (new_start, new_count) = parse_range(new_part)?;
-    Some((old_start, old_count, new_start, new_count, after.trim().to_string()))
+    Some((
+        old_start,
+        old_count,
+        new_start,
+        new_count,
+        after.trim().to_string(),
+    ))
 }
 
 /// `start,count` 或省略 count 时默认 1。
@@ -304,7 +301,10 @@ index 1111111..2222222 100644
         assert_eq!(f.new_path, "demo.rs");
         assert_eq!(f.hunks.len(), 1);
         let h = &f.hunks[0];
-        assert_eq!((h.old_start, h.old_count, h.new_start, h.new_count), (1, 3, 1, 3));
+        assert_eq!(
+            (h.old_start, h.old_count, h.new_start, h.new_count),
+            (1, 3, 1, 3)
+        );
         assert_eq!(h.header_context, "fn main");
         assert_eq!(h.lines.len(), 4);
         assert_eq!(h.lines[1].kind, DiffLineKind::Delete);
@@ -400,7 +400,8 @@ Binary files a/logo.png and b/logo.png differ
 
     #[test]
     fn handles_crlf_content_preserved() {
-        let raw = "diff --git a/w.txt b/w.txt\n--- a/w.txt\n+++ b/w.txt\n@@ -1,1 +1,1 @@\n-a\r\n+b\r\n";
+        let raw =
+            "diff --git a/w.txt b/w.txt\n--- a/w.txt\n+++ b/w.txt\n@@ -1,1 +1,1 @@\n-a\r\n+b\r\n";
         let files = parse_unified_diff(raw);
         assert_eq!(files[0].hunks[0].lines[0].content, "a\r");
         assert_eq!(files[0].hunks[0].lines[1].content, "b\r");

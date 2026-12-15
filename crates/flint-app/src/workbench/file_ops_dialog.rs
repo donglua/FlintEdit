@@ -185,7 +185,8 @@ impl FileOpsDialog {
     }
 
     pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Enter a name…", "输入名称…")));
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("Enter a name…", "输入名称…")));
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| match event {
             InputEvent::Change => {
                 this.name = state.read(cx).value().to_string();
@@ -442,7 +443,8 @@ impl Render for FileOpsDialog {
                 mode.title(),
                 tr("Enter to confirm · Esc to cancel", "回车确认 · Esc 取消"),
                 cx,
-            ).into_any_element(),
+            )
+            .into_any_element(),
             shell::body_text(mode.context(), cx).into_any_element(),
         ];
         if !mode.is_delete() {
@@ -464,43 +466,47 @@ impl Render for FileOpsDialog {
         if let Some(focus) = &self.focus {
             card = card.track_focus(focus);
         }
-        card = card.occlude().on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-
-            if ev.keystroke.key == "escape" {
-
-                cx.stop_propagation();
-
-            }
-            match ev.keystroke.key.as_str() {
-                "escape" => {
-                    this.hide_and_restore(window, cx);
-                    cx.emit(FileOpsEvent::Dismiss);
-                    cx.notify();
+        card = card
+            .occlude()
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" {
+                    cx.stop_propagation();
                 }
-                "enter" => {
-                    // 输入框的 PressEnter 可能先于或后于这里触发；
-                    // confirm 幂等（成功后 open=false），两边都调安全。
-                    // 失败时弹窗仍开着，绝不能恢复焦点把用户踢出输入框。
-                    let event = this.confirm();
-                    if !this.open {
-                        this.overlay_focus.restore_to(window, cx);
+                match ev.keystroke.key.as_str() {
+                    "escape" => {
+                        this.hide_and_restore(window, cx);
+                        cx.emit(FileOpsEvent::Dismiss);
+                        cx.notify();
                     }
-                    if let Some(event) = event {
-                        cx.emit(event);
+                    "enter" => {
+                        // 输入框的 PressEnter 可能先于或后于这里触发；
+                        // confirm 幂等（成功后 open=false），两边都调安全。
+                        // 失败时弹窗仍开着，绝不能恢复焦点把用户踢出输入框。
+                        let event = this.confirm();
+                        if !this.open {
+                            this.overlay_focus.restore_to(window, cx);
+                        }
+                        if let Some(event) = event {
+                            cx.emit(event);
+                        }
+                        cx.notify();
                     }
-                    cx.notify();
+                    _ => {}
                 }
-                _ => {}
-            }
-        }));
-
-        let cancel =
-            shell::dialog_button("file-ops-cancel", tr("Cancel", "取消"), ButtonVariant::Secondary, window, cx)
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.hide_and_restore(window, cx);
-                cx.emit(FileOpsEvent::Dismiss);
-                cx.notify();
             }));
+
+        let cancel = shell::dialog_button(
+            "file-ops-cancel",
+            tr("Cancel", "取消"),
+            ButtonVariant::Secondary,
+            window,
+            cx,
+        )
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.hide_and_restore(window, cx);
+            cx.emit(FileOpsEvent::Dismiss);
+            cx.notify();
+        }));
         let confirm = shell::dialog_button(
             "file-ops-confirm",
             if mode.is_delete() {
@@ -513,7 +519,8 @@ impl Render for FileOpsDialog {
             } else {
                 ButtonVariant::Primary
             },
-            window, cx,
+            window,
+            cx,
         )
         .on_click(cx.listener(|this, _, window, cx| {
             let event = this.confirm();

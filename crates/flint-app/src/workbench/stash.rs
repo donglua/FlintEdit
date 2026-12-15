@@ -15,8 +15,8 @@ use flint_core::git::stash::StashEntry;
 
 use crate::i18n::tr;
 use crate::state::RepoStore;
-use crate::ui_kit::prelude::*;
 use crate::ui_kit::motion;
+use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme;
 
 /// Stash 面板向工作台发出的意图。
@@ -104,7 +104,10 @@ impl StashPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Stash message (optional)", "Stash 消息（可留空）")));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr("Stash message (optional)", "Stash 消息（可留空）"))
+        });
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.message = state.read(cx).value().to_string();
@@ -255,11 +258,11 @@ impl Render for StashPanel {
                                 tr("Include untracked files", "包含未跟踪文件"),
                                 &colors,
                             )
-                                .id("stash-include-untracked")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.include_untracked = !this.include_untracked;
-                                    cx.notify();
-                                })),
+                            .id("stash-include-untracked")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.include_untracked = !this.include_untracked;
+                                cx.notify();
+                            })),
                         )
                         .child(
                             div()
@@ -551,7 +554,10 @@ mod tests {
     #[test]
     fn blank_message_falls_back_to_placeholder() {
         let panel = StashPanel::new();
-        assert_eq!(panel.message_of(&entry(0, "stash@{0}", "   ")), "(no message)");
+        assert_eq!(
+            panel.message_of(&entry(0, "stash@{0}", "   ")),
+            "(no message)"
+        );
         assert_eq!(panel.message_of(&entry(0, "stash@{0}", "real")), "real");
     }
 

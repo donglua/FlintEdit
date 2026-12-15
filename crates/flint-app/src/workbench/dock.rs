@@ -54,8 +54,10 @@ pub const LEFT_DOCK_MAX_WIDTH: Pixels = px(480.);
 /// 左栏拉到几乎占满窗口。窗宽一半的比例上限保证小窗口下主区至少
 /// 留一半；窗口极窄时上限不低于下限，钳制区间始终非空。
 fn clamp_left_dock_width(width: Pixels, window_width: Pixels) -> Pixels {
-    let max = (f32::from(window_width) * 0.5)
-        .clamp(f32::from(LEFT_DOCK_MIN_WIDTH), f32::from(LEFT_DOCK_MAX_WIDTH));
+    let max = (f32::from(window_width) * 0.5).clamp(
+        f32::from(LEFT_DOCK_MIN_WIDTH),
+        f32::from(LEFT_DOCK_MAX_WIDTH),
+    );
     px(f32::from(width).clamp(f32::from(LEFT_DOCK_MIN_WIDTH), max))
 }
 /// 底栏默认高度。Git 命令日志一行约 20px，8 行是「一眼能看出是 hook 挂了」的量。
@@ -453,11 +455,15 @@ impl Workbench {
         // 左栏宽度上限：拖拽结束 / 窗口缩放触发布局事件时兜底钳制
         // （拖拽过程中的实时钳制在根节点 mouse_move）。
         let dock_area = self.dock_area.clone();
-        cx.subscribe_in(&dock_area, window, |this, _, event: &DockEvent, window, cx| {
-            if matches!(event, DockEvent::LayoutChanged) {
-                this.clamp_left_dock(window, cx);
-            }
-        })
+        cx.subscribe_in(
+            &dock_area,
+            window,
+            |this, _, event: &DockEvent, window, cx| {
+                if matches!(event, DockEvent::LayoutChanged) {
+                    this.clamp_left_dock(window, cx);
+                }
+            },
+        )
         .detach();
         // 监听 RepoStore 状态变化：同步 EditableDiff 与窗口标题。
         let repo_store_for_obs = self.repo_store.clone();
@@ -2281,10 +2287,9 @@ impl Workbench {
             self.project_menu_open = false;
         } else {
             self.close_dropdown_menus(cx);
-            self.project_menu_recent =
-                SessionStore::new(crate::ui_kit::app_data_dir())
-                    .load_windows()
-                    .recent_repos;
+            self.project_menu_recent = SessionStore::new(crate::ui_kit::app_data_dir())
+                .load_windows()
+                .recent_repos;
             self.project_menu_open = true;
         }
         cx.notify();
@@ -4099,7 +4104,6 @@ fn project_path_name(path: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
-
 /// 切回编辑器后的 NavRail 高亮。
 ///
 /// GitLog 高亮对应的是中心拓扑图，不是左栏面板；离开拓扑图后
@@ -4717,10 +4721,7 @@ impl Render for Workbench {
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Md)
                         .muted(true)
-                        .tooltip(tooltip_label(
-                            i18n::tr("Toggle Sidebar", "切换侧栏"),
-                            None,
-                        ))
+                        .tooltip(tooltip_label(i18n::tr("Toggle Sidebar", "切换侧栏"), None))
                         .render_stateful("top-panel-toggle", &colors, window, cx)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.toggle_left_panel(window, cx);
@@ -4774,52 +4775,50 @@ impl Render for Workbench {
                             .child(SharedString::from(shortcut)),
                     )
             };
-            let project_row = |id: String,
-                               leading: Option<FlintIconName>,
-                               path: &str,
-                               current: bool| {
-                div()
-                    .id(ElementId::Name(SharedString::from(id)))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .h(px(28.))
-                    .px_2()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                    .cursor_pointer()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                    .text_color(colors.text)
-                    .hover(|st| st.bg(colors.surface_hover))
-                    .child(
-                        div()
-                            .w(px(16.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .children(leading.map(icon)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .when(current, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(SharedString::from(project_path_name(path))),
-                    )
-                    .child(
-                        div()
-                            .max_w(px(150.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .child(SharedString::from(project_parent_label(path))),
-                    )
-            };
+            let project_row =
+                |id: String, leading: Option<FlintIconName>, path: &str, current: bool| {
+                    div()
+                        .id(ElementId::Name(SharedString::from(id)))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .h(px(28.))
+                        .px_2()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                        .cursor_pointer()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                        .text_color(colors.text)
+                        .hover(|st| st.bg(colors.surface_hover))
+                        .child(
+                            div()
+                                .w(px(16.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .children(leading.map(icon)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .when(current, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                .child(SharedString::from(project_path_name(path))),
+                        )
+                        .child(
+                            div()
+                                .max_w(px(150.))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                                .text_color(colors.text_muted)
+                                .child(SharedString::from(project_parent_label(path))),
+                        )
+                };
             let mut recent_list = div()
                 .id("project-menu-recent")
                 .flex()
@@ -4918,21 +4917,20 @@ impl Render for Workbench {
                 }
                 card = card
                     .child(div().h(px(1.)).mx_1().bg(colors.border_subtle))
-                    .child(section(i18n::tr(
-                        "Open in New Window",
-                        "在新窗口打开",
-                    )))
+                    .child(section(i18n::tr("Open in New Window", "在新窗口打开")))
                     .child(new_window_list);
             }
             div()
                 .id("project-menu-anchor")
                 .absolute()
                 .top(px(44.))
-                .left(px(if cfg!(target_os = "macos") && !window.is_fullscreen() {
-                    78.
-                } else {
-                    12.
-                }))
+                .left(px(
+                    if cfg!(target_os = "macos") && !window.is_fullscreen() {
+                        78.
+                    } else {
+                        12.
+                    },
+                ))
                 .child(motion::pop_in("project-menu-pop", card))
         });
 
@@ -5861,7 +5859,6 @@ mod tests {
         assert_eq!(project_path_name("/"), "/");
     }
 
-
     /// 单面板组切换判定：同面板不重建，异面板重建，强制必重建。
     #[test]
     fn single_panel_rebuild_decision() {
@@ -5942,11 +5939,17 @@ mod tests {
         let wide = px(1600.);
         assert_eq!(clamp_left_dock_width(px(100.), wide), LEFT_DOCK_MIN_WIDTH);
         assert_eq!(clamp_left_dock_width(px(900.), wide), LEFT_DOCK_MAX_WIDTH);
-        assert_eq!(clamp_left_dock_width(LEFT_DOCK_WIDTH, wide), LEFT_DOCK_WIDTH);
+        assert_eq!(
+            clamp_left_dock_width(LEFT_DOCK_WIDTH, wide),
+            LEFT_DOCK_WIDTH
+        );
         // 800px 窗口：上限收紧到窗宽一半 400。
         assert_eq!(clamp_left_dock_width(px(900.), px(800.)), px(400.));
         // 300px 窗口：上限不低于下限，区间非空。
-        assert_eq!(clamp_left_dock_width(px(900.), px(300.)), LEFT_DOCK_MIN_WIDTH);
+        assert_eq!(
+            clamp_left_dock_width(px(900.), px(300.)),
+            LEFT_DOCK_MIN_WIDTH
+        );
     }
 
     /// 目录选择器失败必须给出可操作的信息，不能是个「失败了」。

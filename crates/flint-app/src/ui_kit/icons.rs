@@ -30,7 +30,7 @@
 
 use std::borrow::Cow;
 
-use gpui_kit::assets::{Assets as ComponentAssets, IconName, icon_assets};
+use gpui_kit::assets::{icon_assets, Assets as ComponentAssets, IconName};
 use gpui_kit::component::Icon;
 use gpui_kit::{AssetSource, Result, SharedString};
 

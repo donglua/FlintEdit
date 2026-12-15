@@ -241,10 +241,7 @@ pub fn inline_spans(left: &str, right: &str) -> (Vec<InlineSpan>, Vec<InlineSpan
 
     // 公共前缀长度（字符数）。
     let mut prefix = 0;
-    while prefix < lchars.len()
-        && prefix < rchars.len()
-        && lchars[prefix] == rchars[prefix]
-    {
+    while prefix < lchars.len() && prefix < rchars.len() && lchars[prefix] == rchars[prefix] {
         prefix += 1;
     }
 
@@ -371,7 +368,10 @@ mod tests {
         let rows = rows_from(
             "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,1 +1,1 @@\n-x\n+y\n",
         );
-        let modified = rows.iter().find(|r| r.kind == AlignedRowKind::Modified).unwrap();
+        let modified = rows
+            .iter()
+            .find(|r| r.kind == AlignedRowKind::Modified)
+            .unwrap();
         // 应能直接喂给 patch::LineSelection。
         assert!(modified.selectable_index().is_some());
         assert!(rows[0].selectable_index().is_none(), "HunkHeader 不可选");
@@ -445,7 +445,10 @@ mod tests {
         let rows = rows_from(
             "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-a\r\n+b\r\n",
         );
-        let modified = rows.iter().find(|r| r.kind == AlignedRowKind::Modified).unwrap();
+        let modified = rows
+            .iter()
+            .find(|r| r.kind == AlignedRowKind::Modified)
+            .unwrap();
         // `\r` 保留，供写回时无损还原。
         assert!(modified.left.as_ref().unwrap().content.ends_with('\r'));
     }

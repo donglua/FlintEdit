@@ -104,10 +104,7 @@ pub fn parse_log_output(raw: &str) -> Vec<RawCommit> {
             if fields.len() < 6 {
                 return None;
             }
-            let parents: Vec<String> = fields[1]
-                .split_whitespace()
-                .map(str::to_string)
-                .collect();
+            let parents: Vec<String> = fields[1].split_whitespace().map(str::to_string).collect();
             let refs: Vec<String> = fields[2]
                 .split(',')
                 .map(str::trim)
@@ -591,10 +588,8 @@ mod tests {
     impl TempRepo {
         fn new(tag: &str) -> Self {
             let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-            let dir = std::env::temp_dir().join(format!(
-                "flint_history_{tag}_{}_{n}",
-                std::process::id()
-            ));
+            let dir = std::env::temp_dir()
+                .join(format!("flint_history_{tag}_{}_{n}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             let repo = Self { dir };
@@ -672,14 +667,25 @@ mod tests {
         let r = TempRepo::new("detail");
         fs::write(r.dir.join("a.txt"), "1\n").unwrap();
         r.git(&["add", "-A"]);
-        r.git(&["commit", "-m", "feat: title", "-m", "body line one\nbody line two"]);
+        r.git(&[
+            "commit",
+            "-m",
+            "feat: title",
+            "-m",
+            "body line one\nbody line two",
+        ]);
 
         let repo = GitRepo::open(&r.dir).unwrap();
         let oid = repo.history_page(0, 1).unwrap().rows[0].oid.clone();
         let detail = repo.commit_detail(&oid).unwrap();
         assert_eq!(detail.oid, oid);
         assert!(!detail.author.is_empty());
-        assert_eq!(detail.date.len(), 16, "日期应为 YYYY-MM-DD HH:MM: {}", detail.date);
+        assert_eq!(
+            detail.date.len(),
+            16,
+            "日期应为 YYYY-MM-DD HH:MM: {}",
+            detail.date
+        );
         assert!(detail.message.contains("feat: title"));
         assert!(detail.message.contains("body line two"));
         assert!(repo.commit_detail("-x").is_err());
@@ -721,7 +727,10 @@ mod tests {
 
         let exact = repo.history_page(0, 5).unwrap();
         assert_eq!(exact.rows.len(), 5);
-        assert!(!exact.has_more, "恰好满页且无后续提交时 has_more 应为 false");
+        assert!(
+            !exact.has_more,
+            "恰好满页且无后续提交时 has_more 应为 false"
+        );
     }
 
     #[test]
@@ -800,7 +809,10 @@ mod tests {
         let head = repo.history_page(0, 1).unwrap().rows[0].oid.clone();
         let diffs = repo.commit_diffs(&head).unwrap();
         let paths: Vec<&str> = diffs.iter().map(|d| d.new_path.as_str()).collect();
-        assert!(paths.contains(&"g.txt"), "合并提交 diff 应含 feat 文件: {paths:?}");
+        assert!(
+            paths.contains(&"g.txt"),
+            "合并提交 diff 应含 feat 文件: {paths:?}"
+        );
     }
 
     /// 根提交（无 parent）也要能出 Diff。

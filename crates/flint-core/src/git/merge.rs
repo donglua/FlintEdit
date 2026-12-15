@@ -36,7 +36,9 @@ pub enum ConflictResolution {
     AcceptOurs,
     AcceptTheirs,
     /// 两侧依次保留；`ours_first` 决定顺序。
-    AcceptBoth { ours_first: bool },
+    AcceptBoth {
+        ours_first: bool,
+    },
     /// 用户手工编辑的结果。
     Custom(String),
 }
@@ -237,8 +239,7 @@ pub fn build_merge_regions(base: &str, ours: &str, theirs: &str) -> Vec<MergeReg
 
             loop {
                 let mut extended = false;
-                while o_end < ours_edits.len()
-                    && overlaps_span(&ours_edits[o_end], c_start, c_end)
+                while o_end < ours_edits.len() && overlaps_span(&ours_edits[o_end], c_start, c_end)
                 {
                     c_end = c_end.max(ours_edits[o_end].base_end);
                     o_end += 1;
@@ -257,7 +258,8 @@ pub fn build_merge_regions(base: &str, ours: &str, theirs: &str) -> Vec<MergeReg
             }
 
             let base_slice: Vec<String> = base_lines[c_start..c_end].to_vec();
-            let ours_slice = apply_edits_in_span(&base_lines, c_start, c_end, &ours_edits[oi..o_end]);
+            let ours_slice =
+                apply_edits_in_span(&base_lines, c_start, c_end, &ours_edits[oi..o_end]);
             let theirs_slice =
                 apply_edits_in_span(&base_lines, c_start, c_end, &theirs_edits[ti..t_end]);
 
@@ -347,7 +349,9 @@ fn edits_overlap(a: &LineEdit, b: &LineEdit) -> bool {
 /// 某条编辑是否落在当前已聚合的 `[span_start, span_end)` 冲突区间内。
 fn overlaps_span(edit: &LineEdit, span_start: usize, span_end: usize) -> bool {
     (edit.base_start < span_end && span_start < edit.base_end)
-        || (edit.base_start == edit.base_end && edit.base_start >= span_start && edit.base_start < span_end)
+        || (edit.base_start == edit.base_end
+            && edit.base_start >= span_start
+            && edit.base_start < span_end)
         || (span_start == span_end && edit.base_start == span_start)
 }
 
@@ -637,10 +641,7 @@ impl GitRepo {
             if let Some(parent) = full.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            let file_name = full
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("merge");
+            let file_name = full.file_name().and_then(|n| n.to_str()).unwrap_or("merge");
             let tmp = full.with_file_name(format!("{file_name}.merge_tmp"));
             {
                 use std::io::Write;
@@ -684,8 +685,8 @@ mod tests {
         fn new(tag: &str) -> Self {
             static COUNTER: AtomicUsize = AtomicUsize::new(0);
             let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-            let dir = std::env::temp_dir()
-                .join(format!("flint_merge_{tag}_{}_{n}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("flint_merge_{tag}_{}_{n}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).expect("create temp repo");
             let repo = Self { dir };
@@ -749,7 +750,9 @@ mod tests {
 
         /// 直接读 Index 的某个 stage，用来断言「确实缺失」。
         fn stage_exists(&self, stage: u8, rel: &str) -> bool {
-            self.raw(&["show", &format!(":{stage}:{rel}")]).status.success()
+            self.raw(&["show", &format!(":{stage}:{rel}")])
+                .status
+                .success()
         }
     }
 
@@ -767,9 +770,7 @@ mod tests {
     fn identical_input_is_all_common() {
         let text = lines(&["a", "b", "c"]);
         let regions = build_merge_regions(&text, &text, &text);
-        assert!(regions
-            .iter()
-            .all(|r| r.kind == MergeRegionKind::Common));
+        assert!(regions.iter().all(|r| r.kind == MergeRegionKind::Common));
         assert_eq!(regions[0].ours, vec!["a", "b", "c"]);
     }
 
@@ -781,7 +782,10 @@ mod tests {
 
         let regions = build_merge_regions(&base, &ours, &theirs);
         let kinds: Vec<_> = regions.iter().map(|r| r.kind).collect();
-        assert!(kinds.contains(&MergeRegionKind::AutoOurs), "kinds: {kinds:?}");
+        assert!(
+            kinds.contains(&MergeRegionKind::AutoOurs),
+            "kinds: {kinds:?}"
+        );
 
         let merged = MergeFile {
             path: "f".into(),
@@ -1039,12 +1043,12 @@ mod tests {
         assert!(repo.stage_exists(2, "f.txt"), ":2: 应存在");
         assert!(!repo.stage_exists(3, "f.txt"), ":3: 应缺失");
 
-        let mf = repo.open().merge_file("f.txt").expect("缺失 stage 不算错误");
+        let mf = repo
+            .open()
+            .merge_file("f.txt")
+            .expect("缺失 stage 不算错误");
         assert!(!mf.is_binary);
-        assert!(
-            !mf.regions.is_empty(),
-            "应当解析出区域，实际 regions 为空"
-        );
+        assert!(!mf.regions.is_empty(), "应当解析出区域，实际 regions 为空");
         // ours 侧保留修改后的内容。
         let ours_lines: Vec<&str> = mf
             .regions
@@ -1088,7 +1092,10 @@ mod tests {
         assert!(!repo.stage_exists(2, "f.txt"), ":2: 应缺失");
         assert!(repo.stage_exists(3, "f.txt"), ":3: 应存在");
 
-        let mf = repo.open().merge_file("f.txt").expect("缺失 stage 不算错误");
+        let mf = repo
+            .open()
+            .merge_file("f.txt")
+            .expect("缺失 stage 不算错误");
         assert!(!mf.is_binary);
         let theirs_lines: Vec<&str> = mf
             .regions
@@ -1123,11 +1130,17 @@ mod tests {
         let merge = repo.raw(&["merge", "side"]);
         assert!(!merge.status.success(), "应当产生冲突");
 
-        assert!(!repo.stage_exists(1, "both.txt"), ":1: 应缺失（无共同祖先）");
+        assert!(
+            !repo.stage_exists(1, "both.txt"),
+            ":1: 应缺失（无共同祖先）"
+        );
         assert!(repo.stage_exists(2, "both.txt"), ":2: 应存在");
         assert!(repo.stage_exists(3, "both.txt"), ":3: 应存在");
 
-        let mf = repo.open().merge_file("both.txt").expect("缺失 base 不算错误");
+        let mf = repo
+            .open()
+            .merge_file("both.txt")
+            .expect("缺失 base 不算错误");
         assert!(!mf.is_binary);
         // 空 base + 两边不同内容 → 整段冲突。
         assert!(
@@ -1172,7 +1185,10 @@ mod tests {
         let merge = repo.raw(&["merge", "side"]);
         assert!(!merge.status.success(), "应当产生冲突");
 
-        let mf = repo.open().merge_file("blob.bin").expect("二进制冲突不应报错");
+        let mf = repo
+            .open()
+            .merge_file("blob.bin")
+            .expect("二进制冲突不应报错");
         assert!(mf.is_binary, "含 NUL 字节应判定为二进制");
         assert!(
             mf.regions.is_empty(),
@@ -1215,10 +1231,7 @@ mod tests {
         ));
 
         // 与 stage 无关的故障（仓库损坏、对象缺失）不能当成「缺失」。
-        assert!(!is_missing_stage_error(
-            "fatal: bad object HEAD",
-            1
-        ));
+        assert!(!is_missing_stage_error("fatal: bad object HEAD", 1));
         assert!(!is_missing_stage_error(
             "error: object file .git/objects/ab/cdef is empty",
             2
@@ -1233,7 +1246,10 @@ mod tests {
         repo.write("a.txt", "a\n");
         repo.commit_all("base");
 
-        let mf = repo.open().merge_file("no-such-file.txt").expect("不应报错");
+        let mf = repo
+            .open()
+            .merge_file("no-such-file.txt")
+            .expect("不应报错");
         assert!(mf.regions.is_empty());
         assert!(!mf.is_binary);
         assert_eq!(mf.unresolved_count(), 0);
@@ -1253,9 +1269,13 @@ mod tests {
                 .unwrap()
         };
         assert!(run_git(&["init", "-b", "main"]).status.success());
-        assert!(run_git(&["config", "user.email", "t@flint.invalid"]).status.success());
+        assert!(run_git(&["config", "user.email", "t@flint.invalid"])
+            .status
+            .success());
         assert!(run_git(&["config", "user.name", "T"]).status.success());
-        assert!(run_git(&["config", "commit.gpgsign", "false"]).status.success());
+        assert!(run_git(&["config", "commit.gpgsign", "false"])
+            .status
+            .success());
 
         std::fs::write(dir.join("c.txt"), "top\nmid\ntail  ").unwrap();
         assert!(run_git(&["add", "-A"]).status.success());

@@ -228,10 +228,8 @@ mod tests {
     impl TempRepo {
         fn new(tag: &str) -> Self {
             let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-            let dir = std::env::temp_dir().join(format!(
-                "flint_stash_{tag}_{}_{n}",
-                std::process::id()
-            ));
+            let dir =
+                std::env::temp_dir().join(format!("flint_stash_{tag}_{}_{n}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             let repo = Self { dir };
@@ -304,7 +302,11 @@ mod tests {
         let list = repo.stash_list().unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].index, 0);
-        assert!(list[0].message.contains("我的改动"), "实际: {}", list[0].message);
+        assert!(
+            list[0].message.contains("我的改动"),
+            "实际: {}",
+            list[0].message
+        );
         assert_eq!(list[0].branch, "main");
 
         // 预览能拿到 Diff。
@@ -352,8 +354,14 @@ mod tests {
         // 预览必须包含未跟踪文件，与 stash 实际内容一致。
         let diffs = repo.stash_show_diff(0).unwrap();
         let paths: Vec<&str> = diffs.iter().map(|d| d.new_path.as_str()).collect();
-        assert!(paths.contains(&"brand_new.txt"), "预览漏未跟踪文件: {paths:?}");
-        assert!(paths.contains(&"tracked.txt"), "预览漏已跟踪文件: {paths:?}");
+        assert!(
+            paths.contains(&"brand_new.txt"),
+            "预览漏未跟踪文件: {paths:?}"
+        );
+        assert!(
+            paths.contains(&"tracked.txt"),
+            "预览漏已跟踪文件: {paths:?}"
+        );
     }
 
     /// `apply` 不删栈，可以反复应用；`drop` 才真正移除。

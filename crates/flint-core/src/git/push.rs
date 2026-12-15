@@ -238,8 +238,12 @@ impl GitRepo {
             Vec::new()
         } else {
             match &target_ref {
-                Some(t) if self.ref_exists(t) => self.commits_in_range(&format!("{t}..HEAD"), None)?,
-                _ => self.commits_in_range("HEAD", (!remote.is_empty()).then_some(remote.as_str()))?,
+                Some(t) if self.ref_exists(t) => {
+                    self.commits_in_range(&format!("{t}..HEAD"), None)?
+                }
+                _ => {
+                    self.commits_in_range("HEAD", (!remote.is_empty()).then_some(remote.as_str()))?
+                }
             }
         };
 
@@ -273,12 +277,14 @@ impl GitRepo {
                     stderr: out.stderr,
                 });
             }
-            let ahead: usize = out.stdout.trim().parse().map_err(|_| {
-                crate::error::GitError::CommandFailed {
-                    code: out.exit_code,
-                    stderr: format!("无法解析 rev-list 输出: {}", out.stdout.trim()),
-                }
-            })?;
+            let ahead: usize =
+                out.stdout
+                    .trim()
+                    .parse()
+                    .map_err(|_| crate::error::GitError::CommandFailed {
+                        code: out.exit_code,
+                        stderr: format!("无法解析 rev-list 输出: {}", out.stdout.trim()),
+                    })?;
             return Ok((ahead, 0));
         }
         let out = self.run_logged(&[
@@ -308,9 +314,14 @@ impl GitRepo {
 
     /// 某个 ref 是否存在于本地。
     fn ref_exists(&self, name: &str) -> bool {
-        self.run_logged(&["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")])
-            .map(|o| o.success)
-            .unwrap_or(false)
+        self.run_logged(&[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{name}^{{commit}}"),
+        ])
+        .map(|o| o.success)
+        .unwrap_or(false)
     }
 
     /// 取 `range` 内的提交，最新在前。
@@ -486,10 +497,8 @@ mod tests {
     impl BareRemote {
         fn new(tag: &str) -> Self {
             let n = BARE_COUNTER.fetch_add(1, Ordering::SeqCst);
-            let dir = std::env::temp_dir().join(format!(
-                "flint_bare_{tag}_{}_{n}",
-                std::process::id()
-            ));
+            let dir =
+                std::env::temp_dir().join(format!("flint_bare_{tag}_{}_{n}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let out = std::process::Command::new("git")
@@ -663,7 +672,11 @@ mod tests {
         repo.create_tag("v1.0", None, Some("release")).unwrap();
 
         let out = repo.push_tag("v1.0", Some("origin")).unwrap();
-        assert!(out.success, "存在同名分支时推标签也应明确成功: {}", out.stderr);
+        assert!(
+            out.success,
+            "存在同名分支时推标签也应明确成功: {}",
+            out.stderr
+        );
 
         // 验证远端收到的是 refs/tags/v1.0，而不是分支
         let ls = std::process::Command::new("git")
@@ -711,15 +724,16 @@ mod tests {
         let repo = r.open();
 
         assert!(repo.push(false).is_err(), "无远端时 push 应报错");
-        assert!(repo.push_tag("v1", None).is_err(), "无远端时 push_tag 应报错");
         assert!(
-            repo.push_with_options(&PushOptions::new("", "main"))
-                .is_err()
+            repo.push_tag("v1", None).is_err(),
+            "无远端时 push_tag 应报错"
         );
-        assert!(
-            repo.push_with_options(&PushOptions::new("origin", ""))
-                .is_err()
-        );
+        assert!(repo
+            .push_with_options(&PushOptions::new("", "main"))
+            .is_err());
+        assert!(repo
+            .push_with_options(&PushOptions::new("origin", ""))
+            .is_err());
     }
 
     #[test]
@@ -729,14 +743,12 @@ mod tests {
         let repo = r.open();
 
         assert!(repo.fetch_remote("--upload-pack=id").is_err());
-        assert!(
-            repo.push_with_options(&PushOptions::new("--receive-pack=id", "main"))
-                .is_err()
-        );
-        assert!(
-            repo.push_with_options(&PushOptions::new("origin", "--force"))
-                .is_err()
-        );
+        assert!(repo
+            .push_with_options(&PushOptions::new("--receive-pack=id", "main"))
+            .is_err());
+        assert!(repo
+            .push_with_options(&PushOptions::new("origin", "--force"))
+            .is_err());
         assert!(repo.push_tag("-d", Some("origin")).is_err());
         assert!(repo.push_tag("v1", Some("--receive-pack=id")).is_err());
     }
@@ -780,7 +792,9 @@ mod tests {
         let (_remote, r) = divergent_repo("pull_merge");
         let out = r.open().pull(PullStrategy::Merge).unwrap();
         assert!(out.success, "Merge 策略 Pull 应成功: {}", out.stderr);
-        let parents = r.try_git(&["rev-list", "--parents", "-n", "1", "HEAD"]).unwrap();
+        let parents = r
+            .try_git(&["rev-list", "--parents", "-n", "1", "HEAD"])
+            .unwrap();
         assert_eq!(
             parents.split_whitespace().count(),
             3,
@@ -795,7 +809,9 @@ mod tests {
         let (_remote, r) = divergent_repo("pull_rebase");
         let out = r.open().pull(PullStrategy::Rebase).unwrap();
         assert!(out.success, "Rebase 策略 Pull 应成功: {}", out.stderr);
-        let parents = r.try_git(&["rev-list", "--parents", "-n", "1", "HEAD"]).unwrap();
+        let parents = r
+            .try_git(&["rev-list", "--parents", "-n", "1", "HEAD"])
+            .unwrap();
         assert_eq!(
             parents.split_whitespace().count(),
             2,

@@ -52,7 +52,9 @@ impl RecentFiles {
     }
 
     pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Filter recent files…", "筛选最近文件…")));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr("Filter recent files…", "筛选最近文件…"))
+        });
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| {
             match event {
                 InputEvent::Change => {

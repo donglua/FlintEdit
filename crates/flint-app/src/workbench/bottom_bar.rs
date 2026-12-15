@@ -180,20 +180,20 @@ impl Render for BottomBar {
                 .flex_col()
                 .size_full()
                 .bg(colors.editor_bg)
-            .child(panel_header(
-                "GIT COMMANDS",
-                vec![pill(
-                    if crate::i18n::is_zh() {
-                        format!("{} 条", self.log.entries().len())
-                    } else {
-                        format!("{} entries", self.log.entries().len())
-                    },
-                    PillTone::Neutral,
+                .child(panel_header(
+                    "GIT COMMANDS",
+                    vec![pill(
+                        if crate::i18n::is_zh() {
+                            format!("{} 条", self.log.entries().len())
+                        } else {
+                            format!("{} entries", self.log.entries().len())
+                        },
+                        PillTone::Neutral,
+                        &colors,
+                    )
+                    .into_any_element()],
                     &colors,
-                )
-                .into_any_element()],
-                &colors,
-            ))
+                ))
                 .child(list),
         )
     }

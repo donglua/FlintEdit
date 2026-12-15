@@ -184,8 +184,7 @@ fn parse_blocks(lines: &[&str], top_level: bool) -> Vec<MdBlock> {
                 if head.len() == aligns.len() {
                     let mut rows = Vec::new();
                     i += 2;
-                    while i < lines.len() && lines[i].contains('|') && !lines[i].trim().is_empty()
-                    {
+                    while i < lines.len() && lines[i].contains('|') && !lines[i].trim().is_empty() {
                         let mut cells: Vec<Vec<MdSpan>> = split_table_row(lines[i].trim())
                             .into_iter()
                             .map(|c| parse_inline(c.trim()))
@@ -213,7 +212,9 @@ fn parse_blocks(lines: &[&str], top_level: bool) -> Vec<MdBlock> {
         if line.starts_with("    ") || line.starts_with('\t') {
             let mut text = String::new();
             while i < lines.len()
-                && (lines[i].starts_with("    ") || lines[i].starts_with('\t') || lines[i].trim().is_empty())
+                && (lines[i].starts_with("    ")
+                    || lines[i].starts_with('\t')
+                    || lines[i].trim().is_empty())
             {
                 let stripped = lines[i]
                     .strip_prefix("    ")
@@ -260,9 +261,7 @@ fn parse_blocks(lines: &[&str], top_level: bool) -> Vec<MdBlock> {
                     break;
                 }
                 // 表格起始（当前行 + 分隔行）打断段落。
-                if t.contains('|')
-                    && i + 1 < lines.len()
-                    && table_delimiter(lines[i + 1]).is_some()
+                if t.contains('|') && i + 1 < lines.len() && table_delimiter(lines[i + 1]).is_some()
                 {
                     break;
                 }
@@ -345,7 +344,10 @@ fn list_item(line: &str) -> Option<(usize, bool, u64, &str)> {
     let digits: usize = rest.chars().take_while(|c| c.is_ascii_digit()).count();
     if (1..=9).contains(&digits) {
         let after = &rest[digits..];
-        if let Some(content) = after.strip_prefix(". ").or_else(|| after.strip_prefix(") ")) {
+        if let Some(content) = after
+            .strip_prefix(". ")
+            .or_else(|| after.strip_prefix(") "))
+        {
             let start: u64 = rest[..digits].parse().unwrap_or(1);
             return Some((indent, true, start, content));
         }
@@ -365,7 +367,9 @@ fn parse_list(lines: &[&str]) -> (MdBlock, usize) {
             // 空行后若还是同级/更深列表则继续，否则列表结束。
             let next = lines[i + 1..].iter().find(|l| !l.trim().is_empty());
             match next.and_then(|l| list_item(l)) {
-                Some((ind, ord, _, _)) if ind >= base_indent && (ind > base_indent || ord == ordered) => {
+                Some((ind, ord, _, _))
+                    if ind >= base_indent && (ind > base_indent || ord == ordered) =>
+                {
                     i += 1;
                     continue;
                 }
@@ -488,7 +492,10 @@ pub fn parse_inline(text: &str) -> Vec<MdSpan> {
     while i < bytes.len() {
         let rest = &text[i..];
         // 转义：\ + 标点。
-        if rest.starts_with('\\') && rest.len() > 1 && rest[1..].starts_with(|c: char| c.is_ascii_punctuation()) {
+        if rest.starts_with('\\')
+            && rest.len() > 1
+            && rest[1..].starts_with(|c: char| c.is_ascii_punctuation())
+        {
             buf.push(rest[1..].chars().next().unwrap());
             i += 1 + rest[1..].chars().next().unwrap().len_utf8();
             continue;
@@ -576,7 +583,10 @@ pub fn parse_inline(text: &str) -> Vec<MdSpan> {
             // 词内下划线（snake_case）不算斜体。
             let word_inner = marker == "_"
                 && i > 0
-                && text[..i].chars().last().is_some_and(|c| c.is_alphanumeric());
+                && text[..i]
+                    .chars()
+                    .last()
+                    .is_some_and(|c| c.is_alphanumeric());
             if !word_inner {
                 if let Some(end) = rest[1..].find(marker) {
                     let inner = &rest[1..1 + end];
@@ -699,7 +709,9 @@ mod tests {
         let blocks = parse_markdown("# 一级\n\n### 三级 ###\n\nSetext\n===\n\n副标题\n---\n");
         assert_eq!(blocks.len(), 4);
         assert!(matches!(&blocks[0], MdBlock::Heading { level: 1, .. }));
-        assert!(matches!(&blocks[1], MdBlock::Heading { level: 3, spans } if text_of(spans) == "三级"));
+        assert!(
+            matches!(&blocks[1], MdBlock::Heading { level: 3, spans } if text_of(spans) == "三级")
+        );
         assert!(matches!(&blocks[2], MdBlock::Heading { level: 1, .. }));
         assert!(matches!(&blocks[3], MdBlock::Heading { level: 2, .. }));
     }
@@ -707,7 +719,9 @@ mod tests {
     #[test]
     fn paragraph_soft_and_hard_break() {
         let blocks = parse_markdown("第一行\n第二行  \n第三行\n");
-        let MdBlock::Paragraph { spans } = &blocks[0] else { panic!("{blocks:?}") };
+        let MdBlock::Paragraph { spans } = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
         assert_eq!(text_of(spans), "第一行 第二行\n第三行");
     }
 
@@ -717,10 +731,18 @@ mod tests {
         assert!(matches!(&spans[0], MdSpan::Bold(_)));
         assert!(spans.iter().any(|s| matches!(s, MdSpan::Italic(_))));
         assert!(spans.iter().any(|s| matches!(s, MdSpan::Strikethrough(_))));
-        assert!(spans.iter().any(|s| matches!(s, MdSpan::Code(c) if c == "code")));
-        assert!(spans.iter().any(|s| matches!(s, MdSpan::Link { url, .. } if url == "https://example.com")));
-        assert!(spans.iter().any(|s| matches!(s, MdSpan::Image { alt, url } if alt == "图" && url == "a.png")));
-        assert!(spans.iter().any(|s| matches!(s, MdSpan::Link { url, .. } if url == "https://x.dev")));
+        assert!(spans
+            .iter()
+            .any(|s| matches!(s, MdSpan::Code(c) if c == "code")));
+        assert!(spans
+            .iter()
+            .any(|s| matches!(s, MdSpan::Link { url, .. } if url == "https://example.com")));
+        assert!(spans
+            .iter()
+            .any(|s| matches!(s, MdSpan::Image { alt, url } if alt == "图" && url == "a.png")));
+        assert!(spans
+            .iter()
+            .any(|s| matches!(s, MdSpan::Link { url, .. } if url == "https://x.dev")));
     }
 
     #[test]
@@ -733,45 +755,70 @@ mod tests {
     fn nested_bold_italic_triple_star() {
         let spans = parse_inline("**粗 *粗斜*** 尾");
         assert_eq!(text_of(&spans), "粗 粗斜 尾");
-        let MdSpan::Bold(inner) = &spans[0] else { panic!("{spans:?}") };
+        let MdSpan::Bold(inner) = &spans[0] else {
+            panic!("{spans:?}")
+        };
         assert!(inner.iter().any(|s| matches!(s, MdSpan::Italic(_))));
     }
 
     #[test]
     fn fenced_code_with_lang_and_unclosed() {
         let blocks = parse_markdown("```rust\nfn main() {}\n```\n\n~~~\n未闭合");
-        assert!(matches!(&blocks[0], MdBlock::CodeBlock { lang: Some(l), text } if l == "rust" && text == "fn main() {}"));
+        assert!(
+            matches!(&blocks[0], MdBlock::CodeBlock { lang: Some(l), text } if l == "rust" && text == "fn main() {}")
+        );
         assert!(matches!(&blocks[1], MdBlock::CodeBlock { text, .. } if text == "未闭合"));
     }
 
     #[test]
     fn lists_nested_task_and_ordered_start() {
         let blocks = parse_markdown("- 甲\n- [x] 已完成\n  - 子项\n- [ ] 待办\n\n3. 三\n4. 四\n");
-        let MdBlock::List { ordered: false, items, .. } = &blocks[0] else { panic!("{blocks:?}") };
+        let MdBlock::List {
+            ordered: false,
+            items,
+            ..
+        } = &blocks[0]
+        else {
+            panic!("{blocks:?}")
+        };
         assert_eq!(items.len(), 3);
         assert_eq!(items[1].checked, Some(true));
         assert_eq!(items[2].checked, Some(false));
         assert!(matches!(&items[1].children[0], MdBlock::List { items, .. } if items.len() == 1));
-        let MdBlock::List { ordered: true, start: 3, items } = &blocks[1] else { panic!("{blocks:?}") };
+        let MdBlock::List {
+            ordered: true,
+            start: 3,
+            items,
+        } = &blocks[1]
+        else {
+            panic!("{blocks:?}")
+        };
         assert_eq!(items.len(), 2);
     }
 
     #[test]
     fn quote_and_rule() {
         let blocks = parse_markdown("> 引用 **粗**\n> 第二行\n\n---\n");
-        let MdBlock::Quote { blocks: inner } = &blocks[0] else { panic!("{blocks:?}") };
+        let MdBlock::Quote { blocks: inner } = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
         assert_eq!(inner.len(), 1);
         assert_eq!(blocks[1], MdBlock::Rule);
     }
 
     #[test]
     fn table_aligns_and_escaped_pipe() {
-        let blocks = parse_markdown("| 名 | 值 | 备注 |\n|:---|:---:|---:|\n| a\\|b | 1 | x |\n| c | 2 |\n");
-        let MdBlock::Table { head, aligns, rows } = &blocks[0] else { panic!("{blocks:?}") };
+        let blocks =
+            parse_markdown("| 名 | 值 | 备注 |\n|:---|:---:|---:|\n| a\\|b | 1 | x |\n| c | 2 |\n");
+        let MdBlock::Table { head, aligns, rows } = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
         assert_eq!(head.len(), 3);
         assert_eq!(aligns, &[MdAlign::Left, MdAlign::Center, MdAlign::Right]);
         assert_eq!(rows.len(), 2);
-        let MdSpan::Text(first) = &rows[0][0][0] else { panic!("{:?}", rows[0][0]) };
+        let MdSpan::Text(first) = &rows[0][0][0] else {
+            panic!("{:?}", rows[0][0])
+        };
         assert_eq!(first, "a|b");
         assert_eq!(rows[1].len(), 3, "缺列补齐");
     }
@@ -780,9 +827,15 @@ mod tests {
     fn front_matter_skipped_and_html_stripped() {
         let blocks = parse_markdown("---\ntitle: x\n---\n\n<p align=\"center\"><img src=\"logo.png\" alt=\"Logo\"></p>\n\n正文 <b>粗</b> 尾\n");
         assert_eq!(blocks.len(), 2);
-        let MdBlock::Paragraph { spans } = &blocks[0] else { panic!("{blocks:?}") };
-        assert!(spans.iter().any(|s| matches!(s, MdSpan::Image { alt, url } if alt == "Logo" && url == "logo.png")));
-        let MdBlock::Paragraph { spans } = &blocks[1] else { panic!("{blocks:?}") };
+        let MdBlock::Paragraph { spans } = &blocks[0] else {
+            panic!("{blocks:?}")
+        };
+        assert!(spans.iter().any(
+            |s| matches!(s, MdSpan::Image { alt, url } if alt == "Logo" && url == "logo.png")
+        ));
+        let MdBlock::Paragraph { spans } = &blocks[1] else {
+            panic!("{blocks:?}")
+        };
         assert_eq!(text_of(spans), "正文 粗 尾");
     }
 

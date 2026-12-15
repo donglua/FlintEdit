@@ -85,7 +85,11 @@ impl GitRepo {
         }
         // `--allow-onelevel`：允许 `v1.0.0` 这种单层名字（默认要求至少一个 `/`）。
         // 不传 `--branch`：那个开关会额外允许 `-` 开头的名字，对标签是不必要的放宽。
-        let out = self.run_logged(&["check-ref-format", "--allow-onelevel", &format!("refs/tags/{name}")])?;
+        let out = self.run_logged(&[
+            "check-ref-format",
+            "--allow-onelevel",
+            &format!("refs/tags/{name}"),
+        ])?;
         // check-ref-format 用退出码表达结果，不是错误。`success=false` 即不合法。
         Ok(out.success)
     }

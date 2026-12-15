@@ -94,11 +94,7 @@ mod tests {
             h.join().unwrap();
         }
 
-        assert_eq!(
-            max_seen.load(Ordering::SeqCst),
-            1,
-            "同一仓库的写入不应并发"
-        );
+        assert_eq!(max_seen.load(Ordering::SeqCst), 1, "同一仓库的写入不应并发");
     }
 
     #[test]
@@ -131,9 +127,8 @@ mod tests {
     #[test]
     fn errors_propagate_and_release_lock() {
         let queue = RepoWriteQueue::new();
-        let res: Result<()> = queue.with_write("/repo/x", || {
-            Err(crate::error::GitError::EmptyPatch)
-        });
+        let res: Result<()> =
+            queue.with_write("/repo/x", || Err(crate::error::GitError::EmptyPatch));
         assert!(res.is_err());
 
         // 出错后锁必须已释放，能立刻再次获取。

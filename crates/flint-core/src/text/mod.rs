@@ -2,4 +2,4 @@
 
 pub mod encoding;
 
-pub use encoding::{detect_encoding, DecodedText, EncodingChoice, LineEnding, LargeFileGuard};
+pub use encoding::{detect_encoding, DecodedText, EncodingChoice, LargeFileGuard, LineEnding};

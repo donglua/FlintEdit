@@ -17,7 +17,9 @@ pub mod pill;
 pub mod split_pane;
 pub mod tooltip;
 
-pub use button::{style_for as button_style_for, ButtonSize, ButtonStyle, ButtonVariant, FlintButton};
+pub use button::{
+    style_for as button_style_for, ButtonSize, ButtonStyle, ButtonVariant, FlintButton,
+};
 pub use card::{
     card_section_title, group_card, group_card_style, nav_item, nav_item_style, GroupCardStyle,
     NavItemStyle,

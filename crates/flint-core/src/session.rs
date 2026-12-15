@@ -167,7 +167,10 @@ impl SessionStore {
     pub fn save_draft(&self, repo_path: &str, buffer_id: &str, content: &str) -> Result<()> {
         let dir = self.drafts_dir(repo_path);
         fs::create_dir_all(&dir)?;
-        write_atomic(&dir.join(format!("{}.buf", sanitize_buffer_id(buffer_id))), content.as_bytes())
+        write_atomic(
+            &dir.join(format!("{}.buf", sanitize_buffer_id(buffer_id))),
+            content.as_bytes(),
+        )
     }
 
     /// 读取草稿内容。
@@ -259,15 +262,11 @@ fn sanitize_buffer_id(id: &str) -> String {
 
 /// 原子写入：写唯一 `.tmp` → sync → rename。
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    static ATOMIC_TMP_COUNTER: std::sync::atomic::AtomicU64 =
-        std::sync::atomic::AtomicU64::new(0);
+    static ATOMIC_TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let stem = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("file");
+    let stem = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let seq = ATOMIC_TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = path.with_file_name(format!(".{stem}.{}.{seq}.tmp", std::process::id()));
 
@@ -327,10 +326,8 @@ mod tests {
     impl TempDir {
         fn new(tag: &str) -> Self {
             let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-            let path = std::env::temp_dir().join(format!(
-                "flint_session_{tag}_{}_{n}",
-                std::process::id()
-            ));
+            let path = std::env::temp_dir()
+                .join(format!("flint_session_{tag}_{}_{n}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).expect("create temp dir");
             Self { path }
@@ -411,7 +408,9 @@ mod tests {
         let dir = TempDir::new("drafts");
         let store = SessionStore::new(&dir.path);
 
-        store.save_draft("/repo/a", "scratch_1", "未保存草稿\n第二行").unwrap();
+        store
+            .save_draft("/repo/a", "scratch_1", "未保存草稿\n第二行")
+            .unwrap();
         assert_eq!(
             store.load_draft("/repo/a", "scratch_1").as_deref(),
             Some("未保存草稿\n第二行")
@@ -499,10 +498,16 @@ mod tests {
         let dir = TempDir::new("draft_collision");
         let store = SessionStore::new(&dir.path);
 
-        store.save_draft("/repo/a", "文档/说明.md", "doc content").unwrap();
-        store.save_draft("/repo/a", "图片/测试.md", "img content").unwrap();
+        store
+            .save_draft("/repo/a", "文档/说明.md", "doc content")
+            .unwrap();
+        store
+            .save_draft("/repo/a", "图片/测试.md", "img content")
+            .unwrap();
         store.save_draft("/repo/a", "src/a/b.rs", "slash").unwrap();
-        store.save_draft("/repo/a", "src/a_b.rs", "underscore").unwrap();
+        store
+            .save_draft("/repo/a", "src/a_b.rs", "underscore")
+            .unwrap();
 
         assert_eq!(
             store.load_draft("/repo/a", "文档/说明.md").as_deref(),
@@ -589,7 +594,10 @@ mod tests {
         }
         assert_eq!(snap.recent_files.len(), MAX_RECENT_FILES);
         // 淘汰的是最老的，保留的是最新的。
-        assert_eq!(snap.recent_files[0], format!("f{}.rs", MAX_RECENT_FILES + 9));
+        assert_eq!(
+            snap.recent_files[0],
+            format!("f{}.rs", MAX_RECENT_FILES + 9)
+        );
         assert!(!snap.recent_files.contains(&"f0.rs".to_string()));
     }
 

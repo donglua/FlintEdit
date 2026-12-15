@@ -454,7 +454,11 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("src")).unwrap();
-        std::fs::write(root.join("src/a.rs"), "pub fn alpha() {}\npub struct Beta;\n").unwrap();
+        std::fs::write(
+            root.join("src/a.rs"),
+            "pub fn alpha() {}\npub struct Beta;\n",
+        )
+        .unwrap();
 
         let mut host = SymbolsHost::new(&root);
         let started = host.ensure_built(vec!["src/a.rs".to_string()]);

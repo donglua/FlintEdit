@@ -155,7 +155,10 @@ impl MergeView {
                     combined.join("\n")
                 }),
         };
-        let input = cx.new(|cx| TextareaState::new(window, cx).placeholder(tr("Type a custom merge result…", "输入自定义合并结果…")));
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(tr("Type a custom merge result…", "输入自定义合并结果…"))
+        });
         input.update(cx, |state, cx| {
             state.set_value(initial, window, cx);
         });
@@ -373,7 +376,9 @@ pub fn region_header_label(
     match kind {
         MergeRegionKind::Common => tr("Identical", "相同").to_string(),
         MergeRegionKind::AutoOurs => tr("Auto: only ours changed", "自动：仅我方改动").to_string(),
-        MergeRegionKind::AutoTheirs => tr("Auto: only theirs changed", "自动：仅对方改动").to_string(),
+        MergeRegionKind::AutoTheirs => {
+            tr("Auto: only theirs changed", "自动：仅对方改动").to_string()
+        }
         MergeRegionKind::Conflict => {
             let no = conflict_no.unwrap_or(0);
             if crate::i18n::is_zh() {
@@ -426,9 +431,9 @@ impl Render for MergeView {
                         .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(colors.text_muted)
                         .child(tr(
-                        "Open a conflicted file from the changes list to resolve it",
-                        "从变更列表打开一个冲突文件以解决冲突",
-                    )),
+                            "Open a conflicted file from the changes list to resolve it",
+                            "从变更列表打开一个冲突文件以解决冲突",
+                        )),
                 );
         };
 
@@ -458,7 +463,10 @@ impl Render for MergeView {
 
         if is_binary {
             toolbar = toolbar.child(pill(
-                tr("Binary conflict: choose one whole file", "二进制冲突：只能整文件二选一"),
+                tr(
+                    "Binary conflict: choose one whole file",
+                    "二进制冲突：只能整文件二选一",
+                ),
                 PillTone::Conflict,
                 &colors,
             ));
@@ -1146,8 +1154,12 @@ mod tests {
     /// 区域头文案必须把「未解决」明确写出来——这是用户判断能否提交的依据。
     #[test]
     fn region_header_labels_distinguish_states() {
-        assert!(region_header_label(MergeRegionKind::Conflict, Some(3), false).contains("unresolved"));
-        assert!(region_header_label(MergeRegionKind::Conflict, Some(3), true).contains("(resolved)"));
+        assert!(
+            region_header_label(MergeRegionKind::Conflict, Some(3), false).contains("unresolved")
+        );
+        assert!(
+            region_header_label(MergeRegionKind::Conflict, Some(3), true).contains("(resolved)")
+        );
         assert!(!region_header_label(MergeRegionKind::AutoOurs, None, true).contains("Conflict"));
     }
 
@@ -1177,7 +1189,9 @@ mod tests {
             .rows
             .iter()
             .filter_map(|r| match r {
-                MergeRow::Content { result: Some(s), .. } => Some(s.clone()),
+                MergeRow::Content {
+                    result: Some(s), ..
+                } => Some(s.clone()),
                 _ => None,
             })
             .collect();

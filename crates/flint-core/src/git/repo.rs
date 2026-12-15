@@ -1624,7 +1624,11 @@ mod tests {
         // 预览不得写 Index：无条目、状态仍是纯未跟踪。
         assert!(gr.is_untracked_path("brand_new.txt"));
         let st = gr.status().unwrap();
-        let e = st.entries.iter().find(|e| e.path == "brand_new.txt").unwrap();
+        let e = st
+            .entries
+            .iter()
+            .find(|e| e.path == "brand_new.txt")
+            .unwrap();
         assert!(e.is_untracked_like());
         assert!(!e.is_intent_to_add());
         assert!(!e.has_staged_changes());
@@ -1656,7 +1660,11 @@ mod tests {
             .collect();
         assert_eq!(adds, vec!["keep"]);
         let st = gr.status().unwrap();
-        let e = st.entries.iter().find(|e| e.path == "brand_new.txt").unwrap();
+        let e = st
+            .entries
+            .iter()
+            .find(|e| e.path == "brand_new.txt")
+            .unwrap();
         assert!(!e.is_intent_to_add(), "部分暂存后占位应被真实内容替换");
         assert!(e.has_staged_changes());
     }
@@ -1679,7 +1687,11 @@ mod tests {
         assert!(!e.has_staged_changes(), "占位不能让 Commit 按钮错亮");
 
         let out = gr.stash_save(Some("t"), true).unwrap();
-        assert!(out.success, "stash with intent entry failed: {}", out.stderr);
+        assert!(
+            out.success,
+            "stash with intent entry failed: {}",
+            out.stderr
+        );
         gr.stash_apply(0, true).unwrap();
         assert_eq!(repo.read("new.txt"), "IMPORTANT WORK\n");
         assert!(gr.is_untracked_path("new.txt"));

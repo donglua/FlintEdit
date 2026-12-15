@@ -92,7 +92,12 @@ impl BranchPopover {
     }
 
     pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Filter or type a new branch name…", "筛选或输入新分支名…")));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr(
+                "Filter or type a new branch name…",
+                "筛选或输入新分支名…",
+            ))
+        });
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| match event {
             InputEvent::Change => {
                 let q = state.read(cx).value().to_string();
@@ -482,85 +487,86 @@ impl Render for BranchPopover {
         // 的居中遮罩（与其它弹窗同一 `pt(64.)` 基线），真正锚定
         // 到分支按钮的触发点定位是后续工作，不在这里假装。随后挂
         // `track_focus` 与 `on_key_down`。
-        let mut card = shell::card("branch-popover-card", shell::DIALOG_WIDTH, cx).child(
-            shell::header(
+        let mut card =
+            shell::card("branch-popover-card", shell::DIALOG_WIDTH, cx).child(shell::header(
                 tr("Branches", "分支"),
                 tr(
                     "↑↓ select · Enter switch · Del delete · Esc close",
                     "↑↓ 选择 · 回车切换 · Del 删除 · Esc 关闭",
                 ),
                 cx,
-            ),
-        );
+            ));
         if let Some(input) = &self.input {
             card = card.child(Input::new(input));
         }
         if let Some(focus) = &self.focus {
             card = card.track_focus(focus);
         }
-        card = card.occlude().on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-            let key = ev.keystroke.key.as_str();
-            if !this.open {
-                // `InputEvent::PressEnter` 已在订阅里消费并关闭了弹层，
-                // 冒泡到这里时只补做焦点归还，绝不再触发一次 `accept()`。
-                if key == "enter" {
-                    this.overlay_focus.restore_to(window, cx);
+        card = card
+            .occlude()
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                let key = ev.keystroke.key.as_str();
+                if !this.open {
+                    // `InputEvent::PressEnter` 已在订阅里消费并关闭了弹层，
+                    // 冒泡到这里时只补做焦点归还，绝不再触发一次 `accept()`。
+                    if key == "enter" {
+                        this.overlay_focus.restore_to(window, cx);
+                    }
+                    return;
                 }
-                return;
-            }
-            if key == "escape" {
-                cx.stop_propagation();
-            }
-            // 确认态优先：y/n 只对确认生效，不触发导航。
-            if this.confirm_prompt().is_some() {
-                match key {
-                    "y" => {
-                        if let Some(ev) = this.confirm_intent() {
-                            this.hide_and_restore(window, cx);
-                            cx.emit(ev);
+                if key == "escape" {
+                    cx.stop_propagation();
+                }
+                // 确认态优先：y/n 只对确认生效，不触发导航。
+                if this.confirm_prompt().is_some() {
+                    match key {
+                        "y" => {
+                            if let Some(ev) = this.confirm_intent() {
+                                this.hide_and_restore(window, cx);
+                                cx.emit(ev);
+                            }
+                            cx.notify();
                         }
+                        "n" | "escape" => {
+                            this.cancel_intent();
+                            this.focus_input(window, cx);
+                            cx.notify();
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
+                match key {
+                    "up" => {
+                        this.move_up();
                         cx.notify();
                     }
-                    "n" | "escape" => {
-                        this.cancel_intent();
-                        this.focus_input(window, cx);
+                    "down" => {
+                        this.move_down();
+                        cx.notify();
+                    }
+                    "escape" => {
+                        this.hide_and_restore(window, cx);
+                        cx.emit(BranchPopoverEvent::Dismiss);
+                        cx.notify();
+                    }
+                    "enter" => {
+                        if let Some(ev) = this.accept() {
+                            this.hide_and_restore(window, cx);
+                            cx.emit(ev);
+                            cx.notify();
+                        }
+                    }
+                    "delete" => {
+                        // Delete 键发起删除，但只进入确认态，不立即执行。
+                        if this.request_delete() {
+                            this.focus_confirm(window, cx);
+                        }
                         cx.notify();
                     }
                     _ => {}
                 }
-                return;
-            }
-            match key {
-                "up" => {
-                    this.move_up();
-                    cx.notify();
-                }
-                "down" => {
-                    this.move_down();
-                    cx.notify();
-                }
-                "escape" => {
-                    this.hide_and_restore(window, cx);
-                    cx.emit(BranchPopoverEvent::Dismiss);
-                    cx.notify();
-                }
-                "enter" => {
-                    if let Some(ev) = this.accept() {
-                        this.hide_and_restore(window, cx);
-                        cx.emit(ev);
-                        cx.notify();
-                    }
-                }
-                "delete" => {
-                    // Delete 键发起删除，但只进入确认态，不立即执行。
-                    if this.request_delete() {
-                        this.focus_confirm(window, cx);
-                    }
-                    cx.notify();
-                }
-                _ => {}
-            }
-        }));
+            }));
 
         if let Some(prompt) = confirm {
             card = card.child(
@@ -591,7 +597,8 @@ impl Render for BranchPopover {
                                     "branch-confirm-no",
                                     tr("Cancel", "取消"),
                                     ButtonVariant::Secondary,
-                                    window, cx,
+                                    window,
+                                    cx,
                                 )
                                 .on_click(cx.listener(
                                     |this, _, window, cx| {
@@ -606,7 +613,8 @@ impl Render for BranchPopover {
                                     "branch-confirm-yes",
                                     tr("Confirm", "确认"),
                                     ButtonVariant::Danger,
-                                    window, cx,
+                                    window,
+                                    cx,
                                 )
                                 .on_click(cx.listener(
                                     |this, _, window, cx| {
@@ -926,7 +934,10 @@ mod tests {
         p.branches = branches();
         p.intent = BranchIntent::ConfirmRebase("feature/login".into());
         let prompt = p.confirm_prompt().expect("rebase 确认必须有提示文案");
-        assert!(prompt.contains("Rebase"), "提示文案应明确指出变基: {prompt}");
+        assert!(
+            prompt.contains("Rebase"),
+            "提示文案应明确指出变基: {prompt}"
+        );
         assert_eq!(
             p.confirm_intent(),
             Some(BranchPopoverEvent::Rebase("feature/login".into()))

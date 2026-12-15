@@ -77,12 +77,16 @@ impl TagDialog {
     }
 
     pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Filter or type a new tag name…", "筛选或输入新标签名…")));
-        let message_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr(
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr("Filter or type a new tag name…", "筛选或输入新标签名…"))
+        });
+        let message_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr(
                 "Annotation message (empty for a lightweight tag)",
                 "附注消息（留空则为轻量标签）",
-            )));
+            ))
+        });
 
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| match event {
             InputEvent::Change => {
@@ -533,7 +537,8 @@ impl Render for TagDialog {
                                     "tag-confirm-no",
                                     tr("Cancel", "取消"),
                                     ButtonVariant::Secondary,
-                                    window, cx,
+                                    window,
+                                    cx,
                                 )
                                 .on_click(cx.listener(
                                     |this, _, window, cx| {
@@ -548,7 +553,8 @@ impl Render for TagDialog {
                                     "tag-confirm-yes",
                                     tr("Confirm", "确认"),
                                     ButtonVariant::Danger,
-                                    window, cx,
+                                    window,
+                                    cx,
                                 )
                                 .on_click(cx.listener(
                                     |this, _, window, cx| {

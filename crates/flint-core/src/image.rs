@@ -330,8 +330,10 @@ mod tests {
 
     #[test]
     fn probe_svg_attributes_and_view_box() {
-        let info = probe_image(br#"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80px"></svg>"#)
-            .expect("svg attrs");
+        let info = probe_image(
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80px"></svg>"#,
+        )
+        .expect("svg attrs");
         assert_eq!((info.width, info.height), (Some(120), Some(80)));
 
         let info = probe_image(

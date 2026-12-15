@@ -249,8 +249,12 @@ impl GitRepo {
             command: format!("git {}", args.join(" ")),
             success: output.status.success(),
             exit_code: output.status.code(),
-            stdout: String::from_utf8_lossy(&output.stdout).trim_end().to_string(),
-            stderr: String::from_utf8_lossy(&output.stderr).trim_end().to_string(),
+            stdout: String::from_utf8_lossy(&output.stdout)
+                .trim_end()
+                .to_string(),
+            stderr: String::from_utf8_lossy(&output.stderr)
+                .trim_end()
+                .to_string(),
             duration_ms: started.elapsed().as_millis() as u64,
         })
     }
@@ -273,10 +277,8 @@ mod tests {
     impl TempRepo {
         fn new(tag: &str) -> Self {
             let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-            let dir = std::env::temp_dir().join(format!(
-                "flint_actions_{tag}_{}_{n}",
-                std::process::id()
-            ));
+            let dir = std::env::temp_dir()
+                .join(format!("flint_actions_{tag}_{}_{n}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             let repo = Self { dir };
@@ -426,7 +428,11 @@ mod tests {
         r.git(&["commit", "-m", "init"]);
         // 直接造远程跟踪引用，不需要真实 remote。
         r.git(&["update-ref", "refs/remotes/origin/feature/x", "HEAD"]);
-        r.git(&["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/feature/x"]);
+        r.git(&[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/feature/x",
+        ]);
 
         let repo = r.open();
         let branches = repo.list_branches().unwrap();
@@ -523,7 +529,11 @@ mod tests {
 
         let repo = r.open();
         let out = repo.delete_branch("merged", false).unwrap();
-        assert!(out.success, "已合并分支用 -d 应成功，stderr: {}", out.stderr);
+        assert!(
+            out.success,
+            "已合并分支用 -d 应成功，stderr: {}",
+            out.stderr
+        );
     }
 
     #[test]
@@ -540,7 +550,9 @@ mod tests {
     fn run_logged_records_duration_and_command() {
         let r = TempRepo::new("logged");
         let repo = r.open();
-        let out = repo.run_logged(&["rev-parse", "--is-inside-work-tree"]).unwrap();
+        let out = repo
+            .run_logged(&["rev-parse", "--is-inside-work-tree"])
+            .unwrap();
         assert!(out.success);
         assert_eq!(out.stdout, "true");
         assert!(out.command.starts_with("git "));

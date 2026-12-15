@@ -1,5 +1,5 @@
-use crate::git::diff::{DiffHunk, DiffLineKind, FileDiff};
 use crate::error::{GitError, Result};
+use crate::git::diff::{DiffHunk, DiffLineKind, FileDiff};
 use std::collections::{BTreeMap, HashSet};
 
 /// 补丁合成方向。
@@ -451,12 +451,8 @@ index aaaaaaa..bbbbbbb 100644
 +b
 ";
         let diff = parse_unified_diff(raw).remove(0);
-        let patch = build_partial_patch(
-            &diff,
-            &select_entire_file(&diff),
-            PatchDirection::Forward,
-        )
-        .unwrap();
+        let patch = build_partial_patch(&diff, &select_entire_file(&diff), PatchDirection::Forward)
+            .unwrap();
         assert!(!patch.contains("index aaaaaaa"));
         assert!(!patch.contains("old mode"));
         assert!(patch.contains("--- a/x.rs"));
@@ -690,10 +686,16 @@ deleted file mode 100644
         let sel = select_by_file_lines(&diff, &HashSet::new(), &HashSet::from([2usize]));
         assert_eq!(sel.get(&0).unwrap(), &HashSet::from([0usize, 1, 2]));
         let patch = build_partial_patch(&diff, &sel, PatchDirection::Forward).unwrap();
-        assert!(patch.contains("-x\n\\ No newline at end of file\n+x\n+y\n"), "{patch}");
+        assert!(
+            patch.contains("-x\n\\ No newline at end of file\n+x\n+y\n"),
+            "{patch}"
+        );
         // Reverse（unstage/discard）同口径。
         let patch = build_partial_patch(&diff, &sel, PatchDirection::Reverse).unwrap();
-        assert!(patch.contains("-x\n\\ No newline at end of file\n+x\n+y\n"), "{patch}");
+        assert!(
+            patch.contains("-x\n\\ No newline at end of file\n+x\n+y\n"),
+            "{patch}"
+        );
     }
 
     /// 直接构造选中集绕过配对时，降级为上下文的行不得输出标记。

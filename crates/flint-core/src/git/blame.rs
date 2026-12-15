@@ -253,10 +253,7 @@ filename f.rs
     /// 长度既不是 40 也不是 64 的 hex 串不是记录头（内容行伪装）。
     #[test]
     fn rejects_non_oid_length_hex_headers() {
-        let sample = format!(
-            "{} 1 1 1\nauthor Mallory\nsummary fake\n",
-            "b".repeat(41)
-        );
+        let sample = format!("{} 1 1 1\nauthor Mallory\nsummary fake\n", "b".repeat(41));
         assert!(parse_blame_porcelain(&sample).is_empty());
     }
 
@@ -274,10 +271,8 @@ filename f.rs
     impl TempRepo {
         fn new(tag: &str) -> Self {
             let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-            let dir = std::env::temp_dir().join(format!(
-                "flint_blame_{tag}_{}_{n}",
-                std::process::id()
-            ));
+            let dir =
+                std::env::temp_dir().join(format!("flint_blame_{tag}_{}_{n}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             let repo = Self { dir };

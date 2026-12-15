@@ -277,8 +277,7 @@ pub fn detect_encoding(bytes: &[u8], forced: Option<&str>) -> DecodedText {
 
     // 非 UTF-8：交给 chardetng 推测。
     // 禁用 ISO-2022-JP：该编码会把普通 ASCII 文本误判成日文，对代码文件有害。
-    let mut detector =
-        chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
+    let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
     detector.feed(bytes, true);
     let guessed = detector.guess(None, chardetng::Utf8Detection::Allow);
     let (cow, _, had_errors) = guessed.decode(bytes);

@@ -32,10 +32,7 @@ impl TempRepo {
     /// `tag` 只影响目录名，便于失败时从错误信息里认出是哪个用例。
     pub fn new(tag: &str) -> Self {
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!(
-            "flint_test_{tag}_{}_{n}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("flint_test_{tag}_{}_{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp repo dir");
         let repo = Self { dir };
@@ -49,7 +46,8 @@ impl TempRepo {
 
     /// 跑一条 git 命令，失败即 panic（夹具自身不出错是用例的前提）。
     pub fn git(&self, args: &[&str]) {
-        self.try_git(args).unwrap_or_else(|e| panic!("git {args:?} failed: {e}"));
+        self.try_git(args)
+            .unwrap_or_else(|e| panic!("git {args:?} failed: {e}"));
     }
 
     /// 跑一条 git 命令并返回结果，不 panic。

@@ -52,9 +52,10 @@ impl DiffScope {
     }
     pub fn empty_text(self) -> &'static str {
         match self {
-            DiffScope::Uncommitted => {
-                crate::i18n::tr("No uncommitted changes in this file", "该文件暂无未提交差异")
-            }
+            DiffScope::Uncommitted => crate::i18n::tr(
+                "No uncommitted changes in this file",
+                "该文件暂无未提交差异",
+            ),
             DiffScope::Unstaged => crate::i18n::tr(
                 "No unstaged changes in this file",
                 "该文件工作区暂无未暂存差异",
@@ -984,7 +985,9 @@ impl StoreHandle {
                     cx.emit(RepoEvent::toast_success(msg));
                 }
                 DiscardOutcome::RestoredWithoutUndo => {
-                    cx.emit(RepoEvent::toast_success(format!("已丢弃 {path_for_undo} 全部改动")));
+                    cx.emit(RepoEvent::toast_success(format!(
+                        "已丢弃 {path_for_undo} 全部改动"
+                    )));
                 }
                 DiscardOutcome::DeletedUntracked => {
                     cx.emit(RepoEvent::toast_success(format!(
@@ -1313,7 +1316,9 @@ impl StoreHandle {
                 if outcome.success {
                     let handle = StoreHandle::from_store(store);
                     handle.refresh_branches(cx);
-                    cx.emit(RepoEvent::toast_success(format!("已切换至分支 {name_for_toast}")));
+                    cx.emit(RepoEvent::toast_success(format!(
+                        "已切换至分支 {name_for_toast}"
+                    )));
                 }
             },
         );
@@ -1329,7 +1334,9 @@ impl StoreHandle {
                 if outcome.success {
                     let handle = StoreHandle::from_store(store);
                     handle.refresh_branches(cx);
-                    cx.emit(RepoEvent::toast_success(format!("已切换至分支 {name_for_toast}")));
+                    cx.emit(RepoEvent::toast_success(format!(
+                        "已切换至分支 {name_for_toast}"
+                    )));
                 }
             },
         );
@@ -1375,7 +1382,9 @@ impl StoreHandle {
                 let handle = StoreHandle::from_store(store);
                 handle.refresh_branches(cx);
                 if outcome.success {
-                    cx.emit(RepoEvent::toast_success(format!("已合并 {target_for_toast}")));
+                    cx.emit(RepoEvent::toast_success(format!(
+                        "已合并 {target_for_toast}"
+                    )));
                 }
                 // 冲突时 intentionally 不弹「失败」语气的提示：底部状态栏会显示
                 // in_progress_op 横幅，那才是用户需要的下一步指引。
@@ -1393,7 +1402,9 @@ impl StoreHandle {
                 let handle = StoreHandle::from_store(store);
                 handle.refresh_branches(cx);
                 if outcome.success {
-                    cx.emit(RepoEvent::toast_success(format!("已变基到 {onto_for_toast}")));
+                    cx.emit(RepoEvent::toast_success(format!(
+                        "已变基到 {onto_for_toast}"
+                    )));
                 }
             },
         );
@@ -1530,7 +1541,9 @@ impl StoreHandle {
                 if outcome.success {
                     let handle = StoreHandle::from_store(store);
                     handle.refresh_tags(cx);
-                    cx.emit(RepoEvent::toast_success(format!("已创建标签 {name_for_toast}")));
+                    cx.emit(RepoEvent::toast_success(format!(
+                        "已创建标签 {name_for_toast}"
+                    )));
                 }
             },
         );
@@ -2326,7 +2339,9 @@ impl StoreHandle {
                             stderr: String::new(),
                             duration_ms,
                         }));
-                        cx.emit(RepoEvent::toast_success(format!("已解决 {path}（二进制二选一）")));
+                        cx.emit(RepoEvent::toast_success(format!(
+                            "已解决 {path}（二进制二选一）"
+                        )));
                     }
                     Err(err) => {
                         let msg = humanize_error(&err);
@@ -2390,8 +2405,8 @@ impl StoreHandle {
             |store, cx| {
                 StoreHandle::from_store(store).refresh_stashes(cx);
                 cx.emit(RepoEvent::toast_success(
-                        crate::i18n::tr("Stash created", "已创建 Stash").to_string(),
-                    ));
+                    crate::i18n::tr("Stash created", "已创建 Stash").to_string(),
+                ));
             },
         );
     }
@@ -2447,7 +2462,9 @@ impl StoreHandle {
             },
             move |store, cx| {
                 StoreHandle::from_store(store).refresh_stashes(cx);
-                cx.emit(RepoEvent::toast_success(format!("已删除 stash@{{{index}}}")));
+                cx.emit(RepoEvent::toast_success(format!(
+                    "已删除 stash@{{{index}}}"
+                )));
             },
         );
     }

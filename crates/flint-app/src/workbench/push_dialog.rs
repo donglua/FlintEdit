@@ -229,19 +229,23 @@ impl PushDialog {
             return Some(tr("Loading remotes…", "正在读取远端列表…").to_string());
         }
         if self.remotes.is_empty() {
-            return Some(tr(
-                "No remote configured; add a remote first",
-                "仓库没有配置远端，请先添加 remote",
-            )
-            .to_string());
+            return Some(
+                tr(
+                    "No remote configured; add a remote first",
+                    "仓库没有配置远端，请先添加 remote",
+                )
+                .to_string(),
+            );
         }
         let p = self.preview.as_ref()?;
         if p.remote.is_empty() {
-            return Some(tr(
-                "No remote configured; add a remote first",
-                "仓库没有配置远端，请先添加 remote",
-            )
-            .to_string());
+            return Some(
+                tr(
+                    "No remote configured; add a remote first",
+                    "仓库没有配置远端，请先添加 remote",
+                )
+                .to_string(),
+            );
         }
         if p.behind > 0 && !self.force_with_lease {
             return Some(if crate::i18n::is_zh() {
@@ -557,9 +561,9 @@ impl Render for PushDialog {
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
                     .child(tr(
-                    "Computing preview… (press F to refresh)",
-                    "正在计算预览…（按 F 联网刷新）",
-                )),
+                        "Computing preview… (press F to refresh)",
+                        "正在计算预览…（按 F 联网刷新）",
+                    )),
             );
         }
 
@@ -640,7 +644,8 @@ impl Render for PushDialog {
                         "push-refresh-btn",
                         tr("Refresh (F)", "联网刷新 (F)"),
                         ButtonVariant::Ghost,
-                        window, cx,
+                        window,
+                        cx,
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         let e = this.press_refresh();
@@ -839,7 +844,9 @@ mod tests {
         assert!(d.remotes_loaded);
         assert!(!d.remotes.is_empty());
         // 有远端且无预览时不该报「没有远端」。
-        assert!(!d.warning().is_some_and(|w| w.contains("No remote configured")));
+        assert!(!d
+            .warning()
+            .is_some_and(|w| w.contains("No remote configured")));
     }
 
     /// 切远端必须请求重算预览，否则界面停在「正在计算预览…」。
@@ -919,4 +926,3 @@ mod tests {
         assert!(!is_space_key("enter"));
     }
 }
-

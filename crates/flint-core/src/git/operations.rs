@@ -225,15 +225,16 @@ impl GitRepo {
         };
 
         // 去重：逐行比较，忽略行尾空白。
-        if existing
-            .lines()
-            .any(|line| line.trim_end() == trimmed)
-        {
+        if existing.lines().any(|line| line.trim_end() == trimmed) {
             return Ok(false);
         }
 
         // 探测 EOL：文件里出现过 `\r\n` 就沿用 CRLF。
-        let eol = if existing.contains("\r\n") { "\r\n" } else { "\n" };
+        let eol = if existing.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
 
         let mut next = existing;
         if !next.is_empty() && !next.ends_with('\n') {

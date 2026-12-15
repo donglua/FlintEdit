@@ -511,7 +511,7 @@ fn scan_hits(
                         match_length: matcher.match_len,
                         line_text: preview.clone(),
                     });
-                        if out.len() >= limit {
+                    if out.len() >= limit {
                         return true;
                     }
                     i += needle.len();
@@ -657,10 +657,8 @@ mod tests {
     impl TempDir {
         fn new(tag: &str) -> Self {
             let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-            let path = std::env::temp_dir().join(format!(
-                "flint_search_{tag}_{}_{n}",
-                std::process::id()
-            ));
+            let path =
+                std::env::temp_dir().join(format!("flint_search_{tag}_{}_{n}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path);
             std::fs::create_dir_all(&path).expect("create temp dir");
             Self { path }
@@ -872,7 +870,10 @@ mod tests {
         let second = eng
             .search(&SearchQuery::new("needle"), &CancelToken::new())
             .unwrap();
-        assert_eq!(first.matches, second.matches, "并行分片后必须重排成稳定顺序");
+        assert_eq!(
+            first.matches, second.matches,
+            "并行分片后必须重排成稳定顺序"
+        );
         assert_eq!(first.matches.len(), 16);
     }
 
@@ -905,11 +906,7 @@ mod tests {
 
         // 新增文件后，未作废的索引不应看到它。
         dir.write("b.rs", "needle\n");
-        assert_eq!(
-            eng.files(),
-            first,
-            "TTL 内应复用缓存，而不是每次重新扫描"
-        );
+        assert_eq!(eng.files(), first, "TTL 内应复用缓存，而不是每次重新扫描");
 
         eng.invalidate_index();
         let refreshed = eng.files();

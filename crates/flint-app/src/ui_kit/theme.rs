@@ -1173,7 +1173,10 @@ mod tests {
     #[allow(clippy::assertions_on_constants)]
     fn design_tokens_form_ordered_scales() {
         // 圆角阶梯严格递增（外层 ≥ 内层的前提）。
-        assert_eq!([RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_XL], [5., 7., 10., 14.]);
+        assert_eq!(
+            [RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_XL],
+            [5., 7., 10., 14.]
+        );
         assert_eq!(
             [SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, SPACE_6],
             [4., 8., 12., 16., 20., 24.]
@@ -1892,8 +1895,8 @@ mod tests {
     #[test]
     fn syntax_colors_pass_wcag_aa() {
         let dark = [
-            "#bb9af7", "#cf8e6d", "#6aab73", "#2aacb8", "#56a8f5", "#c77dbb", "#8b9099", "#b3ae60", "#d5b778",
-            "#bcbec4", "#dfe1e5",
+            "#bb9af7", "#cf8e6d", "#6aab73", "#2aacb8", "#56a8f5", "#c77dbb", "#8b9099", "#b3ae60",
+            "#d5b778", "#bcbec4", "#dfe1e5",
         ];
         for color in dark {
             assert!(

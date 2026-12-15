@@ -190,7 +190,12 @@ impl FlintButton {
         // 禁用态统一灰底，不保留主/危险实底，避免「看起来能点」。
         if self.disabled {
             button = button.bg(palette.surface_hover);
-        } else if self.active && matches!(self.variant, ButtonVariant::Ghost | ButtonVariant::Secondary) {
+        } else if self.active
+            && matches!(
+                self.variant,
+                ButtonVariant::Ghost | ButtonVariant::Secondary
+            )
+        {
             button = button.bg(palette.selection_bg);
         } else if let Some(bg) = style.bg {
             button = button.bg(bg);
@@ -200,7 +205,12 @@ impl FlintButton {
         }
         let text_color = if self.disabled {
             palette.text_muted
-        } else if self.active && matches!(self.variant, ButtonVariant::Ghost | ButtonVariant::Secondary) {
+        } else if self.active
+            && matches!(
+                self.variant,
+                ButtonVariant::Ghost | ButtonVariant::Secondary
+            )
+        {
             palette.text
         } else if self.muted {
             palette.text_secondary
@@ -219,13 +229,21 @@ impl FlintButton {
                 button = button
                     .h(px(20.))
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()));
-                button = if icon_only { button.w(px(22.)) } else { button.px_2() };
+                button = if icon_only {
+                    button.w(px(22.))
+                } else {
+                    button.px_2()
+                };
             }
             ButtonSize::Sm => {
                 button = button
                     .h(px(24.))
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()));
-                button = if icon_only { button.w(px(26.)) } else { button.px_2p5() };
+                button = if icon_only {
+                    button.w(px(26.))
+                } else {
+                    button.px_2p5()
+                };
             }
             // 对话框按钮：28px 高、最小宽 76px（短标签也不显局促），
             // 半粗字重标出默认/危险动作，与 macOS 告警框一致。
@@ -243,7 +261,11 @@ impl FlintButton {
         }
         if !self.disabled {
             button = button.cursor_pointer();
-            let hover_bg = if self.active && matches!(self.variant, ButtonVariant::Ghost | ButtonVariant::Secondary) {
+            let hover_bg = if self.active
+                && matches!(
+                    self.variant,
+                    ButtonVariant::Ghost | ButtonVariant::Secondary
+                ) {
                 Some(palette.surface_active)
             } else {
                 style.hover_bg

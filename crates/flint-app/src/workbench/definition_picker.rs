@@ -150,8 +150,9 @@ pub fn file_uri(path: &Path) -> String {
     out.push_str("file://");
     for byte in raw.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b':' | b'.' | b'-' | b'_'
-            | b'~' => out.push(byte as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b':' | b'.' | b'-' | b'_' | b'~' => {
+                out.push(byte as char)
+            }
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -759,10 +760,7 @@ mod tests {
     #[test]
     fn hover_query_hits_index_and_misses_cleanly() {
         // 真实索引 + 真实文件：hover 命中与否以索引内容为准。
-        let root = std::env::temp_dir().join(format!(
-            "flint-hover-test-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("flint-hover-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("a.rs"), "pub fn alpha() {}\n").unwrap();

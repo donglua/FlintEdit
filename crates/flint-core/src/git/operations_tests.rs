@@ -59,10 +59,7 @@ mod tests {
         let repo = r.open();
         let status = repo.status().unwrap();
         assert_eq!(status.in_progress_op, Some(InProgressOp::Merge));
-        assert!(
-            status.conflicted_count() > 0,
-            "应至少有一个冲突文件"
-        );
+        assert!(status.conflicted_count() > 0, "应至少有一个冲突文件");
 
         // 解决**所有**冲突文件并 add。夹具只制造了一个冲突文件，但这里按
         // 实际冲突列表逐个覆盖，避免夹具日后扩展时测试静默失效。
@@ -88,7 +85,9 @@ mod tests {
             "continue 完成后不应残留进行中状态"
         );
         // 合并提交应有两个父提交
-        let parents = r.try_git(&["rev-list", "--parents", "-n", "1", "HEAD"]).unwrap();
+        let parents = r
+            .try_git(&["rev-list", "--parents", "-n", "1", "HEAD"])
+            .unwrap();
         assert_eq!(
             parents.split_whitespace().count(),
             3,
@@ -295,10 +294,7 @@ mod tests {
         let repo = r.open();
         let with_m = repo.revert_commit(&merge_oid, true).unwrap();
         assert!(with_m.success, "带 -m 1 应成功: {}", with_m.stderr);
-        assert!(
-            r.read("b.txt").is_none(),
-            "revert 合并后侧支文件应被移除"
-        );
+        assert!(r.read("b.txt").is_none(), "revert 合并后侧支文件应被移除");
     }
 
     /// 两个父提交都有实质改动时，不带 `-m` 必须失败。
@@ -365,7 +361,11 @@ mod tests {
         repo.reset_to_commit(&first, ResetMode::Mixed).unwrap();
 
         let status = repo.status().unwrap();
-        assert_eq!(r.read("a.txt").as_deref(), Some("two\n"), "mixed 保留工作区");
+        assert_eq!(
+            r.read("a.txt").as_deref(),
+            Some("two\n"),
+            "mixed 保留工作区"
+        );
         assert!(
             status.entries.iter().all(|e| !e.has_staged_changes()),
             "mixed 后不应有暂存改动: {:?}",
@@ -383,7 +383,11 @@ mod tests {
         let repo = r.open();
         repo.reset_to_commit(&first, ResetMode::Hard).unwrap();
 
-        assert_eq!(r.read("a.txt").as_deref(), Some("one\n"), "hard 应丢弃工作区");
+        assert_eq!(
+            r.read("a.txt").as_deref(),
+            Some("one\n"),
+            "hard 应丢弃工作区"
+        );
         assert!(repo.status().unwrap().is_clean());
     }
 

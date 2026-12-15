@@ -268,9 +268,12 @@ fn is_git_state_path(rel: &str) -> bool {
         ".git/refs",
         ".git/packed-refs",
     ];
-    WATCHED
-        .iter()
-        .any(|p| rel == *p || rel.strip_prefix(p).is_some_and(|rest| rest.starts_with('/')))
+    WATCHED.iter().any(|p| {
+        rel == *p
+            || rel
+                .strip_prefix(p)
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
 }
 
 /// 是否为 git 的临时锁文件（`.git/index.lock`、`.git/refs/heads/main.lock` 等）。
@@ -314,10 +317,7 @@ fn is_noise(rel: &str) -> bool {
 
     // 编辑器临时文件。
     let name = rel.rsplit('/').next().unwrap_or(rel);
-    name.ends_with('~')
-        || name.ends_with(".swp")
-        || name.ends_with(".tmp")
-        || name == ".DS_Store"
+    name.ends_with('~') || name.ends_with(".swp") || name.ends_with(".tmp") || name == ".DS_Store"
 }
 
 #[cfg(test)]
@@ -500,7 +500,11 @@ mod tests {
             "锁文件不应被当成 git 状态变更 -> {:?}",
             batch
         );
-        assert!(batch.paths.is_empty(), "锁文件不应进入 paths -> {:?}", batch);
+        assert!(
+            batch.paths.is_empty(),
+            "锁文件不应进入 paths -> {:?}",
+            batch
+        );
         assert!(batch.is_empty(), "整批应当是空的");
     }
 

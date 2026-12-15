@@ -62,7 +62,12 @@ impl QuickOpen {
     }
 
     pub fn with_window(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Type a path to fuzzy-search files…", "输入路径模糊搜索文件…")));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr(
+                "Type a path to fuzzy-search files…",
+                "输入路径模糊搜索文件…",
+            ))
+        });
         cx.subscribe(&input, |this, state, event: &InputEvent, cx| match event {
             InputEvent::Change => {
                 let q = state.read(cx).value().to_string();

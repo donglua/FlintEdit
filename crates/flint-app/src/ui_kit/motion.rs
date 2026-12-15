@@ -97,9 +97,11 @@ pub fn fade_in(
         .h_full()
         .flex_shrink_0()
         .child(content)
-        .with_animation(id, Animation::new(duration).with_easing(ease_out_cubic), |el, t| {
-            el.opacity(t)
-        })
+        .with_animation(
+            id,
+            Animation::new(duration).with_easing(ease_out_cubic),
+            |el, t| el.opacity(t),
+        )
         .into_any_element()
 }
 
@@ -117,8 +119,11 @@ pub fn selection_transition(
     // 时速度连续。临界阻尼、无过冲，约 120ms 落定。
     el.with_spring(
         ElementId::Name(SharedString::from(format!("{}-sel", id.into()))),
-        SpringAnimation::new(SpringConfig::new(900.0, 60.0, 1.0))
-            .to(if active { 1.0f32 } else { 0.0f32 }),
+        SpringAnimation::new(SpringConfig::new(900.0, 60.0, 1.0)).to(if active {
+            1.0f32
+        } else {
+            0.0f32
+        }),
         move |el, t| el.bg(mix(inactive_bg, active_bg, t)),
     )
     .into_any_element()

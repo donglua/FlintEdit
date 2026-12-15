@@ -18,15 +18,17 @@ pub mod status;
 pub mod tag;
 
 pub use actions::{BranchEntry, CommandOutcome};
-pub use align::{align_file_diff, inline_spans, AlignedDiffRow, AlignedRowKind, AlignedSideCell, InlineSpan};
+pub use align::{
+    align_file_diff, inline_spans, AlignedDiffRow, AlignedRowKind, AlignedSideCell, InlineSpan,
+};
 pub use blame::{parse_blame_porcelain, BlameLine};
+pub use diff::{parse_unified_diff, DiffHunk, DiffLine, DiffLineKind, FileDiff};
 pub use history::{assign_lanes, parse_log_output, GraphEdge, GraphRow, HistoryPage, RawCommit};
 pub use merge::{build_merge_regions, ConflictResolution, MergeFile, MergeRegion, MergeRegionKind};
 pub use operations::ResetMode;
-pub use diff::{parse_unified_diff, DiffHunk, DiffLine, DiffLineKind, FileDiff};
 pub use patch::{
-    build_partial_patch, select_by_file_lines, select_entire_file, select_entire_hunk, LineSelection,
-    PatchDirection,
+    build_partial_patch, select_by_file_lines, select_entire_file, select_entire_hunk,
+    LineSelection, PatchDirection,
 };
 pub use push::{PullStrategy, PushOptions, PushPreview, RemoteInfo};
 pub use repo::{literal_pathspec, resolve_git_program, GitRepo, StagedDiff};

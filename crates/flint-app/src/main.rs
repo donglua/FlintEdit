@@ -322,15 +322,14 @@ fn spawn_startup_prefetch(
             }
             dirs
         } else {
-                let restore =
-                    flint_app::window_manager::restorable_repo_paths(&result.saved, |path| {
-                        path.is_dir()
-                    });
-                if restore.is_empty() {
-                    Vec::new()
-                } else {
-                    restore.into_iter().map(|path| (path, false)).collect()
-                }
+            let restore = flint_app::window_manager::restorable_repo_paths(&result.saved, |path| {
+                path.is_dir()
+            });
+            if restore.is_empty() {
+                Vec::new()
+            } else {
+                restore.into_iter().map(|path| (path, false)).collect()
+            }
         };
 
         for (path, open_untitled) in targets {
@@ -640,8 +639,10 @@ fn finish_plain_window(
         .push(view.downgrade());
     let rt_ev = runtime.clone();
     window
-        .subscribe(&view, cx, move |_, event: &WorkbenchEvent, window, cx| {
-            match event {
+        .subscribe(
+            &view,
+            cx,
+            move |_, event: &WorkbenchEvent, window, cx| match event {
                 WorkbenchEvent::OpenRepo(path) => {
                     open_repo_window(path.clone(), rt_ev.clone(), cx, false, None);
                 }
@@ -660,8 +661,8 @@ fn finish_plain_window(
                     rt_ev.flush_all(cx);
                     cx.quit();
                 }
-            }
-        })
+            },
+        )
         .detach();
     let rt_close = runtime.clone();
     let view_close = view.clone();
@@ -787,7 +788,6 @@ fn init_repo_then_open(
     })
     .detach();
 }
-
 
 /// 系统打开事件的目标分流：目录按项目打开，文件按单文件打开。
 fn open_system_path(path: PathBuf, runtime: Rc<AppRuntime>, cx: &mut App) {
@@ -1164,7 +1164,6 @@ mod key_binding_tests {
         assert_eq!(path_from_open_url("file://otherhost/x"), None);
         assert_eq!(path_from_open_url("file://"), None);
     }
-
 }
 
 // 退出刷盘逻辑已接入 `AppRuntime::flush_all`、`window.on_window_should_close`
