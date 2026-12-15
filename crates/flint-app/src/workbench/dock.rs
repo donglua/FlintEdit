@@ -43,6 +43,21 @@ use crate::workbench::tag_dialog::{TagDialog as TagDialogModal, TagDialogEvent};
 
 /// 左侧栏宽度（逻辑像素）。Darcula 的默认观感约 240，够放两级目录。
 pub const LEFT_DOCK_WIDTH: Pixels = px(240.);
+/// 左侧栏拖拽下限：再窄文件名与提交面板按钮就挤成一团。
+pub const LEFT_DOCK_MIN_WIDTH: Pixels = px(180.);
+/// 左侧栏拖拽上限：再宽主区被挤掉；小窗口另按窗宽一半收紧。
+pub const LEFT_DOCK_MAX_WIDTH: Pixels = px(480.);
+
+/// 左侧栏宽度钳制：`[180, min(480, 窗宽一半)]`。
+///
+/// Dock 组件只保证通用最小尺寸（100px）、没有最大宽度，拖拽可以把
+/// 左栏拉到几乎占满窗口。窗宽一半的比例上限保证小窗口下主区至少
+/// 留一半；窗口极窄时上限不低于下限，钳制区间始终非空。
+fn clamp_left_dock_width(width: Pixels, window_width: Pixels) -> Pixels {
+    let max = (f32::from(window_width) * 0.5)
+        .clamp(f32::from(LEFT_DOCK_MIN_WIDTH), f32::from(LEFT_DOCK_MAX_WIDTH));
+    px(f32::from(width).clamp(f32::from(LEFT_DOCK_MIN_WIDTH), max))
+}
 /// 底栏默认高度。Git 命令日志一行约 20px，8 行是「一眼能看出是 hook 挂了」的量。
 pub const BOTTOM_DOCK_HEIGHT: Pixels = px(160.);
 /// 拓扑图每页提交条数。
@@ -429,6 +444,15 @@ impl Workbench {
     }
 
     fn bind_subscriptions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 左栏宽度上限：拖拽结束 / 窗口缩放触发布局事件时兜底钳制
+        // （拖拽过程中的实时钳制在根节点 mouse_move）。
+        let dock_area = self.dock_area.clone();
+        cx.subscribe_in(&dock_area, window, |this, _, event: &DockEvent, window, cx| {
+            if matches!(event, DockEvent::LayoutChanged) {
+                this.clamp_left_dock(window, cx);
+            }
+        })
+        .detach();
         // 监听 RepoStore 状态变化：同步 EditableDiff 与窗口标题。
         let repo_store_for_obs = self.repo_store.clone();
         cx.observe_in(&repo_store_for_obs, window, |this, store, window, cx| {
@@ -2446,6 +2470,28 @@ impl Workbench {
         if closed_history || closed_more || closed_encoding || closed_scope {
             cx.notify();
         }
+    }
+
+    /// 把左栏宽度钳回 `[LEFT_DOCK_MIN_WIDTH, LEFT_DOCK_MAX_WIDTH]`
+    /// （小窗口再按窗宽一半收紧，见 `clamp_left_dock_width`）。
+    ///
+    /// 拖拽分隔条时 Dock 组件按指针直接改尺寸、不发布局事件，
+    /// 因此根节点 `mouse_move` 里实时钳制；拖拽结束与窗口缩放后
+    /// 的布局事件再兜底一次。宽度已在区间内时不写、不通知。
+    fn clamp_left_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.left_open {
+            return;
+        }
+        let window_width = window.bounds().size.width;
+        self.dock_area.update(cx, |area, cx| {
+            let Some(width) = area.dock_size(DockPlacement::Left) else {
+                return;
+            };
+            let clamped = clamp_left_dock_width(width, window_width);
+            if clamped != width {
+                area.set_dock_size(DockPlacement::Left, clamped, window, cx);
+            }
+        });
     }
 
     /// 构造并挂载全局搜索面板（`Cmd+Shift+F`）。
@@ -4495,6 +4541,11 @@ impl Render for Workbench {
                     this.close_dropdown_menus(cx);
                 }),
             )
+            // 左栏分隔条拖拽不发布局事件，移动中实时钳制宽度；
+            // 未拖拽时宽度在区间内，检查即返回，无额外开销。
+            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, window, cx| {
+                this.clamp_left_dock(window, cx);
+            }))
             // ---- 全局 Action 分发 ----
             .on_action(cx.listener(|this, _: &FindInFiles, window, cx| {
                 this.open_find_in_files(window, cx);
@@ -5392,6 +5443,20 @@ mod tests {
         assert!(LEFT_DOCK_WIDTH > px(120.), "左栏不能窄到看不见文件名");
         assert!(LEFT_DOCK_WIDTH < px(600.), "左栏不能宽到挤掉主区");
         assert!(BOTTOM_DOCK_HEIGHT > px(80.), "底栏至少要能看几行日志");
+    }
+
+    /// 左栏钳制：下限 180、上限 480，小窗口按窗宽一半收紧，
+    /// 极窄窗口上限不低于下限。
+    #[test]
+    fn left_dock_width_is_clamped() {
+        let wide = px(1600.);
+        assert_eq!(clamp_left_dock_width(px(100.), wide), LEFT_DOCK_MIN_WIDTH);
+        assert_eq!(clamp_left_dock_width(px(900.), wide), LEFT_DOCK_MAX_WIDTH);
+        assert_eq!(clamp_left_dock_width(LEFT_DOCK_WIDTH, wide), LEFT_DOCK_WIDTH);
+        // 800px 窗口：上限收紧到窗宽一半 400。
+        assert_eq!(clamp_left_dock_width(px(900.), px(800.)), px(400.));
+        // 300px 窗口：上限不低于下限，区间非空。
+        assert_eq!(clamp_left_dock_width(px(900.), px(300.)), LEFT_DOCK_MIN_WIDTH);
     }
 
     /// 目录选择器失败必须给出可操作的信息，不能是个「失败了」。
