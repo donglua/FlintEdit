@@ -303,6 +303,27 @@ pub fn welcome_recent_files(recent: &[String], limit: usize) -> Vec<String> {
         .collect()
 }
 
+/// 欢迎页 Logo：直接嵌入仓库内的正式应用图标（128px PNG，
+/// 与打包图标同一文件），不另行绘制近似标记，避免两处形象漂移。
+/// 显示尺寸 64px 时 128px 源图在 2x 屏上仍为逐像素对应。
+const WELCOME_LOGO_PNG: &[u8] = include_bytes!("../../../../assets/icons/128x128.png");
+
+/// 欢迎页 Logo 图片：进程内只构造一次，固定 ID 让 GPUI 资产
+/// 缓存跨渲染命中已解码结果。
+fn welcome_logo() -> Arc<Image> {
+    static LOGO: std::sync::OnceLock<Arc<Image>> = std::sync::OnceLock::new();
+    LOGO.get_or_init(|| {
+        Arc::new(Image {
+            format: ImageFormat::Png,
+            bytes: WELCOME_LOGO_PNG.to_vec(),
+            // 与其它图片的字节派生 ID 区分的固定值即可：
+            // 本图字节恒定，不存在换图后 ID 不变的问题。
+            id: 0x464c_494e_544c_4f47,
+        })
+    })
+    .clone()
+}
+
 /// 键帽标签序列：主修饰键 + 其余按键逐个成帽（如 `Ctrl` `Shift` `F`）。
 pub fn kbd_labels(modifier: &str, keys: &[&str]) -> Vec<String> {
     let mut labels = vec![modifier.to_string()];
@@ -443,8 +464,6 @@ pub struct TabHost {
     md_split_geometry: SplitGeometry,
     /// Markdown 预览列的滚动句柄（切换模式不丢位置）。
     md_scroll: ScrollHandle,
-    /// Markdown 预览文本选区（拖拽选中、Cmd/Ctrl+C 复制）。
-    md_selection: super::markdown_preview::MdSelection,
     /// TabBar 横向滚动句柄：Tab 多到溢出时横向滚动而不是硬截断。
     tab_scroll: ScrollHandle,
     /// 上一帧激活 Tab 的标识（是否 Diff 页 + 文件路径），用于只在
@@ -619,7 +638,6 @@ impl TabHost {
             md_split_dragging: false,
             md_split_geometry: SplitGeometry::new(),
             md_scroll: ScrollHandle::new(),
-            md_selection: super::markdown_preview::MdSelection::new(cx.focus_handle()),
             tab_scroll: ScrollHandle::new(),
             last_active_key: None,
             last_tab_overflow: false,
@@ -2926,56 +2944,10 @@ impl TabHost {
                 .child(label)
         };
 
-        // Logo 标记：强调色圆角方块 + 字母与三枚火花圆点，
-        // 与应用图标同一构图语言（深色底上的火花在浅色下改
-        // 用强调底保证对比）。
-        let logo = div()
-            .relative()
-            .w(px(56.))
-            .h(px(56.))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(theme::RADIUS_XL))
-            .bg(colors.accent)
-            .child(
-                div()
-                    .text_size(px(28.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(colors.accent_fg)
-                    .child("F"),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(px(7.))
-                    .right(px(7.))
-                    .w(px(6.))
-                    .h(px(6.))
-                    .rounded_full()
-                    .bg(rgb(0xff8a3d)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(px(13.))
-                    .right(px(15.))
-                    .w(px(5.))
-                    .h(px(5.))
-                    .rounded_full()
-                    .bg(rgb(0xffb03d)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(px(19.))
-                    .right(px(22.))
-                    .w(px(4.))
-                    .h(px(4.))
-                    .rounded_full()
-                    .bg(rgb(0xffd23d)),
-            );
+        // Logo：正式应用图标本身（深色圆角底自带对比，
+        // 深浅主题下同一形象）。图标四周留有透明边距，
+        // 显示盒取 64px 使可见图形与标题行高相称。
+        let logo = img(welcome_logo()).w(px(64.)).h(px(64.)).flex_shrink_0();
 
         let header = div()
             .flex()
@@ -4194,11 +4166,6 @@ impl Render for TabHost {
                                     host.open_markdown_link(&url, window, cx);
                                 });
                             });
-                        let notify_weak = cx.weak_entity();
-                        let on_notify: super::markdown_preview::NotifyHandler =
-                            std::rc::Rc::new(move |_, cx| {
-                                let _ = notify_weak.update(cx, |_, cx| cx.notify());
-                            });
                         let preview = super::markdown_preview::render_preview(
                             &text,
                             &colors,
@@ -4206,8 +4173,6 @@ impl Render for TabHost {
                             &self.md_scroll,
                             base_dir.as_deref(),
                             Some(&on_link),
-                            &self.md_selection,
-                            &on_notify,
                         );
                         if mode == super::markdown_preview::MdMode::Preview {
                             div()
@@ -4846,6 +4811,19 @@ mod tests {
             welcome_recent_files(&recent, 2),
             vec!["src/main.rs".to_string(), "README.md".to_string()]
         );
+    }
+
+    #[test]
+    fn welcome_logo_embeds_formal_app_icon_png() {
+        // 嵌入的必须是正式图标 PNG 本体：签名正确且非空，
+        // 防止资源路径漂移后静默换成占位图。
+        assert!(WELCOME_LOGO_PNG.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(WELCOME_LOGO_PNG.len() > 1024);
+        let logo = welcome_logo();
+        assert_eq!(logo.format, ImageFormat::Png);
+        assert_eq!(logo.bytes, WELCOME_LOGO_PNG);
+        // 跨调用同一实例，资产缓存 ID 稳定。
+        assert!(Arc::ptr_eq(&logo, &welcome_logo()));
     }
 
     #[test]
