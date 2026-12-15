@@ -575,7 +575,10 @@ fn render_tree_row(
     line.child(
         div()
             .flex_1()
+            .min_w_0()
             .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
             .text_size(px(crate::ui_kit::theme::ui_font_size()))
             .font_weight(if is_dir && !is_hidden {
                 FontWeight::MEDIUM
