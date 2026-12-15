@@ -4,6 +4,9 @@
 
 ### Added
 
+- **JSON5 语法高亮**：`.json5` 按 JavaScript grammar 上色
+  （注释、单引号字符串、无引号键与尾随逗号均可解析），
+  文件树徽标与 `.json` / `.jsonc` 一致。
 - **顶部栏项目下拉菜单**：点击项目名展开菜单——Open… /
   New Window（带快捷键标注）、最近项目列表（当前项目打勾，
   父目录短标签区分同名项目）、Open in New Window 列表；
