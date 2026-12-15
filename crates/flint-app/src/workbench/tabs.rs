@@ -443,6 +443,8 @@ pub struct TabHost {
     md_split_geometry: SplitGeometry,
     /// Markdown 预览列的滚动句柄（切换模式不丢位置）。
     md_scroll: ScrollHandle,
+    /// Markdown 预览文本选区（拖拽选中、Cmd/Ctrl+C 复制）。
+    md_selection: super::markdown_preview::MdSelection,
     /// TabBar 横向滚动句柄：Tab 多到溢出时横向滚动而不是硬截断。
     tab_scroll: ScrollHandle,
     /// 上一帧激活 Tab 的标识（是否 Diff 页 + 文件路径），用于只在
@@ -617,6 +619,7 @@ impl TabHost {
             md_split_dragging: false,
             md_split_geometry: SplitGeometry::new(),
             md_scroll: ScrollHandle::new(),
+            md_selection: super::markdown_preview::MdSelection::new(cx.focus_handle()),
             tab_scroll: ScrollHandle::new(),
             last_active_key: None,
             last_tab_overflow: false,
@@ -4191,6 +4194,11 @@ impl Render for TabHost {
                                     host.open_markdown_link(&url, window, cx);
                                 });
                             });
+                        let notify_weak = cx.weak_entity();
+                        let on_notify: super::markdown_preview::NotifyHandler =
+                            std::rc::Rc::new(move |_, cx| {
+                                let _ = notify_weak.update(cx, |_, cx| cx.notify());
+                            });
                         let preview = super::markdown_preview::render_preview(
                             &text,
                             &colors,
@@ -4198,6 +4206,8 @@ impl Render for TabHost {
                             &self.md_scroll,
                             base_dir.as_deref(),
                             Some(&on_link),
+                            &self.md_selection,
+                            &on_notify,
                         );
                         if mode == super::markdown_preview::MdMode::Preview {
                             div()

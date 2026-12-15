@@ -11,6 +11,9 @@
 //! 当前文档目录解析，锚点定位到对应标题行），http/https/mailto
 //! 交系统默认程序打开，其余 scheme 不执行、只提示。
 
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
@@ -59,6 +62,198 @@ pub const MAX_PREVIEW_BYTES: usize = 1024 * 1024;
 
 /// 预览链接点击回调：参数为链接原始地址，解析与打开由宿主负责。
 pub type LinkHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+/// 选区变化后请求宿主重渲染的回调。
+pub type NotifyHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Markdown 预览的文本选区状态，由 TabHost 持有。
+///
+/// 预览按块渲染、没有统一文本模型，选区因此建在「纯文本投影」
+/// 上：每次渲染把各文本段（标题 / 段落 / 列表项 / 表格单元 /
+/// 代码行）按文档顺序拼成一份纯文本，段间以换行分隔；选区是
+/// 投影上的字节区间，拖拽命中段内偏移后换算到投影坐标，
+/// 跨段拖拽与复制都只处理这一份投影。源码变化（分屏编辑）
+/// 时投影失效，选区一并清除，避免旧偏移指到新文本。
+#[derive(Clone)]
+pub struct MdSelection {
+    inner: Rc<RefCell<MdSelectionInner>>,
+    focus: FocusHandle,
+}
+
+#[derive(Default)]
+struct MdSelectionInner {
+    anchor: Option<usize>,
+    head: Option<usize>,
+    dragging: bool,
+    plain: String,
+    source_hash: u64,
+}
+
+impl MdSelection {
+    pub fn new(focus: FocusHandle) -> Self {
+        Self {
+            inner: Rc::new(RefCell::new(MdSelectionInner::default())),
+            focus,
+        }
+    }
+
+    /// 一帧渲染开始：重建纯文本投影；源码变了则清选区。
+    fn begin_render(&self, source: &str) {
+        let mut hasher = DefaultHasher::new();
+        source.hash(&mut hasher);
+        let hash = hasher.finish();
+        let mut inner = self.inner.borrow_mut();
+        if inner.source_hash != hash {
+            inner.source_hash = hash;
+            inner.anchor = None;
+            inner.head = None;
+            inner.dragging = false;
+        }
+        inner.plain.clear();
+    }
+
+    /// 注册一个文本段，返回它在投影中的起始字节偏移。
+    fn register(&self, text: &str) -> usize {
+        let mut inner = self.inner.borrow_mut();
+        if !inner.plain.is_empty() {
+            inner.plain.push('\n');
+        }
+        let start = inner.plain.len();
+        inner.plain.push_str(text);
+        start
+    }
+
+    /// 当前选区（投影字节区间，已排序）；无选区或空选区为 `None`。
+    fn range(&self) -> Option<Range<usize>> {
+        let inner = self.inner.borrow();
+        match (inner.anchor, inner.head) {
+            (Some(a), Some(h)) if a != h => Some(a.min(h)..a.max(h)),
+            _ => None,
+        }
+    }
+
+    fn selected_text(&self) -> Option<String> {
+        let range = self.range()?;
+        let inner = self.inner.borrow();
+        slice_on_char_boundaries(&inner.plain, range).map(str::to_string)
+    }
+
+    fn select_all(&self) {
+        let mut inner = self.inner.borrow_mut();
+        inner.anchor = Some(0);
+        inner.head = Some(inner.plain.len());
+    }
+
+    fn clear(&self) {
+        let mut inner = self.inner.borrow_mut();
+        inner.anchor = None;
+        inner.head = None;
+        inner.dragging = false;
+    }
+}
+
+/// 按字符边界夹取切片：区间越界或落在多字节字符中间时收拢到
+/// 最近的合法边界，绝不 panic。
+fn slice_on_char_boundaries(text: &str, range: Range<usize>) -> Option<&str> {
+    let mut start = range.start.min(text.len());
+    let mut end = range.end.min(text.len());
+    while start > 0 && !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    while end > start && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (end > start).then(|| &text[start..end])
+}
+
+/// 双击选词：`index` 附近的连续字母数字 / 下划线 / CJK 字符段。
+/// 落在空白或标点上时只选该字符本身。
+fn word_range(text: &str, index: usize) -> Range<usize> {
+    let index = index.min(text.len());
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut start = index;
+    while start > 0 {
+        let prev = text[..start].chars().next_back().unwrap();
+        if !is_word(prev) {
+            break;
+        }
+        start -= prev.len_utf8();
+    }
+    let mut end = index;
+    while end < text.len() {
+        let next = text[end..].chars().next().unwrap();
+        if !is_word(next) {
+            break;
+        }
+        end += next.len_utf8();
+    }
+    if start == end {
+        // 点击落在标点 / 空白：选该字符（行尾则选前一字符）。
+        if end < text.len() {
+            end += text[end..].chars().next().unwrap().len_utf8();
+        } else if start > 0 {
+            start -= text[..start].chars().next_back().unwrap().len_utf8();
+        }
+    }
+    start..end
+}
+
+/// 把选区背景叠进既有高亮：`StyledText` 要求区间升序不重叠，
+/// 因此按选区边界切分既有区间，选区内覆盖背景色、其余样式保留。
+fn apply_selection_highlight(
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+    selection: Range<usize>,
+    bg: Hsla,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    if selection.is_empty() {
+        return highlights;
+    }
+    let mut points: Vec<usize> = vec![selection.start, selection.end];
+    for (range, _) in &highlights {
+        points.push(range.start);
+        points.push(range.end);
+    }
+    points.sort_unstable();
+    points.dedup();
+    let mut out = Vec::new();
+    for pair in points.windows(2) {
+        let (start, end) = (pair[0], pair[1]);
+        if start >= end {
+            continue;
+        }
+        let base = highlights
+            .iter()
+            .find(|(range, _)| range.start <= start && end <= range.end)
+            .map(|(_, style)| *style);
+        let in_selection = selection.start <= start && end <= selection.end;
+        match (base, in_selection) {
+            (Some(mut style), true) => {
+                style.background_color = Some(bg);
+                out.push((start..end, style));
+            }
+            (Some(style), false) => out.push((start..end, style)),
+            (None, true) => out.push((
+                start..end,
+                HighlightStyle {
+                    background_color: Some(bg),
+                    ..Default::default()
+                },
+            )),
+            (None, false) => {}
+        }
+    }
+    out
+}
+
+/// 一帧预览渲染的共享上下文，避免每个渲染函数拖一长串参数。
+struct PreviewCtx<'a> {
+    colors: &'a FlintEditColors,
+    mono: &'a str,
+    base_dir: Option<&'a Path>,
+    on_link: Option<&'a LinkHandler>,
+    selection: &'a MdSelection,
+    notify: &'a NotifyHandler,
+}
 
 /// Markdown 链接地址的解析结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,7 +415,18 @@ pub fn render_preview(
     scroll: &ScrollHandle,
     base_dir: Option<&Path>,
     on_link: Option<&LinkHandler>,
+    selection: &MdSelection,
+    notify: &NotifyHandler,
 ) -> AnyElement {
+    selection.begin_render(source);
+    let ctx = PreviewCtx {
+        colors,
+        mono: mono_family,
+        base_dir,
+        on_link,
+        selection,
+        notify,
+    };
     let (text, truncated) = if source.len() > MAX_PREVIEW_BYTES {
         let mut end = MAX_PREVIEW_BYTES;
         while !source.is_char_boundary(end) {
@@ -249,14 +455,7 @@ pub fn render_preview(
     }
     let mut block_id = 0usize;
     for block in &blocks {
-        column = column.child(render_block(
-            block,
-            colors,
-            mono_family,
-            base_dir,
-            on_link,
-            &mut block_id,
-        ));
+        column = column.child(render_block(block, &ctx, &mut block_id));
     }
     if truncated {
         column = column.child(
@@ -269,6 +468,10 @@ pub fn render_preview(
                 )),
         );
     }
+    // 根节点承接键盘：鼠标按下文本段时焦点移到这里，
+    // Cmd/Ctrl+C 复制选区、Cmd/Ctrl+A 全选、Esc 清除。
+    let key_selection = selection.clone();
+    let key_notify = notify.clone();
     div()
         .id("markdown-preview")
         .flex_1()
@@ -276,19 +479,35 @@ pub fn render_preview(
         .min_h_0()
         .overflow_y_scroll()
         .track_scroll(scroll)
+        .track_focus(&selection.focus)
         .bg(colors.editor_bg)
+        .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+            let modifiers = ev.keystroke.modifiers;
+            let primary = modifiers.platform || modifiers.control;
+            match ev.keystroke.key.as_str() {
+                "c" if primary => {
+                    if let Some(text) = key_selection.selected_text() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                }
+                "a" if primary => {
+                    key_selection.select_all();
+                    key_notify(window, cx);
+                }
+                "escape" => {
+                    key_selection.clear();
+                    key_notify(window, cx);
+                }
+                _ => {}
+            }
+        })
         .child(column)
         .into_any_element()
 }
 
-fn render_block(
-    block: &MdBlock,
-    colors: &FlintEditColors,
-    mono: &str,
-    base_dir: Option<&Path>,
-    on_link: Option<&LinkHandler>,
-    block_id: &mut usize,
-) -> AnyElement {
+fn render_block(block: &MdBlock, ctx: &PreviewCtx, block_id: &mut usize) -> AnyElement {
+    let colors = ctx.colors;
+    let mono = ctx.mono;
     *block_id += 1;
     let my_id = *block_id;
     match block {
@@ -308,7 +527,7 @@ fn render_block(
                 .font_weight(FontWeight::BOLD)
                 .text_color(colors.text)
                 .line_height(px(size * 1.35))
-                .child(inline_element(spans, colors, mono, on_link, block_id));
+                .child(inline_element(spans, ctx, block_id));
             if *level <= 2 {
                 el = el.pb_2().border_b_1().border_color(colors.border);
             }
@@ -318,16 +537,14 @@ fn render_block(
             // 段落含图片时按图片切分：文本段照常排版，
             // 本地图片真加载为块级元素，远程图片画占位。
             if spans.iter().any(|s| matches!(s, MdSpan::Image { .. })) {
-                return render_paragraph_with_images(
-                    spans, colors, mono, base_dir, on_link, block_id,
-                );
+                return render_paragraph_with_images(spans, ctx, block_id);
             }
             div()
                 .w_full()
                 .text_size(px(crate::ui_kit::theme::editor_font_size()))
                 .line_height(px(crate::ui_kit::theme::editor_font_size() * 1.57))
                 .text_color(colors.text)
-                .child(inline_element(spans, colors, mono, on_link, block_id))
+                .child(inline_element(spans, ctx, block_id))
                 .into_any_element()
         }
         MdBlock::List {
@@ -352,12 +569,10 @@ fn render_block(
                         } else {
                             colors.text
                         })
-                        .child(inline_element(&item.spans, colors, mono, on_link, block_id)),
+                        .child(inline_element(&item.spans, ctx, block_id)),
                 );
                 for child in &item.children {
-                    body = body.child(render_block(
-                        child, colors, mono, base_dir, on_link, block_id,
-                    ));
+                    body = body.child(render_block(child, ctx, block_id));
                 }
                 list = list.child(
                     div()
@@ -398,11 +613,14 @@ fn render_block(
                         .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                         .line_height(px(crate::ui_kit::theme::editor_line_height()))
                         .text_color(colors.text)
-                        .child(if line.is_empty() {
-                            " ".to_string()
-                        } else {
-                            line.to_string()
-                        }),
+                        .child(selectable_text(
+                            if line.is_empty() { " " } else { line },
+                            Vec::new(),
+                            Vec::new(),
+                            Vec::new(),
+                            ctx,
+                            block_id,
+                        )),
                 );
             }
             div()
@@ -423,9 +641,7 @@ fn render_block(
         MdBlock::Quote { blocks } => {
             let mut inner = div().flex().flex_col().gap_2().flex_1().min_w_0();
             for child in blocks {
-                inner = inner.child(render_block(
-                    child, colors, mono, base_dir, on_link, block_id,
-                ));
+                inner = inner.child(render_block(child, ctx, block_id));
             }
             div()
                 .flex()
@@ -452,7 +668,7 @@ fn render_block(
                     .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                     .line_height(px(crate::ui_kit::theme::editor_line_height()))
                     .text_color(colors.text)
-                    .child(inline_element(spans, colors, mono, on_link, block_id));
+                    .child(inline_element(spans, ctx, block_id));
                 if bold {
                     el = el.font_weight(FontWeight::BOLD).bg(colors.sidebar_bg);
                 }
@@ -572,12 +788,11 @@ fn percent_decode(text: &str) -> String {
 /// 含图片的段落：文本段与图片块纵向堆叠。
 fn render_paragraph_with_images(
     spans: &[MdSpan],
-    colors: &FlintEditColors,
-    mono: &str,
-    base_dir: Option<&Path>,
-    on_link: Option<&LinkHandler>,
+    ctx: &PreviewCtx,
     block_id: &mut usize,
 ) -> AnyElement {
+    let colors = ctx.colors;
+    let base_dir = ctx.base_dir;
     let mut column = div().flex().flex_col().gap_2().w_full();
     let mut text_run: Vec<MdSpan> = Vec::new();
     let flush_text = |column: Div, run: &mut Vec<MdSpan>, block_id: &mut usize| -> Div {
@@ -589,7 +804,7 @@ fn render_paragraph_with_images(
             .text_size(px(crate::ui_kit::theme::editor_font_size()))
             .line_height(px(crate::ui_kit::theme::editor_font_size() * 1.57))
             .text_color(colors.text)
-            .child(inline_element(run, colors, mono, on_link, block_id));
+            .child(inline_element(run, ctx, block_id));
         run.clear();
         column.child(el)
     };
@@ -863,36 +1078,130 @@ fn flatten_spans(
     (text, highlights, mono_ranges, links)
 }
 
-fn inline_element(
-    spans: &[MdSpan],
-    colors: &FlintEditColors,
-    mono: &str,
-    on_link: Option<&LinkHandler>,
+fn inline_element(spans: &[MdSpan], ctx: &PreviewCtx, block_id: &mut usize) -> AnyElement {
+    let (text, highlights, mono_ranges, links) = flatten_spans(spans, ctx.colors);
+    selectable_text(&text, highlights, mono_ranges, links, ctx, block_id)
+}
+
+/// 可选中文本段：注册进纯文本投影、叠选区背景、挂拖拽与链接点击。
+///
+/// 拖拽在段内命中字节偏移后换算到投影坐标；指针移到其它段时
+/// 由那一段的 move 处理继续更新，因此跨段拖拽不需要根节点
+/// 做几何命中。双击选词、三击选整段、Shift+点击扩展选区；
+/// 拖出非空选区后松开不触发链接点击。
+fn selectable_text(
+    text: &str,
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+    mono_ranges: Vec<Range<usize>>,
+    links: Vec<(Range<usize>, String)>,
+    ctx: &PreviewCtx,
     block_id: &mut usize,
 ) -> AnyElement {
-    let (text, highlights, mono_ranges, links) = flatten_spans(spans, colors);
-    let styled = StyledText::new(text)
+    let start = ctx.selection.register(text);
+    let highlights = match ctx.selection.range() {
+        Some(range) => {
+            let local_start = range.start.saturating_sub(start).min(text.len());
+            let local_end = range.end.saturating_sub(start).min(text.len());
+            if local_end > local_start {
+                apply_selection_highlight(
+                    highlights,
+                    local_start..local_end,
+                    ctx.colors.selection_bg,
+                )
+            } else {
+                highlights
+            }
+        }
+        None => highlights,
+    };
+    let styled = StyledText::new(text.to_string())
         .with_highlights(highlights)
         .with_font_family_overrides(
             mono_ranges
                 .into_iter()
-                .map(|range| (range, SharedString::from(mono.to_string()))),
+                .map(|range| (range, SharedString::from(ctx.mono.to_string()))),
         );
-    let Some(handler) = on_link.filter(|_| !links.is_empty()) else {
-        return styled.into_any_element();
-    };
-    // 含链接时外包一层点击区：用文本布局把点击位置换算成字节
-    // 偏移，落在链接区间内才触发回调，点普通文本无副作用。
     *block_id += 1;
     let layout = styled.layout().clone();
-    let handler = handler.clone();
+    let selection = ctx.selection.clone();
+    let notify = ctx.notify.clone();
+    let down_layout = layout.clone();
+    let down_selection = selection.clone();
+    let down_notify = notify.clone();
+    let text_owned = text.to_string();
+    let move_layout = layout.clone();
+    let move_selection = selection.clone();
+    let move_notify = notify.clone();
+    let up_selection = selection.clone();
+    let link_handler = ctx.on_link.cloned();
+    let click_selection = selection.clone();
     div()
         .id(ElementId::Name(SharedString::from(format!(
             "md-inline-{block_id}"
         ))))
-        .cursor_pointer()
+        .cursor_text()
         .child(styled)
+        .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
+            down_selection.focus.focus(window, cx);
+            let index = match down_layout.index_for_position(ev.position) {
+                Ok(index) | Err(index) => index.min(text_owned.len()),
+            };
+            let mut inner = down_selection.inner.borrow_mut();
+            match ev.click_count {
+                2 => {
+                    let word = word_range(&text_owned, index);
+                    inner.anchor = Some(start + word.start);
+                    inner.head = Some(start + word.end);
+                    inner.dragging = false;
+                }
+                count if count >= 3 => {
+                    inner.anchor = Some(start);
+                    inner.head = Some(start + text_owned.len());
+                    inner.dragging = false;
+                }
+                _ if ev.modifiers.shift && inner.anchor.is_some() => {
+                    inner.head = Some(start + index);
+                    inner.dragging = true;
+                }
+                _ => {
+                    inner.anchor = Some(start + index);
+                    inner.head = Some(start + index);
+                    inner.dragging = true;
+                }
+            }
+            drop(inner);
+            down_notify(window, cx);
+        })
+        .on_mouse_move(move |ev: &MouseMoveEvent, window, cx| {
+            if ev.pressed_button != Some(MouseButton::Left) {
+                return;
+            }
+            let index = match move_layout.index_for_position(ev.position) {
+                Ok(index) | Err(index) => index,
+            };
+            let mut inner = move_selection.inner.borrow_mut();
+            if !inner.dragging {
+                return;
+            }
+            let head = start + index;
+            if inner.head == Some(head) {
+                return;
+            }
+            inner.head = Some(head);
+            drop(inner);
+            move_notify(window, cx);
+        })
+        .on_mouse_up(MouseButton::Left, move |_, _, _| {
+            up_selection.inner.borrow_mut().dragging = false;
+        })
         .on_click(move |ev: &ClickEvent, window, cx| {
+            // 拖拽选出文本后松开不跟随链接；普通点击选区为空。
+            if click_selection.range().is_some() {
+                return;
+            }
+            let Some(handler) = &link_handler else {
+                return;
+            };
             let index = match layout.index_for_position(ev.position()) {
                 Ok(index) | Err(index) => index,
             };
@@ -983,6 +1292,46 @@ mod tests {
             .any(|(_, s)| s.font_weight == Some(FontWeight::BOLD)
                 && s.font_style == Some(FontStyle::Italic)));
         assert!(highlights.iter().any(|(_, s)| s.underline.is_some()));
+    }
+
+    #[test]
+    fn word_range_selection() {
+        assert_eq!(word_range("hello world", 2), 0..5);
+        assert_eq!(word_range("hello world", 8), 6..11);
+        assert_eq!(word_range("中文 词语", 4), 3..9);
+        // 标点只选自身；行尾不越界。
+        assert_eq!(word_range("a, b", 1), 1..2);
+        assert_eq!(word_range("ab ", 3), 2..3);
+        assert_eq!(word_range("", 0), 0..0);
+    }
+
+    #[test]
+    fn selection_slice_clamps_to_char_boundaries() {
+        assert_eq!(slice_on_char_boundaries("中文abc", 0..6), Some("中文"));
+        assert_eq!(slice_on_char_boundaries("中文abc", 1..4), Some("中"));
+        assert_eq!(slice_on_char_boundaries("abc", 2..99), Some("c"));
+        assert_eq!(slice_on_char_boundaries("abc", 1..1), None);
+    }
+
+    #[test]
+    fn selection_highlight_splits_existing_ranges() {
+        let colors = crate::ui_kit::theme::ThemeVariant::Dark.palette();
+        let bold = HighlightStyle {
+            font_weight: Some(FontWeight::BOLD),
+            ..Default::default()
+        };
+        let out = apply_selection_highlight(vec![(0..10, bold)], 3..6, colors.selection_bg);
+        assert_eq!(
+            out.iter().map(|(r, _)| r.clone()).collect::<Vec<_>>(),
+            vec![0..3, 3..6, 6..10]
+        );
+        assert_eq!(out[0].1.background_color, None);
+        assert_eq!(out[1].1.background_color, Some(colors.selection_bg));
+        assert_eq!(out[1].1.font_weight, Some(FontWeight::BOLD));
+        // 无既有高亮的区域也补上选区背景。
+        let out = apply_selection_highlight(Vec::new(), 2..4, colors.selection_bg);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].0, 2..4);
     }
 
     #[test]

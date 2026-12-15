@@ -90,8 +90,8 @@ pub mod prelude {
     // Markdown 预览富文本：`StyledText` 高亮区间 + 等宽字体覆盖，
     // 以及预览列的滚动句柄。业务代码不直接 `use gpui_kit`，经此中转。
     pub use gpui_kit::{
-        FontStyle, FontWeight, HighlightStyle, ScrollHandle, StrikethroughStyle, StyledText,
-        UnderlineStyle,
+        ClipboardItem, FontStyle, FontWeight, HighlightStyle, ScrollHandle, StrikethroughStyle,
+        StyledText, UnderlineStyle,
     };
 
     // 图片元素样式（解码失败占位等）。`img` 本身已在上方导出，
