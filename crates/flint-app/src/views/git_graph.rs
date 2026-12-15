@@ -50,13 +50,15 @@ pub const LANE_AREA_MAX_WIDTH: f32 = 160.0;
 
 /// 三栏（提交列表 / 变更文件 / Diff 预览）的默认占比与拖拽下限。
 /// 用比例而不是固定像素：窗口缩放时三栏等比伸缩，不会出现某一栏
-/// 被挤到 0 或溢出容器。文件栏默认 0.24，在常见中心区宽度下
-/// 约等于原固定 300px。
-pub const GRAPH_LIST_RATIO_DEFAULT: f32 = 0.42;
-pub const GRAPH_FILES_RATIO_DEFAULT: f32 = 0.24;
-pub const GRAPH_LIST_RATIO_MIN: f32 = 0.18;
+/// 被挤到 0 或溢出容器。默认把最大份额给 Diff（0.43）：并排模式
+/// 左右各占一半，Diff 栏太窄时两侧代码都只剩行首几个词；提交
+/// 列表靠压缩定宽列与徽标数保住标题可读宽度，文件栏只放目录
+/// 分组与文件名，0.19 足够。
+pub const GRAPH_LIST_RATIO_DEFAULT: f32 = 0.38;
+pub const GRAPH_FILES_RATIO_DEFAULT: f32 = 0.19;
+pub const GRAPH_LIST_RATIO_MIN: f32 = 0.22;
 pub const GRAPH_FILES_RATIO_MIN: f32 = 0.12;
-pub const GRAPH_DIFF_RATIO_MIN: f32 = 0.18;
+pub const GRAPH_DIFF_RATIO_MIN: f32 = 0.24;
 
 /// 拖拽「列表 | 文件」分隔条后的 `(列表占比, 文件占比)`。
 ///
@@ -161,8 +163,9 @@ pub fn branch_filter_label(filter: Option<&str>) -> &str {
 }
 
 /// 提交行内最多直接展示的引用徽标数，其余折叠为 `+n`。
-/// 徽标不限量会把标题挤到只剩几个字，行高固定又不允许换行。
-pub const MAX_VISIBLE_REFS: usize = 2;
+/// 只展示第一个（通常是当前分支）：两个长分支名徽标就能把标题
+/// 挤到只剩几个字，完整引用在详情栏不限量展示。
+pub const MAX_VISIBLE_REFS: usize = 1;
 
 /// 把引用列表拆成 `(展示的徽标, 折叠数量)`。
 pub fn visible_refs(refs: &[String]) -> (&[String], usize) {
@@ -183,10 +186,12 @@ pub fn split_commit_message(message: &str) -> (&str, &str) {
 }
 
 /// 提交行定宽列宽：作者 / 相对日期 / 短 OID。
-/// 列头与行共用同一组常数，逐行对齐不靠目测。
-pub const AUTHOR_COL_WIDTH: f32 = 88.0;
-pub const DATE_COL_WIDTH: f32 = 72.0;
-pub const OID_COL_WIDTH: f32 = 56.0;
+/// 列头与行共用同一组常数，逐行对齐不靠目测。宽度按次级字号
+/// 下的常见内容收紧（作者名超长省略、完整作者在详情栏），
+/// 省下的宽度全部给标题。
+pub const AUTHOR_COL_WIDTH: f32 = 72.0;
+pub const DATE_COL_WIDTH: f32 = 60.0;
+pub const OID_COL_WIDTH: f32 = 52.0;
 
 /// 变更文件的状态字母：新增 `A` / 删除 `D` / 修改 `M`。
 /// 由新旧路径是否为空推断，与 Diff 头的 `/dev/null` 语义一致。
@@ -197,6 +202,20 @@ pub fn file_status_label(diff: &FileDiff) -> &'static str {
         "D"
     } else {
         "M"
+    }
+}
+
+/// 详情栏目录分组头的展示文案：只保留尾部两段路径。
+///
+/// 深层目录的完整路径在窄文件栏里必然截断，且截掉的恰好是
+/// 区分度最高的末段；保留尾部两段（如 `shield-cli/src/`）
+/// 既短又能定位，完整路径在 Diff 头里可见。
+pub fn dir_group_label(dir: &str) -> String {
+    let mut segments = dir.rsplit('/');
+    let last = segments.next().unwrap_or(dir);
+    match segments.next() {
+        Some(prev) if !prev.is_empty() => format!("{prev}/{last}/"),
+        _ => format!("{dir}/"),
     }
 }
 
@@ -587,6 +606,9 @@ impl Render for GitGraphView {
 
         let lane_w = self.lane_width();
         let lane_count = self.page.lane_count;
+        // Diff 展开时列表栏变窄，隐藏相对日期列保标题宽度
+        // （完整日期在详情栏元信息行）。
+        let diff_shown = self.selected_file.is_some();
 
         // 左侧拓扑 + 提交信息，单列虚拟滚动。
         let list = uniform_list(
@@ -600,7 +622,14 @@ impl Render for GitGraphView {
                         continue;
                     };
                     out.push(render_graph_row(
-                        this, row, idx, lane_w, lane_count, &colors, cx,
+                        this,
+                        row,
+                        idx,
+                        lane_w,
+                        lane_count,
+                        this.selected_file.is_some(),
+                        &colors,
+                        cx,
                     ));
                 }
                 out
@@ -800,7 +829,7 @@ impl Render for GitGraphView {
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(colors.text_muted)
-                            .child(SharedString::from(format!("{dir}/"))),
+                            .child(SharedString::from(dir_group_label(&dir))),
                     );
                 }
             }
@@ -868,15 +897,21 @@ impl Render for GitGraphView {
                                 tr("binary", "二进制").to_string(),
                             ))]
                     } else {
+                        // 增删数定宽右对齐：位数不同时两列仍逐行对齐，
+                        // 扫读时不用逐行找数字起点。
                         vec![
                             div()
+                                .w(px(44.))
                                 .flex_shrink_0()
+                                .text_right()
                                 .font_family(theme::mono_font_family(cx))
                                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.status_added)
                                 .child(SharedString::from(format!("+{adds}"))),
                             div()
+                                .w(px(36.))
                                 .flex_shrink_0()
+                                .text_right()
                                 .font_family(theme::mono_font_family(cx))
                                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                 .text_color(colors.status_deleted)
@@ -980,7 +1015,6 @@ impl Render for GitGraphView {
         // 三栏：提交列表 | 变更文件 | Diff 预览（选中文件后出现）。
         // 两条分隔条均可拖拽，比例见 `graph_drag_*_ratio`；拖拽的
         // move/up 挂在容器上，指针拖出 5px 热区也不会跟丢。
-        let diff_shown = self.selected_file.is_some();
         let geometry = self.split_geometry.clone();
         let list_column = div()
             .flex()
@@ -990,7 +1024,7 @@ impl Render for GitGraphView {
                 d.w(relative(self.list_ratio)).flex_shrink_0()
             })
             .when(!diff_shown, |d| d.flex_1())
-            .child(column_header(lane_w, &colors))
+            .child(column_header(lane_w, diff_shown, &colors))
             .child(div().flex_1().min_h_0().child(list))
             .children(show_more.then(|| {
                 div()
@@ -1208,8 +1242,12 @@ fn branch_menu_item(
 fn ref_badge(label: &str, colors: &theme::FlintEditColors) -> impl IntoElement {
     let is_head = label.contains("HEAD");
     div()
-        .flex_shrink_0()
-        .max_w(px(150.))
+        // 长分支名徽标截断封顶且可收缩：不封顶时一个徽标
+        // 就能把同行标题挤到只剩几个字，收缩让标题与徽标
+        // 按比例共享剩余宽度。
+        .flex_shrink_1()
+        .min_w(px(60.))
+        .max_w(px(100.))
         .px_1p5()
         .py_0p5()
         .rounded(px(theme::RADIUS_SM))
@@ -1238,7 +1276,11 @@ fn ref_badge(label: &str, colors: &theme::FlintEditColors) -> impl IntoElement {
 }
 
 /// 提交列表列头：与行共用泳道宽与定宽列常数，标签与数据对齐。
-fn column_header(lane_width: f32, colors: &theme::FlintEditColors) -> impl IntoElement {
+fn column_header(
+    lane_width: f32,
+    diff_shown: bool,
+    colors: &theme::FlintEditColors,
+) -> impl IntoElement {
     let label = |text: String, width: Option<f32>, right: bool| {
         let mut d = div()
             .whitespace_nowrap()
@@ -1282,11 +1324,13 @@ fn column_header(lane_width: f32, colors: &theme::FlintEditColors) -> impl IntoE
                     Some(AUTHOR_COL_WIDTH),
                     false,
                 ))
-                .child(label(
-                    tr("Date", "日期").to_string(),
-                    Some(DATE_COL_WIDTH),
-                    false,
-                ))
+                .when(!diff_shown, |d| {
+                    d.child(label(
+                        tr("Date", "日期").to_string(),
+                        Some(DATE_COL_WIDTH),
+                        false,
+                    ))
+                })
                 .child(label("Hash".to_string(), Some(OID_COL_WIDTH), true)),
         )
 }
@@ -1298,6 +1342,7 @@ fn render_graph_row(
     idx: usize,
     lane_width: f32,
     lane_count: usize,
+    diff_shown: bool,
     colors: &theme::FlintEditColors,
     cx: &mut Context<GitGraphView>,
 ) -> AnyElement {
@@ -1466,19 +1511,21 @@ fn render_graph_row(
                 .text_color(colors.text_muted)
                 .child(SharedString::from(row.author.clone())),
         )
-        .child(
-            div()
-                .w(px(DATE_COL_WIDTH))
-                .flex_shrink_0()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .overflow_hidden()
-                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                .text_color(colors.text_muted)
-                .child(SharedString::from(
-                    crate::workbench::tabs::relative_time_label(row.timestamp, now),
-                )),
-        )
+        .when(!diff_shown, |d| {
+            d.child(
+                div()
+                    .w(px(DATE_COL_WIDTH))
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .overflow_hidden()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_color(colors.text_muted)
+                    .child(SharedString::from(
+                        crate::workbench::tabs::relative_time_label(row.timestamp, now),
+                    )),
+            )
+        })
         .child(
             div()
                 .w(px(OID_COL_WIDTH))
@@ -1823,16 +1870,16 @@ mod tests {
     #[test]
     fn graph_split_drag_keeps_column_minimums() {
         // Diff 展开：拖列表分隔条只改列表，文件栏不变，Diff 保底。
-        let (list, files) = graph_drag_list_ratio(0.55, 0.24, true);
-        assert_eq!((list, files), (0.55, 0.24));
-        let (list, _) = graph_drag_list_ratio(0.99, 0.24, true);
-        assert!((list - (1.0 - 0.24 - GRAPH_DIFF_RATIO_MIN)).abs() < 1e-6);
-        let (list, _) = graph_drag_list_ratio(0.0, 0.24, true);
+        let (list, files) = graph_drag_list_ratio(0.5, 0.2, true);
+        assert_eq!((list, files), (0.5, 0.2));
+        let (list, _) = graph_drag_list_ratio(0.99, 0.2, true);
+        assert!((list - (1.0 - 0.2 - GRAPH_DIFF_RATIO_MIN)).abs() < 1e-6);
+        let (list, _) = graph_drag_list_ratio(0.0, 0.2, true);
         assert_eq!(list, GRAPH_LIST_RATIO_MIN);
 
         // Diff 未展开：右边缘固定，拖动改文件栏宽度；
         // 且始终给 Diff 预留展开空间。
-        let (list, files) = graph_drag_list_ratio(0.6, 0.24, false);
+        let (list, files) = graph_drag_list_ratio(0.6, 0.2, false);
         assert!((files - 0.4).abs() < 1e-6);
         assert!(list + files <= 1.0 - GRAPH_DIFF_RATIO_MIN + 1e-6);
         let (_, files) = graph_drag_list_ratio(0.99, 0.24, false);
@@ -1859,11 +1906,28 @@ mod tests {
             .collect();
         let (shown, hidden) = visible_refs(&refs);
         assert_eq!(shown, &refs[..MAX_VISIBLE_REFS]);
-        assert_eq!(hidden, 2);
+        assert_eq!(hidden, refs.len() - MAX_VISIBLE_REFS);
         let (shown, hidden) = visible_refs(&refs[..1]);
         assert_eq!(shown.len(), 1);
         assert_eq!(hidden, 0);
         assert_eq!(visible_refs(&[]), (&[][..], 0));
+    }
+
+    #[test]
+    fn dir_group_label_keeps_tail_segments() {
+        assert_eq!(dir_group_label("crates/shield-cli/src"), "shield-cli/src/");
+        assert_eq!(dir_group_label("src/views"), "src/views/");
+        assert_eq!(dir_group_label("docs"), "docs/");
+    }
+
+    #[test]
+    fn default_ratios_give_diff_the_largest_share() {
+        let diff = 1.0 - GRAPH_LIST_RATIO_DEFAULT - GRAPH_FILES_RATIO_DEFAULT;
+        assert!(diff > GRAPH_LIST_RATIO_DEFAULT);
+        assert!(diff > GRAPH_FILES_RATIO_DEFAULT);
+        assert!(GRAPH_LIST_RATIO_DEFAULT >= GRAPH_LIST_RATIO_MIN);
+        assert!(GRAPH_FILES_RATIO_DEFAULT >= GRAPH_FILES_RATIO_MIN);
+        assert!(diff >= GRAPH_DIFF_RATIO_MIN);
     }
 
     #[test]
