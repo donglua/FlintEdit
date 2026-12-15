@@ -2,15 +2,13 @@
 //!
 //! 纯编解码在 `flint_core::ai`；这里只做有副作用的两件事：
 //! - 用 ureq 同步发送请求（调用方负责放后台线程）；流式逐块读 SSE。
-//! - API key 存取：默认存本地 `0600` 权限文件，系统钥匙串
-//!   （macOS Keychain / Linux Secret Service）为可选后端
-//!   （`KeyStoragePreference`，Settings 中切换）。 ad-hoc 签名
-//!   分发下钥匙串 ACL 随每次打包的签名变化而反复要求授权，
-//!   故不作默认。`settings.json` 只存引用名与存储偏好。
+//! - API key 存取：只存本地文件（`ai-keys.json`，权限收紧为
+//!   仅当前用户可读写）；`settings.json` 只存引用名。旧版本
+//!   存入系统钥匙串的 key 在首次读取时迁移到本地并删除旧副本，
+//!   此后不再访问钥匙串。
 //!
 //! 懒初始化：本模块无全局状态、无常驻线程；未配置档案时不构造
-//! Agent、不访问钥匙串。Linux 钥匙串的 async 调用在每次操作时
-//! 以 block_on 同步等待，随操作结束销毁。
+//! Agent、不访问钥匙串。
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -28,27 +26,13 @@ use crate::ui_kit::app_data_dir;
 /// 钥匙串服务名（macOS service / Linux attributes）。
 pub const KEY_SERVICE: &str = "io.github.donglua.flintedit.ai";
 
-/// API key 存储偏好（持久化在 settings.json）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum KeyStoragePreference {
-    /// 本地 `0600` 文件（默认，不触发系统授权弹窗）。
-    #[default]
-    LocalFile,
-    /// 系统钥匙串（可选）。
-    SystemKeychain,
-}
-
 /// key 存储后端抽象（单测用假实现注入）。
 pub trait KeyStore: Send + Sync {
     fn get(&self, key_ref: &str) -> Result<Option<String>, String>;
-    fn set(&self, key_ref: &str, key: &str) -> Result<(), String>;
     fn delete(&self, key_ref: &str) -> Result<(), String>;
     /// 只查存在性（属性），不读取 key 值本身：
     /// 钥匙串后端不得因此触发授权弹窗。
     fn exists(&self, key_ref: &str) -> bool;
-    /// 是否为系统钥匙串（false = 本地明文文件，UI 必须明示）。
-    fn is_secure(&self) -> bool;
 }
 
 /// 系统钥匙串后端（平台实现见下方 cfg 分支）。
@@ -58,17 +42,11 @@ impl KeyStore for SystemKeyStore {
     fn get(&self, key_ref: &str) -> Result<Option<String>, String> {
         system_get(key_ref)
     }
-    fn set(&self, key_ref: &str, key: &str) -> Result<(), String> {
-        system_set(key_ref, key)
-    }
     fn delete(&self, key_ref: &str) -> Result<(), String> {
         system_delete(key_ref)
     }
     fn exists(&self, key_ref: &str) -> bool {
         system_exists(key_ref)
-    }
-    fn is_secure(&self) -> bool {
-        true
     }
 }
 
@@ -80,11 +58,6 @@ fn system_get(key_ref: &str) -> Result<Option<String>, String> {
         Err(e) if e.code() == -25300 => Ok(None),
         Err(e) => Err(format!("Keychain 读取失败（{}）", e.code())),
     }
-}
-#[cfg(target_os = "macos")]
-fn system_set(key_ref: &str, key: &str) -> Result<(), String> {
-    security_framework::passwords::set_generic_password(KEY_SERVICE, key_ref, key.as_bytes())
-        .map_err(|e| format!("Keychain 写入失败（{}）", e.code()))
 }
 #[cfg(target_os = "macos")]
 fn system_delete(key_ref: &str) -> Result<(), String> {
@@ -146,23 +119,6 @@ fn system_get(key_ref: &str) -> Result<Option<String>, String> {
     })?
 }
 #[cfg(target_os = "linux")]
-fn system_set(key_ref: &str, key: &str) -> Result<(), String> {
-    linux_block_on(async {
-        let keyring = oo7::Keyring::new()
-            .await
-            .map_err(|e| format!("Secret Service 不可用：{e}"))?;
-        keyring
-            .create_item(
-                &format!("FlintEdit AI ({key_ref})"),
-                &linux_attrs(key_ref),
-                key,
-                true,
-            )
-            .await
-            .map_err(|e| format!("Secret Service 写入失败：{e}"))
-    })?
-}
-#[cfg(target_os = "linux")]
 fn system_delete(key_ref: &str) -> Result<(), String> {
     linux_block_on(async {
         let keyring = oo7::Keyring::new()
@@ -193,10 +149,6 @@ fn system_get(_key_ref: &str) -> Result<Option<String>, String> {
     Err("当前平台无系统钥匙串支持".into())
 }
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn system_set(_key_ref: &str, _key: &str) -> Result<(), String> {
-    Err("当前平台无系统钥匙串支持".into())
-}
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn system_delete(_key_ref: &str) -> Result<(), String> {
     Err("当前平台无系统钥匙串支持".into())
 }
@@ -205,7 +157,7 @@ fn system_exists(_key_ref: &str) -> bool {
     false
 }
 
-/// 本地文件存储（默认后端）：`app_data_dir()/ai-keys.json`，权限 `0600`，
+/// 本地文件存储：`app_data_dir()/ai-keys.json`，权限仅当前用户可读写，
 /// 原子写（临时文件先设权限再 rename，避免明文短暂可读）。
 pub struct FileKeyStore {
     path: PathBuf,
@@ -231,22 +183,15 @@ impl FileKeyStore {
         let text = serde_json::to_string(map).map_err(|e| e.to_string())?;
         write_atomic_0600(&self.path, text.as_bytes()).map_err(|e| e.to_string())
     }
-    /// 是否存在本地文件存储的 key（UI 提示与一键清除的依据）。
-    pub fn has_any(&self) -> bool {
-        !self.load_map().is_empty()
-    }
-    pub fn clear_all(&self) -> Result<(), String> {
-        self.save_map(&BTreeMap::new())
+    pub fn set(&self, key_ref: &str, key: &str) -> Result<(), String> {
+        let mut map = self.load_map();
+        map.insert(key_ref.to_string(), key.to_string());
+        self.save_map(&map)
     }
 }
 impl KeyStore for FileKeyStore {
     fn get(&self, key_ref: &str) -> Result<Option<String>, String> {
         Ok(self.load_map().get(key_ref).cloned())
-    }
-    fn set(&self, key_ref: &str, key: &str) -> Result<(), String> {
-        let mut map = self.load_map();
-        map.insert(key_ref.to_string(), key.to_string());
-        self.save_map(&map)
     }
     fn delete(&self, key_ref: &str) -> Result<(), String> {
         let mut map = self.load_map();
@@ -260,9 +205,6 @@ impl KeyStore for FileKeyStore {
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
             .and_then(|v| v.as_object().map(|o| o.contains_key(key_ref)))
             .unwrap_or(false)
-    }
-    fn is_secure(&self) -> bool {
-        false
     }
 }
 
@@ -295,128 +237,55 @@ pub fn write_atomic_0600(path: &std::path::Path, bytes: &[u8]) -> std::io::Resul
     }
 }
 
-/// key 实际落点（UI 明示用）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyStorageKind {
-    SystemKeychain,
-    /// 按偏好存入本地 0600 文件。
-    LocalFile,
-    /// 偏好钥匙串但不可用，降级本地 0600 文件（须明示）。
-    LocalFileFallback,
-    None,
-}
-
-/// 组合存储：按偏好写入（默认本地 0600 文件，钥匙串可选）；
-/// 读取偏好优先、另一后端兜底并写穿迁移到偏好后端
-/// （旧版存钥匙串的 key 首次使用后落本地，不再反复授权）；
-/// 删除两处都清。偏好钥匙串但写入失败时降级本地并报告。
+/// API key 存储：只落本地文件。系统钥匙串仅作旧版本数据的
+/// 一次性迁移来源——本地未命中时读取旧副本、写回本地并删除
+/// 旧副本；写入与删除同样顺带清掉旧副本。本地命中时完全
+/// 不访问钥匙串。
 pub struct KeyVault {
     system: Box<dyn KeyStore>,
     file: FileKeyStore,
-    preference: KeyStoragePreference,
 }
 impl KeyVault {
     pub fn new() -> Self {
-        Self::with_preference(KeyStoragePreference::default())
-    }
-    pub fn with_preference(preference: KeyStoragePreference) -> Self {
         Self {
             system: Box::new(SystemKeyStore),
             file: FileKeyStore::new(FileKeyStore::default_path()),
-            preference,
         }
     }
     #[cfg(test)]
     fn with_stores(system: Box<dyn KeyStore>, file: FileKeyStore) -> Self {
-        Self::with_stores_and_preference(system, file, KeyStoragePreference::default())
-    }
-    #[cfg(test)]
-    fn with_stores_and_preference(
-        system: Box<dyn KeyStore>,
-        file: FileKeyStore,
-        preference: KeyStoragePreference,
-    ) -> Self {
-        Self {
-            system,
-            file,
-            preference,
-        }
-    }
-    fn preferred(&self) -> &dyn KeyStore {
-        match self.preference {
-            KeyStoragePreference::LocalFile => &self.file,
-            KeyStoragePreference::SystemKeychain => &*self.system,
-        }
-    }
-    fn other(&self) -> &dyn KeyStore {
-        match self.preference {
-            KeyStoragePreference::LocalFile => &*self.system,
-            KeyStoragePreference::SystemKeychain => &self.file,
-        }
+        Self { system, file }
     }
     pub fn get(&self, key_ref: &str) -> Option<String> {
-        if let Ok(Some(k)) = self.preferred().get(key_ref) {
+        if let Ok(Some(k)) = self.file.get(key_ref) {
             return Some(k);
         }
-        let key = self.other().get(key_ref).ok().flatten()?;
-        // 写穿迁移：下次直接命中偏好后端（本地默认时
-        // 不再访问钥匙串）。迁移失败不影响本次使用。
-        let _ = self.preferred().set(key_ref, &key);
+        // 旧版本钥匙串副本：迁移到本地后删除，之后不再访问。
+        // 迁移失败不影响本次使用。
+        let key = self.system.get(key_ref).ok().flatten()?;
+        if self.file.set(key_ref, &key).is_ok() {
+            let _ = self.system.delete(key_ref);
+        }
         Some(key)
     }
-    /// 返回实际落点；偏好钥匙串失败时降级本地（不静默，调用方提示）。
-    pub fn set(&self, key_ref: &str, key: &str) -> Result<KeyStorageKind, String> {
-        match self.preference {
-            KeyStoragePreference::LocalFile => {
-                self.file.set(key_ref, key)?;
-                // 清掉旧钥匙串副本，避免两处不一致；失败忽略，
-                // 读取以本地为准不会再命中它。
-                let _ = self.system.delete(key_ref);
-                Ok(KeyStorageKind::LocalFile)
-            }
-            KeyStoragePreference::SystemKeychain => match self.system.set(key_ref, key) {
-                Ok(()) => {
-                    let _ = self.file.delete(key_ref);
-                    Ok(KeyStorageKind::SystemKeychain)
-                }
-                Err(_) => {
-                    self.file.set(key_ref, key)?;
-                    Ok(KeyStorageKind::LocalFileFallback)
-                }
-            },
+    pub fn set(&self, key_ref: &str, key: &str) -> Result<(), String> {
+        self.file.set(key_ref, key)?;
+        // 清掉旧钥匙串副本，避免两处不一致；只在属性查询确认
+        // 存在时才删，失败忽略（读取以本地为准）。
+        if self.system.exists(key_ref) {
+            let _ = self.system.delete(key_ref);
         }
+        Ok(())
     }
     pub fn delete(&self, key_ref: &str) {
-        // 本地先清（不弹窗）；钥匙串只在属性查询确认存在时
-        // 才删，避免无谓访问。
         let _ = self.file.delete(key_ref);
         if self.system.exists(key_ref) {
             let _ = self.system.delete(key_ref);
         }
     }
-    pub fn has_local_file_keys(&self) -> bool {
-        self.file.has_any()
-    }
-    pub fn clear_local_file_keys(&self) -> Result<(), String> {
-        self.file.clear_all()
-    }
-    /// 某引用当前落点：只查存在性（属性），不读取 key 值。
-    pub fn storage_kind(&self, key_ref: &str) -> KeyStorageKind {
-        let (preferred_kind, other_kind) = match self.preference {
-            KeyStoragePreference::LocalFile => {
-                (KeyStorageKind::LocalFile, KeyStorageKind::SystemKeychain)
-            }
-            KeyStoragePreference::SystemKeychain => {
-                (KeyStorageKind::SystemKeychain, KeyStorageKind::LocalFile)
-            }
-        };
-        if self.preferred().exists(key_ref) {
-            preferred_kind
-        } else if self.other().exists(key_ref) {
-            other_kind
-        } else {
-            KeyStorageKind::None
-        }
+    /// 是否已有本地存储的 key（只查存在性，不读值）。
+    pub fn has_key(&self, key_ref: &str) -> bool {
+        self.file.exists(key_ref)
     }
 }
 impl Default for KeyVault {
@@ -432,25 +301,19 @@ pub fn apply_key_edit(
     profile_id: &str,
     current_ref: Option<&str>,
     edit: &KeyEdit,
-) -> Result<(Option<String>, KeyStorageKind), String> {
+) -> Result<Option<String>, String> {
     match edit {
-        KeyEdit::Keep => Ok((
-            current_ref.map(str::to_string),
-            current_ref
-                .map(|r| vault.storage_kind(r))
-                .unwrap_or(KeyStorageKind::None),
-        )),
+        KeyEdit::Keep => Ok(current_ref.map(str::to_string)),
         KeyEdit::Replace(key) => {
-            let key_ref = profile_id.to_string();
-            let kind = vault.set(&key_ref, key)?;
-            Ok((Some(key_ref), kind))
+            vault.set(profile_id, key)?;
+            Ok(Some(profile_id.to_string()))
         }
         KeyEdit::Clear => {
             if let Some(r) = current_ref {
                 vault.delete(r);
             }
             vault.delete(profile_id);
-            Ok((None, KeyStorageKind::None))
+            Ok(None)
         }
     }
 }
@@ -671,22 +534,12 @@ mod tests {
             }
             Ok(self.map.lock().unwrap().get(key_ref).cloned())
         }
-        fn set(&self, key_ref: &str, key: &str) -> Result<(), String> {
-            if self.fail {
-                return Err("unavailable".into());
-            }
-            self.map.lock().unwrap().insert(key_ref.into(), key.into());
-            Ok(())
-        }
         fn delete(&self, key_ref: &str) -> Result<(), String> {
             self.map.lock().unwrap().remove(key_ref);
             Ok(())
         }
         fn exists(&self, key_ref: &str) -> bool {
             !self.fail && self.map.lock().unwrap().contains_key(key_ref)
-        }
-        fn is_secure(&self) -> bool {
-            true
         }
     }
 
@@ -698,90 +551,57 @@ mod tests {
     }
 
     #[test]
-    fn vault_defaults_to_local_0600_file() {
-        assert_eq!(
-            KeyStoragePreference::default(),
-            KeyStoragePreference::LocalFile
-        );
+    fn vault_stores_key_in_local_file_only() {
         let file = temp_file_store("local");
         let path = file.path.clone();
-        let vault = KeyVault::with_stores(Box::new(FakeStore::default()), file);
-        let kind = vault.set("p1", "sk-abc").unwrap();
-        assert_eq!(kind, KeyStorageKind::LocalFile);
+        let system = FakeStore::default();
+        let gets = system.gets.clone();
+        let vault = KeyVault::with_stores(Box::new(system), file);
+        vault.set("p1", "sk-abc").unwrap();
+        assert!(vault.has_key("p1"));
         assert_eq!(vault.get("p1").as_deref(), Some("sk-abc"));
-        assert!(vault.has_local_file_keys());
+        // 本地命中不访问钥匙串。
+        assert_eq!(gets.load(std::sync::atomic::Ordering::SeqCst), 0);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o600, "本地 key 文件必须 0600");
+            assert_eq!(mode & 0o777, 0o600, "本地 key 文件权限须仅当前用户可读写");
         }
-        vault.clear_local_file_keys().unwrap();
-        assert!(!vault.has_local_file_keys());
+        vault.delete("p1");
+        assert!(!vault.has_key("p1"));
         assert!(!path.exists());
     }
 
     #[test]
-    fn vault_keychain_preference_and_fallback() {
-        let vault = KeyVault::with_stores_and_preference(
-            Box::new(FakeStore::default()),
-            temp_file_store("kc"),
-            KeyStoragePreference::SystemKeychain,
-        );
-        let kind = vault.set("p1", "sk-abc").unwrap();
-        assert_eq!(kind, KeyStorageKind::SystemKeychain);
-        assert_eq!(vault.get("p1").as_deref(), Some("sk-abc"));
-        assert!(!vault.has_local_file_keys());
-
-        let vault = KeyVault::with_stores_and_preference(
-            Box::new(FakeStore {
-                fail: true,
-                ..Default::default()
-            }),
-            temp_file_store("kc-fallback"),
-            KeyStoragePreference::SystemKeychain,
-        );
-        let kind = vault.set("p1", "sk-xyz").unwrap();
-        assert_eq!(kind, KeyStorageKind::LocalFileFallback);
-        assert!(vault.has_local_file_keys());
-        assert_eq!(vault.get("p1").as_deref(), Some("sk-xyz"));
-    }
-
-    #[test]
-    fn storage_kind_checks_existence_without_reading_value() {
+    fn vault_migrates_legacy_keychain_key_once() {
         let system = FakeStore::default();
         system
             .map
             .lock()
             .unwrap()
             .insert("p1".into(), "sk-old".into());
-        let gets = system.gets.clone();
-        let vault = KeyVault::with_stores(Box::new(system), temp_file_store("kind"));
-        // 本地无、钥匙串有：只查属性判定落点，不读值。
-        assert_eq!(vault.storage_kind("p1"), KeyStorageKind::SystemKeychain);
-        assert_eq!(vault.storage_kind("nope"), KeyStorageKind::None);
-        assert_eq!(
-            gets.load(std::sync::atomic::Ordering::SeqCst),
-            0,
-            "storage_kind 不得调用 get 读取 key 值"
-        );
-        // 首次实际读取写穿迁移到本地，之后落点为本地。
+        let vault = KeyVault::with_stores(Box::new(system), temp_file_store("migrate"));
+        // 首次读取迁移到本地；旧副本删除，之后本地命中。
         assert_eq!(vault.get("p1").as_deref(), Some("sk-old"));
-        assert_eq!(vault.storage_kind("p1"), KeyStorageKind::LocalFile);
+        assert!(vault.has_key("p1"));
+        assert_eq!(vault.get("p1").as_deref(), Some("sk-old"));
+        // 写入新 key 后旧副本不复活。
+        vault.set("p1", "sk-new").unwrap();
+        assert_eq!(vault.get("p1").as_deref(), Some("sk-new"));
     }
 
     #[test]
     fn key_edit_keep_replace_clear() {
         let vault = KeyVault::with_stores(Box::new(FakeStore::default()), temp_file_store("edit"));
-        let (r, _) = apply_key_edit(&vault, "p1", None, &KeyEdit::Replace("sk-1".into())).unwrap();
+        let r = apply_key_edit(&vault, "p1", None, &KeyEdit::Replace("sk-1".into())).unwrap();
         assert_eq!(r.as_deref(), Some("p1"));
         // 空输入 = Keep，不清除。
-        let (r, _) = apply_key_edit(&vault, "p1", r.as_deref(), &KeyEdit::from_input("")).unwrap();
+        let r = apply_key_edit(&vault, "p1", r.as_deref(), &KeyEdit::from_input("")).unwrap();
         assert_eq!(r.as_deref(), Some("p1"));
         assert_eq!(vault.get("p1").as_deref(), Some("sk-1"));
-        let (r, kind) = apply_key_edit(&vault, "p1", r.as_deref(), &KeyEdit::Clear).unwrap();
+        let r = apply_key_edit(&vault, "p1", r.as_deref(), &KeyEdit::Clear).unwrap();
         assert_eq!(r, None);
-        assert_eq!(kind, KeyStorageKind::None);
         assert_eq!(vault.get("p1"), None);
     }
 

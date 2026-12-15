@@ -32,9 +32,7 @@ use serde::{Deserialize, Serialize};
 use flint_core::ai::{AiProfile, AiSettings, CommitLanguage, KeyEdit, ProviderKind, PRESETS};
 use flint_core::git::push::PullStrategy;
 
-use crate::ai::{
-    apply_key_edit, fetch_models, write_atomic_0600, KeyStorageKind, KeyStoragePreference, KeyVault,
-};
+use crate::ai::{apply_key_edit, fetch_models, write_atomic_0600, KeyVault};
 use crate::i18n::{self, Language};
 use crate::ui_kit::app_data_dir;
 use crate::ui_kit::prelude::*;
@@ -88,9 +86,6 @@ pub struct AppSettings {
     /// AI 档案与 Commit 生成选项；只存元数据与 key 引用，不落明文 key。
     #[serde(default)]
     pub ai: AiSettings,
-    /// API key 存储偏好；缺失时默认本地 0600 文件。
-    #[serde(default)]
-    pub ai_key_storage: KeyStoragePreference,
     /// 界面语言；缺失时默认 English（旧版设置文件无此字段）。
     #[serde(default)]
     pub language: Language,
@@ -107,7 +102,6 @@ impl Default for AppSettings {
             mono_font_size_px: 13.0,
             pull_strategy: PullStrategy::Merge,
             ai: AiSettings::default(),
-            ai_key_storage: KeyStoragePreference::default(),
             language: Language::English,
             inline_blame: true,
         }
@@ -295,8 +289,6 @@ pub struct SettingsModal {
     /// 拉取模型 / 保存的世代号，过期结果作废。
     ai_generation: u64,
     scroll: ScrollHandle,
-    /// 本地 key 文件是否存在（打开时检查；偏好钥匙串时 UI 提示迁移）。
-    local_key_file_present: bool,
 }
 
 impl SettingsModal {
@@ -314,7 +306,6 @@ impl SettingsModal {
             ai_input_focused: false,
             ai_generation: 0,
             scroll: ScrollHandle::new(),
-            local_key_file_present: false,
         }
     }
 
@@ -435,7 +426,6 @@ impl SettingsModal {
         self.custom_instructions = self.settings.ai.custom_instructions.clone();
         self.ai_draft = AiDraft::default();
         self.kbd_zone = 0;
-        self.local_key_file_present = KeyVault::new().has_local_file_keys();
         self.sync_ai_inputs(window, cx);
         self.open = true;
         // 打开前记住当前焦点，关闭时由 `hide_and_restore` 还回去。
@@ -500,16 +490,6 @@ impl SettingsModal {
             return;
         }
         self.settings.pull_strategy = strategy;
-        let _ = self.settings.save();
-        cx.notify();
-    }
-
-    /// 应用 API key 存储偏好（下次保存 / 读取生效）。
-    fn apply_key_storage(&mut self, pref: KeyStoragePreference, cx: &mut Context<Self>) {
-        if self.settings.ai_key_storage == pref {
-            return;
-        }
-        self.settings.ai_key_storage = pref;
         let _ = self.settings.save();
         cx.notify();
     }
@@ -1005,7 +985,7 @@ impl SettingsModal {
         Ok(profile)
     }
 
-    /// 保存草稿档案：key 三态按存储偏好落盘（后台线程，避免钥匙串解锁提示阻塞 UI）。
+    /// 保存草稿档案：key 三态落本地文件（后台线程，不阻塞 UI）。
     fn save_ai_profile(&mut self, cx: &mut Context<Self>) {
         let profile = match self.draft_profile() {
             Ok(p) => p,
@@ -1025,17 +1005,16 @@ impl SettingsModal {
         self.ai_generation += 1;
         let generation = self.ai_generation;
         cx.notify();
-        let key_storage = self.settings.ai_key_storage;
         cx.spawn(async move |this, cx| {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
-                    let vault = KeyVault::with_preference(key_storage);
-                    let (key_ref, kind) =
+                    let vault = KeyVault::new();
+                    let key_ref =
                         apply_key_edit(&vault, &profile.id, profile.key_ref.as_deref(), &edit)?;
                     let mut profile = profile;
                     profile.key_ref = key_ref;
-                    Ok::<_, String>((profile, kind))
+                    Ok::<_, String>(profile)
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -1044,7 +1023,7 @@ impl SettingsModal {
                 }
                 this.ai_draft.saving = false;
                 match outcome {
-                    Ok((profile, kind)) => {
+                    Ok(profile) => {
                         let id = profile.id.clone();
                         if let Some(existing) =
                             this.settings.ai.profiles.iter_mut().find(|p| p.id == id)
@@ -1057,25 +1036,7 @@ impl SettingsModal {
                             }
                         }
                         let _ = this.settings.save();
-                        this.local_key_file_present = KeyVault::new().has_local_file_keys();
-                        this.ai_draft.status = Some(match kind {
-                            KeyStorageKind::SystemKeychain => i18n::tr(
-                                "Saved; API key stored in system keychain",
-                                "已保存，API key 存入系统钥匙串",
-                            )
-                            .to_string(),
-                            KeyStorageKind::LocalFile => i18n::tr(
-                                "Saved; API key stored in local 0600 file",
-                                "已保存，API key 存入本地 0600 文件",
-                            )
-                            .to_string(),
-                            KeyStorageKind::LocalFileFallback => i18n::tr(
-                                "Saved; keychain unavailable, API key stored in local 0600 file",
-                                "已保存；系统钥匙串不可用，API key 存入本地 0600 文件",
-                            )
-                            .to_string(),
-                            KeyStorageKind::None => i18n::tr("Saved", "已保存").to_string(),
-                        });
+                        this.ai_draft.status = Some(i18n::tr("Saved", "已保存").to_string());
                         // 保存后留在编辑态（id 落盘），key 输入清空 = 保持。
                         this.ai_draft.editing_id = Some(id);
                         this.ai_draft.key_input.clear();
@@ -1124,22 +1085,16 @@ impl SettingsModal {
         let _ = self.settings.save();
         cx.notify();
         // key 删除放后台，不阻塞 UI。
-        let key_storage = self.settings.ai_key_storage;
-        cx.spawn(async move |this, cx| {
+        cx.spawn(async move |_this, cx| {
             cx.background_executor()
                 .spawn(async move {
-                    let vault = KeyVault::with_preference(key_storage);
+                    let vault = KeyVault::new();
                     if let Some(r) = key_ref {
                         vault.delete(&r);
                     }
                     vault.delete(&id);
                 })
                 .await;
-            this.update(cx, |this, cx| {
-                this.local_key_file_present = KeyVault::new().has_local_file_keys();
-                cx.notify();
-            })
-            .ok();
         })
         .detach();
     }
@@ -1171,7 +1126,6 @@ impl SettingsModal {
             profile.model
         };
         let key_input = self.ai_draft.key_input.trim().to_string();
-        let key_storage = self.settings.ai_key_storage;
         self.ai_draft.fetching = true;
         self.ai_draft.status =
             Some(i18n::tr("Fetching model list…", "正在拉取模型列表…").to_string());
@@ -1188,7 +1142,7 @@ impl SettingsModal {
                         profile
                             .key_ref
                             .as_deref()
-                            .and_then(|r| KeyVault::with_preference(key_storage).get(r))
+                            .and_then(|r| KeyVault::new().get(r))
                     };
                     fetch_models(&profile, key.as_deref())
                 })
@@ -1285,63 +1239,12 @@ impl SettingsModal {
                 .px_2()
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(colors.text_muted)
-                .child(i18n::tr("API keys are stored in a local 0600 file by default; the system keychain is optional. Generating a commit sends the staged diff to the configured endpoint.", "API key 默认存入本地 0600 文件，系统钥匙串可选；生成 Commit 时会把暂存 diff 发送到所配置端点。"))
+                .child(i18n::tr(
+                    "Generating a commit sends the staged diff to the configured endpoint.",
+                    "生成 Commit 时会把暂存 diff 发送到所配置端点。",
+                ))
                 .into_any_element(),
         );
-        out.push(
-            self.segmented(
-                "ai-key-storage",
-                &[
-                    (
-                        KeyStoragePreference::LocalFile,
-                        i18n::tr("Local file (0600)", "本地文件（0600）"),
-                    ),
-                    (
-                        KeyStoragePreference::SystemKeychain,
-                        i18n::tr("System keychain", "系统钥匙串"),
-                    ),
-                ],
-                self.settings.ai_key_storage,
-                false,
-                colors,
-                cx,
-                Self::apply_key_storage,
-            )
-            .into_any_element(),
-        );
-        if self.local_key_file_present
-            && self.settings.ai_key_storage == KeyStoragePreference::SystemKeychain
-        {
-            let mut warn = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .px_2()
-                .py_1()
-                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                .text_color(colors.warning)
-                .child(i18n::tr("A local API key file (0600) exists; saving a profile again migrates its key to the keychain.", "存在本地 API key 文件（0600），重新保存档案即可把 key 迁移到钥匙串。"));
-            warn = warn.child(self.small_button(
-                "ai-clear-plain".into(),
-                i18n::tr("Clear local keys", "一键清除本地 key"),
-                colors,
-                cx,
-                |this, _, cx| {
-                    let _ = KeyVault::new().clear_local_file_keys();
-                    this.local_key_file_present = false;
-                    this.ai_draft.status = Some(
-                        i18n::tr(
-                            "Local key file cleared; re-enter keys for affected profiles",
-                            "已清除本地 key 文件；相关档案需重新填 key",
-                        )
-                        .to_string(),
-                    );
-                    cx.notify();
-                },
-            ));
-            out.push(warn.into_any_element());
-        }
         // 档案列表
         if self.settings.ai.profiles.is_empty() {
             out.push(
@@ -2246,7 +2149,6 @@ mod tests {
             mono_font_size_px: 13.0,
             pull_strategy: PullStrategy::Rebase,
             ai: AiSettings::default(),
-            ai_key_storage: KeyStoragePreference::default(),
             language: Language::SimplifiedChinese,
             inline_blame: false,
         };
@@ -2328,15 +2230,12 @@ mod tests {
     }
 
     #[test]
-    fn settings_ai_key_storage_defaults_local_and_roundtrips() {
-        assert_eq!(
-            AppSettings::default().ai_key_storage,
-            KeyStoragePreference::LocalFile
-        );
-        let back = AppSettings::from_json(r#"{"theme": "dark"}"#);
-        assert_eq!(back.ai_key_storage, KeyStoragePreference::LocalFile);
-        let back = AppSettings::from_json(r#"{"ai_key_storage": "system_keychain"}"#);
-        assert_eq!(back.ai_key_storage, KeyStoragePreference::SystemKeychain);
+    fn settings_legacy_key_storage_field_is_ignored() {
+        // 旧版本写入的存储偏好字段不再使用，解析时忽略、
+        // 不连带丢其它设置。
+        let back =
+            AppSettings::from_json(r#"{"theme": "dark", "ai_key_storage": "system_keychain"}"#);
+        assert_eq!(back.theme, ThemePreference::Dark);
     }
 
     #[test]
