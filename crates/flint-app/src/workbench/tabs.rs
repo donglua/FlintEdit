@@ -4582,7 +4582,10 @@ mod tests {
     #[test]
     fn next_occurrence_advances_wraps_and_skips_selected() {
         let text = "foo bar foo baz foo";
-        assert_eq!(next_occurrence_range(text, "foo", &[0..3], 3), Some(8..11));
+        assert_eq!(
+            next_occurrence_range(text, "foo", std::slice::from_ref(&(0..3)), 3),
+            Some(8..11)
+        );
         assert_eq!(
             next_occurrence_range(text, "foo", &[0..3, 8..11], 11),
             Some(16..19)
@@ -4598,7 +4601,10 @@ mod tests {
             None
         );
         // 与既有选区部分重叠的命中跳过，避免组件层合并吞光标。
-        assert_eq!(next_occurrence_range("aaa", "aa", &[0..2], 2), None);
+        assert_eq!(
+            next_occurrence_range("aaa", "aa", std::slice::from_ref(&(0..2)), 2),
+            None
+        );
         assert_eq!(next_occurrence_range(text, "", &[], 0), None);
     }
 
