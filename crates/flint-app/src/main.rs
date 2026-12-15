@@ -916,8 +916,12 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(k(M, "w"), CloseTab, None),
         // Git
         KeyBinding::new(k(M, "r"), RefreshStatus, None),
-        KeyBinding::new(k(M, "enter"), Commit, None),
+        // 同一动作多条绑定时，首条决定 macOS 菜单显示的等价键
+        // （GPUI 平台层取首条），故与命令面板标注一致的主键位
+        // 排在别名之前：Commit 显示 Cmd/Ctrl+K、Pull 显示
+        // Cmd/Ctrl+T，别名照常生效。
         KeyBinding::new(k(M, "k"), Commit, None),
+        KeyBinding::new(k(M, "enter"), Commit, None),
         KeyBinding::new(k(ALT_MOD, "k"), CommitAndPush, None),
         KeyBinding::new(k(ALT_MOD, "m"), ToggleAmend, None),
         // 命令面板占 `Cmd/Ctrl+Shift+P`（主流编辑器惯例）。推送弹窗
@@ -925,8 +929,8 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         // (`Cmd/Ctrl+Shift+K`)；Update 为 `Cmd/Ctrl+T`。
         KeyBinding::new(k(MS, "p"), OpenCommandPalette, None),
         KeyBinding::new(k(MS, "k"), OpenPushDialog, None),
-        KeyBinding::new(k(MS, "l"), Pull, None),
         KeyBinding::new(k(M, "t"), Pull, None),
+        KeyBinding::new(k(MS, "l"), Pull, None),
         // `Cmd+Shift+F` 留给 Step 3 的 Find in Files；Fetch 让到
         // `Cmd+Shift+Alt+F`。
         //
@@ -1156,6 +1160,62 @@ mod key_binding_tests {
             "missing {expected} -> flint::ToggleMarkdownPreview"
         );
     }
+    /// 命令面板快捷键标注与全局键位表不得漂移：每条标注必须对应
+    /// 一条真实绑定，且该动作的首条绑定（macOS 菜单等价键取首条）
+    /// 与标注一致，菜单、命令面板、快捷键三处显示同一键位。
+    #[test]
+    fn command_palette_shortcuts_match_key_bindings() {
+        use flint_app::workbench::command_palette::{Shortcut, COMMANDS};
+
+        let bindings = build_key_bindings();
+        let primary = if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        };
+        for spec in COMMANDS {
+            let Some(shortcut) = spec.shortcut else {
+                continue;
+            };
+            let expected = match shortcut {
+                Shortcut::Primary { shift, alt, key } => {
+                    let mut parts = vec![primary];
+                    if alt {
+                        parts.push("alt");
+                    }
+                    if shift {
+                        parts.push("shift");
+                    }
+                    let key = key.to_lowercase();
+                    parts.push(&key);
+                    parts.join("-")
+                }
+                Shortcut::Literal(text) => match text {
+                    "F7" => "f7".to_string(),
+                    "Shift+F7" => "shift-f7".to_string(),
+                    "F11" => "f11".to_string(),
+                    "F12" => "f12".to_string(),
+                    "Alt+Enter" => "alt-enter".to_string(),
+                    "Shift+Alt+Backspace" => "alt-shift-backspace".to_string(),
+                    "Ctrl+`" => "ctrl-`".to_string(),
+                    // macOS 全屏为 Ctrl+Cmd+F，键位文本按 cmd-ctrl 顺序拼。
+                    "\u{2303}\u{2318}F" => "cmd-ctrl-f".to_string(),
+                    other => panic!("unmapped literal shortcut {other} for {:?}", spec.id),
+                },
+            };
+            let action = format!("flint::{:?}", spec.id);
+            let first = bindings
+                .iter()
+                .find(|binding| binding.action().name() == action)
+                .map(key_text);
+            assert_eq!(
+                first.as_deref(),
+                Some(expected.as_str()),
+                "palette shortcut for {action} must be its first key binding"
+            );
+        }
+    }
+
     #[test]
     fn open_url_parsing_accepts_file_urls_only() {
         use super::path_from_open_url;

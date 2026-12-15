@@ -416,29 +416,36 @@ pub fn install(cx: &mut App) {
         MenuItem::action(tr("Commit Graph", "提交拓扑图"), OpenGitGraph),
         MenuItem::action(tr("File History", "文件历史"), OpenFileHistory),
         MenuItem::action(tr("Blame Gutter", "Blame 栏"), ToggleBlame),
-        MenuItem::action(tr("Stash Panel", "Stash 面板"), ToggleStashPanel),
+        MenuItem::action(
+            tr("Toggle Stash Panel", "切换 Stash 面板"),
+            ToggleStashPanel,
+        ),
         MenuItem::separator(),
+        // NavRail 面板组与轨上顺序一致：Files / Changes / Stash / Git Log。
         MenuItem::action(tr("Files Panel", "文件面板"), ShowFilesPanel),
         MenuItem::action(tr("Changes Panel", "变更面板"), ShowChangesPanel),
+        MenuItem::action(tr("Stash Panel", "Stash 面板"), ShowStashPanel),
         MenuItem::action(tr("Git Log", "Git 日志"), ShowGitLog),
     ]);
 
-    let window_menu = Menu::new(tr("Window", "窗口")).items([
+    // 窗口菜单标题保持字面量 "Window"、不随界面语言切换：GPUI
+    // macOS 平台层以标题字面量识别窗口菜单并注册为 AppKit 的
+    // windowsMenu，本地化标题会使系统自动填充的窗口列表与
+    // 「全部置于顶层」失效。菜单项文案照常本地化。
+    // 新建窗口只在文件菜单出现，不在此重复（重复项会带同一
+    // 快捷键等价键）；关于只在应用菜单出现，不另设帮助菜单
+    // 重复登记。
+    let window_menu = Menu::new("Window").items([
         MenuItem::action(tr("Minimize", "最小化"), MinimizeWindow),
         MenuItem::action(tr("Zoom", "缩放"), ZoomWindow),
         MenuItem::separator(),
         MenuItem::action(tr("Toggle Full Screen", "切换全屏"), ToggleFullscreen),
         MenuItem::separator(),
         MenuItem::action(tr("Cycle Windows", "循环切换窗口"), CycleWindows),
+        MenuItem::separator(),
         MenuItem::action(tr("Next Tab", "下一个 Tab"), NextTab),
         MenuItem::action(tr("Previous Tab", "上一个 Tab"), PrevTab),
-        MenuItem::action(tr("New Window", "新建窗口"), NewWindow),
     ]);
-
-    let help_menu = Menu::new(tr("Help", "帮助")).items([MenuItem::action(
-        tr("About FlintEdit", "关于 FlintEdit"),
-        ShowAbout,
-    )]);
 
     cx.set_menus([
         app_menu,
@@ -447,7 +454,6 @@ pub fn install(cx: &mut App) {
         git_menu,
         view_menu,
         window_menu,
-        help_menu,
     ]);
 }
 

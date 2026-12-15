@@ -31,6 +31,14 @@
 
 ### Fixed
 
+- **macOS 菜单一致性**：窗口菜单标题保持字面量 `Window`
+  以便系统注册窗口菜单（窗口列表自动填充），新建窗口与
+  关于不再跨菜单重复登记，视图菜单补齐 Stash 面板入口；
+  Commit / Pull 的菜单等价键与命令面板标注对齐
+  （`Cmd/Ctrl+K` / `Cmd/Ctrl+T`，别名键位照常生效），
+  并有单测锁定菜单、命令面板与键位表三处一致。
+  macOS 实机呈现待验收。
+
 - **未跟踪文件 diff 预览不再写 index**：预览改走只读
   `git diff --no-index`，不再以 intent-to-add 污染暂存区；
   此前预览后 `git stash push -u` 会全仓失败、丢弃可能清空
