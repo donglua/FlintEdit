@@ -56,6 +56,8 @@ pub fn language_for_path(path: &str) -> Option<&'static str> {
         "Makefile" | "makefile" | "GNUmakefile" => return Some("make"),
         "CMakeLists.txt" => return Some("cmake"),
         "Dockerfile" => return Some("bash"),
+        // Gradle wrapper 启动脚本为 POSIX shell 脚本，无扩展名。
+        "gradlew" => return Some("bash"),
         _ => {}
     }
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
@@ -301,6 +303,8 @@ mod tests {
             ("Makefile", "make"),
             ("CMakeLists.txt", "cmake"),
             ("Dockerfile", "bash"),
+            ("gradlew", "bash"),
+            ("a/b/gradlew", "bash"),
         ] {
             assert_eq!(language_for_path(path), Some(lang), "{path}");
         }
