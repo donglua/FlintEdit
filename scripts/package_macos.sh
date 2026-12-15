@@ -8,7 +8,7 @@ set -euo pipefail
 #
 # 用法: bash scripts/package_macos.sh [--version <v>] [--skip-build]
 #       [--use-hdiutil]
-# 示例: bash scripts/package_macos.sh --version v0.1.0
+# 示例: bash scripts/package_macos.sh --version v0.2.0
 #
 # 产出: release-assets/FlintEdit-<ver>-macos-<arch>.dmg（UDZO 压缩）
 #   .app 内容: Contents/MacOS/flint、Contents/Info.plist、

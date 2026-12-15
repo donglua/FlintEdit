@@ -4,7 +4,7 @@ set -euo pipefail
 # 自包含 Linux 打包脚本（零第三方打包工具依赖）。
 #
 # 用法: ./scripts/package_linux.sh [--version <v>] [--skip-appimage]
-# 示例: ./scripts/package_linux.sh --version v0.1.0
+# 示例: ./scripts/package_linux.sh --version v0.2.0
 #
 # 产出: release-assets/FlintEdit-<ver>-linux-<arch>.tar.xz（xz -9e 压缩）
 #   内容: flint / io.github.donglua.flintedit.desktop / flint.png / install.sh

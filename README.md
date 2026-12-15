@@ -39,7 +39,7 @@ FlintEdit/
 │   ├── rfcs/
 │   │   └── 001-bootstrap-and-ui-architecture.md
 │   ├── BENCHMARKS.md
-│   ├── ROADMAP.md                 # 版本规划（v0.2 内置终端等）
+│   ├── ROADMAP.md                 # 版本规划（v0.3 内置终端等）
 │   ├── FEATURE_AUDIT.md           # 功能对齐审计与修复批次进度
 │   └── linux.md                   # Linux 兼容规划（Phase 1）
 ├── scripts/
@@ -61,7 +61,7 @@ FlintEdit/
 ## 验证状态（Linux 与 macOS 分开）
 
 功能对齐审计与修复批次 1–4 的逐项判定见 [docs/FEATURE_AUDIT.md](docs/FEATURE_AUDIT.md)。
-**v0.1.0 已发布**（2026-12-14），macOS arm64 `.dmg` 与
+**v0.2.0**（2026-12-15），macOS arm64 `.dmg` 与
 Linux x86_64 `.tar.xz` 见 GitHub Releases。性能门禁
 2026-12-15 macOS 真机复测：热启动 151 / 154 / 160 ms、
 10 Tab 稳态 43–49 MB、`.dmg` 11.09 MiB，均通过门禁；macOS `.dmg` 内 `.app` 为
