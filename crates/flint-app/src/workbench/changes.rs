@@ -811,6 +811,7 @@ impl ChangesPanel {
         }
         let (tx, rx) = std::sync::mpsc::channel::<AiStreamMsg>();
         let ai_settings = settings.ai.clone();
+        let key_storage = settings.ai_key_storage;
         std::thread::spawn(move || {
             let send_failed = |tx: &std::sync::mpsc::Sender<AiStreamMsg>, msg: String| {
                 let _ = tx.send(AiStreamMsg::Failed(msg));
@@ -846,7 +847,7 @@ impl ChangesPanel {
             let api_key = profile
                 .key_ref
                 .as_deref()
-                .and_then(|r| crate::ai::KeyVault::new().get(r));
+                .and_then(|r| crate::ai::KeyVault::with_preference(key_storage).get(r));
             let delta_tx = tx.clone();
             let result = crate::ai::chat_stream(
                 &profile,
