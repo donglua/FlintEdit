@@ -1780,6 +1780,12 @@ impl Render for ChangesPanel {
                                     .active(self.history_open)
                                     .render(&colors)
                                     .id("commit-history-toggle")
+                                    // 根节点 mouse_down 负责点外关闭；切换按钮
+                                    // 必须拦住冒泡，否则按下先关、抬起 click
+                                    // 再翻转打开，表现为再点历史收不起来。
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.more_open = false;
                                         this.history_open = !this.history_open;

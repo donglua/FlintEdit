@@ -2415,9 +2415,18 @@ impl Workbench {
         false
     }
 
-    /// 点击浮层外部时关闭小型下拉（Commit「更多」/ 编码 /
+    /// 点击浮层外部时关闭小型下拉（提交历史 / Commit「更多」/ 编码 /
     /// Diff 范围菜单）。弹窗类浮层由各自遮罩的点击关闭，不在此处理。
+    /// 各下拉的切换按钮与面板自身都拦 `mouse_down` 冒泡，
+    /// 点到它们不会走到这里。
     fn close_dropdown_menus(&mut self, cx: &mut Context<Self>) {
+        let closed_history = self.changes_panel.update(cx, |panel, cx| {
+            let closed = panel.close_history();
+            if closed {
+                cx.notify();
+            }
+            closed
+        });
         let closed_more = self.changes_panel.update(cx, |panel, cx| {
             let closed = panel.close_more_menu();
             if closed {
@@ -2434,7 +2443,7 @@ impl Workbench {
         });
         let tab_host = self.tab_host.clone();
         let closed_scope = tab_host.update(cx, |host, cx| host.close_diff_scope_menu(cx));
-        if closed_more || closed_encoding || closed_scope {
+        if closed_history || closed_more || closed_encoding || closed_scope {
             cx.notify();
         }
     }
