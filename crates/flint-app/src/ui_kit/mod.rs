@@ -26,7 +26,7 @@ pub mod theme;
 /// 这正是防腐层该有的样子：上游新增类型不会自动流进来。
 pub mod prelude {
     pub use gpui_kit::{
-        div, img, px, relative, rgb, rgba, size, transparent_black, white, Animation,
+        div, img, px, relative, rgb, rgba, size, transparent_black, white, Action, Animation,
         AnimationExt as _, AnyElement, AnyView, App, AppContext as _, Bounds, BoxShadow,
         ClickEvent, Context, Div, ElementId, Entity, EntityId, EventEmitter, ExternalPaths,
         FocusHandle, Focusable, Hsla, Image, ImageFormat, InteractiveElement, IntoElement,

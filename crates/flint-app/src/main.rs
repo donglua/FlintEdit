@@ -918,12 +918,10 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(k(M, "k"), Commit, None),
         KeyBinding::new(k(ALT_MOD, "k"), CommitAndPush, None),
         KeyBinding::new(k(ALT_MOD, "m"), ToggleAmend, None),
-        // ---- P1（RFC-004）键位调整，见 decisions 文档 §9 ----
-        //
-        // `Cmd+Shift+P` 由「直接推送」改为「打开推送弹窗」：用户需要先看到
-        // ahead/behind 与待推提交再决定推不推。弹窗里按回车即完成同样的推送。
-        // 同步支持 JetBrains 规范的 Push (`Cmd/Ctrl+Shift+K`) 与 Update (`Cmd/Ctrl+T`)。
-        KeyBinding::new(k(MS, "p"), OpenPushDialog, None),
+        // 命令面板占 `Cmd/Ctrl+Shift+P`（主流编辑器惯例）。推送弹窗
+        // 原先的同名键位让出，保留 JetBrains 规范的 Push
+        // (`Cmd/Ctrl+Shift+K`)；Update 为 `Cmd/Ctrl+T`。
+        KeyBinding::new(k(MS, "p"), OpenCommandPalette, None),
         KeyBinding::new(k(MS, "k"), OpenPushDialog, None),
         KeyBinding::new(k(MS, "l"), Pull, None),
         KeyBinding::new(k(M, "t"), Pull, None),
@@ -1111,6 +1109,7 @@ mod key_binding_tests {
             ("alt-k", "flint::CommitAndPush"),
             ("t", "flint::Pull"),
             ("shift-k", "flint::OpenPushDialog"),
+            ("shift-p", "flint::OpenCommandPalette"),
             ("shift-m", "flint::OpenMergeResolver"),
             ("alt-m", "flint::ToggleAmend"),
             ("shift-f12", "flint::ToggleToolWindows"),

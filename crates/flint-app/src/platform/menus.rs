@@ -119,7 +119,7 @@ pub mod app_actions {
             OpenBranchPopover,
             /// 打开标签弹窗。
             OpenTagDialog,
-            /// 打开推送弹窗（Cmd+Shift+P，替代原先的直接推送）。
+            /// 打开推送弹窗（Cmd+Shift+K；Cmd+Shift+P 已让给命令面板）。
             OpenPushDialog,
             /// 把某个分支合并进当前分支。
             MergeBranch,
@@ -251,6 +251,16 @@ pub mod app_actions {
         ]
     );
 
+    // 命令面板：单独一批（每批 5 个上限）。键位 Cmd/Ctrl+Shift+P，
+    // 处理在 `workbench/dock.rs` 的 `toggle_command_palette`。
+    gpui_kit::actions!(
+        flint,
+        [
+            /// 打开/关闭命令面板（Cmd/Ctrl+Shift+P）。
+            OpenCommandPalette,
+        ]
+    );
+
     gpui_kit::actions!(
         flint,
         [
@@ -319,6 +329,7 @@ pub fn install(cx: &mut App) {
         MenuItem::action(tr("Find…", "查找…"), Search),
         MenuItem::separator(),
         MenuItem::action(tr("Quick Open…", "快速打开…"), QuickOpen),
+        MenuItem::action(tr("Command Palette…", "命令面板…"), OpenCommandPalette),
         MenuItem::action(tr("Find in Files…", "在文件中查找…"), FindInFiles),
         MenuItem::action(tr("Recent Files…", "最近打开的文件…"), RecentFiles),
         MenuItem::separator(),

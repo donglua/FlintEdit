@@ -26,6 +26,9 @@ use crate::window_manager::ExitFlush;
 use crate::workbench::bottom_bar::BottomBar;
 use crate::workbench::branch_popover::{BranchPopover as BranchPopoverDialog, BranchPopoverEvent};
 use crate::workbench::changes::{ChangesEvent, ChangesPanel};
+use crate::workbench::command_palette::{
+    CommandId, CommandPalette as CommandPaletteModal, CommandPaletteEvent,
+};
 use crate::workbench::file_ops_dialog::{FileOpsDialog, FileOpsEvent};
 use crate::workbench::file_tree::{
     is_at_or_under, parent_rel, remap_prefix, FileTreeEvent, FileTreePanel,
@@ -94,6 +97,7 @@ impl EventEmitter<WorkbenchEvent> for Workbench {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OverlayKind {
     QuickOpen,
+    CommandPalette,
     Branch,
     Tag,
     Push,
@@ -146,6 +150,8 @@ pub struct Workbench {
     /// 见 RFC 附录 E）。惰性构造，与分支弹窗同组；不是 Dock 面板。
     pub settings_modal: Option<Entity<SettingsModal>>,
     pub quick_open: Option<Entity<QuickOpenModal>>,
+    /// 命令面板（Cmd/Ctrl+Shift+P），与 QuickOpen 同构的顶层 overlay。
+    pub command_palette: Option<Entity<CommandPaletteModal>>,
     pub branch_popover: Option<Entity<BranchPopoverDialog>>,
     /// 文件操作弹窗（文件树右键新建 / 重命名）。惰性构造，同上。
     pub file_ops_dialog: Option<Entity<FileOpsDialog>>,
@@ -344,6 +350,7 @@ impl Workbench {
             stash_panel: None,
             settings_modal: None,
             quick_open: None,
+            command_palette: None,
             // 三个弹窗一律惰性构造：它们只在用户显式触发时才需要，
             // eager 模式下也没有理由为它们付首帧代价。
             branch_popover: None,
@@ -2141,6 +2148,9 @@ impl Workbench {
         if let Some(entity) = &self.quick_open {
             notify(entity, cx);
         }
+        if let Some(entity) = &self.command_palette {
+            notify(entity, cx);
+        }
         if let Some(entity) = &self.branch_popover {
             notify(entity, cx);
         }
@@ -2376,6 +2386,7 @@ impl Workbench {
             };
         }
         close!(OverlayKind::QuickOpen, quick_open);
+        close!(OverlayKind::CommandPalette, command_palette);
         close!(OverlayKind::Branch, branch_popover);
         close!(OverlayKind::Tag, tag_dialog);
         close!(OverlayKind::Push, push_dialog);
@@ -2448,6 +2459,7 @@ impl Workbench {
             cx.notify();
             return true;
         }
+        dismiss!(command_palette);
         dismiss!(quick_open);
         // 小型下拉：项目菜单、提交历史弹出层、编码菜单与 Diff 范围菜单。
         if self.project_menu_open {
@@ -2717,6 +2729,174 @@ impl Workbench {
 
         self.quick_open = Some(modal.clone());
         modal
+    }
+
+    /// 打开 / 关闭命令面板（Cmd/Ctrl+Shift+P 与菜单共用）。
+    fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_open = self
+            .command_palette
+            .as_ref()
+            .is_some_and(|palette| palette.read(cx).open);
+        if is_open {
+            if let Some(palette) = self.command_palette.clone() {
+                palette.update(cx, |palette, cx| {
+                    palette.hide_and_restore(window, cx);
+                    cx.notify();
+                });
+            }
+            cx.notify();
+            return;
+        }
+        self.close_overlays_except(OverlayKind::CommandPalette, window, cx);
+        let has_repo = self.repo_store.read(cx).has_repo();
+        let palette = self.ensure_command_palette(window, cx);
+        palette.update(cx, |palette, cx| {
+            palette.show_and_focus(has_repo, window, cx);
+        });
+        cx.notify();
+    }
+
+    /// 命令面板不是 Dock 面板而是顶层叠加层，因此不需要 `add_panel`。
+    fn ensure_command_palette(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<CommandPaletteModal> {
+        if let Some(existing) = &self.command_palette {
+            return existing.clone();
+        }
+        let modal = cx.new(|cx| CommandPaletteModal::with_window(window, cx));
+
+        cx.subscribe_in(
+            &modal,
+            window,
+            |this, _, event: &CommandPaletteEvent, window, cx| match event {
+                CommandPaletteEvent::Execute(id) => {
+                    // 先记最近使用并关闭、恢复焦点，再派发：命令若打开
+                    // 其它浮层，其焦点捕获应落在打开面板前的位置，
+                    // 而不是即将卸载的面板输入框。
+                    if let Some(palette) = this.command_palette.clone() {
+                        palette.update(cx, |palette, cx| {
+                            palette.note_executed(*id);
+                            palette.hide_and_restore(window, cx);
+                            cx.notify();
+                        });
+                    }
+                    this.execute_command(*id, window, cx);
+                    cx.notify();
+                }
+                CommandPaletteEvent::Dismiss => {
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+
+        self.command_palette = Some(modal.clone());
+        modal
+    }
+
+    /// 执行命令面板选中的命令。
+    ///
+    /// 除主题 / 界面语言外，全部映射回既有 action 并经
+    /// `Window::dispatch_action` 派发，与菜单、快捷键走同一条
+    /// `on_action` 处理路径，不维护第二套实现。主题与语言没有
+    /// 既有 action，直接按设置模态窗的同一路径应用并持久化。
+    fn execute_command(&mut self, id: CommandId, window: &mut Window, cx: &mut Context<Self>) {
+        let theme_preference = match id {
+            CommandId::ThemeSystem => Some(theme::ThemePreference::System),
+            CommandId::ThemeDark => Some(theme::ThemePreference::Dark),
+            CommandId::ThemeLight => Some(theme::ThemePreference::Light),
+            _ => None,
+        };
+        if let Some(preference) = theme_preference {
+            let mut settings = AppSettings::load();
+            settings.theme = preference;
+            let _ = settings.save();
+            self.theme_preference = preference;
+            theme::install_with_preference(cx, preference, theme::system_dark(window));
+            self.subscribe_system_appearance(window, cx);
+            cx.notify();
+            return;
+        }
+        let language = match id {
+            CommandId::LanguageEnglish => Some(i18n::Language::English),
+            CommandId::LanguageChinese => Some(i18n::Language::SimplifiedChinese),
+            _ => None,
+        };
+        if let Some(language) = language {
+            let mut settings = AppSettings::load();
+            settings.language = language;
+            let _ = settings.save();
+            i18n::set_current(language);
+            menus::install(cx);
+            self.notify_all_panels(cx);
+            cx.refresh_windows();
+            return;
+        }
+        let action: Box<dyn Action> = match id {
+            CommandId::NewWindow => Box::new(NewWindow),
+            CommandId::OpenRepo => Box::new(OpenRepo),
+            CommandId::SaveFile => Box::new(SaveFile),
+            CommandId::CloseTab => Box::new(CloseTab),
+            CommandId::QuickOpen => Box::new(QuickOpen),
+            CommandId::RecentFiles => Box::new(RecentFiles),
+            CommandId::FindInFiles => Box::new(FindInFiles),
+            CommandId::GotoDefinition => Box::new(GotoDefinition),
+            CommandId::NextTab => Box::new(NextTab),
+            CommandId::PrevTab => Box::new(PrevTab),
+            CommandId::ToggleMarkdownPreview => Box::new(ToggleMarkdownPreview),
+            CommandId::ToggleDiffMode => Box::new(ToggleDiffMode),
+            CommandId::NextHunk => Box::new(NextHunk),
+            CommandId::PrevHunk => Box::new(PrevHunk),
+            CommandId::ToggleStageHunk => Box::new(ToggleStageHunk),
+            CommandId::RollbackHunk => Box::new(RollbackHunk),
+            CommandId::ToggleBlame => Box::new(ToggleBlame),
+            CommandId::OpenFileHistory => Box::new(OpenFileHistory),
+            CommandId::OpenGitGraph => Box::new(OpenGitGraph),
+            CommandId::ToggleBottomBar => Box::new(ToggleBottomBar),
+            CommandId::ToggleToolWindows => Box::new(ToggleToolWindows),
+            CommandId::ShowFilesPanel => Box::new(ShowFilesPanel),
+            CommandId::ShowChangesPanel => Box::new(ShowChangesPanel),
+            CommandId::ShowStashPanel => Box::new(ShowStashPanel),
+            CommandId::ShowGitLog => Box::new(ShowGitLog),
+            CommandId::ZoomInFont => Box::new(ZoomInFont),
+            CommandId::ZoomOutFont => Box::new(ZoomOutFont),
+            CommandId::OpenSettings => Box::new(OpenSettings),
+            CommandId::RefreshStatus => Box::new(RefreshStatus),
+            CommandId::Commit => Box::new(Commit),
+            CommandId::CommitAndPush => Box::new(CommitAndPush),
+            CommandId::ToggleAmend => Box::new(ToggleAmend),
+            CommandId::Fetch => Box::new(Fetch),
+            CommandId::Pull => Box::new(Pull),
+            CommandId::OpenPushDialog => Box::new(OpenPushDialog),
+            CommandId::OpenBranchPopover => Box::new(OpenBranchPopover),
+            CommandId::OpenTagDialog => Box::new(OpenTagDialog),
+            CommandId::CreateStash => Box::new(CreateStash),
+            CommandId::OpenMergeResolver => Box::new(OpenMergeResolver),
+            CommandId::ContinueOperation => Box::new(ContinueOperation),
+            CommandId::AbortOperation => Box::new(AbortOperation),
+            CommandId::StageSelectedLines => Box::new(StageSelectedLines),
+            CommandId::UnstageSelectedLines => Box::new(UnstageSelectedLines),
+            CommandId::DiscardSelectedLines => Box::new(DiscardSelectedLines),
+            CommandId::UndoDiscard => Box::new(UndoDiscard),
+            CommandId::MinimizeWindow => Box::new(MinimizeWindow),
+            CommandId::ZoomWindow => Box::new(ZoomWindow),
+            CommandId::ToggleFullscreen => Box::new(ToggleFullscreen),
+            CommandId::CycleWindows => Box::new(CycleWindows),
+            CommandId::HideApp => Box::new(HideApp),
+            CommandId::HideOtherApps => Box::new(HideOtherApps),
+            CommandId::ShowAllApps => Box::new(ShowAllApps),
+            CommandId::ShowAbout => Box::new(ShowAbout),
+            CommandId::QuitApp => Box::new(QuitApp),
+            // 主题 / 语言已在上方处理，不会走到这里。
+            CommandId::ThemeSystem
+            | CommandId::ThemeDark
+            | CommandId::ThemeLight
+            | CommandId::LanguageEnglish
+            | CommandId::LanguageChinese => return,
+        };
+        window.dispatch_action(action, cx);
     }
 
     /// 文件树右键「新建文件 / 文件夹」：打开文件操作弹窗。
@@ -4986,6 +5166,9 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &QuickOpen, window, cx| {
                 this.toggle_quick_open(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
+                this.toggle_command_palette(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &OpenRepo, _window, cx| {
                 let rx = cx.prompt_for_paths(PathPromptOptions {
                     files: false,
@@ -5134,7 +5317,7 @@ impl Render for Workbench {
                     panel.toggle_amend(window, cx);
                 });
             }))
-            // `Cmd+Shift+P` 过去直接推送；现在改为打开推送弹窗（决策 #51）。
+            // Push 动作打开推送弹窗而非直接推送（决策 #51）。
             //
             // 直接推送的问题：用户在按下之前看不到 ahead/behind、待推提交、
             // 以及「本地已落后远端」这类关键信息，而这些恰恰决定了他该不该推。
@@ -5545,6 +5728,10 @@ impl Render for Workbench {
                 .clone()
                 .filter(|m| m.read(cx).open)
                 .map(Modal::FileOps),
+            self.command_palette
+                .clone()
+                .filter(|m| m.read(cx).open)
+                .map(Modal::CommandPalette),
         ]
         .into_iter()
         .flatten()
@@ -5574,6 +5761,8 @@ enum Modal {
     Settings(Entity<SettingsModal>),
     /// 文件操作弹窗（文件树右键新建 / 重命名）。
     FileOps(Entity<FileOpsDialog>),
+    /// 命令面板（Cmd/Ctrl+Shift+P）。
+    CommandPalette(Entity<CommandPaletteModal>),
 }
 
 impl Modal {
@@ -5596,6 +5785,7 @@ impl Modal {
             Modal::Definition(e) => dismiss!(e),
             Modal::Settings(e) => dismiss!(e),
             Modal::FileOps(e) => dismiss!(e),
+            Modal::CommandPalette(e) => dismiss!(e),
         }
     }
 
@@ -5616,6 +5806,11 @@ impl Modal {
             ),
             Modal::Settings(e) => ("settings-backdrop", e.clone().into_any_element(), true),
             Modal::FileOps(e) => ("file-ops-backdrop", e.clone().into_any_element(), true),
+            Modal::CommandPalette(e) => (
+                "command-palette-backdrop",
+                e.clone().into_any_element(),
+                false,
+            ),
         };
         // 遮罩是卡片的兄弟节点而非父节点：卡片 `occlude` 后点击卡片
         // 不会命中遮罩，点击卡片之外才关闭。遮罩盖满窗口也阻断了
