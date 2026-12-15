@@ -2,13 +2,42 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **未跟踪文件 diff 预览不再写 index**：预览改走只读
+  `git diff --no-index`，不再以 intent-to-add 污染暂存区；
+  此前预览后 `git stash push -u` 会全仓失败、丢弃可能清空
+  未跟踪文件内容、Commit 按钮误亮。intent-to-add 仅在真正
+  按行暂存时创建，丢弃与 stash 前统一清理。
+- **路径按字面量传给 Git**：所有路径参数使用 literal
+  pathspec，文件名中的 glob 字符（如 `a*.txt`）不再波及
+  同目录其他文件。
+- **空仓库未提交 diff**：空树对象按仓库对象格式解析，
+  SHA-256 仓库不再因硬编码 SHA-1 空树报错。
+- **行级暂存无末尾换行**：旧文件无末尾换行时只暂存新增行
+  不再把两行拼成一行；无换行边界强制配对选中。
+- **diff 路径尾随制表符**：带空格文件名不再把制表符并入
+  路径。
+- **合并解决写回保留行尾**：CRLF 与末尾换行状态按原文件
+  保留，不再统一改 LF 并补末尾换行。
+- **合并提交 diff**：Git Log 显示合并提交相对第一父提交的
+  变更，不再显示无变更。
+- **Stash 预览含未跟踪文件**：`stash show` 带
+  `--include-untracked`，与保存时的默认行为一致。
+- **Push 同步状态**：`rev-list` 失败时上抛错误，不再伪装
+  为已同步。
+- **脏 Tab 与 diff 草稿**：关闭 Tab 前同步落盘草稿；
+  diff 路径切换时保留未保存的右侧草稿，切回自动恢复。
+- **状态栏错误与忙碌指示**：状态刷新错误与进行中的写操作
+  在状态栏可见，不再静默。
+
 ## [0.2.0] - 2026-12-15
 
 ### Known limitations
 
-- macOS `.dmg` 为 ad-hoc 签名、未公证。首次打开会被
-  Gatekeeper 按「无法验证开发者」拦截，将 `FlintEdit.app`
-  移入「应用程序」后右键「打开」放行，或执行
+- macOS `.dmg` 为 ad-hoc 签名、未公证。下载后首次打开可能被
+  Gatekeeper 拦截并提示应用已损坏（ad-hoc 签名无法通过
+  公证校验）。将 `FlintEdit.app` 移入「应用程序」后执行
   `xattr -dr com.apple.quarantine /Applications/FlintEdit.app`
   再打开。
 - macOS 沉浸头部、菜单、动效与整体观感待人工实机验收。
