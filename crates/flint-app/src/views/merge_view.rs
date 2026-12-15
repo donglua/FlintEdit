@@ -918,6 +918,7 @@ mod tests {
             path: "a.rs".into(),
             is_binary: false,
             regions: vec![common(&["a"]), conflict(&["ours"], &["theirs"])],
+            ..MergeFile::default()
         }
     }
 
@@ -942,6 +943,7 @@ mod tests {
                     resolution: ConflictResolution::Unresolved,
                 },
             ],
+            ..MergeFile::default()
         };
         let mut view = MergeView::new();
         view.load(mf);
@@ -1011,6 +1013,7 @@ mod tests {
             path: "f.rs".into(),
             is_binary: false,
             regions: vec![conflict(&["o1"], &["t1"]), conflict(&["o2"], &["t2"])],
+            ..MergeFile::default()
         });
         assert_eq!(view.unresolved_count(), 2);
         assert!(view.accept_all(false));
@@ -1055,6 +1058,7 @@ mod tests {
             path: "logo.png".into(),
             is_binary: true,
             regions: vec![],
+            ..MergeFile::default()
         });
         assert!(view.is_binary());
         assert!(view.finish().is_none(), "二进制不应走文本写回路径");
@@ -1083,6 +1087,7 @@ mod tests {
             path: "f.rs".into(),
             is_binary: false,
             regions: vec![conflict(&["a"], &["b"]), conflict(&["c"], &["d"])],
+            ..MergeFile::default()
         });
         assert_eq!(view.next_unresolved(), Some(0));
         assert_eq!(view.next_unresolved(), Some(1));
@@ -1120,6 +1125,7 @@ mod tests {
             path: "f.rs".into(),
             is_binary: false,
             regions: vec![conflict(&["ours"], &["theirs"])],
+            ..MergeFile::default()
         });
         // 该文件只有一个区域，下标为 0。
         assert!(
@@ -1162,6 +1168,7 @@ mod tests {
             path: "f.rs".into(),
             is_binary: false,
             regions: vec![conflict(&["o1", "o2"], &["t1", "t2", "t3"])],
+            ..MergeFile::default()
         });
         assert!(
             view.apply_region_resolution(0, ConflictResolution::AcceptBoth { ours_first: true })

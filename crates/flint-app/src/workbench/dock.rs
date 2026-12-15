@@ -751,20 +751,14 @@ impl Workbench {
                             } else {
                                 crate::state::DiffScope::Unstaged
                             };
-                            if is_untracked && !staged {
-                                s.pending_writes += 1;
-                            }
+                            let _ = is_untracked;
                             StoreHandle::from_store(s)
                         });
-                        if is_untracked && !staged {
-                            store_entity.update(cx, |_, cx| {
-                                handle.prepare_untracked_diff(path, cx);
-                            });
-                        } else {
-                            store_entity.update(cx, |_, cx| {
-                                handle.refresh_diff(path, cx);
-                            });
-                        }
+                        // 未跟踪文件预览走只读 --no-index，不写 Index；
+                        // 与已跟踪文件共用同一条刷新路径。
+                        store_entity.update(cx, |_, cx| {
+                            handle.refresh_diff(path, cx);
+                        });
                         // Phase 4：Diff 是 TabHost 里的一页，切页 + 切中心面板。
                         this.tab_host.update(cx, |host, cx| {
                             host.show_diff(cx);
@@ -1359,6 +1353,7 @@ impl Workbench {
             return;
         };
         let weak = cx.weak_entity();
+        #[allow(clippy::type_complexity)]
         let on_index_needed: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |window, app| {
             if let Some(wb) = weak.upgrade() {
                 wb.update(app, |wb, cx| {
@@ -2350,7 +2345,6 @@ impl Workbench {
 
     /// 取（必要时构造）Quick Open 弹窗。
     ///
-
     /// 弹窗互斥：打开 `keep` 之前先关掉其它所有模态浮层与小型
     /// 下拉。每个 `open_*` 入口都必须先调用本方法——互斥靠入口
     /// 收口，而不是靠渲染时只画一层（状态里留着两个 `open`，

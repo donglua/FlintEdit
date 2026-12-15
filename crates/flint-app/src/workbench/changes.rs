@@ -3,8 +3,8 @@
 //! 几条硬性要求，逐条落在下面的实现里：
 //! - 按 `Staged` / `Unstaged`（含 `Untracked`）分组。同一文件可以同时出现在
 //!   两组——「暂存了一半」是 git 的正常状态，UI 不能强行归到一边。
-//! - Untracked 文件尝试行级暂存时，先入队 `git add -N`，再复用 `diff_file`
-//!   + `stage_lines`。这样未跟踪文件也能像已跟踪文件一样逐行挑。
+//! - Untracked 文件预览 Diff 走只读 `--no-index`，不写 Index；只有
+//!   真正行级暂存时才建立 intent-to-add 占位。
 //! - 整文件 Discard 等高危操作必须二次确认，且**默认焦点不落在确认按钮上**
 //!   （否则一个回车就把用户的改动删了）。
 //! - Commit 面板支持 Commit / Amend / 历史消息复用 / Conventional Commits 前缀。
@@ -64,6 +64,11 @@ pub struct ChangeRow {
     pub status: FileStatusKind,
     /// 该行属于哪一侧。
     pub side: ChangeSide,
+    /// 语义上仍是未跟踪（纯未跟踪或 intent-to-add 占位），来自
+    /// `FileStatusEntry::is_untracked_like` 谓词；目录行为 `false`。
+    /// 打开 Diff / Discard / 加入 .gitignore 的分流统一用此字段，
+    /// 不得再按 `status` 猜测。
+    pub is_untracked_like: bool,
 }
 
 /// 变更行所属分组。
@@ -133,14 +138,17 @@ pub fn build_rows(
                     count: 0,
                     status: side_status(e, side),
                     side,
+                    is_untracked_like: e.is_untracked_like(),
                 })
                 .collect()
         }
         ChangesViewMode::Tree => {
             let paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
             let mut status_of = std::collections::HashMap::new();
+            let mut untracked_of = std::collections::HashMap::new();
             for e in entries {
                 status_of.insert(e.path.clone(), side_status(e, side));
+                untracked_of.insert(e.path.clone(), e.is_untracked_like());
             }
 
             let (dirs, root_files) = crate::state::build_change_tree(&paths);
@@ -155,6 +163,7 @@ pub fn build_rows(
                 dir_map: &std::collections::HashMap<&str, &crate::state::DirNode>,
                 paths: &[String],
                 status_of: &std::collections::HashMap<String, FileStatusKind>,
+                untracked_of: &std::collections::HashMap<String, bool>,
                 side: ChangeSide,
                 rows: &mut Vec<ChangeRow>,
             ) {
@@ -182,10 +191,20 @@ pub fn build_rows(
                     count: under.len(),
                     status,
                     side,
+                    is_untracked_like: false,
                 });
 
                 for child in &dir.children {
-                    emit_dir(child, depth + 1, dir_map, paths, status_of, side, rows);
+                    emit_dir(
+                        child,
+                        depth + 1,
+                        dir_map,
+                        paths,
+                        status_of,
+                        untracked_of,
+                        side,
+                        rows,
+                    );
                 }
                 for name in &dir.files {
                     let full = format!("{prefix}{name}");
@@ -200,6 +219,7 @@ pub fn build_rows(
                             .copied()
                             .unwrap_or(FileStatusKind::Unmodified),
                         side,
+                        is_untracked_like: untracked_of.get(&full).copied().unwrap_or(false),
                     });
                 }
             }
@@ -208,7 +228,16 @@ pub fn build_rows(
             // 最后放根目录的直接文件。
             for dir in &dirs {
                 if !dir.path.contains('/') {
-                    emit_dir(&dir.path, 0, &dir_map, &paths, &status_of, side, &mut rows);
+                    emit_dir(
+                        &dir.path,
+                        0,
+                        &dir_map,
+                        &paths,
+                        &status_of,
+                        &untracked_of,
+                        side,
+                        &mut rows,
+                    );
                 }
             }
 
@@ -224,6 +253,7 @@ pub fn build_rows(
                         .copied()
                         .unwrap_or(FileStatusKind::Unmodified),
                     side,
+                    is_untracked_like: untracked_of.get(&name).copied().unwrap_or(false),
                 });
             }
 
@@ -1332,7 +1362,7 @@ impl Render for ChangesPanel {
                 let text_color = colors.text;
                 let row_path = row.path.clone();
                 let is_dir = row.is_dir;
-                let is_untracked = row.status == FileStatusKind::Untracked;
+                let is_untracked = row.is_untracked_like;
                 let is_conflicted = row.status == FileStatusKind::Conflicted;
                 let expand_paths = rows_to_paths(&rows_snapshot, &row);
 
@@ -1957,6 +1987,7 @@ mod tests {
             staged,
             unstaged,
             is_conflicted: false,
+            intent_to_add: false,
         }
     }
 
@@ -2057,6 +2088,7 @@ mod tests {
             count: 0,
             status: FileStatusKind::Modified,
             side: ChangeSide::Unstaged,
+            is_untracked_like: false,
         };
         assert_eq!(
             rows_to_paths(std::slice::from_ref(&row), &row),

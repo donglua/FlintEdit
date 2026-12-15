@@ -128,6 +128,10 @@ pub struct StatusBar {
     pub cursor: Option<(usize, usize)>,
     /// 是否正在加载状态。
     pub loading: bool,
+    /// 仓库状态读取错误（可见展示，不得只赋值不渲染）。
+    pub status_error: Option<String>,
+    /// 进行中的写操作数（>0 时状态栏显示忙碌，挡重复操作判定）。
+    pub pending_writes: usize,
     /// 当前分支名（状态栏右侧 `Git: <branch>`）；无仓库时为空。
     pub branch: String,
     /// 活动编辑器文件（相对路径）。
@@ -154,6 +158,8 @@ impl StatusBar {
             can_undo_discard: false,
             cursor: None,
             loading: false,
+            status_error: None,
+            pending_writes: 0,
             branch: String::new(),
             active_file: None,
             encoding_menu_open: false,
@@ -204,6 +210,8 @@ impl StatusBar {
         self.encoding = store.active_encoding.clone().unwrap_or_default();
         self.line_ending = store.active_line_ending.unwrap_or("").to_string();
         self.loading = store.loading_status;
+        self.status_error = store.status_error.clone();
+        self.pending_writes = store.pending_writes;
         self.branch = store.branch_name().to_string();
         self.can_undo_discard = !store.undo_ring.is_empty();
         self.degrade_reason = if store.large_file_mode {
@@ -291,6 +299,8 @@ impl Render for StatusBar {
                 .text_color(colors.text_muted)
                 .child(if self.loading {
                     tr("Loading…", "读取中…")
+                } else if self.pending_writes > 0 {
+                    tr("Working…", "处理中…")
                 } else {
                     tr("Ready", "就绪")
                 }),
@@ -305,6 +315,18 @@ impl Render for StatusBar {
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.warning)
                     .child(SharedString::from(reason)),
+            );
+        }
+
+        if let Some(err) = self.status_error.clone() {
+            left = left.child(
+                div()
+                    .px_2()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                    .bg(colors.log_error)
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_color(colors.danger)
+                    .child(SharedString::from(err)),
             );
         }
 

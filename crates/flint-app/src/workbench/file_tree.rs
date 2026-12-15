@@ -1450,6 +1450,7 @@ mod tests {
             staged,
             unstaged,
             is_conflicted: conflicted,
+            intent_to_add: false,
         }
     }
 

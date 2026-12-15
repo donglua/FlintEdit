@@ -12,6 +12,7 @@
 //! 5. **Side-by-Side 与 Unified 一键切换**。
 //! 6. **F7 / Shift+F7 上下 Hunk 跳转**。
 
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -848,6 +849,9 @@ pub struct EditableDiff {
     pub edit_draft: String,
     /// 编辑区实体；为 `None` 时（无窗口的单测）只走纯状态路径。
     edit_editor: Option<Entity<EditorState>>,
+    /// 按路径保留的未保存编辑草稿：切文件或外部改动触发重载时
+    /// 不丢草稿，切回该文件恢复编辑态。
+    saved_drafts: HashMap<String, String>,
     /// 200ms 防抖：停止输入后才重算 Diff（兼容无窗口单测）。
     ///
     /// 不逐键重算的理由很实际：每次重算要起一个 `git diff --no-index`
@@ -900,6 +904,7 @@ impl EditableDiff {
             edit_dirty: false,
             edit_draft: String::new(),
             edit_editor: None,
+            saved_drafts: HashMap::new(),
             edit_debounce: crate::state::Debounce::new(std::time::Duration::from_millis(200)),
             edit_seq: 0,
             last_recomputed_seq: 0,
@@ -934,6 +939,11 @@ impl EditableDiff {
     ) {
         let rows = rows.into();
         let same_path = !self.path.is_empty() && self.path == path;
+        if !same_path && self.edit_dirty && !self.path.is_empty() {
+            // 离开当前文件前把脏草稿按路径存下，切回时恢复。
+            self.saved_drafts
+                .insert(self.path.clone(), self.edit_draft.clone());
+        }
         self.path = path;
         self.unified_rows = flatten_unified(&rows);
         self.rows = rows;
@@ -942,11 +952,18 @@ impl EditableDiff {
         self.current_row = 0;
         if !same_path {
             self.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
-            self.editing_right = false;
-            self.edit_dirty = false;
-            self.edit_draft.clear();
             self.edit_editor = None;
             self.edit_debounce = crate::state::Debounce::new(std::time::Duration::from_millis(200));
+            if let Some(draft) = self.saved_drafts.get(&self.path).cloned() {
+                // 切回有草稿的文件：恢复编辑态与草稿，不丢内容。
+                self.editing_right = true;
+                self.edit_dirty = true;
+                self.edit_draft = draft;
+            } else {
+                self.editing_right = false;
+                self.edit_dirty = false;
+                self.edit_draft.clear();
+            }
         }
     }
 
@@ -1067,8 +1084,9 @@ impl EditableDiff {
         self.edit_debounce.touch();
     }
 
-    /// 退出编辑模式，丢弃草稿。
+    /// 退出编辑模式，丢弃草稿（含按路径保留的那份）。
     pub fn exit_edit_mode(&mut self) {
+        self.saved_drafts.remove(&self.path);
         self.editing_right = false;
         self.edit_dirty = false;
         self.edit_draft.clear();
@@ -3383,6 +3401,22 @@ diff --git a/a.rs b/a.rs
         view.load("other.rs".into(), rows, Some(diff));
         assert!(!view.editing_right);
         assert!(!view.edit_dirty);
+    }
+
+    /// 切到其他文件再切回，脏草稿必须恢复，不能丢。
+    #[test]
+    fn switching_path_and_back_restores_draft() {
+        let (rows, diff) = rows_from(SAMPLE);
+        let mut view = EditableDiff::new();
+        view.load("demo.rs".into(), rows.clone(), Some(diff.clone()));
+        view.enter_edit_mode("draft".into());
+        view.mark_edit_changed("draft edited");
+        view.load("other.rs".into(), rows.clone(), Some(diff.clone()));
+        assert!(!view.editing_right);
+        view.load("demo.rs".into(), rows, Some(diff));
+        assert!(view.editing_right, "切回必须恢复编辑态");
+        assert!(view.edit_dirty);
+        assert_eq!(view.edit_draft, "draft edited");
     }
 
     /// 同一文件的重载（200ms 防抖后的实时重算）**不能**踢掉编辑态。

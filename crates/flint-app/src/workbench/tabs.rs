@@ -399,6 +399,7 @@ pub struct TabExitData {
 /// 索引句柄与工作台的 `SymbolsHost` 共享同一 `Arc`：hover 查询、
 /// F12 跳转与文件变更增量更新看的是同一份索引。`on_index_needed`
 /// 在索引尚未构建时被 hover 调用，请工作台触发惰性构建。
+#[allow(clippy::type_complexity)]
 pub struct DefinitionContext {
     pub index: Arc<flint_core::symbols::SymbolIndex>,
     pub root: PathBuf,
@@ -714,6 +715,7 @@ impl TabHost {
         let stash = self.hover_stash.clone();
         let routed = self.hover_routed.clone();
         let weak = cx.weak_entity();
+        #[allow(clippy::type_complexity)]
         let show_document: Rc<
             dyn Fn(&lsp_types::ShowDocumentParams, &mut Window, &mut App) -> bool,
         > = Rc::new(move |_params, _window, app| {
@@ -1888,11 +1890,31 @@ impl TabHost {
         cx.notify();
     }
 
-    /// 关闭 Tab。
+    /// 同步把指定 Tab 的脏草稿写入 SessionStore（关闭路径专用，
+    /// 不走 1 秒防抖）。无草稿存储或非脏时无操作。
+    fn flush_draft_sync(&self, index: usize, cx: &App) {
+        let (Some(store), Some(root)) = (&self.session_store, &self.repo_root) else {
+            return;
+        };
+        let Some(tab) = self.tabs.tabs.get(index) else {
+            return;
+        };
+        if !tab.is_dirty(cx) {
+            return;
+        }
+        if let Some(editor) = &tab.editor {
+            let content = editor.read(cx).value().to_string();
+            let _ = store.save_draft(&root.to_string_lossy(), &tab.path, &content);
+        }
+    }
+
+    /// 关闭 Tab。脏 Tab 先同步落盘草稿再关：防抖窗口内关闭
+    /// 不能丢缓冲，重新打开时草稿恢复。
     pub fn close(&mut self, index: usize, cx: &mut Context<Self>) {
         if index >= self.tabs.tabs.len() {
             return;
         }
+        self.flush_draft_sync(index, cx);
         let closed_path = self.tabs.tabs[index].path.clone();
         self.tabs.close(index);
         // 图片/二进制/Markdown 状态随 Tab 关闭释放。
@@ -1932,7 +1954,7 @@ impl TabHost {
     ///
     /// 逐个走 [`Self::close`]：图片 / 二进制 / Markdown 状态清理、
     /// 激活下标修正与状态栏同步都只有一份实现。脏 Tab 与单关
-    /// 同语义（草稿已防抖落盘，关闭不丢内容）。
+    /// 同语义（关闭前同步落盘草稿，不丢内容）。
     pub fn close_tabs(&mut self, action: TabCloseAction, index: usize, cx: &mut Context<Self>) {
         for i in tab_close_set(action, index, self.tabs.tabs.len()) {
             self.close(i, cx);
@@ -4129,7 +4151,7 @@ impl Render for TabHost {
                                                 // 用选中底色 + Local 标记突出。
                                                 let bg = if meta.is_local {
                                                     colors.selection_bg
-                                                } else if meta.group_index % 2 == 0 {
+                                                } else if meta.group_index.is_multiple_of(2) {
                                                     colors.sidebar_bg
                                                 } else {
                                                     colors.diff_hunk_bg

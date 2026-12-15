@@ -28,6 +28,7 @@ use flint_core::git::patch::{
     PatchDirection,
 };
 use flint_core::git::push::PullStrategy;
+use flint_core::literal_pathspec;
 
 /// 单文件 Diff 的三种视图口径。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -854,20 +855,6 @@ impl StoreHandle {
         .detach();
     }
 
-    /// 针对 Untracked 文件：先 `git add -N` 再刷新 Diff，使其可进行行级 Staging。
-    pub fn prepare_untracked_diff(&self, path: String, cx: &mut Context<RepoStore>) {
-        let path_for_diff = path.clone();
-        self.spawn_write(
-            format!("git add -N -- {path}"),
-            cx,
-            move |repo| repo.run_exclusive(|| repo.add_intent_to_add(&path)),
-            move |store, _| {
-                store.active_path = Some(path_for_diff);
-                store.diff_scope = DiffScope::Unstaged;
-            },
-        );
-    }
-
     /// 整文件暂存。
     pub fn stage_files(&self, paths: Vec<String>, cx: &mut Context<RepoStore>) {
         if paths.is_empty() {
@@ -937,7 +924,20 @@ impl StoreHandle {
             cx,
             move |repo| -> flint_core::Result<DiscardOutcome> {
                 repo.run_exclusive(|| {
-                    if is_untracked {
+                    // 调用方传入的 is_untracked 是渲染快照，可能滞后；
+                    // 以排他区内最新状态复核：intent-to-add 占位文件
+                    // 语义上仍是未跟踪，走补丁回滚会把内容清成 0 字节。
+                    let untracked_like = is_untracked
+                        || repo
+                            .status()
+                            .map(|st| {
+                                st.entries
+                                    .iter()
+                                    .any(|e| e.path == path && e.is_untracked_like())
+                            })
+                            .unwrap_or(false);
+                    if untracked_like {
+                        repo.clear_intent_to_add(&path)?;
                         let full = repo.root().join(&path);
                         if full.is_dir() {
                             std::fs::remove_dir_all(&full)?;
@@ -961,7 +961,8 @@ impl StoreHandle {
                         Ok(DiscardOutcome::Patched(entry))
                     } else {
                         // 二进制文件、仅权限变更或空 diff 无法生成文本补丁时，回退到 git checkout。
-                        let out = repo.run_logged(&["checkout", "--", &path])?;
+                        let spec = literal_pathspec(&path);
+                        let out = repo.run_logged(&["checkout", "--", &spec])?;
                         if !out.success {
                             return Err(GitError::CommandFailed {
                                 code: out.exit_code,
@@ -2287,14 +2288,15 @@ impl StoreHandle {
                 .background_executor()
                 .spawn(async move {
                     repo.run_exclusive(|| {
-                        let out = repo.run_logged(&["checkout", flag, "--", &path_for_write])?;
+                        let spec = literal_pathspec(&path_for_write);
+                        let out = repo.run_logged(&["checkout", flag, "--", &spec])?;
                         if !out.success {
                             return Err(GitError::CommandFailed {
                                 code: out.exit_code,
                                 stderr: out.stderr,
                             });
                         }
-                        let added = repo.run_logged(&["add", "--", &path_for_write])?;
+                        let added = repo.run_logged(&["add", "--", &spec])?;
                         if !added.success {
                             return Err(GitError::CommandFailed {
                                 code: added.exit_code,
@@ -3264,6 +3266,7 @@ mod tests {
                 staged: flint_core::FileStatusKind::Conflicted,
                 unstaged: flint_core::FileStatusKind::Conflicted,
                 is_conflicted: true,
+                intent_to_add: false,
             });
         }
         store.status = Some(Arc::new(status));
