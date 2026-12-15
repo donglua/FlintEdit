@@ -64,8 +64,10 @@ FlintEdit/
 **v0.1.0 已发布**（2026-12-14），macOS arm64 `.dmg` 与
 Linux x86_64 `.tar.xz` 见 GitHub Releases。已知限制：内存门禁
 （10 Tab 稳态 ≤ 50 MB）在 macOS 上口径待重新定标，
-`phys_footprint` 实测高于该门禁；macOS `.dmg` 未签名、未公证，
-首次打开如被系统拦截，将 `FlintEdit.app` 移入「应用程序」后执行
+`phys_footprint` 实测高于该门禁；macOS `.dmg` 内 `.app` 为
+ad-hoc 签名、未公证，首次打开会被 Gatekeeper 按「无法验证
+开发者」拦截，将 `FlintEdit.app` 移入「应用程序」后右键
+「打开」放行，或执行
 `xattr -dr com.apple.quarantine /Applications/FlintEdit.app` 再打开；
 macOS 沉浸头部、菜单、动效与整体观感待人工实机验收。
 
@@ -88,7 +90,7 @@ macOS 沉浸头部、菜单、动效与整体观感待人工实机验收。
 - [ ] `cargo test` 全绿、`flint` 可编译运行（`flint <file>` / `flint <dir>` / 无参数恢复窗口）
 - [ ] `Cmd+N` 新建窗口与文件菜单「新建窗口」（代码分支已实现，未在 Mac 上验证）
 - [ ] 热启动 ≤ 220 ms、10 Tab 内存 ≤ 50 MB、Release `.dmg` ≤ 15 MiB（执行 `bash scripts/bench_gpui.sh` 实测回填；`packaging/macos/Info.plist` 与 `scripts/package_macos.sh` 已入仓，打包尚未在 Mac 实机运行验证）
-- macOS 打包：`bash scripts/package_macos.sh`（仓库快照推送不保留脚本可执行位，统一用 `bash` 运行）组装 `FlintEdit.app` 并产出 `release-assets/FlintEdit-<ver>-macos-<arch>.dmg`，脚本按 ≤ 15 MiB 门禁判定；产物未签名、未公证
+- macOS 打包：`bash scripts/package_macos.sh`（仓库快照推送不保留脚本可执行位，统一用 `bash` 运行）组装 `FlintEdit.app` 并产出 `release-assets/FlintEdit-<ver>-macos-<arch>.dmg`，脚本按 ≤ 15 MiB 门禁判定；`.app` 经 ad-hoc 签名封口并校验、未公证
 - [ ] 实机探针：Overlay Titlebar（`appears_transparent` + 红绿灯定位）与毛玻璃（`Blurred`）稳定性；毛玻璃默认不开
 - [ ] 中英文 IME 人工验收
 - [ ] 5 张视觉对照基线（`docs/screenshots/` 尚未入仓，待在 Mac 上处理）
