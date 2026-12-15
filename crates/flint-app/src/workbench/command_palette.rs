@@ -180,7 +180,7 @@ impl CommandSpec {
     /// 对查询的模糊分数：标题（中英）、分类（中英）与关键词分别
     /// 打分取最高，避免长关键词串把标题命中的分数拖低。
     fn score(&self, query: &str) -> Option<i32> {
-        [
+        let base = [
             self.title_en,
             self.title_zh,
             self.category_en,
@@ -189,7 +189,23 @@ impl CommandSpec {
         ]
         .into_iter()
         .filter_map(|field| fuzzy_score(query, field))
-        .max()
+        .max()?;
+        // 精确命中优先于打散的子序列命中：查询整词等于某个关键词
+        // （含拼音首字母，如  之于保存）或为标题子串时加权，
+        // 避免无关命令靠字母打散命中排到前面。
+        let query_lower = query.to_lowercase();
+        let mut score = base;
+        if self
+            .keywords
+            .split_whitespace()
+            .any(|token| token == query_lower)
+        {
+            score += 50;
+        }
+        if self.title_en.to_lowercase().contains(&query_lower) || self.title_zh.contains(query) {
+            score += 40;
+        }
+        Some(score)
     }
 }
 
@@ -1375,7 +1391,11 @@ mod tests {
         let by_title = rank_commands("保存", true, &[]);
         assert_eq!(ids(&by_title)[0], CommandId::SaveFile);
         let by_pinyin = rank_commands("bc", true, &[]);
-        assert!(ids(&by_pinyin).contains(&CommandId::SaveFile));
+        assert_eq!(
+            ids(&by_pinyin)[0],
+            CommandId::SaveFile,
+            "拼音首字母整词命中应排第一"
+        );
         let settings = rank_commands("sz", true, &[]);
         assert!(ids(&settings).contains(&CommandId::OpenSettings));
     }
