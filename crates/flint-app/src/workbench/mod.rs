@@ -4,6 +4,7 @@ pub mod archive_view;
 pub mod bottom_bar;
 pub mod branch_popover;
 pub mod changes;
+pub mod command_palette;
 // 定义跳转候选面板（F12 / Cmd+Click 的多结果分支，决策 #39）。
 pub mod definition_picker;
 pub mod dialog_shell;
@@ -36,6 +37,7 @@ pub fn sync_count_label(base: &str, arrow: char, count: usize) -> String {
 
 pub use bottom_bar::BottomBar;
 pub use changes::{ChangesPanel, ChangesViewMode};
+pub use command_palette::{CommandId, CommandPalette, CommandPaletteEvent};
 
 /// 把内核的 `FileStatusKind` 换成 `ui_kit` 本地枚举（[`theme::UiFileStatus`]）。
 ///
