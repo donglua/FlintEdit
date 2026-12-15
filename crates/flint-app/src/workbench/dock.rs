@@ -43,6 +43,7 @@ use crate::workbench::stash::{StashEvent, StashPanel};
 use crate::workbench::status_bar::{StatusBar, StatusBarEvent, ToastKind};
 use crate::workbench::tabs::{TabHost, TabHostEvent, WelcomeAction};
 use crate::workbench::tag_dialog::{TagDialog as TagDialogModal, TagDialogEvent};
+use crate::workbench::terminal::TerminalPanel;
 
 /// 左侧栏宽度（逻辑像素）。Darcula 的默认观感约 240，够放两级目录。
 pub const LEFT_DOCK_WIDTH: Pixels = px(240.);
@@ -128,6 +129,8 @@ pub struct Workbench {
     pub left_panel: Entity<FileTreePanel>,
     pub changes_panel: Entity<ChangesPanel>,
     pub bottom_bar: Entity<BottomBar>,
+    /// 内置终端面板（惰性构造，首次 `Ctrl+\`` 打开时建实体并 spawn shell）。
+    pub terminal_panel: Option<Entity<TerminalPanel>>,
     pub tab_host: Entity<TabHost>,
     pub diff_view: Entity<EditableDiff>,
     // ---- 非首屏面板：按需构造（RFC-003 §3.2）----
@@ -277,7 +280,11 @@ enum CenterKind {
 enum BottomKind {
     CommandLog,
     Graph,
+    Terminal,
 }
+
+/// 终端抽屉默认高度：容纳约 12 行网格 + 面板头，可拖拽调整。
+pub const TERMINAL_DRAWER_HEIGHT: Pixels = px(260.);
 
 /// Git Log 抽屉高度：要同时容纳拓扑行与右侧详情。
 pub const GRAPH_DRAWER_HEIGHT: Pixels = px(340.);
@@ -343,6 +350,7 @@ impl Workbench {
             left_panel: left_panel.clone(),
             changes_panel: changes_panel.clone(),
             bottom_bar: bottom_bar.clone(),
+            terminal_panel: None,
             tab_host: tab_host.clone(),
             diff_view: diff_view.clone(),
             graph_view: None,
@@ -2856,6 +2864,7 @@ impl Workbench {
             CommandId::OpenFileHistory => Box::new(OpenFileHistory),
             CommandId::OpenGitGraph => Box::new(OpenGitGraph),
             CommandId::ToggleBottomBar => Box::new(ToggleBottomBar),
+            CommandId::ToggleTerminal => Box::new(ToggleTerminal),
             CommandId::ToggleToolWindows => Box::new(ToggleToolWindows),
             CommandId::ShowFilesPanel => Box::new(ShowFilesPanel),
             CommandId::ShowChangesPanel => Box::new(ShowChangesPanel),
@@ -3913,6 +3922,53 @@ impl Workbench {
         cx.notify();
     }
 
+    /// 切换内置终端抽屉（`Ctrl+\``）。首次打开才建面板实体并
+    /// spawn shell（工作目录为仓库根，无仓库用主目录）；关闭只
+    /// 收起抽屉，会话继续运行。非 Git 模式同样可用。
+    pub fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.bottom_open && self.bottom_kind == BottomKind::Terminal {
+            self.close_bottom_drawer(window, cx);
+            return;
+        }
+        let panel = match &self.terminal_panel {
+            Some(panel) => panel.clone(),
+            None => {
+                let panel = cx.new(TerminalPanel::new);
+                self.terminal_panel = Some(panel.clone());
+                panel
+            }
+        };
+        let store = self.repo_store.read(cx);
+        let cwd = store
+            .root()
+            .map(|p| p.to_path_buf())
+            .or_else(|| {
+                // 非 Git 工作区：root_key 即绑定的目录路径。
+                let key = store.root_key();
+                (!key.is_empty()).then(|| std::path::PathBuf::from(key))
+            })
+            .filter(|p| p.is_dir())
+            .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from));
+        panel.update(cx, |panel, cx| panel.ensure_session(cwd, cx));
+        let panel_for_dock = panel.clone();
+        self.dock_area.update(cx, |area, cx| {
+            area.set_dock(
+                DockPlacement::Bottom,
+                DockLayout::tabs()
+                    .panel_view(Arc::new(PanelHandle::new(panel_for_dock)), cx)
+                    .active_index(0),
+                window,
+                cx,
+            );
+            area.set_dock_size(DockPlacement::Bottom, TERMINAL_DRAWER_HEIGHT, window, cx);
+        });
+        self.bottom_open = true;
+        self.bottom_kind = BottomKind::Terminal;
+        let focus = panel.read(cx).focus.clone();
+        focus.focus(window, cx);
+        cx.notify();
+    }
+
     /// 当前生效的工作区模式：有仓库就是 Git 模式，否则用窗口的模式字段。
     ///
     /// `attach_repo` 之后仓库状态是唯一事实来源，`workspace_mode` 字段
@@ -4412,6 +4468,11 @@ dockable_panel_impls!(ChangesPanel, "flint-changes", i18n::tr("Changes", "变更
 dockable_panel_impls!(FileTreePanel, "flint-file-tree", i18n::tr("Files", "文件"));
 dockable_panel_impls!(TabHost, "flint-tab-host", i18n::tr("Editor", "编辑器"));
 dockable_panel_impls!(BottomBar, "flint-git-log", i18n::tr("Git Log", "Git 日志"));
+dockable_panel_impls!(
+    TerminalPanel,
+    "flint-terminal",
+    i18n::tr("Terminal", "终端")
+);
 
 /// 三个新面板的 `focus` 都是 `Option<FocusHandle>`（便于无窗口单测），
 /// 因此不能套上面那个宏 —— 宏假定 `focus: FocusHandle`。
@@ -5489,6 +5550,9 @@ impl Render for Workbench {
             }))
             .on_action(cx.listener(|this, _: &ToggleBottomBar, window, cx| {
                 this.toggle_bottom(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
+                this.toggle_terminal(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleToolWindows, window, cx| {
                 this.toggle_tool_windows(window, cx);

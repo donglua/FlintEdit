@@ -32,9 +32,9 @@ pub mod prelude {
         FocusHandle, Focusable, Hsla, Image, ImageFormat, InteractiveElement, IntoElement,
         KeyBinding, KeyDownEvent, Menu, MenuItem, MouseButton, MouseDownEvent, MouseMoveEvent,
         MouseUpEvent, ParentElement as _, PathPromptOptions, Pixels, Point, Render, RenderOnce,
-        SharedString, SpringAnimation, SpringConfig, Stateful, StatefulInteractiveElement as _,
-        Styled as _, Subscription, SystemMenuType, Task, WeakEntity, Window, WindowAppearance,
-        WindowOptions,
+        ScrollDelta, ScrollEvent, SharedString, SpringAnimation, SpringConfig, Stateful,
+        StatefulInteractiveElement as _, Styled as _, Subscription, SystemMenuType, Task,
+        WeakEntity, Window, WindowAppearance, WindowOptions,
     };
 
     // Canvas 与路径绘制。目前只有 Commit 拓扑图（`views/git_graph.rs`）用到，

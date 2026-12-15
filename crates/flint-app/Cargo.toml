@@ -23,6 +23,11 @@ serde_json = "1"
 # 不新增任何包，只为能在 impl 里写出 `Task<Result<Vec<LocationLink>>>`。
 anyhow = "1"
 lsp-types = "0.97"
+# 内置终端：PTY + VT 模拟 + 网格/选区/damage 由 alacritty_terminal
+# 承担，渲染与键盘编码自研（workbench/terminal.rs）。选型对比与
+# 体积实测见 docs/ROADMAP.md 内置终端节。只吃 0.26.x patch：
+# 0.x minor 可能改 API，升级须逐个评估。
+alacritty_terminal = "~0.26.0"
 
 # gpui-kit 1.0 默认后端为官方 `gpui =0.3.0`（含 `gpui_platform` 平台层）；
 # `gpui-fast` 作为 A/B 压测选项保留，通过 `--features gpui-fast` 切换。

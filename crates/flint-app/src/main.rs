@@ -903,7 +903,9 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         Box::leak(format!("{prefix}-{key}").into_boxed_str())
     }
 
-    vec![
+    // macOS 额外 push Cmd+` 绑定，非 macOS 上 mut 未用。
+    #[allow(unused_mut)]
+    let mut bindings = vec![
         // 打开 / 文件
         KeyBinding::new(k(M, "n"), NewWindow, None),
         KeyBinding::new(k(M, "p"), QuickOpen, None),
@@ -980,7 +982,9 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(k(MS, "s"), ToggleStashPanel, None),
         // 窗口与应用（macOS HIG 惯例；非 macOS 用 Ctrl 对应键）。
         KeyBinding::new(k(M, "m"), MinimizeWindow, None),
-        KeyBinding::new(k(M, "`"), CycleWindows, None),
+        // 内置终端占 Ctrl+`（双平台一致）；循环切换窗口只在 macOS
+        // 用 Cmd+`，Linux 上原 Ctrl+` 让给终端。
+        KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new(
             if cfg!(target_os = "macos") {
                 "ctrl-cmd-f"
@@ -1019,7 +1023,12 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         // 两个平台写法相同。
         KeyBinding::new("alt-enter", ToggleStageHunk, None),
         KeyBinding::new("shift-alt-backspace", RollbackHunk, None),
-    ]
+    ];
+    // 循环切换窗口：macOS Cmd+`（与终端 Ctrl+` 不冲突）；
+    // Linux 无此绑定，Ctrl+` 归终端。
+    #[cfg(target_os = "macos")]
+    bindings.push(KeyBinding::new("cmd-`", CycleWindows, None));
+    bindings
 }
 
 #[cfg(test)]

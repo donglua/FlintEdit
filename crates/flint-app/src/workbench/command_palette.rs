@@ -49,6 +49,7 @@ pub enum CommandId {
     OpenFileHistory,
     OpenGitGraph,
     ToggleBottomBar,
+    ToggleTerminal,
     ToggleToolWindows,
     ShowFilesPanel,
     ShowChangesPanel,
@@ -132,6 +133,15 @@ const fn psa(key: &'static str) -> Shortcut {
         shift: true,
         alt: true,
         key,
+    }
+}
+
+const fn cycle_windows_shortcut() -> Option<Shortcut> {
+    // Linux 上 Ctrl+` 归内置终端，循环切换窗口无绑定。
+    if cfg!(target_os = "macos") {
+        Some(p("`"))
+    } else {
+        None
     }
 }
 
@@ -462,6 +472,17 @@ pub const COMMANDS: &[CommandSpec] = &[
         "git log bottom panel xsyc xianshi yincang rizhi",
         Some(p("J")),
         true
+    ),
+    cmd!(
+        ToggleTerminal,
+        "view.terminal",
+        "Toggle Terminal",
+        "显示/隐藏终端",
+        "View",
+        "视图",
+        "terminal shell console zd dk xsyc zhongduan",
+        Some(Shortcut::Literal("Ctrl+`")),
+        false
     ),
     cmd!(
         ToggleToolWindows,
@@ -837,7 +858,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Window",
         "窗口",
         "cycle windows switch xhqh xunhuan qiehuan chuangkou",
-        Some(p("`")),
+        cycle_windows_shortcut(),
         false
     ),
     cmd!(

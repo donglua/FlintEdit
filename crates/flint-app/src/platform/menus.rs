@@ -260,6 +260,8 @@ pub mod app_actions {
             OpenCommandPalette,
             /// 选中当前词 / 添加下一个相同词选区（Cmd/Ctrl+D，多光标）。
             SelectNextOccurrence,
+            /// 打开/关闭内置终端（Ctrl+`）。
+            ToggleTerminal,
         ]
     );
 
@@ -396,6 +398,7 @@ pub fn install(cx: &mut App) {
             tr("Show/Hide Git Log", "显示/隐藏 Git 日志"),
             ToggleBottomBar,
         ),
+        MenuItem::action(tr("Terminal", "终端"), ToggleTerminal),
         MenuItem::action(
             tr("Hide/Restore All Tool Windows", "隐藏/恢复全部工具栏"),
             ToggleToolWindows,
