@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **设计规范落实**：浅色 NavRail 改高对比深炭灰锚点轨（深色为
+  最暗基准层，轨前景走 `rail_fg` / `rail_fg_muted` token）；
+  深色表面带微冷调近黑、选中态低饱和冷蓝灰；圆角阶梯统一为
+  5/7/10/14px，计数角标与胶囊全圆；顶栏居中全局命令框
+  （`surface_input` 底、占位含快捷键提示，点击唤起命令面板）；
+  编辑区底部新增 26px 面包屑栏，状态栏右侧收口 Git 分支；
+  Git Log 引用徽标改浅底描边微胶囊、拓扑节点圆点加选中外环、
+  详情栏复制 Hash 与 Diff 比例条、面板头刷新；Diff 统一/并排
+  改分段控件。`docs/DESIGN.md` 同步完整规范。
+
 ### Added
 
 - **可 Pull / Push 数量显示**：顶栏与 Changes 面板的 Pull /
