@@ -3,7 +3,7 @@
 //! 两件事都必须在**打开文件之前**决定，所以集中在这里而不是散在 Tab 代码里：
 //!
 //! 1. **语言映射**：`.json` 走 `gpui-component` 自带的 `tree-sitter-json`，
-//!    `.jsonc` 走 `"javascript"`，`.ets` 走 `"typescript"`。
+//!    `.jsonc` / `.json5` 走 `"javascript"`，`.ets` 走 `"typescript"`。
 //! 2. **大文件降级**：超过 5MB 或单行超过 10,000 字节时强制关闭
 //!    Tree-sitter 高亮与代码折叠。这不是体验取舍而是稳定性底线——
 //!    Tree-sitter 在主线程解析超大文件会直接卡死窗口。
@@ -41,8 +41,10 @@ impl OpenPolicy {
 ///
 /// 返回 `None` 表示该后缀没有可用语法，编辑器应退化为纯文本。
 ///
-/// 关于 `.json` / `.jsonc`：`.json` 走 `gpui-component` 自带 `tree-sitter-json`，
-/// `.jsonc` 允许注释会令 json 语法报错，因此走 `"javascript"`；`.ets` 走 `"typescript"`。
+/// 关于 `.json` / `.jsonc` / `.json5`：`.json` 走 `gpui-component` 自带
+/// `tree-sitter-json`；`.jsonc` 允许注释、`.json5` 允许注释 / 单引号字符串 /
+/// 无引号键 / 尾随逗号，均会令 json 语法报错，因此走 `"javascript"`；
+/// `.ets` 走 `"typescript"`。
 ///
 /// **「高亮」与「符号」是两张独立的表**（决策 #7 / #8 / #9）。本函数只回答
 /// 「用哪个语法上色」，与 `flint_core::symbols::Lang::from_path` 的判定
@@ -66,12 +68,13 @@ pub fn language_for_path(path: &str) -> Option<&'static str> {
         "ts" | "mts" | "cts" | "ets" | "arkts" => "typescript",
         "tsx" => "tsx",
         "js" | "mjs" | "cjs" | "jsx" => "javascript",
-        // `gpui-component 1.0.0` 的 `tree-sitter` feature 本身就依赖
+        // `gpui-component 0.13.0` 的 `tree-sitter` feature 本身就依赖
         // `tree-sitter-json 0.24.8`（见其 Cargo.toml.orig 第 26 行），
         // 因此 `"json"` 是真实可用的语法名，不必退化成 javascript。
-        // `.jsonc` 仍走 javascript：JSONC 允许注释，json 语法会报错。
+        // `.jsonc` / `.json5` 仍走 javascript：两者允许注释（JSON5 另有
+        // 单引号字符串、无引号键与尾随逗号），json 语法会报错。
         "json" => "json",
-        "jsonc" => "javascript",
+        "jsonc" | "json5" => "javascript",
         "toml" => "toml",
         // ---- RFC-004 P1 语言扩展（决策 #7 第一批）----
         //
@@ -128,7 +131,7 @@ pub fn language_for_path(path: &str) -> Option<&'static str> {
         // 配置类文本走 toml 近似（键值/节/注释可上色）。
         "ini" | "conf" | "properties" | "env" => "toml",
         // 无专用语法时的合理回退：纯文本比乱高亮好。
-        // dart 暂缓（决策 #9）：gpui-kit 1.0 无对应 feature，不在此映射，
+        // dart 暂缓（决策 #9）：gpui-kit 0.13 无对应 feature，不在此映射，
         // 落进 `None` 走纯文本而不是标一个不存在的语法名。
         _ => return None,
     };
@@ -208,6 +211,9 @@ mod tests {
         assert_eq!(language_for_path("package.json"), Some("json"));
         // JSONC 允许注释，json 语法解析会报错，因此走 javascript。
         assert_eq!(language_for_path("tsconfig.jsonc"), Some("javascript"));
+        // JSON5 另有单引号字符串、无引号键与尾随逗号，同样走 javascript。
+        assert_eq!(language_for_path("config.json5"), Some("javascript"));
+        assert_eq!(language_for_path("a/b/Config.JSON5"), Some("javascript"));
     }
 
     #[test]

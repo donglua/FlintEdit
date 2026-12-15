@@ -69,7 +69,7 @@ pub struct FlintEditColors {
     /// 浮层遮罩（RFC §4.2 `backdrop_rgba`）。
     pub backdrop: Hsla,
     /// 浮层阴影色（RFC §4.2 `shadow_rgba`；阴影形状见
-    /// `theme::overlay_shadow`，Phase 2 已按 gpui-kit 的
+    /// `theme::overlay_shadow`，Phase 2 已按 gpui-kit 0.13 的
     /// `BoxShadow` 接线）。
     pub shadow: Hsla,
     /// RFC §4.2 VCS 语义色（文件树 / 变更列表的状态字形直接用它们上色）。
@@ -488,7 +488,7 @@ pub fn file_badge_for(extension: &str, dark: bool) -> (&'static str, Hsla) {
         "rs" => ("rs", pick(0xe8a07d, 0xb34a1f)),
         "ts" | "tsx" => ("ts", pick(0x92b6ff, 0x2f5fc4)),
         "js" | "jsx" | "mjs" | "cjs" => ("js", pick(0xd9bb74, 0x8a6d14)),
-        "json" | "jsonc" => ("{}", pick(0xd9bb74, 0x8a6d14)),
+        "json" | "jsonc" | "json5" => ("{}", pick(0xd9bb74, 0x8a6d14)),
         "toml" | "yaml" | "yml" => ("\u{2261}", pick(0xd9bb74, 0x8a6d14)),
         "md" | "markdown" => ("md", pick(0x7cc0bd, 0x2f7f7b)),
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" => {
@@ -1164,6 +1164,7 @@ mod tests {
         assert_eq!(file_badge("rs").0, "rs");
         assert_eq!(file_badge("TSX").0, "ts");
         assert_eq!(file_badge("json").0, "{}");
+        assert_eq!(file_badge("json5").0, "{}");
         assert_eq!(file_badge("md").0, "md");
         assert_eq!(file_badge("png").0, "img");
         // 未知扩展名回落空缩写灰底，不 panic。
