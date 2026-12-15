@@ -20,8 +20,19 @@ pub mod recent_files;
 pub mod settings;
 pub mod stash;
 pub mod status_bar;
-pub mod tag_dialog;
 pub mod tabs;
+pub mod tag_dialog;
+
+/// 同步按钮文案：有可 Pull / Push 的提交数时把计数带在按钮上
+/// （`Pull ↓2` / `Push ↑3`），为 0 只显示动作名，避免常驻
+/// `↓0` 噪音。分支胶囊的 `↑a ↓b` 是总览，按钮计数是动作提示。
+pub fn sync_count_label(base: &str, arrow: char, count: usize) -> String {
+    if count == 0 {
+        base.to_string()
+    } else {
+        format!("{base} {arrow}{count}")
+    }
+}
 
 pub use bottom_bar::BottomBar;
 pub use changes::{ChangesPanel, ChangesViewMode};
@@ -52,12 +63,12 @@ pub use definition_picker::{DefinitionPicker, DefinitionPickerEvent};
 pub use dialog_shell as dialog;
 pub use dock::{Workbench, WorkbenchEvent};
 pub use file_tree::FileTreePanel;
-pub use nav_rail::{NavRailItem, WorkspaceMode, NAV_RAIL_WIDTH_PX};
-pub use settings::{AppSettings, SettingsEvent, SettingsModal};
 pub use find_in_files::{FindInFilesEvent, FindInFilesPanel};
+pub use markdown_preview::MdMode;
+pub use nav_rail::{NavRailItem, WorkspaceMode, NAV_RAIL_WIDTH_PX};
 pub use quick_open::QuickOpen;
 pub use recent_files::{RecentFiles, RecentFilesEvent};
+pub use settings::{AppSettings, SettingsEvent, SettingsModal};
 pub use stash::{StashEvent, StashPanel};
 pub use status_bar::StatusBar;
-pub use markdown_preview::MdMode;
 pub use tabs::TabHost;

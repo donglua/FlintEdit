@@ -10,6 +10,11 @@ pub struct BranchInfo {
     pub oid: Option<String>,
     /// 上游跟踪分支，例如 `origin/main`。
     pub upstream: Option<String>,
+    /// 无上游配置时回退比对的同名远程跟踪分支，例如
+    /// `origin/main`。仅用于 ahead/behind 展示，不代表已配置
+    /// 跟踪关系：推送建跟踪等语义仍以 `upstream` 为准。
+    #[serde(default)]
+    pub remote_ref: Option<String>,
     pub ahead: usize,
     pub behind: usize,
 }

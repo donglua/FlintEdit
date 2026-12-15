@@ -43,21 +43,6 @@ use crate::workbench::tag_dialog::{TagDialog as TagDialogModal, TagDialogEvent};
 
 /// 左侧栏宽度（逻辑像素）。Darcula 的默认观感约 240，够放两级目录。
 pub const LEFT_DOCK_WIDTH: Pixels = px(240.);
-/// 左侧栏拖拽下限：再窄文件名与提交面板按钮就挤成一团。
-pub const LEFT_DOCK_MIN_WIDTH: Pixels = px(180.);
-/// 左侧栏拖拽上限：再宽主区被挤掉；小窗口另按窗宽一半收紧。
-pub const LEFT_DOCK_MAX_WIDTH: Pixels = px(480.);
-
-/// 左侧栏宽度钳制：`[180, min(480, 窗宽一半)]`。
-///
-/// Dock 组件只保证通用最小尺寸（100px）、没有最大宽度，拖拽可以把
-/// 左栏拉到几乎占满窗口。窗宽一半的比例上限保证小窗口下主区至少
-/// 留一半；窗口极窄时上限不低于下限，钳制区间始终非空。
-fn clamp_left_dock_width(width: Pixels, window_width: Pixels) -> Pixels {
-    let max = (f32::from(window_width) * 0.5)
-        .clamp(f32::from(LEFT_DOCK_MIN_WIDTH), f32::from(LEFT_DOCK_MAX_WIDTH));
-    px(f32::from(width).clamp(f32::from(LEFT_DOCK_MIN_WIDTH), max))
-}
 /// 底栏默认高度。Git 命令日志一行约 20px，8 行是「一眼能看出是 hook 挂了」的量。
 pub const BOTTOM_DOCK_HEIGHT: Pixels = px(160.);
 /// 拓扑图每页提交条数。
@@ -236,11 +221,6 @@ pub struct Workbench {
     history_limit: usize,
     /// 当前仓库的文件监听停止开关（切仓/销毁时置 true 释放 FSEvents/inotify）。
     watcher_stop: Option<Arc<AtomicBool>>,
-    /// 顶部栏项目下拉菜单是否展开。
-    project_menu_open: bool,
-    /// 项目菜单展开时读到的最近项目路径（展开瞬间快照，
-    /// 渲染期间不反复读盘）。
-    project_menu_recent: Vec<String>,
 }
 
 impl Drop for Workbench {
@@ -383,8 +363,6 @@ impl Workbench {
             last_stash_count: 0,
             history_limit: HISTORY_PAGE_SIZE,
             watcher_stop: None,
-            project_menu_open: false,
-            project_menu_recent: Vec::new(),
         };
 
         // Phase 4：Diff 进 TabHost（单层 TabBar），而不是中心 Dock 组的
@@ -451,15 +429,6 @@ impl Workbench {
     }
 
     fn bind_subscriptions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 左栏宽度上限：拖拽结束 / 窗口缩放触发布局事件时兜底钳制
-        // （拖拽过程中的实时钳制在根节点 mouse_move）。
-        let dock_area = self.dock_area.clone();
-        cx.subscribe_in(&dock_area, window, |this, _, event: &DockEvent, window, cx| {
-            if matches!(event, DockEvent::LayoutChanged) {
-                this.clamp_left_dock(window, cx);
-            }
-        })
-        .detach();
         // 监听 RepoStore 状态变化：同步 EditableDiff 与窗口标题。
         let repo_store_for_obs = self.repo_store.clone();
         cx.observe_in(&repo_store_for_obs, window, |this, store, window, cx| {
@@ -1249,11 +1218,8 @@ impl Workbench {
         if self.repo_store.read(cx).root().is_none() {
             return;
         }
-        let (ready, started) = self.ensure_symbols_index(
-            window,
-            cx,
-            Some((symbol.clone(), current_file.clone())),
-        );
+        let (ready, started) =
+            self.ensure_symbols_index(window, cx, Some((symbol.clone(), current_file.clone())));
         if !ready {
             if started {
                 // 构建是异步的：这一帧先如实告知，别让用户以为符号不存在。
@@ -1363,14 +1329,13 @@ impl Workbench {
             return;
         };
         let weak = cx.weak_entity();
-        let on_index_needed: Rc<dyn Fn(&mut Window, &mut App)> =
-            Rc::new(move |window, app| {
-                if let Some(wb) = weak.upgrade() {
-                    wb.update(app, |wb, cx| {
-                        wb.ensure_symbols_index(window, cx, None);
-                    });
-                }
-            });
+        let on_index_needed: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |window, app| {
+            if let Some(wb) = weak.upgrade() {
+                wb.update(app, |wb, cx| {
+                    wb.ensure_symbols_index(window, cx, None);
+                });
+            }
+        });
         let context = crate::workbench::tabs::DefinitionContext {
             index: host.index_handle(),
             root: host.root().to_path_buf(),
@@ -2174,8 +2139,9 @@ impl Workbench {
                         );
                     }
                     SettingsEvent::InlineBlameChanged(enabled) => {
-                        let target =
-                            this.tab_host.update(cx, |host, cx| host.set_inline_blame(enabled, cx));
+                        let target = this
+                            .tab_host
+                            .update(cx, |host, cx| host.set_inline_blame(enabled, cx));
                         if let Some(path) = target {
                             let store_entity = this.repo_store.clone();
                             let handle = StoreHandle::from_store(store_entity.read(cx));
@@ -2245,24 +2211,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// 展开 / 收起顶部栏项目下拉菜单。展开时先关其它小型下拉
-    /// 并刷新最近项目快照（`windows.json` 由各窗口合并写入，
-    /// 展开瞬间读到的才是最新顺序）。
-    fn toggle_project_menu(&mut self, cx: &mut Context<Self>) {
-        if self.project_menu_open {
-            self.project_menu_open = false;
-        } else {
-            self.close_dropdown_menus(cx);
-            self.project_menu_recent =
-                SessionStore::new(crate::ui_kit::app_data_dir())
-                    .load_windows()
-                    .recent_repos;
-            self.project_menu_open = true;
-        }
-        cx.notify();
-    }
-
-    /// 打开仓库目录选择器（项目菜单 Open… / OpenRepo 动作共用）。
+    /// 打开仓库目录选择器（顶部栏项目名点击 / OpenRepo 动作共用）。
     fn open_repo_picker(&mut self, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -2417,13 +2366,7 @@ impl Workbench {
             return true;
         }
         dismiss!(quick_open);
-        // 小型下拉：项目菜单、提交历史弹出层、Commit「更多」
-        // 菜单、编码菜单与 Diff 范围菜单。
-        if self.project_menu_open {
-            self.project_menu_open = false;
-            cx.notify();
-            return true;
-        }
+        // 小型下拉：提交历史弹出层、编码菜单与 Diff 范围菜单。
         let closed_history = self.changes_panel.update(cx, |panel, cx| {
             let closed = panel.close_history();
             if closed {
@@ -2432,16 +2375,6 @@ impl Workbench {
             closed
         });
         if closed_history {
-            return true;
-        }
-        let closed_more = self.changes_panel.update(cx, |panel, cx| {
-            let closed = panel.close_more_menu();
-            if closed {
-                cx.notify();
-            }
-            closed
-        });
-        if closed_more {
             return true;
         }
         let closed_encoding = self.status_bar.update(cx, |bar, cx| {
@@ -2468,27 +2401,9 @@ impl Workbench {
         false
     }
 
-    /// 点击浮层外部时关闭小型下拉（项目菜单 / 提交历史 /
-    /// Commit「更多」/ 编码 / Diff 范围菜单）。弹窗类浮层由各自
-    /// 遮罩的点击关闭，不在此处理。各下拉的切换按钮与面板自身
-    /// 都拦 `mouse_down` 冒泡，点到它们不会走到这里。
+    /// 点击浮层外部时关闭小型下拉（编码 / Diff 范围菜单）。
+    /// 弹窗类浮层由各自遮罩的点击关闭，不在此处理。
     fn close_dropdown_menus(&mut self, cx: &mut Context<Self>) {
-        let closed_project = self.project_menu_open;
-        self.project_menu_open = false;
-        let closed_history = self.changes_panel.update(cx, |panel, cx| {
-            let closed = panel.close_history();
-            if closed {
-                cx.notify();
-            }
-            closed
-        });
-        let closed_more = self.changes_panel.update(cx, |panel, cx| {
-            let closed = panel.close_more_menu();
-            if closed {
-                cx.notify();
-            }
-            closed
-        });
         let closed_encoding = self.status_bar.update(cx, |bar, cx| {
             let closed = bar.close_encoding_menu();
             if closed {
@@ -2498,31 +2413,9 @@ impl Workbench {
         });
         let tab_host = self.tab_host.clone();
         let closed_scope = tab_host.update(cx, |host, cx| host.close_diff_scope_menu(cx));
-        if closed_project || closed_history || closed_more || closed_encoding || closed_scope {
+        if closed_encoding || closed_scope {
             cx.notify();
         }
-    }
-
-    /// 把左栏宽度钳回 `[LEFT_DOCK_MIN_WIDTH, LEFT_DOCK_MAX_WIDTH]`
-    /// （小窗口再按窗宽一半收紧，见 `clamp_left_dock_width`）。
-    ///
-    /// 拖拽分隔条时 Dock 组件按指针直接改尺寸、不发布局事件，
-    /// 因此根节点 `mouse_move` 里实时钳制；拖拽结束与窗口缩放后
-    /// 的布局事件再兜底一次。宽度已在区间内时不写、不通知。
-    fn clamp_left_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.left_open {
-            return;
-        }
-        let window_width = window.bounds().size.width;
-        self.dock_area.update(cx, |area, cx| {
-            let Some(width) = area.dock_size(DockPlacement::Left) else {
-                return;
-            };
-            let clamped = clamp_left_dock_width(width, window_width);
-            if clamped != width {
-                area.set_dock_size(DockPlacement::Left, clamped, window, cx);
-            }
-        });
     }
 
     /// 构造并挂载全局搜索面板（`Cmd+Shift+F`）。
@@ -2714,7 +2607,11 @@ impl Workbench {
     ) {
         let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
             self.toast(
-                i18n::tr("No repository open; cannot create", "尚未打开仓库，无法新建").to_string(),
+                i18n::tr(
+                    "No repository open; cannot create",
+                    "尚未打开仓库，无法新建",
+                )
+                .to_string(),
                 cx,
             );
             return;
@@ -2737,7 +2634,11 @@ impl Workbench {
     ) {
         let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
             self.toast(
-                i18n::tr("No repository open; cannot rename", "尚未打开仓库，无法重命名").to_string(),
+                i18n::tr(
+                    "No repository open; cannot rename",
+                    "尚未打开仓库，无法重命名",
+                )
+                .to_string(),
                 cx,
             );
             return;
@@ -2763,7 +2664,11 @@ impl Workbench {
     ) {
         let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
             self.toast(
-                i18n::tr("No repository open; cannot delete", "尚未打开仓库，无法删除").to_string(),
+                i18n::tr(
+                    "No repository open; cannot delete",
+                    "尚未打开仓库，无法删除",
+                )
+                .to_string(),
                 cx,
             );
             return;
@@ -2783,7 +2688,10 @@ impl Workbench {
     /// （审计 #5）；这里接上。空路径 = 仓库根目录本身。
     fn reveal_in_file_manager(&mut self, path: &str, cx: &mut Context<Self>) {
         let Some(root) = self.repo_store.read(cx).root().map(|p| p.to_path_buf()) else {
-            self.toast(i18n::tr("No repository open", "尚未打开仓库").to_string(), cx);
+            self.toast(
+                i18n::tr("No repository open", "尚未打开仓库").to_string(),
+                cx,
+            );
             return;
         };
         let full = if path.is_empty() {
@@ -3747,14 +3655,14 @@ impl Workbench {
         if item.git_only() && !self.effective_mode(cx).is_git() {
             self.status_bar.update(cx, |sb, cx| {
                 sb.set_toast(
-                i18n::tr(
-                    "Not a Git repository; this panel is unavailable",
-                    "当前不是 Git 仓库，该面板不可用",
-                )
-                .to_string(),
-                ToastKind::Warning,
-                cx,
-            );
+                    i18n::tr(
+                        "Not a Git repository; this panel is unavailable",
+                        "当前不是 Git 仓库，该面板不可用",
+                    )
+                    .to_string(),
+                    ToastKind::Warning,
+                    cx,
+                );
                 cx.notify();
             });
             return;
@@ -3899,52 +3807,52 @@ impl Workbench {
             )))),
             tooltip_label(item.label(), Some(&item.shortcut())),
         )
-            .relative()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .w(px(42.))
-            .my_1()
-            .py_1()
-            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-            .cursor_pointer()
-            .bg(bg)
-            .hover(move |style| style.bg(hover_bg))
-            .active(move |style| style.bg(hover_bg))
-            .text_color(fg)
-            .child(
+        .relative()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .w(px(42.))
+        .my_1()
+        .py_1()
+        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+        .cursor_pointer()
+        .bg(bg)
+        .hover(move |style| style.bg(hover_bg))
+        .active(move |style| style.bg(hover_bg))
+        .text_color(fg)
+        .child(
+            div()
+                .w(px(20.))
+                .h(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(item.icon())),
+        )
+        .child(div().text_size(px(9.)).text_color(fg).child(item.label()))
+        .when_some(badge, |d, badge| {
+            d.child(
                 div()
-                    .w(px(20.))
-                    .h(px(20.))
+                    .absolute()
+                    .top(px(2.))
+                    .right(px(4.))
+                    .min_w(px(16.))
+                    .h(px(16.))
+                    .px_1()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon(item.icon())),
+                    .rounded_full()
+                    .bg(colors.accent)
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_color(colors.accent_fg)
+                    .child(SharedString::from(badge)),
             )
-            .child(div().text_size(px(9.)).text_color(fg).child(item.label()))
-            .when_some(badge, |d, badge| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(2.))
-                        .right(px(4.))
-                        .min_w(px(16.))
-                        .h(px(16.))
-                        .px_1()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(colors.accent)
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.accent_fg)
-                        .child(SharedString::from(badge)),
-                )
-            })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.select_nav_item(item, window, cx);
-            }))
+        })
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.select_nav_item(item, window, cx);
+        }))
     }
 }
 
@@ -3992,64 +3900,6 @@ fn project_switcher_label(project_name: &str) -> String {
     } else {
         project_name.to_string()
     }
-}
-
-/// 项目下拉菜单的「最近项目」条目：`(路径, 是否当前项目)`。
-///
-/// 当前项目始终在列并打勾——它可能不在最近列表里（普通目录、
-/// 首次打开尚未落盘），此时插到最前；其余按最近顺序去重，
-/// 总数截断到 `limit`，菜单内滚动查看。
-fn project_menu_entries(
-    recent: &[String],
-    current: Option<&str>,
-    limit: usize,
-) -> Vec<(String, bool)> {
-    let mut out: Vec<(String, bool)> = Vec::new();
-    if let Some(current) = current.filter(|c| !c.is_empty()) {
-        out.push((current.to_string(), true));
-    }
-    for path in recent {
-        if path.is_empty() || out.iter().any(|(p, _)| p == path) {
-            continue;
-        }
-        out.push((path.clone(), false));
-        if out.len() >= limit {
-            break;
-        }
-    }
-    out.truncate(limit);
-    out
-}
-
-/// 项目路径的父目录短标签：只留最后两级，前缀省略号表示
-/// 前面还有层级。同名项目靠它区分，又不把整条长路径塞进菜单。
-fn project_parent_label(path: &str) -> String {
-    let parent = std::path::Path::new(path).parent();
-    let Some(parent) = parent else {
-        return String::new();
-    };
-    let parts: Vec<String> = parent
-        .components()
-        .filter_map(|c| match c {
-            std::path::Component::Normal(os) => Some(os.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect();
-    match parts.len() {
-        0 => String::new(),
-        1 => parts[0].clone(),
-        2 => parts.join("/"),
-        n => format!("…/{}/{}", parts[n - 2], parts[n - 1]),
-    }
-}
-
-/// 项目路径的显示名：最后一级目录名；取不到时回退整条路径。
-fn project_path_name(path: &str) -> String {
-    std::path::Path::new(path)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| path.to_string())
 }
 
 /// 切回编辑器后的 NavRail 高亮。
@@ -4350,27 +4200,35 @@ impl Render for Workbench {
         // 搜索、设置入口，分支与同步动作不画；未打开项目时切换器
         // 显示打开动作（见 `project_switcher_label`）。分支胶囊点击沿用
         // BranchPopover（与 ⌘B / 菜单同一入口）；标签入口两平台一致。
-        let branch_pill = {
+        let (branch_pill, sync_ahead, sync_behind) = {
             let store = self.repo_store.read(cx);
-            store.status.as_ref().and_then(|status| {
-                branch_pill_label(
-                    &status.branch.head,
-                    status.branch.upstream.as_deref(),
+            match store.status.as_ref() {
+                Some(status) => (
+                    branch_pill_label(
+                        &status.branch.head,
+                        // 无上游配置时用同名远程跟踪分支回退比对，
+                        // 否则只 fetch 过的分支看不到任何差异计数。
+                        status
+                            .branch
+                            .upstream
+                            .as_deref()
+                            .or(status.branch.remote_ref.as_deref()),
+                        status.branch.ahead,
+                        status.branch.behind,
+                    ),
                     status.branch.ahead,
                     status.branch.behind,
-                )
-            })
+                ),
+                None => (None, 0, 0),
+            }
         };
         // 项目名：仓库根目录名；为空表示未打开项目。点击打开
         // 目录选择器打开或切换项目。
-        let current_root = self
+        let project_name = self
             .repo_store
             .read(cx)
             .root()
-            .map(|r| r.to_string_lossy().into_owned());
-        let project_name = current_root
-            .as_deref()
-            .map(project_path_name)
+            .and_then(|r| r.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_default();
         let has_branch = branch_pill.is_some();
         // 同步在飞状态：顶栏同步按钮据此禁用并显示进行中，
@@ -4380,7 +4238,7 @@ impl Render for Workbench {
             // 顶部栏右侧动作按钮（图标 + 英文标签，Ghost 样式）。
             let sync_button = |id: &'static str,
                                icon_name: FlintIconName,
-                               text: &'static str,
+                               text: String,
                                action: SyncAction,
                                window: &mut Window,
                                cx: &mut Context<Self>| {
@@ -4393,41 +4251,39 @@ impl Render for Workbench {
                 FlintButton::new(if running {
                     format!("{text}…")
                 } else {
-                    text.to_string()
+                    text.clone()
                 })
                 .icon(icon_name)
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Sm)
                 .muted(true)
                 .disabled(sync_in_flight.is_some())
-                    .tooltip(if sync_in_flight.is_some() {
-                        if i18n::is_zh() {
-                            format!(
-                                "{} 正在进行中",
-                                sync_in_flight.map(|k| k.label()).unwrap_or(text)
-                            )
-                        } else {
-                            format!(
-                                "{} is running",
-                                sync_in_flight.map(|k| k.label()).unwrap_or(text)
-                            )
-                        }
+                .tooltip(if sync_in_flight.is_some() {
+                    if i18n::is_zh() {
+                        format!(
+                            "{} 正在进行中",
+                            sync_in_flight.map(|k| k.label()).unwrap_or(&text)
+                        )
                     } else {
-                        tooltip_label(
-                            text,
+                        format!(
+                            "{} is running",
+                            sync_in_flight.map(|k| k.label()).unwrap_or(&text)
+                        )
+                    }
+                } else {
+                    tooltip_label(
+                        &text,
                         Some(&match action {
-                            SyncAction::Fetch => {
-                                crate::platform::shortcut_label(true, true, "F")
-                            }
+                            SyncAction::Fetch => crate::platform::shortcut_label(true, true, "F"),
                             SyncAction::Pull => crate::platform::shortcut_label(false, false, "T"),
                             SyncAction::Push => crate::platform::shortcut_label(true, false, "K"),
-                            }),
-                        )
-                    })
-                    .render_stateful(id, &colors, window, cx)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.run_sync(action, cx);
-                    }))
+                        }),
+                    )
+                })
+                .render_stateful(id, &colors, window, cx)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.run_sync(action, cx);
+                }))
             };
             div()
                 .id("top-bar")
@@ -4449,45 +4305,35 @@ impl Render for Workbench {
                 .child(
                     attach_tooltip(
                         div().id("project-switcher"),
-                        // 菜单展开时抑制 tooltip，避免压住菜单顶部。
-                        if self.project_menu_open {
-                            ""
-                        } else {
-                            i18n::tr("Open or switch project", "打开或切换项目")
-                        },
+                        i18n::tr("Open or switch project", "打开或切换项目"),
                     )
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .h(px(26.))
-                        .px_2p5()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                        .cursor_pointer()
-                        .bg(if self.project_menu_open {
-                            colors.surface_active
-                        } else {
-                            colors.surface_hover
-                        })
-                        .hover(|s| s.bg(colors.surface_active))
-                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(colors.text)
-                        .child(icon(if project_name.is_empty() {
-                            FlintIconName::FolderOpen
-                        } else {
-                            FlintIconName::FolderGit2
-                        }))
-                        .child(SharedString::from(project_switcher_label(&project_name)))
-                        .child(icon(FlintIconName::ChevronDown))
-                        // 拦 mouse_down 冒泡：根节点的点外关闭不能在
-                        // click 切换之前先把菜单关掉（同历史弹层）。
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                            cx.stop_propagation();
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.toggle_project_menu(cx);
-                        })),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .h(px(26.))
+                    .px_2p5()
+                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                    .cursor_pointer()
+                    .bg(colors.surface_hover)
+                    .hover(|s| s.bg(colors.surface_active))
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(colors.text)
+                    .child(icon(if project_name.is_empty() {
+                        FlintIconName::FolderOpen
+                    } else {
+                        FlintIconName::FolderGit2
+                    }))
+                    .child(SharedString::from(project_switcher_label(&project_name)))
+                    // 下拉箭头只在有项目时出现：空状态是打开动作，
+                    // 不是可展开的项目菜单。
+                    .when(!project_name.is_empty(), |d| {
+                        d.child(icon(FlintIconName::ChevronDown))
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_repo_picker(cx);
+                    })),
                 )
                 .when_some(branch_pill, |bar, label| {
                     bar.child(
@@ -4498,24 +4344,24 @@ impl Render for Workbench {
                                 Some(&crate::platform::shortcut_label(false, false, "B")),
                             ),
                         )
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .h(px(26.))
-                            .px_3()
-                            .rounded_full()
-                            .cursor_pointer()
-                            .bg(colors.selection_bg)
-                            .hover(|s| s.bg(colors.surface_active))
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text)
-                            .child(icon(FlintIconName::GitBranch))
-                            .child(SharedString::from(label))
-                            .child(icon(FlintIconName::ChevronDown))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_branch_popover(window, cx);
-                            })),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .h(px(26.))
+                        .px_3()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .bg(colors.selection_bg)
+                        .hover(|s| s.bg(colors.surface_active))
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(colors.text)
+                        .child(icon(FlintIconName::GitBranch))
+                        .child(SharedString::from(label))
+                        .child(icon(FlintIconName::ChevronDown))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_branch_popover(window, cx);
+                        })),
                     )
                 })
                 .when(has_branch, |bar| {
@@ -4585,7 +4431,7 @@ impl Render for Workbench {
                         .child(sync_button(
                             "top-fetch",
                             FlintIconName::Download,
-                            "Fetch",
+                            "Fetch".to_string(),
                             SyncAction::Fetch,
                             window,
                             cx,
@@ -4593,7 +4439,7 @@ impl Render for Workbench {
                         .child(sync_button(
                             "top-pull",
                             FlintIconName::ArrowDownToLine,
-                            "Pull",
+                            crate::workbench::sync_count_label("Pull", '↓', sync_behind),
                             SyncAction::Pull,
                             window,
                             cx,
@@ -4601,216 +4447,13 @@ impl Render for Workbench {
                         .child(sync_button(
                             "top-push",
                             FlintIconName::ArrowUpFromLine,
-                            "Push",
+                            crate::workbench::sync_count_label("Push", '↑', sync_ahead),
                             SyncAction::Push,
                             window,
                             cx,
                         ))
                 })
         };
-
-        // 项目下拉菜单：锚定顶栏项目名下方展开。Open… / New
-        // Window 在上，最近项目（当前打勾）居中，Open in New
-        // Window 列表在下；点选即关，Esc / 点击外部由根节点
-        // 兜底关闭（同其它小型下拉）。
-        let project_menu = self.project_menu_open.then(|| {
-            let entries =
-                project_menu_entries(&self.project_menu_recent, current_root.as_deref(), 12);
-            let section = |label: &'static str| {
-                div()
-                    .px_2()
-                    .pt_1()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.text_muted)
-                    .child(label)
-            };
-            let action_row = |id: &'static str,
-                              icon_name: FlintIconName,
-                              label: &'static str,
-                              shortcut: String| {
-                div()
-                    .id(id)
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .h(px(28.))
-                    .px_2()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                    .cursor_pointer()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                    .text_color(colors.text)
-                    .hover(|st| st.bg(colors.surface_hover))
-                    .child(icon(icon_name))
-                    .child(div().flex_1().child(label))
-                    .child(
-                        div()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .child(SharedString::from(shortcut)),
-                    )
-            };
-            let project_row = |id: String,
-                               leading: Option<FlintIconName>,
-                               path: &str,
-                               current: bool| {
-                div()
-                    .id(ElementId::Name(SharedString::from(id)))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .h(px(28.))
-                    .px_2()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                    .cursor_pointer()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                    .text_color(colors.text)
-                    .hover(|st| st.bg(colors.surface_hover))
-                    .child(
-                        div()
-                            .w(px(16.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .children(leading.map(icon)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .when(current, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(SharedString::from(project_path_name(path))),
-                    )
-                    .child(
-                        div()
-                            .max_w(px(150.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .child(SharedString::from(project_parent_label(path))),
-                    )
-            };
-            let mut recent_list = div()
-                .id("project-menu-recent")
-                .flex()
-                .flex_col()
-                .max_h(px(252.))
-                .overflow_y_scroll();
-            if entries.is_empty() {
-                recent_list = recent_list.child(
-                    div()
-                        .px_2()
-                        .py_1()
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.text_muted)
-                        .child(i18n::tr("No recent projects", "暂无最近项目")),
-                );
-            }
-            for (idx, (path, current)) in entries.iter().enumerate() {
-                let target = PathBuf::from(path);
-                let is_current = *current;
-                recent_list = recent_list.child(
-                    project_row(
-                        format!("project-recent-{idx}"),
-                        is_current.then_some(FlintIconName::Check),
-                        path,
-                        is_current,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.project_menu_open = false;
-                        if !is_current {
-                            cx.emit(WorkbenchEvent::OpenRepo(target.clone()));
-                        }
-                        cx.notify();
-                    })),
-                );
-            }
-            let mut card = overlay_card(vec![], &colors)
-                .id("project-menu")
-                .w(px(360.))
-                .p_2()
-                .gap_1()
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    action_row(
-                        "project-menu-open",
-                        FlintIconName::FolderOpen,
-                        i18n::tr("Open…", "打开…"),
-                        crate::platform::shortcut_label(false, false, "O"),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.project_menu_open = false;
-                        this.open_repo_picker(cx);
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    action_row(
-                        "project-menu-new-window",
-                        FlintIconName::Plus,
-                        i18n::tr("New Window", "新建窗口"),
-                        crate::platform::shortcut_label(false, false, "N"),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.project_menu_open = false;
-                        cx.emit(WorkbenchEvent::NewWindow);
-                        cx.notify();
-                    })),
-                )
-                .child(div().h(px(1.)).mx_1().bg(colors.border_subtle))
-                .child(section(i18n::tr("Recent Projects", "最近项目")))
-                .child(recent_list);
-            let others: Vec<&(String, bool)> =
-                entries.iter().filter(|(_, current)| !current).collect();
-            if !others.is_empty() {
-                let mut new_window_list = div()
-                    .id("project-menu-new-window-list")
-                    .flex()
-                    .flex_col()
-                    .max_h(px(196.))
-                    .overflow_y_scroll();
-                for (idx, (path, _)) in others.iter().enumerate() {
-                    let target = PathBuf::from(path.as_str());
-                    new_window_list = new_window_list.child(
-                        project_row(
-                            format!("project-new-window-{idx}"),
-                            Some(FlintIconName::Plus),
-                            path,
-                            false,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.project_menu_open = false;
-                            cx.emit(WorkbenchEvent::OpenRepo(target.clone()));
-                            cx.notify();
-                        })),
-                    );
-                }
-                card = card
-                    .child(div().h(px(1.)).mx_1().bg(colors.border_subtle))
-                    .child(section(i18n::tr(
-                        "Open in New Window",
-                        "在新窗口打开",
-                    )))
-                    .child(new_window_list);
-            }
-            div()
-                .id("project-menu-anchor")
-                .absolute()
-                .top(px(44.))
-                .left(px(if cfg!(target_os = "macos") && !window.is_fullscreen() {
-                    78.
-                } else {
-                    12.
-                }))
-                .child(motion::pop_in("project-menu-pop", card))
-        });
 
         let mut root = div()
             .track_focus(&self.focus)
@@ -4846,11 +4489,6 @@ impl Render for Workbench {
                     this.close_dropdown_menus(cx);
                 }),
             )
-            // 左栏分隔条拖拽不发布局事件，移动中实时钳制宽度；
-            // 未拖拽时宽度在区间内，检查即返回，无额外开销。
-            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, window, cx| {
-                this.clamp_left_dock(window, cx);
-            }))
             // ---- 全局 Action 分发 ----
             .on_action(cx.listener(|this, _: &FindInFiles, window, cx| {
                 this.open_find_in_files(window, cx);
@@ -4870,9 +4508,9 @@ impl Render for Workbench {
                     directories: true,
                     multiple: false,
                     prompt: Some(SharedString::from(i18n::tr(
-                "Choose a Git repository directory",
-                "选择 Git 仓库目录",
-            ))),
+                        "Choose a Git repository directory",
+                        "选择 Git 仓库目录",
+                    ))),
                 });
                 // 三路匹配不能塌缩成 `if let Ok(Ok(Some(..)))`：
                 // 那样 `Ok(Err(e))` 会被静默丢弃，Linux 上缺 `xdg-desktop-portal`
@@ -4897,12 +4535,14 @@ impl Render for Workbench {
                         Ok(Ok(None)) => {}
                         Ok(Err(err)) => {
                             let msg = path_picker_failure_message(&err.to_string());
-                            let _ = store.update(cx, |s, cx| s.toast_with(msg, ToastKind::Error, cx));
+                            let _ =
+                                store.update(cx, |s, cx| s.toast_with(msg, ToastKind::Error, cx));
                         }
                         Err(err) => {
                             // 分发给后台任务的那一侧失败（极少见），同样要说清楚。
                             let msg = path_picker_failure_message(&err.to_string());
-                            let _ = store.update(cx, |s, cx| s.toast_with(msg, ToastKind::Error, cx));
+                            let _ =
+                                store.update(cx, |s, cx| s.toast_with(msg, ToastKind::Error, cx));
                         }
                     }
                 })
@@ -5336,10 +4976,6 @@ impl Render for Workbench {
             )
             .child(self.status_bar.clone());
 
-        if let Some(menu) = project_menu {
-            root = root.child(menu);
-        }
-
         if qo_open {
             if let Some(qo) = self.quick_open.clone() {
                 let qo_for_backdrop = qo.clone();
@@ -5671,6 +5307,19 @@ mod tests {
             Some("feature/x")
         );
         assert_eq!(branch_pill_label("", Some("origin/main"), 1, 1), None);
+        // 无上游但有同名远程跟踪分支时同样显示双计数。
+        assert_eq!(
+            branch_pill_label("main", Some("origin/main"), 0, 2).as_deref(),
+            Some("main ↑0 ↓2")
+        );
+    }
+
+    #[test]
+    fn sync_count_label_only_shows_nonzero() {
+        use crate::workbench::sync_count_label;
+        assert_eq!(sync_count_label("Pull", '↓', 0), "Pull");
+        assert_eq!(sync_count_label("Pull", '↓', 2), "Pull ↓2");
+        assert_eq!(sync_count_label("Push", '↑', 3), "Push ↑3");
     }
 
     /// 项目切换器文案：有项目显示项目名，空状态显示打开动作，
@@ -5679,47 +5328,6 @@ mod tests {
     fn project_switcher_label_cases() {
         assert_eq!(project_switcher_label("FlintEdit"), "FlintEdit");
         assert_eq!(project_switcher_label(""), "Open Project…");
-    }
-
-    #[test]
-    fn project_menu_entries_checks_current_dedupes_and_caps() {
-        let recent = vec![
-            "/work/alpha".to_string(),
-            "/work/beta".to_string(),
-            "/work/alpha".to_string(),
-            String::new(),
-            "/work/gamma".to_string(),
-        ];
-        // 当前不在最近列表：插最前打勾，其余去重保序。
-        assert_eq!(
-            project_menu_entries(&recent, Some("/work/current"), 12),
-            vec![
-                ("/work/current".to_string(), true),
-                ("/work/alpha".to_string(), false),
-                ("/work/beta".to_string(), false),
-                ("/work/gamma".to_string(), false),
-            ]
-        );
-        // 当前已在列表：不重复出现，仍打勾并置顶。
-        assert_eq!(
-            project_menu_entries(&recent, Some("/work/beta"), 2),
-            vec![
-                ("/work/beta".to_string(), true),
-                ("/work/alpha".to_string(), false),
-            ]
-        );
-        // 无当前项目：纯最近列表。
-        assert_eq!(project_menu_entries(&recent, None, 12).len(), 3);
-        assert!(project_menu_entries(&[], None, 12).is_empty());
-    }
-
-    #[test]
-    fn project_parent_label_keeps_last_two_levels() {
-        assert_eq!(project_parent_label("/a/b/c/proj"), "…/b/c");
-        assert_eq!(project_parent_label("/a/proj"), "a");
-        assert_eq!(project_parent_label("/proj"), "");
-        assert_eq!(project_path_name("/a/b/proj"), "proj");
-        assert_eq!(project_path_name("/"), "/");
     }
 
     /// 单面板组切换判定：同面板不重建，异面板重建，强制必重建。
@@ -5793,20 +5401,6 @@ mod tests {
         assert!(LEFT_DOCK_WIDTH > px(120.), "左栏不能窄到看不见文件名");
         assert!(LEFT_DOCK_WIDTH < px(600.), "左栏不能宽到挤掉主区");
         assert!(BOTTOM_DOCK_HEIGHT > px(80.), "底栏至少要能看几行日志");
-    }
-
-    /// 左栏钳制：下限 180、上限 480，小窗口按窗宽一半收紧，
-    /// 极窄窗口上限不低于下限。
-    #[test]
-    fn left_dock_width_is_clamped() {
-        let wide = px(1600.);
-        assert_eq!(clamp_left_dock_width(px(100.), wide), LEFT_DOCK_MIN_WIDTH);
-        assert_eq!(clamp_left_dock_width(px(900.), wide), LEFT_DOCK_MAX_WIDTH);
-        assert_eq!(clamp_left_dock_width(LEFT_DOCK_WIDTH, wide), LEFT_DOCK_WIDTH);
-        // 800px 窗口：上限收紧到窗宽一半 400。
-        assert_eq!(clamp_left_dock_width(px(900.), px(800.)), px(400.));
-        // 300px 窗口：上限不低于下限，区间非空。
-        assert_eq!(clamp_left_dock_width(px(900.), px(300.)), LEFT_DOCK_MIN_WIDTH);
     }
 
     /// 目录选择器失败必须给出可操作的信息，不能是个「失败了」。

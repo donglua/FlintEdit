@@ -9,8 +9,8 @@
 //!   （否则一个回车就把用户的改动删了）。
 //! - Commit 面板支持 Commit / Amend / 历史消息复用 / Conventional Commits 前缀。
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
@@ -385,8 +385,8 @@ pub fn ai_generate_blocked_reason(has_staged: bool, has_profile: bool) -> Option
 
 /// 状态行去重：与任一常驻提示同文案时不重复渲染。
 ///
-/// 同一阻止原因只在一处显示：常驻提示是唯一展示位，
-/// 状态行与 Toast 不再复述。
+/// 同一阻止原因只在一处显示：常驻提示（Commit 禁用理由、
+/// AI 禁用理由）是唯一展示位，状态行与 Toast 不再复述。
 pub fn visible_status<'a>(status: Option<&'a str>, residents: &[Option<&str>]) -> Option<&'a str> {
     status.filter(|s| !residents.contains(&Some(*s)))
 }
@@ -472,9 +472,6 @@ pub struct ChangesPanel {
     pub pre_amend_draft: Option<String>,
     /// 提交信息历史弹出层是否打开。
     pub history_open: bool,
-    /// Commit 面板「更多」菜单是否打开（类型前缀 / Amend / -a /
-    /// AI 档案等低频项收在里面，默认面板只留高频项）。
-    pub more_open: bool,
     pub commit_all: bool,
     /// AI 生成世代号：取消 / 用户编辑 / 新一轮生成都会递增，
     /// 过期流式结果一律作废，不覆盖用户编辑。
@@ -491,6 +488,7 @@ pub struct ChangesPanel {
     ai_status_is_error: bool,
     /// 临时切换的档案 id（None = 用默认档案，不落盘）。
     ai_profile_override: Option<String>,
+    ai_profiles_open: bool,
     /// 档案元数据缓存（id, 名称），按 settings.json mtime 刷新。
     ai_profiles: Vec<(String, String)>,
     ai_default_profile_id: Option<String>,
@@ -510,7 +508,6 @@ impl ChangesPanel {
             amend: false,
             pre_amend_draft: None,
             history_open: false,
-            more_open: false,
             commit_all: false,
             ai_generation: 0,
             ai_generating: false,
@@ -521,6 +518,7 @@ impl ChangesPanel {
             ai_status: None,
             ai_status_is_error: false,
             ai_profile_override: None,
+            ai_profiles_open: false,
             ai_profiles: Vec::new(),
             ai_default_profile_id: None,
             ai_settings_mtime: None,
@@ -608,14 +606,6 @@ impl ChangesPanel {
         was_open
     }
 
-    /// 关闭 Commit 面板「更多」菜单，返回此前是否打开
-    /// （全局 Esc / 点击外部兜底用）。
-    pub fn close_more_menu(&mut self) -> bool {
-        let was_open = self.more_open;
-        self.more_open = false;
-        was_open
-    }
-
     pub fn toggle_mode(&mut self, cx: &mut Context<Self>) {
         self.mode = match self.mode {
             ChangesViewMode::Tree => ChangesViewMode::Flat,
@@ -687,6 +677,14 @@ impl ChangesPanel {
             .clone()
             .filter(|id| self.ai_profiles.iter().any(|(pid, _)| pid == id))
             .or_else(|| self.ai_default_profile_id.clone())
+    }
+
+    fn ai_active_profile_name(&self) -> Option<String> {
+        let id = self.ai_active_profile_id()?;
+        self.ai_profiles
+            .iter()
+            .find(|(pid, _)| *pid == id)
+            .map(|(_, name)| name.clone())
     }
 
     /// 程序化填入生成文本（与用户编辑区分，见订阅里的守卫）。
@@ -764,6 +762,7 @@ impl ChangesPanel {
         let cancel = Arc::new(AtomicBool::new(false));
         self.ai_cancel = Some(cancel.clone());
         self.ai_generating = true;
+        self.ai_profiles_open = false;
         self.ai_before = Some(self.message.clone());
         self.ai_last_applied = String::new();
         self.ai_status = Some(if crate::i18n::is_zh() {
@@ -1048,7 +1047,7 @@ pub fn discard_confirm_text(path: &str) -> String {
 impl Render for ChangesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
-        let (staged, unstaged, has_conflicts, in_progress_op, message_history) = {
+        let (staged, unstaged, has_conflicts, in_progress_op, message_history, ahead, behind) = {
             let store = self.repo_store.read(cx);
             let (s, u) = store.grouped();
             let conflicts = store
@@ -1063,6 +1062,12 @@ impl Render for ChangesPanel {
                 conflicts,
                 op,
                 store.commit_message_history.clone(),
+                store.status.as_ref().map(|st| st.branch.ahead).unwrap_or(0),
+                store
+                    .status
+                    .as_ref()
+                    .map(|st| st.branch.behind)
+                    .unwrap_or(0),
             )
         };
 
@@ -1124,7 +1129,7 @@ impl Render for ChangesPanel {
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Fetch))),
                     )
                     .child(
-                        FlintButton::new("Pull")
+                        FlintButton::new(crate::workbench::sync_count_label("Pull", '↓', behind))
                             .icon(FlintIconName::ArrowDownToLine)
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
@@ -1134,7 +1139,7 @@ impl Render for ChangesPanel {
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Pull))),
                     )
                     .child(
-                        FlintButton::new("Push")
+                        FlintButton::new(crate::workbench::sync_count_label("Push", '↑', ahead))
                             .icon(FlintIconName::ArrowUpFromLine)
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
@@ -1374,10 +1379,7 @@ impl Render for ChangesPanel {
                     .child(
                         div()
                             .flex_1()
-                            .min_w_0()
                             .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
                             .text_size(px(crate::ui_kit::theme::ui_font_size()))
                             .text_color(text_color)
                             .child(SharedString::from(label)),
@@ -1499,7 +1501,6 @@ impl Render for ChangesPanel {
                     .render(&colors)
                     .id(ElementId::Name(SharedString::from(format!("cc-{short}"))))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.more_open = false;
                         let next = apply_prefix(&this.message, &p);
                         this.set_message(&next, window, cx);
                     })),
@@ -1583,156 +1584,6 @@ impl Render for ChangesPanel {
                 .child(list)
         });
 
-        // AI 生成行与「更多」菜单共用的派生状态，提前算好。
-        let ai_has_profile = !self.ai_profiles.is_empty();
-        let ai_blocked = ai_generate_blocked_reason(has_staged, ai_has_profile);
-
-        // 「更多」菜单：低频项（类型前缀 / Amend / 全部(-a) /
-        // AI 档案切换 / AI 禁用提示）收进 ⋯ 菜单，默认面板只留
-        // 输入框、Commit / Commit & Push、历史与 AI 生成。
-        // 锚定标题行右上展开（面板贴底，向下会被裁切），
-        // 样式走全局浮层规范；点选即关，
-        // Esc / 点击外部由工作台根节点兜底关闭（同编码菜单）。
-        let more_menu = self.more_open.then(|| {
-            let section = |label: &'static str| {
-                div()
-                    .px_2()
-                    .pt_1()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.text_muted)
-                    .child(label)
-            };
-            let toggle_row = |id: &'static str, label: &'static str, checked: bool| {
-                div()
-                    .id(id)
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .h(px(28.))
-                    .px_2()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                    .cursor_pointer()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                    .text_color(colors.text)
-                    .hover(|st| st.bg(colors.surface_hover))
-                    .child(
-                        div()
-                            .w(px(16.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .children(checked.then(|| icon(FlintIconName::Check))),
-                    )
-                    .child(label)
-            };
-            let mut menu = overlay_card(vec![], &colors)
-                .id("commit-more-menu")
-                .absolute()
-                .right_0()
-                .bottom(px(24.))
-                .w(px(224.))
-                .p_2()
-                .gap_1()
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(section(tr("Message type", "提交类型")))
-                .child(div().px_1().child(prefix_bar))
-                .child(div().h(px(1.)).mx_1().bg(colors.border_subtle))
-                .child(
-                    toggle_row(
-                        "amend-toggle",
-                        tr("Amend last commit", "Amend 上次提交"),
-                        self.amend,
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.more_open = false;
-                        this.toggle_amend(window, cx);
-                    })),
-                )
-                .child(
-                    toggle_row(
-                        "commit-all-toggle",
-                        tr("Commit all changes (-a)", "提交全部改动 (-a)"),
-                        self.commit_all,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.more_open = false;
-                        this.commit_all = !this.commit_all;
-                        cx.notify();
-                    })),
-                );
-            if ai_has_profile {
-                menu = menu
-                    .child(div().h(px(1.)).mx_1().bg(colors.border_subtle))
-                    .child(section(tr("AI profile", "AI 档案")));
-                for (idx, (pid, name)) in self.ai_profiles.clone().into_iter().enumerate() {
-                    let is_default = self.ai_default_profile_id.as_deref() == Some(pid.as_str());
-                    let is_active = self.ai_active_profile_id().as_deref() == Some(pid.as_str());
-                    let label = if is_default {
-                        if crate::i18n::is_zh() {
-                            format!("{name}（默认）")
-                        } else {
-                            format!("{name} (default)")
-                        }
-                    } else {
-                        name.clone()
-                    };
-                    menu = menu.child(
-                        div()
-                            .id(ElementId::Name(SharedString::from(format!(
-                                "ai-profile-{idx}"
-                            ))))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .h(px(28.))
-                            .px_2()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                            .cursor_pointer()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                            .text_color(if is_active {
-                                colors.text
-                            } else {
-                                colors.text_muted
-                            })
-                            .hover(|st| st.bg(colors.surface_hover).text_color(colors.text))
-                            .child(
-                                div()
-                                    .w(px(16.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .children(is_active.then(|| icon(FlintIconName::Check))),
-                            )
-                            .child(SharedString::from(label))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                // 临时切换只影响本次生成，不改默认档案。
-                                this.ai_profile_override = Some(pid.clone());
-                                this.more_open = false;
-                                cx.notify();
-                            })),
-                    );
-                }
-            }
-            if let Some(blocked) = ai_blocked {
-                if !self.ai_generating {
-                    menu = menu
-                        .child(div().h(px(1.)).mx_1().bg(colors.border_subtle))
-                        .child(
-                            div()
-                                .px_2()
-                                .py_1()
-                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                .text_color(colors.text_muted)
-                                .child(blocked),
-                        );
-                }
-            }
-            menu
-        });
-
         let mut commit_panel = div()
             .flex()
             .flex_col()
@@ -1775,48 +1626,31 @@ impl Render for ChangesPanel {
                                     .active(self.history_open)
                                     .render(&colors)
                                     .id("commit-history-toggle")
-                                    // 根节点 mouse_down 负责点外关闭；切换按钮
-                                    // 必须拦住冒泡，否则按下先关、抬起 click
-                                    // 再翻转打开，表现为再点历史收不起来。
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
-                                    })
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.more_open = false;
                                         this.history_open = !this.history_open;
                                         cx.notify();
                                     })),
                             )
                             .child(
-                                // ⋯ 纯图标：低频项都在菜单里。Amend / -a
-                                // 任一生效时按钮保持高亮，隐藏状态可感知。
-                                FlintButton::icon_only(FlintIconName::Ellipsis)
+                                FlintButton::new("Amend")
                                     .variant(ButtonVariant::Ghost)
                                     .size(ButtonSize::Xs)
-                                    .active(self.more_open || self.amend || self.commit_all)
-                                    .tooltip(tr("More options", "更多选项"))
+                                    .active(self.amend)
                                     .render(&colors)
-                                    .id("commit-more-toggle")
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.history_open = false;
-                                        this.more_open = !this.more_open;
-                                        if this.more_open {
-                                            this.refresh_ai_profiles();
-                                        }
-                                        cx.notify();
+                                    .id("amend-toggle")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_amend(window, cx)
                                     })),
                             ),
                     )
-                    .children(history_popup)
-                    .children(more_menu),
-            );
+                    .children(history_popup),
+            )
+            .child(prefix_bar);
 
-        // AI 生成行：生成按钮 + 取消 / 撤销。档案临时切换收进
-        // 「更多」菜单；无档案时按钮引导 Settings AI 区，有档案
-        // 无暂存时禁用，理由在按钮 Tooltip 与「更多」菜单里。
+        // AI 生成行：生成按钮 + 档案临时切换 + 取消 / 撤销。
+        // 无档案时按钮引导 Settings AI 区；有档案无暂存时禁用并说明。
+        let ai_has_profile = !self.ai_profiles.is_empty();
+        let ai_blocked = ai_generate_blocked_reason(has_staged, ai_has_profile);
         let mut ai_bar = div().flex().flex_row().items_center().gap_1();
         if self.ai_generating {
             ai_bar = ai_bar.child(
@@ -1854,6 +1688,25 @@ impl Render for ChangesPanel {
                 })),
             );
         }
+        if ai_has_profile {
+            let profile_label = self
+                .ai_active_profile_name()
+                .unwrap_or_else(|| tr("Default profile", "默认档案").to_string());
+            ai_bar = ai_bar.child(
+                FlintButton::new(profile_label)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .muted(true)
+                    .active(self.ai_profiles_open)
+                    .render(&colors)
+                    .id("ai-profile-picker")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.refresh_ai_profiles();
+                        this.ai_profiles_open = !this.ai_profiles_open;
+                        cx.notify();
+                    })),
+            );
+        }
         if !self.ai_generating
             && self
                 .ai_before
@@ -1874,8 +1727,68 @@ impl Render for ChangesPanel {
         }
         commit_panel = commit_panel.child(ai_bar);
 
+        if self.ai_profiles_open && ai_has_profile {
+            let mut picker = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_1()
+                .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                .bg(colors.surface_overlay)
+                .border_1()
+                .border_color(colors.border_subtle);
+            for (idx, (pid, name)) in self.ai_profiles.clone().into_iter().enumerate() {
+                let is_default = self.ai_default_profile_id.as_deref() == Some(pid.as_str());
+                let is_active = self.ai_active_profile_id().as_deref() == Some(pid.as_str());
+                let label = if is_default {
+                    if crate::i18n::is_zh() {
+                        format!("{name}（默认）")
+                    } else {
+                        format!("{name} (default)")
+                    }
+                } else {
+                    name.clone()
+                };
+                picker = picker.child(
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!(
+                            "ai-profile-{idx}"
+                        ))))
+                        .px_1()
+                        .py_0p5()
+                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                        .cursor_pointer()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(if is_active {
+                            colors.text
+                        } else {
+                            colors.text_muted
+                        })
+                        .hover(|st| st.bg(colors.surface_hover).text_color(colors.text))
+                        .child(SharedString::from(label))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            // 临时切换只影响本次生成，不改默认档案。
+                            this.ai_profile_override = Some(pid.clone());
+                            this.ai_profiles_open = false;
+                            cx.notify();
+                        })),
+                );
+            }
+            commit_panel = commit_panel.child(picker);
+        }
+
+        if let Some(blocked) = ai_blocked {
+            if !self.ai_generating {
+                commit_panel = commit_panel.child(
+                    div()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .child(blocked),
+                );
+            }
+        }
         if let Some(status) =
-            visible_status(self.ai_status.as_deref(), &[reason]).map(str::to_string)
+            visible_status(self.ai_status.as_deref(), &[ai_blocked, reason]).map(str::to_string)
         {
             commit_panel = commit_panel.child(
                 div()
@@ -1951,7 +1864,19 @@ impl Render for ChangesPanel {
                             this.try_commit(false, cx);
                         })),
                 )
-                .children(commit_and_push_button),
+                .children(commit_and_push_button)
+                .child(
+                    FlintButton::new(tr("All (-a)", "全部(-a)"))
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .active(self.commit_all)
+                        .render(&colors)
+                        .id("commit-all-toggle")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.commit_all = !this.commit_all;
+                            cx.notify();
+                        })),
+                ),
         );
 
         root = root.child(commit_panel);

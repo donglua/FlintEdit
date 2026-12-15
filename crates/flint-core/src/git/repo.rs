@@ -24,6 +24,23 @@ pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(60);
 /// 鉴权失败**立刻**报错返回，超时只是兜底「ssh 卡在半开连接」这类无响应场景。
 pub const DEFAULT_NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// 从远程跟踪分支列表里挑与本地分支同名的一个：优先
+/// `origin/<head>`，否则第一个以 `/<head>` 结尾的（排除
+/// `<remote>/HEAD` 符号引用，它不是分支）。纯函数便于单测。
+fn pick_remote_ref(refs: &str, head: &str) -> Option<String> {
+    let suffix = format!("/{head}");
+    let mut fallback = None;
+    for line in refs.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if line == format!("origin{suffix}") {
+            return Some(line.to_string());
+        }
+        if fallback.is_none() && line.ends_with(&suffix) && !line.ends_with("/HEAD") {
+            fallback = Some(line.to_string());
+        }
+    }
+    fallback
+}
+
 /// 轮询子进程退出状态的起始间隔与上限。
 ///
 /// 固定间隔轮询会给每条快速命令都加上接近一个间隔的等待：`rev-parse`
@@ -402,7 +419,50 @@ impl GitRepo {
         // 无 I/O），哨兵文件探测必须碰文件系统。两者混在一起会让
         // `parse_porcelain_v2_z` 的每个测试都要准备一个真实目录。
         status.in_progress_op = detect_in_progress_op(self.git_dir());
+        self.fill_remote_ahead_behind(&mut status);
         Ok(status)
+    }
+
+    /// 无上游配置时，按同名远程跟踪分支补算 ahead/behind。
+    ///
+    /// porcelain 头行只在配置了跟踪关系时才给 `branch.ab`；只
+    /// `fetch` 过、从未设置 upstream 的分支（常见于手动建仓或
+    /// 换机克隆后新建分支）界面上会完全看不到可 Pull / Push
+    /// 的数量。这里回退到同名远程跟踪分支（优先 `origin`）
+    /// 做只读比对，填 `remote_ref` 与计数；不写 git config，
+    /// 不伪装成已配置跟踪。任何一步失败都静默放弃：状态读取
+    /// 本身不能因此失败，计数缺失只是回到旧行为。
+    fn fill_remote_ahead_behind(&self, status: &mut RepoStatus) {
+        let branch = &mut status.branch;
+        if branch.upstream.is_some()
+            || branch.head.is_empty()
+            || branch.head == "(detached)"
+            || branch.oid.is_none()
+        {
+            return;
+        }
+        let Ok(refs) =
+            self.run_string(&["for-each-ref", "--format=%(refname:short)", "refs/remotes"])
+        else {
+            return;
+        };
+        let Some(remote_ref) = pick_remote_ref(&refs, &branch.head) else {
+            return;
+        };
+        let range = format!("HEAD...{remote_ref}");
+        let Ok(out) = self.run_string(&["rev-list", "--left-right", "--count", &range]) else {
+            return;
+        };
+        let mut it = out.split_whitespace();
+        let (Some(ahead), Some(behind)) = (
+            it.next().and_then(|s| s.parse::<usize>().ok()),
+            it.next().and_then(|s| s.parse::<usize>().ok()),
+        ) else {
+            return;
+        };
+        branch.remote_ref = Some(remote_ref);
+        branch.ahead = ahead;
+        branch.behind = behind;
     }
 
     /// 读取单文件 Diff。
@@ -983,6 +1043,55 @@ mod tests {
     use crate::git::status::FileStatusKind;
     use std::collections::HashSet;
     use std::fs;
+
+    #[test]
+    fn pick_remote_ref_prefers_origin_and_skips_head() {
+        let refs = "upstream/main\norigin/HEAD\norigin/main\norigin/feature/x\n";
+        assert_eq!(
+            pick_remote_ref(refs, "main").as_deref(),
+            Some("origin/main")
+        );
+        assert_eq!(
+            pick_remote_ref("upstream/main\n", "main").as_deref(),
+            Some("upstream/main")
+        );
+        assert_eq!(pick_remote_ref("origin/HEAD\n", "main"), None);
+        assert_eq!(pick_remote_ref("", "main"), None);
+        // 分支名含斜杠时按完整后缀匹配，不误配同尾分支。
+        assert_eq!(
+            pick_remote_ref("origin/x\norigin/feature/x\n", "feature/x").as_deref(),
+            Some("origin/feature/x")
+        );
+    }
+
+    #[test]
+    fn status_falls_back_to_same_name_remote_ref_without_upstream() {
+        let r = TempRepo::new("ab_fallback");
+        r.write("a.txt", "1\n");
+        r.commit_all("base");
+        // 模拟已 fetch 的远程跟踪分支，但不配置 upstream：
+        // origin/main 停在 base，本地再提交两个。
+        r.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        r.write("b.txt", "2\n");
+        r.commit_all("local 1");
+        r.write("c.txt", "3\n");
+        r.commit_all("local 2");
+        let st = GitRepo::open(r.path()).unwrap().status().unwrap();
+        assert_eq!(st.branch.upstream, None);
+        assert_eq!(st.branch.remote_ref.as_deref(), Some("origin/main"));
+        assert_eq!((st.branch.ahead, st.branch.behind), (2, 0));
+
+        // 远程多一个本地没有的提交：behind 应为 1。
+        r.git(&["reset", "--hard", "HEAD~2"]);
+        r.git(&["checkout", "-b", "tmp-remote"]);
+        r.write("d.txt", "4\n");
+        r.commit_all("remote 1");
+        r.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        r.git(&["checkout", "main"]);
+        r.git(&["branch", "-D", "tmp-remote"]);
+        let st = GitRepo::open(r.path()).unwrap().status().unwrap();
+        assert_eq!((st.branch.ahead, st.branch.behind), (0, 1));
+    }
 
     /// 每个测试用独立临时目录，避免并行测试互相干扰。
     struct TempRepo {
