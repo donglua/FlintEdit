@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Markdown 预览文本选中复制**：预览文本可拖拽选中（跨段落 /
+  列表 / 表格 / 代码行），双击选词、三击选整段、Shift+点击
+  扩展选区；Cmd/Ctrl+C 复制、Cmd/Ctrl+A 全选、Esc 清除。
+  复制内容为渲染后的纯文本，段间以换行分隔；拖拽选中后
+  松开不触发链接跳转。
 - **语法高亮语言扩充**：Kotlin 专用 grammar 默认启用（此前为
   可选构建 feature）；新增 Proto、CMake、Make、Lua、GraphQL、
   Astro、Svelte、EJS、ERB、Zig、Diff/Patch 专用高亮与
@@ -59,11 +64,6 @@
 
 ### Changed
 
-- **Commit 面板简化**：默认只保留提交信息输入框、Commit /
-  Commit & Push、历史与 AI 生成；Conventional Commits 类型
-  前缀、Amend、全部改动 (-a)、AI 档案切换与 AI 禁用提示
-  收进标题行 ⋯ 菜单（Amend / -a 生效时按钮高亮，菜单内
-  以勾选标记状态；Esc / 点击外部关闭）。
 - **macOS 打包改用 diskutil**：`scripts/package_macos.sh` 默认以
   `diskutil image create/attach` 与 `diskutil eject` 打包并校验
   `.dmg`（staging 含 `FlintEdit.app` 与 Applications 链接，
