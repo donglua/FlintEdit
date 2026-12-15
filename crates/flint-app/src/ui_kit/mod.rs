@@ -27,18 +27,18 @@ pub mod theme;
 pub mod prelude {
     pub use gpui_kit::{
         div, img, px, relative, rgb, rgba, size, transparent_black, white, Animation,
-        AnimationExt as _, AnyElement, AnyView, SpringAnimation, SpringConfig,
-        App, AppContext as _, Bounds, BoxShadow, ClickEvent, Context, Div, ElementId, Entity,
-        EntityId, EventEmitter, ExternalPaths, FocusHandle, Focusable, Hsla, Image, ImageFormat,
-        InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, Menu, MenuItem,
-        MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-        PathPromptOptions, Pixels, Point, Render, RenderOnce, SharedString, Stateful,
-        StatefulInteractiveElement as _, Styled as _, Subscription, SystemMenuType, Task,
-        WeakEntity, Window, WindowAppearance, WindowOptions,
+        AnimationExt as _, AnyElement, AnyView, App, AppContext as _, Bounds, BoxShadow,
+        ClickEvent, Context, Div, ElementId, Entity, EntityId, EventEmitter, ExternalPaths,
+        FocusHandle, Focusable, Hsla, Image, ImageFormat, InteractiveElement, IntoElement,
+        KeyBinding, KeyDownEvent, Menu, MenuItem, MouseButton, MouseDownEvent, MouseMoveEvent,
+        MouseUpEvent, ParentElement as _, PathPromptOptions, Pixels, Point, Render, RenderOnce,
+        SharedString, SpringAnimation, SpringConfig, Stateful, StatefulInteractiveElement as _,
+        Styled as _, Subscription, SystemMenuType, Task, WeakEntity, Window, WindowAppearance,
+        WindowOptions,
     };
 
     // Canvas 与路径绘制。目前只有 Commit 拓扑图（`views/git_graph.rs`）用到，
-    // 但必须走这里中转：`Canvas` / `PathBuilder` 的签名在 `gpui-pre` 与
+    // 但必须走这里中转：`Canvas` / `PathBuilder` 的签名在官方 `gpui` 与
     // `gpui-fast` 之间虽然一致，仍属于 0.x 会变的低层 API。
     //
     // `fill` 是自由函数（画矩形 quad），`PathBuilder` 负责折线与曲线；
@@ -84,8 +84,8 @@ pub mod prelude {
     pub use gpui_kit::component::menu::{
         ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem,
     };
-    pub use gpui_kit::component::Sizable as _;
     pub use gpui_kit::component::theme::Theme;
+    pub use gpui_kit::component::Sizable as _;
     pub use gpui_kit::{ScrollStrategy, UniformListScrollHandle};
     // 双击标题栏缩放（macOS Overlay Titlebar 拖拽区）。
     pub use gpui_kit::component::InteractiveElementExt as _;
@@ -124,7 +124,7 @@ pub(crate) use prelude::*;
 ///
 /// 为什么自己写一个：GPUI 里同名能力在 `gpui::util::FluentBuilder`，但那
 /// 个模块在上游是**私有**的（`mod util;`），只有 `FutureExt` / `Timeout`
-/// 被 re-export。`gpui-pre` 与 `gpui-fast` 都如此，因此业务代码根本
+/// 被 re-export。官方 `gpui` 与 `gpui-fast` 都如此，因此业务代码根本
 /// `use` 不到它。
 ///
 /// 与其在每个视图里写 `let mut d = div(); if cond { d = d.child(..) }`，

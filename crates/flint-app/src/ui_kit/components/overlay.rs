@@ -12,7 +12,7 @@
 //! ## 为什么焦点要自建状态机
 //!
 //! gpui 里**没有** `remember_focus`（RFC §4.1 已核实）。gpui-kit
-//! Focus Guide（gpui-pre 0.3.16）给出的模态流程是四步，全部要
+//! Focus Guide（gpui-kit 1.0 / 官方 gpui 0.3.0）给出的模态流程是四步，全部要
 //! 调用方显式做，本模块只把「记住 / 归还」这一步收成状态机：
 //!
 //! 1. 打开时存 `window.focused(cx)`（当前窗口的焦点句柄）；
@@ -133,7 +133,7 @@ pub fn overlay_backdrop(palette: &FlintEditColors) -> Div {
 mod tests {
     use super::*;
 
-    // 注意：`FocusHandle` 只能由 `cx.focus_handle()` 创建（gpui-pre
+    // 注意：`FocusHandle` 只能由 `cx.focus_handle()` 创建（gpui
     // 的 `FocusHandle::new` 是 `pub(crate)`，且没有 `Default` 实现），
     // 纯单测拿不到真实句柄。因此这里只测状态转移（打开/关闭/丢弃、
     // 未打开时 restore 为 None）；带真实句柄的往返（`capture_from` →

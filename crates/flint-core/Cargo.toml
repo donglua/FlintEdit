@@ -23,7 +23,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 # 而拉进 tree-sitter runtime + grammar 的编译时间是秒到分钟级。纯内核
 # 单元测试不该为「UI 才用得到的符号表」付这笔账。
 #
-# 版本**刻意对齐 gpui-component 0.13 已锁定的那套**（决策 #38）：
+# 版本**刻意对齐 gpui-component 1.0 已锁定的那套**（决策 #38）：
 # tree-sitter 0.27.2 / rust 0.24.2 / typescript 0.23.2 / javascript 0.23.1 /
 # python 0.23.6。对齐后 cargo 会复用同一份 runtime 与同一份语法表，
 # 不会在最终二进制里塞进第二份 —— 把 javascript 写成 0.25 就会多一份。
@@ -35,7 +35,7 @@ tree-sitter-javascript = { version = "0.23", optional = true }
 tree-sitter-python = { version = "0.23", optional = true }
 # 第二批（决策 #8 / #9）：java 与 swift 带 tags.scm，做符号；
 # kotlin（gpui 锁的是 tree-sitter-kotlin-sg 0.4.0，无 tags.scm）只做高亮，
-# 不在此处引入；dart 暂缓（gpui-kit 0.13 无对应 feature，ABI 未验证）。
+# 不在此处引入；dart 暂缓（gpui-kit 1.0 无对应 feature，ABI 未验证）。
 tree-sitter-java = { version = "0.23", optional = true }
 tree-sitter-swift = { version = "0.7", optional = true }
 

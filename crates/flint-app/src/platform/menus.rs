@@ -30,7 +30,7 @@ pub mod app_actions {
             QuickOpen,
             /// 退出应用。
             ///
-            /// 不用 gpui 内建的 `Quit`：截至 `gpui-pre 0.3.16` 并没有这个
+            /// 不用 gpui 内建的 `Quit`：截至官方 `gpui 0.3.0` 并没有这个
             /// action（`grep Quit` 在 gpui 源码里零命中）。自带一个 action
             /// 还能保证退出前走我们自己的同步刷盘。
             QuitApp,
@@ -329,8 +329,14 @@ pub fn install(cx: &mut App) {
         MenuItem::action(tr("Refresh Status", "刷新状态"), RefreshStatus),
         MenuItem::separator(),
         MenuItem::action(tr("Stage Selected Lines", "暂存选中行"), StageSelectedLines),
-        MenuItem::action(tr("Unstage Selected Lines", "取消暂存选中行"), UnstageSelectedLines),
-        MenuItem::action(tr("Discard Selected Lines", "回滚选中行"), DiscardSelectedLines),
+        MenuItem::action(
+            tr("Unstage Selected Lines", "取消暂存选中行"),
+            UnstageSelectedLines,
+        ),
+        MenuItem::action(
+            tr("Discard Selected Lines", "回滚选中行"),
+            DiscardSelectedLines,
+        ),
         MenuItem::action(tr("Undo Discard", "撤销回滚"), UndoDiscard),
         MenuItem::separator(),
         MenuItem::action(tr("Commit", "提交"), Commit),
@@ -355,16 +361,37 @@ pub fn install(cx: &mut App) {
     let view_menu = Menu::new(tr("View", "视图")).items([
         MenuItem::action(tr("Next Hunk", "下一个 Hunk"), NextHunk),
         MenuItem::action(tr("Previous Hunk", "上一个 Hunk"), PrevHunk),
-        MenuItem::action(tr("Stage/Unstage Hunk", "暂存/取消暂存 Hunk"), ToggleStageHunk),
+        MenuItem::action(
+            tr("Stage/Unstage Hunk", "暂存/取消暂存 Hunk"),
+            ToggleStageHunk,
+        ),
         MenuItem::action(tr("Discard Hunk", "回滚 Hunk"), RollbackHunk),
         MenuItem::separator(),
-        MenuItem::action(tr("Toggle Side-by-Side/Unified", "切换并排/统一视图"), ToggleDiffMode),
-        MenuItem::action(tr("Toggle Markdown Preview", "Markdown 预览切换"), ToggleMarkdownPreview),
-        MenuItem::action(tr("Show/Hide Git Log", "显示/隐藏 Git 日志"), ToggleBottomBar),
-        MenuItem::action(tr("Hide/Restore All Tool Windows", "隐藏/恢复全部工具栏"), ToggleToolWindows),
+        MenuItem::action(
+            tr("Toggle Side-by-Side/Unified", "切换并排/统一视图"),
+            ToggleDiffMode,
+        ),
+        MenuItem::action(
+            tr("Toggle Markdown Preview", "Markdown 预览切换"),
+            ToggleMarkdownPreview,
+        ),
+        MenuItem::action(
+            tr("Show/Hide Git Log", "显示/隐藏 Git 日志"),
+            ToggleBottomBar,
+        ),
+        MenuItem::action(
+            tr("Hide/Restore All Tool Windows", "隐藏/恢复全部工具栏"),
+            ToggleToolWindows,
+        ),
         MenuItem::separator(),
-        MenuItem::action(tr("Increase Editor Font Size", "放大编辑器字号"), ZoomInFont),
-        MenuItem::action(tr("Decrease Editor Font Size", "缩小编辑器字号"), ZoomOutFont),
+        MenuItem::action(
+            tr("Increase Editor Font Size", "放大编辑器字号"),
+            ZoomInFont,
+        ),
+        MenuItem::action(
+            tr("Decrease Editor Font Size", "缩小编辑器字号"),
+            ZoomOutFont,
+        ),
         MenuItem::separator(),
         MenuItem::action(tr("Commit Graph", "提交拓扑图"), OpenGitGraph),
         MenuItem::action(tr("File History", "文件历史"), OpenFileHistory),
@@ -388,7 +415,10 @@ pub fn install(cx: &mut App) {
         MenuItem::action(tr("New Window", "新建窗口"), NewWindow),
     ]);
 
-    let help_menu = Menu::new(tr("Help", "帮助")).items([MenuItem::action(tr("About FlintEdit", "关于 FlintEdit"), ShowAbout)]);
+    let help_menu = Menu::new(tr("Help", "帮助")).items([MenuItem::action(
+        tr("About FlintEdit", "关于 FlintEdit"),
+        ShowAbout,
+    )]);
 
     cx.set_menus([
         app_menu,

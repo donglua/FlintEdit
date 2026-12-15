@@ -1,4 +1,4 @@
-//! 语义色令牌与系统字体配置。
+//! Darcula 语义色令牌与系统字体配置。
 //!
 //! **这是全项目唯一允许触碰 `gpui_kit::component::theme` 的文件。**
 //! 业务代码（`workbench/`、`views/`）只读 [`FlintEditColors`] 里的语义字段，
@@ -16,10 +16,9 @@ use gpui_kit::component::theme::{Theme, ThemeMode};
 
 /// FlintEdit 的语义色板。
 ///
-/// 深色为近黑中性灰阶（编辑器 `#0e0e10` 最暗、逐级变亮），浅色为
-/// 中性纸面灰阶（编辑器最亮、逐级变暗）；两套共用同一状态语义，
-/// 强调色只作小面积指示，选中态用中性灰底而非高饱和色块。Diff 与
-/// Git 状态色按对比度选取，深浅双轨均过 WCAG AA。
+/// 取值来自 Darcula（JetBrains）体系：编辑器底 `#2b2d30`、侧栏 `#26282e`、
+/// 分隔线 `#1e1f22`。Diff 与 Git 状态色按「在深色底上能读懂」的对比度选取，
+/// 而不是照抄 IntelliJ 的浅色版本。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FlintEditColors {
     /// 编辑器 / 主内容区背景。
@@ -36,7 +35,7 @@ pub struct FlintEditColors {
     pub text_muted: Hsla,
     /// 列表次级主标签（非激活 Tab、状态栏面包屑）：介于正文与 muted 之间，主要信息不用 muted 灰。
     pub text_secondary: Hsla,
-    /// 选中背景（中性灰，深色 `#26262e`；正文在其上对比度充足）。
+    /// 选中背景（钢蓝，深色 `#2f4a73`；正文在其上 6.83:1）。
     pub selection_bg: Hsla,
     /// RFC §4.2 表面层级（Dark / Light 双轨，见下方 `SURFACE_*` 常量）。
     ///
@@ -52,8 +51,8 @@ pub struct FlintEditColors {
     /// 卡片压在浮层或面板之上时靠这一档与下层分开：深色比
     /// `surface_overlay` 略亮一档（介于浮层与悬停之间），浅色为
     /// 浅灰（浮层为白、面板为更浅的灰，卡片取中间档）。正文与
-    /// 次要文字在其上均过 WCAG AA（深色次要文字 6.04、浅色
-    /// 5.93，见 `wcag_aa_*` 测试，卡片已纳入表面集）。
+    /// 次要文字在其上均过 WCAG AA（深色次要文字 5.17、浅色
+    /// 5.74，见 `wcag_aa_*` 测试，卡片已纳入表面集）。
     pub surface_card: Hsla,
     /// 搜索框 / Commit Message 输入框底色。
     pub surface_input: Hsla,
@@ -61,7 +60,7 @@ pub struct FlintEditColors {
     pub surface_hover: Hsla,
     /// 按下态底色。
     pub surface_active: Hsla,
-    /// 半透明边框（RFC §4.2 `border_subtle`，Dark 白 6% 透明）。
+    /// 半透明边框（RFC §4.2 `border_subtle`，Dark 白 7% 透明）。
     pub border_subtle: Hsla,
     /// 最淡的发丝线（RFC §4.2 `border_hairline`）。
     pub border_hairline: Hsla,
@@ -70,7 +69,7 @@ pub struct FlintEditColors {
     /// 浮层遮罩（RFC §4.2 `backdrop_rgba`）。
     pub backdrop: Hsla,
     /// 浮层阴影色（RFC §4.2 `shadow_rgba`；阴影形状见
-    /// `theme::overlay_shadow`，Phase 2 已按 gpui-kit 0.13 的
+    /// `theme::overlay_shadow`，Phase 2 已按 gpui-kit 的
     /// `BoxShadow` 接线）。
     pub shadow: Hsla,
     /// RFC §4.2 VCS 语义色（文件树 / 变更列表的状态字形直接用它们上色）。
@@ -142,8 +141,8 @@ pub struct FlintEditColors {
     ///
     /// 选色约束（不仅是「好看」）：
     /// - 相邻泳道的色相间隔 ≥ 40°，否则并排两条连线在深底上难以区分；
-    /// - 亮度都落在 0.55～0.72，压过编辑器底噪又不刺眼；
-    /// - 全部取中饱和色，避免和 Diff 的红绿语义色撞车。
+    /// - 亮度都落在 0.55～0.72，压过 `#2b2d30` 的底噪又不刺眼；
+    /// - 全部取 Darcula 系的中饱和色，避免和 Diff 的红绿语义色撞车。
     pub lane_colors: [Hsla; 8],
 
     /// 三方合并的冲突区底色（未解决）。
@@ -158,7 +157,7 @@ pub struct FlintEditColors {
 
 /// `rgb()` 返回 `Rgba`，而 GPUI 的样式 API 消耗 `Hsla`。
 ///
-/// 十六进制字面量写起来最接近设计稿，因此保留 `rgb()` 写法，
+/// 十六进制字面量写起来最接近设计稿（`#2b2d30`），因此保留 `rgb()` 写法，
 /// 在构造时统一转一次。转换是廉价的纯算术，启动时做一次，不进热路径。
 const fn c(hex: u32) -> Hsla {
     let r = ((hex >> 16) & 0xFF) as f32 / 255.0;
@@ -238,26 +237,26 @@ impl FlintEditColors {
     /// `no_old_inverted_surface_values`）。
     pub const fn darcula() -> Self {
         Self {
-            editor_bg: c(0x0e0e10),
-            sidebar_bg: c(0x141416),
-            chrome_bg: c(0x17171a),
-            border: c_a(0xffffff, 0.06),
-            text: c(0xececf0),
+            editor_bg: c(0x1e1f23),
+            sidebar_bg: c(0x24262a),
+            chrome_bg: c(0x282a2e),
+            border: c_a(0xffffff, 0.07),
+            text: c(0xdfe1e5),
             // Phase 1 修复：旧 `#8a8f98` 在 chrome（4.42）与 overlay（4.08）
             // 上低于 WCAG AA 4.5:1。`#9aa0aa` 在 6 个 Dark 表面上的最小值
             // 为 overlay 上的 5.03，全部达标（见测试）。
-            text_muted: c(0x9d9da6),
-            text_secondary: c(0xc8c8ce),
-            selection_bg: c(0x26262e),
-            surface_rail: c(0x111113),
-            surface_overlay: c(0x1b1b1e),
-            surface_card: c(0x202024),
-            surface_input: c(0x0a0a0c),
-            surface_hover: c(0x232327),
-            surface_active: c(0x2c2c31),
-            border_subtle: c_a(0xffffff, 0.06),
-            border_hairline: c_a(0xffffff, 0.04),
-            border_strong: c_a(0xffffff, 0.14),
+            text_muted: c(0xa1a7b3),
+            text_secondary: c(0xc9ced8),
+            selection_bg: c(0x2f4a73),
+            surface_rail: c(0x23252a),
+            surface_overlay: c(0x2d3035),
+            surface_card: c(0x31343a),
+            surface_input: c(0x1b1c1f),
+            surface_hover: c(0x33363b),
+            surface_active: c(0x3a3e44),
+            border_subtle: c_a(0xffffff, 0.07),
+            border_hairline: c_a(0xffffff, 0.045),
+            border_strong: c_a(0xffffff, 0.18),
             backdrop: c_a(0x000000, 0.45),
             shadow: c_a(0x000000, 0.36),
             vcs_modified: c(0x92b6ff),
@@ -266,17 +265,17 @@ impl FlintEditColors {
             vcs_deleted: c(0xa8aeb8),
             vcs_conflict: c(0xf5939d),
 
-            diff_add_bg: c(0x16241a),
-            diff_del_bg: c(0x281819),
-            diff_add_inline_bg: c(0x24402c),
-            diff_del_inline_bg: c(0x46262a),
-            diff_filler_bg: c(0x121214),
-            diff_hunk_bg: c(0x1e1e22),
-            editor_active_line: c(0x161619),
-            gutter_bg: c(0x0e0e10),
+            diff_add_bg: c(0x2b3a2f),
+            diff_del_bg: c(0x3a2b2b),
+            diff_add_inline_bg: c(0x3f5c43),
+            diff_del_inline_bg: c(0x5c3f3f),
+            diff_filler_bg: c(0x232528),
+            diff_hunk_bg: c(0x33363c),
+            editor_active_line: c(0x26282d),
+            gutter_bg: c(0x1e1f23),
             // 行号色与 `text_muted` 同值：旧 `#6b6f78` 在编辑器上仅 3.23，
             // 远低于 AA；行号是小字号文本，同样按 4.5:1 要求。
-            gutter_text: c(0x9d9da6),
+            gutter_text: c(0xa1a7b3),
 
             status_modified: c(0xd5a44a),
             status_added: c(0x6fb37a),
@@ -296,7 +295,7 @@ impl FlintEditColors {
             warning: c(0xd5a44a),
 
             // 淡红底面（非文字红），保证 danger / status_conflicted / text 在其上可读。
-            log_error: c(0x2e1719),
+            log_error: c(0x3f2224),
 
             lane_colors: [
                 c(0x5b9bd5), // 蓝
@@ -309,10 +308,10 @@ impl FlintEditColors {
                 c(0xb5c65c), // 黄绿
             ],
 
-            merge_conflict_bg: c(0x2a2133),
-            merge_ours_bg: c(0x16241a),
-            merge_theirs_bg: c(0x1a2333),
-            merge_resolved_bg: c(0x1d1d20),
+            merge_conflict_bg: c(0x3f3245),
+            merge_ours_bg: c(0x2b3a2f),
+            merge_theirs_bg: c(0x2b3348),
+            merge_resolved_bg: c(0x2a2f36),
         }
     }
 
@@ -320,9 +319,9 @@ impl FlintEditColors {
     ///
     /// **Phase 4 定稿**：表面与 VCS 色逐字取自 RFC §4.2；RFC 未定义
     /// 的正文色、Diff/Merge 底色与泳道色是 FlintEdit 的定稿选择，
-    /// 不再是占位：正文 `#1c1c20`（取 Dark 编辑器表面色作最深中性色）
-    /// 与次要文字 `#5c5c64`（取 Light VCS deleted 灰）在全部 6 个
-    /// Light 表面上均 ≥ 4.5:1（正文最小 14.02，次要文字最小 5.47，
+    /// 不再是占位：正文 `#1e2026`（取 Dark 编辑器表面色作最深中性色）
+    /// 与次要文字 `#575e68`（取 Light VCS deleted 灰）在全部 6 个
+    /// Light 表面上均 ≥ 4.5:1（正文最小 13.52，次要文字最小 5.44，
     /// 见测试 `wcag_aa_light_text_on_all_light_surfaces`）；Diff/Merge
     /// 底色为浅色近似值，正文在其上最小 13.34；泳道色在编辑器白底上
     /// 最小 4.99（`#4d7c0f`），在面板底上最小 4.54，全部 ≥ 4.5:1
@@ -335,43 +334,43 @@ impl FlintEditColors {
     pub const fn light() -> Self {
         Self {
             editor_bg: c(0xffffff),
-            sidebar_bg: c(0xf6f6f7),
-            chrome_bg: c(0xf0f0f2),
-            border: c_a(0x000000, 0.07),
-            text: c(0x1c1c20),
-            text_muted: c(0x5c5c64),
-            text_secondary: c(0x3d3d44),
-            selection_bg: c(0xe2e6ef),
-            surface_rail: c(0xe9e9ec),
+            sidebar_bg: c(0xf3f4f6),
+            chrome_bg: c(0xeef0f3),
+            border: c_a(0x000000, 0.08),
+            text: c(0x1e2026),
+            text_muted: c(0x575e68),
+            text_secondary: c(0x3a4048),
+            selection_bg: c(0xd3e1f7),
+            surface_rail: c(0xe8eaee),
             surface_overlay: c(0xffffff),
-            surface_card: c(0xf2f2f4),
+            surface_card: c(0xeef0f3),
             surface_input: c(0xffffff),
-            surface_hover: c(0xe8e8eb),
-            surface_active: c(0xdedee2),
-            border_subtle: c_a(0x000000, 0.07),
-            border_hairline: c_a(0x000000, 0.045),
-            border_strong: c_a(0x000000, 0.16),
+            surface_hover: c(0xe6e9ee),
+            surface_active: c(0xdadee5),
+            border_subtle: c_a(0x000000, 0.08),
+            border_hairline: c_a(0x000000, 0.055),
+            border_strong: c_a(0x000000, 0.20),
             backdrop: c_a(0x0f172a, 0.28),
             shadow: c_a(0x232a34, 0.16),
             vcs_modified: c(0x275c9e),
             vcs_added: c(0x2c6739),
             vcs_untracked: c(0x874a23),
-            vcs_deleted: c(0x5c5c64),
+            vcs_deleted: c(0x575e68),
             vcs_conflict: c(0xa93140),
 
-            diff_add_bg: c(0xe6f2e8),
-            diff_del_bg: c(0xfae9e7),
-            diff_add_inline_bg: c(0xcfe8d2),
-            diff_del_inline_bg: c(0xf3d0ca),
-            diff_filler_bg: c(0xf8f8f9),
-            diff_hunk_bg: c(0xececef),
-            editor_active_line: c(0xf4f4f6),
+            diff_add_bg: c(0xe2f0e4),
+            diff_del_bg: c(0xfbe4e1),
+            diff_add_inline_bg: c(0xc8e6c9),
+            diff_del_inline_bg: c(0xf5c6c0),
+            diff_filler_bg: c(0xf7f8fa),
+            diff_hunk_bg: c(0xe8eaee),
+            editor_active_line: c(0xf2f5f8),
             gutter_bg: c(0xffffff),
-            gutter_text: c(0x5c5c64),
+            gutter_text: c(0x575e68),
 
             status_modified: c(0x275c9e),
             status_added: c(0x2c6739),
-            status_deleted: c(0x5c5c64),
+            status_deleted: c(0x575e68),
             status_conflicted: c(0xa93140),
             status_renamed: c(0x275c9e),
 
@@ -399,10 +398,10 @@ impl FlintEditColors {
                 c(0x4d7c0f),
             ],
 
-            merge_conflict_bg: c(0xfae9e7),
-            merge_ours_bg: c(0xe6f2e8),
-            merge_theirs_bg: c(0xe4eaf4),
-            merge_resolved_bg: c(0xececef),
+            merge_conflict_bg: c(0xfbe4e1),
+            merge_ours_bg: c(0xe2f0e4),
+            merge_theirs_bg: c(0xdbeafe),
+            merge_resolved_bg: c(0xe8eaee),
         }
     }
 
@@ -440,13 +439,13 @@ pub fn colors(_cx: &App) -> FlintEditColors {
 // ---------------------------------------------------------------------------
 
 /// 行内小元素圆角：徽标、关闭按钮、复选框、Diff 行内标记。
-pub const RADIUS_SM: f32 = 5.;
+pub const RADIUS_SM: f32 = 4.;
 /// 控件圆角：按钮、输入框、列表行选中底、NavRail 项、分段控件。
-pub const RADIUS_MD: f32 = 7.;
+pub const RADIUS_MD: f32 = 6.;
 /// 卡片圆角：激活 Tab 顶部、弹窗内分组。
-pub const RADIUS_LG: f32 = 10.;
+pub const RADIUS_LG: f32 = 8.;
 /// 浮层卡片圆角：模态窗、Popover、命令面板。
-pub const RADIUS_XL: f32 = 14.;
+pub const RADIUS_XL: f32 = 12.;
 
 /// 4px 基准栅格。`SPACE_5` / `SPACE_6` 用于大表面留白
 /// （设置模态内边距、分组卡片间距、空状态留白），
@@ -772,7 +771,7 @@ pub fn apply_theme(cx: &mut App, variant: ThemeVariant) {
         theme.radius = px(RADIUS_MD);
         theme.radius_lg = px(RADIUS_XL);
 
-        // 等宽字体：代码观感的关键是「代码用等宽、界面用系统字」。
+        // 等宽字体：Darcula 观感的关键是「代码用等宽、界面用系统字」。
         // 不内置中文字体：避免把几 MB 字体打进包体，
         // 因此中文走系统字体回退。
         //
@@ -791,9 +790,9 @@ pub fn apply_theme(cx: &mut App, variant: ThemeVariant) {
 /// 语法高亮色（深浅双轨，高分离配色）。
 ///
 /// 组件库默认高亮与本色板无关（深色关键字与函数同为浅蓝、类型与
-/// 构造器同为浅紫，色相分离不足），因此整表覆写：关键字紫、字符串
-/// 绿、数字青、函数蓝、类型/常量紫、属性紫、注释灰，均为低饱和
-/// 粉彩档，色相可辨但不抢正文；浅色对应深档。全部颜色在各自编辑器底上 ≥ 4.5:1（见测试
+/// 构造器同为浅紫，色相分离不足），因此整表覆写：关键字橙、字符串
+/// 绿、数字青、函数蓝、类型/常量紫、属性紫、注释灰，色相间隔拉开；
+/// 浅色对应深档。全部颜色在各自编辑器底上 ≥ 4.5:1（见测试
 /// `syntax_colors_pass_wcag_aa`）。
 ///
 /// `SyntaxColors` 的字段是公开的，但其 `ThemeStyle` 元素没有公开
@@ -803,92 +802,92 @@ fn syntax_colors(variant: ThemeVariant) -> SyntaxColors {
     let json = match variant {
         ThemeVariant::Dark => {
             r##"{
-            "attribute": {"color": "#c9bd8a"},
-            "boolean": {"color": "#d0a8e0"},
-            "comment": {"color": "#8e8e96", "font_style": "italic"},
-            "comment.doc": {"color": "#8e8e96", "font_style": "italic"},
-            "constant": {"color": "#c8a8d8"},
-            "constructor": {"color": "#a8c8ec"},
-            "embedded": {"color": "#ececf0"},
+            "attribute": {"color": "#b3ae60"},
+            "boolean": {"color": "#cf8e6d"},
+            "comment": {"color": "#8b9099", "font_style": "italic"},
+            "comment.doc": {"color": "#8b9099", "font_style": "italic"},
+            "constant": {"color": "#c77dbb"},
+            "constructor": {"color": "#56a8f5"},
+            "embedded": {"color": "#dfe1e5"},
             "emphasis": {"font_style": "italic"},
             "emphasis.strong": {"font_weight": 700},
-            "enum": {"color": "#c8a8d8"},
-            "function": {"color": "#a8c8ec"},
-            "hint": {"color": "#8e8e96"},
-            "keyword": {"color": "#d0a8e0"},
-            "label": {"color": "#e0c48c"},
-            "link_text": {"color": "#a8c8ec"},
-            "link_uri": {"color": "#9ec49a", "font_style": "italic"},
-            "number": {"color": "#8fc8c8"},
-            "operator": {"color": "#ececf0"},
-            "predictive": {"color": "#8e8e96"},
-            "preproc": {"color": "#c9bd8a"},
-            "primary": {"color": "#ececf0"},
-            "property": {"color": "#c8a8d8"},
-            "punctuation": {"color": "#b8b8be"},
-            "punctuation.bracket": {"color": "#b8b8be"},
-            "punctuation.delimiter": {"color": "#b8b8be"},
-            "punctuation.list_marker": {"color": "#d0a8e0"},
-            "punctuation.special": {"color": "#d0a8e0"},
-            "string": {"color": "#9ec49a"},
-            "string.escape": {"color": "#d0a8e0"},
-            "string.regex": {"color": "#8fc8c8"},
-            "string.special": {"color": "#9ec49a"},
-            "string.special.symbol": {"color": "#c8a8d8"},
-            "tag": {"color": "#e0c48c"},
-            "tag.doctype": {"color": "#e0c48c"},
-            "text.code.span": {"color": "#9ec49a"},
-            "text.literal": {"color": "#9ec49a"},
-            "title": {"color": "#a8c8ec", "font_weight": 600},
-            "type": {"color": "#c8a8d8"},
-            "variable": {"color": "#ececf0"},
-            "variable.special": {"color": "#c8a8d8"},
-            "variant": {"color": "#c8a8d8"}
+            "enum": {"color": "#c77dbb"},
+            "function": {"color": "#56a8f5"},
+            "hint": {"color": "#8b9099"},
+            "keyword": {"color": "#cf8e6d"},
+            "label": {"color": "#d5b778"},
+            "link_text": {"color": "#56a8f5"},
+            "link_uri": {"color": "#6aab73", "font_style": "italic"},
+            "number": {"color": "#2aacb8"},
+            "operator": {"color": "#dfe1e5"},
+            "predictive": {"color": "#8b9099"},
+            "preproc": {"color": "#b3ae60"},
+            "primary": {"color": "#dfe1e5"},
+            "property": {"color": "#c77dbb"},
+            "punctuation": {"color": "#bcbec4"},
+            "punctuation.bracket": {"color": "#bcbec4"},
+            "punctuation.delimiter": {"color": "#bcbec4"},
+            "punctuation.list_marker": {"color": "#cf8e6d"},
+            "punctuation.special": {"color": "#cf8e6d"},
+            "string": {"color": "#6aab73"},
+            "string.escape": {"color": "#cf8e6d"},
+            "string.regex": {"color": "#2aacb8"},
+            "string.special": {"color": "#6aab73"},
+            "string.special.symbol": {"color": "#c77dbb"},
+            "tag": {"color": "#d5b778"},
+            "tag.doctype": {"color": "#d5b778"},
+            "text.code.span": {"color": "#6aab73"},
+            "text.literal": {"color": "#6aab73"},
+            "title": {"color": "#56a8f5", "font_weight": 600},
+            "type": {"color": "#c77dbb"},
+            "variable": {"color": "#dfe1e5"},
+            "variable.special": {"color": "#c77dbb"},
+            "variant": {"color": "#c77dbb"}
         }"##
         }
         ThemeVariant::Light => {
             r##"{
             "attribute": {"color": "#7a6a00"},
-            "boolean": {"color": "#5b3ea8"},
-            "comment": {"color": "#66666e", "font_style": "italic"},
-            "comment.doc": {"color": "#66666e", "font_style": "italic"},
-            "constant": {"color": "#7a3e8f"},
-            "constructor": {"color": "#1f5fa8"},
-            "embedded": {"color": "#1c1c20"},
+            "boolean": {"color": "#0033b3"},
+            "comment": {"color": "#6e6e6e", "font_style": "italic"},
+            "comment.doc": {"color": "#6e6e6e", "font_style": "italic"},
+            "constant": {"color": "#871094"},
+            "constructor": {"color": "#00627a"},
+            "embedded": {"color": "#1e2026"},
             "emphasis": {"font_style": "italic"},
             "emphasis.strong": {"font_weight": 700},
-            "enum": {"color": "#7a3e8f"},
-            "function": {"color": "#1f5fa8"},
-            "hint": {"color": "#66666e"},
-            "keyword": {"color": "#5b3ea8"},
+            "enum": {"color": "#871094"},
+            "function": {"color": "#00627a"},
+            "hint": {"color": "#6e6e6e"},
+            "keyword": {"color": "#0033b3"},
             "label": {"color": "#7a6a00"},
-            "link_text": {"color": "#5b3ea8"},
-            "link_uri": {"color": "#2c6739", "font_style": "italic"},
-            "number": {"color": "#0e7490"},
-            "operator": {"color": "#1c1c20"},
-            "predictive": {"color": "#66666e"},
+            "link_text": {"color": "#0033b3"},
+            "link_uri": {"color": "#067d17", "font_style": "italic"},
+            "number": {"color": "#1750eb"},
+            "operator": {"color": "#1e2026"},
+            "predictive": {"color": "#6e6e6e"},
             "preproc": {"color": "#7a6a00"},
-            "primary": {"color": "#1c1c20"},
-            "property": {"color": "#7a3e8f"},
-            "punctuation": {"color": "#3d3d44"},
-            "punctuation.bracket": {"color": "#3d3d44"},
-            "punctuation.delimiter": {"color": "#3d3d44"},
-            "punctuation.list_marker": {"color": "#5b3ea8"},
-            "punctuation.special": {"color": "#5b3ea8"},
-            "string": {"color": "#2c6739"},
-            "string.escape": {"color": "#5b3ea8"},
-            "string.regex": {"color": "#0e7490"},
-            "string.special": {"color": "#2c6739"},
-            "string.special.symbol": {"color": "#7a3e8f"},
-            "tag": {"color": "#5b3ea8"},
-            "tag.doctype": {"color": "#5b3ea8"},
-            "text.code.span": {"color": "#2c6739"},
-            "text.literal": {"color": "#2c6739"},
-            "title": {"color": "#1f5fa8", "font_weight": 600},
-            "type": {"color": "#7a3e8f"},
-            "variable": {"color": "#1c1c20"},
-            "variable.special": {"color": "#7a3e8f"},
-            "variant": {"color": "#7a3e8f"}
+            "primary": {"color": "#1e2026"},
+            "property": {"color": "#871094"},
+            "punctuation": {"color": "#3a4048"},
+            "punctuation.bracket": {"color": "#3a4048"},
+            "punctuation.delimiter": {"color": "#3a4048"},
+            "punctuation.list_marker": {"color": "#0033b3"},
+            "punctuation.special": {"color": "#0033b3"},
+            "string": {"color": "#067d17"},
+            "string.escape": {"color": "#0033b3"},
+            "string.regex": {"color": "#1750eb"},
+            "string.special": {"color": "#067d17"},
+            "string.special.symbol": {"color": "#871094"},
+            "tag": {"color": "#0033b3"},
+            "tag.doctype": {"color": "#0033b3"},
+            "text.code.span": {"color": "#067d17"},
+            "text.literal": {"color": "#067d17"},
+            "title": {"color": "#00627a", "font_weight": 600},
+            "type": {"color": "#871094"},
+            "variable": {"color": "#1e2026"},
+            "variable.special": {"color": "#871094"},
+            "variant": {"color": "#871094"}
         }"##
         }
     };
@@ -1108,31 +1107,31 @@ pub fn status_glyph(kind: UiFileStatus) -> &'static str {
 /// RFC-001 §4.2：表面层级与 VCS 语义色令牌（双轨 Dark / Light，`#rrggbb`）。
 ///
 /// 取值逐字来自 RFC 表格。当前运行期仍用 [`FlintEditColors::darcula()`]
-///（深色）；这些常量是 Phase 1 重写主题时的目标令牌与 WCAG AA
-/// 单测的输入，`install()` 暂不消费它们。Light 正文色 `#1c1c20` /
-/// `#5c5c64` 在 RFC 与源仓中均未定义，是 Phase 4 的定稿选择（见
+///（Darcula 深色）；这些常量是 Phase 1 重写主题时的目标令牌与 WCAG AA
+/// 单测的输入，`install()` 暂不消费它们。Light 正文色 `#1e2026` /
+/// `#575e68` 在 RFC 与源仓中均未定义，是 Phase 4 的定稿选择（见
 /// [`FlintEditColors::light`] 的注释与下方 `wcag_aa_light_*` 测试），
 /// 不再是占位值。
-pub const SURFACE_EDITOR_DARK: &str = "#0e0e10";
+pub const SURFACE_EDITOR_DARK: &str = "#1e1f23";
 pub const SURFACE_EDITOR_LIGHT: &str = "#ffffff";
-pub const SURFACE_RAIL_DARK: &str = "#111113";
-pub const SURFACE_RAIL_LIGHT: &str = "#e9e9ec";
-pub const SURFACE_PANEL_DARK: &str = "#141416";
-pub const SURFACE_PANEL_LIGHT: &str = "#f6f6f7";
-pub const SURFACE_CHROME_DARK: &str = "#17171a";
-pub const SURFACE_CHROME_LIGHT: &str = "#f0f0f2";
-pub const SURFACE_OVERLAY_DARK: &str = "#1b1b1e";
+pub const SURFACE_RAIL_DARK: &str = "#23252a";
+pub const SURFACE_RAIL_LIGHT: &str = "#e8eaee";
+pub const SURFACE_PANEL_DARK: &str = "#24262a";
+pub const SURFACE_PANEL_LIGHT: &str = "#f3f4f6";
+pub const SURFACE_CHROME_DARK: &str = "#282a2e";
+pub const SURFACE_CHROME_LIGHT: &str = "#eef0f3";
+pub const SURFACE_OVERLAY_DARK: &str = "#2d3035";
 pub const SURFACE_OVERLAY_LIGHT: &str = "#ffffff";
-pub const SURFACE_CARD_DARK: &str = "#202024";
-pub const SURFACE_CARD_LIGHT: &str = "#f2f2f4";
-pub const SURFACE_INPUT_DARK: &str = "#0a0a0c";
+pub const SURFACE_CARD_DARK: &str = "#31343a";
+pub const SURFACE_CARD_LIGHT: &str = "#eef0f3";
+pub const SURFACE_INPUT_DARK: &str = "#1b1c1f";
 pub const SURFACE_INPUT_LIGHT: &str = "#ffffff";
-pub const SURFACE_HOVER_DARK: &str = "#232327";
-pub const SURFACE_HOVER_LIGHT: &str = "#e8e8eb";
-pub const SURFACE_ACTIVE_DARK: &str = "#2c2c31";
-pub const SURFACE_ACTIVE_LIGHT: &str = "#dedee2";
-pub const SURFACE_SELECTED_DARK: &str = "#26262e";
-pub const SURFACE_SELECTED_LIGHT: &str = "#e2e6ef";
+pub const SURFACE_HOVER_DARK: &str = "#33363b";
+pub const SURFACE_HOVER_LIGHT: &str = "#e6e9ee";
+pub const SURFACE_ACTIVE_DARK: &str = "#3a3e44";
+pub const SURFACE_ACTIVE_LIGHT: &str = "#dadee5";
+pub const SURFACE_SELECTED_DARK: &str = "#2f4a73";
+pub const SURFACE_SELECTED_LIGHT: &str = "#d3e1f7";
 pub const VCS_MODIFIED_DARK: &str = "#92b6ff";
 pub const VCS_MODIFIED_LIGHT: &str = "#275c9e";
 pub const VCS_ADDED_DARK: &str = "#8ec796";
@@ -1140,7 +1139,7 @@ pub const VCS_ADDED_LIGHT: &str = "#2c6739";
 pub const VCS_UNTRACKED_DARK: &str = "#e3aa83";
 pub const VCS_UNTRACKED_LIGHT: &str = "#874a23";
 pub const VCS_DELETED_DARK: &str = "#a8aeb8";
-pub const VCS_DELETED_LIGHT: &str = "#5c5c64";
+pub const VCS_DELETED_LIGHT: &str = "#575e68";
 pub const VCS_CONFLICT_DARK: &str = "#f5939d";
 pub const VCS_CONFLICT_LIGHT: &str = "#a93140";
 
@@ -1258,15 +1257,15 @@ mod tests {
     fn darcula_matches_expected_backgrounds() {
         let palette = FlintEditColors::darcula();
         // RFC §4.2：编辑器最暗、顶栏最亮（Phase 0 是倒置的）。
-        assert_eq!(palette.editor_bg, c(0x0e0e10));
-        assert_eq!(palette.sidebar_bg, c(0x141416));
-        assert_eq!(palette.chrome_bg, c(0x17171a));
-        assert_eq!(palette.selection_bg, c(0x26262e));
-        assert_eq!(palette.surface_rail, c(0x111113));
-        assert_eq!(palette.surface_overlay, c(0x1b1b1e));
-        assert_eq!(palette.surface_input, c(0x0a0a0c));
-        assert_eq!(palette.surface_hover, c(0x232327));
-        assert_eq!(palette.surface_active, c(0x2c2c31));
+        assert_eq!(palette.editor_bg, c(0x1e1f23));
+        assert_eq!(palette.sidebar_bg, c(0x24262a));
+        assert_eq!(palette.chrome_bg, c(0x282a2e));
+        assert_eq!(palette.selection_bg, c(0x2f4a73));
+        assert_eq!(palette.surface_rail, c(0x23252a));
+        assert_eq!(palette.surface_overlay, c(0x2d3035));
+        assert_eq!(palette.surface_input, c(0x1b1c1f));
+        assert_eq!(palette.surface_hover, c(0x33363b));
+        assert_eq!(palette.surface_active, c(0x3a3e44));
         assert_eq!(palette.gutter_bg, palette.editor_bg);
     }
 
@@ -1339,7 +1338,7 @@ mod tests {
         for (i, color) in palette.lane_colors.iter().enumerate() {
             assert!(
                 color.l > 0.5,
-                "泳道 {i} 亮度 {} 过低，在深底上不可读",
+                "泳道 {i} 亮度 {} 过低，在 Darcula 深底上不可读",
                 color.l
             );
         }
@@ -1437,7 +1436,7 @@ mod tests {
     /// RFC §4.2 表中唯一按 Dark/Light 双轨给出的文本色就是 5 个 VCS 语义色
     ///（文件树 / 变更列表的状态字形直接用它们上色），因此 5 色 × 6 表面 ×
     /// 双主题 = 60 组组合全部断言 ≥ 4.5:1。实算最小值：Dark 为 deleted 在
-    /// overlay 上 7.70，Light 为 deleted 在 rail 上 5.47。
+    /// overlay 上 5.94，Light 为 deleted 在 rail 上 5.44。
     #[test]
     fn wcag_aa_rfc_vcs_text_on_all_surfaces() {
         let mut failures: Vec<String> = Vec::new();
@@ -1459,25 +1458,25 @@ mod tests {
         assert!(failures.is_empty(), "WCAG AA 未达标的组合：{failures:?}");
 
         // 具体数值断言（迁移时用同一算法实算，容差 ±0.05）：
-        assert!((contrast_ratio(VCS_MODIFIED_DARK, SURFACE_EDITOR_DARK) - 9.51).abs() < 0.05);
-        assert!((contrast_ratio(VCS_ADDED_DARK, SURFACE_EDITOR_DARK) - 9.88).abs() < 0.05);
-        assert!((contrast_ratio(VCS_CONFLICT_DARK, SURFACE_EDITOR_DARK) - 8.76).abs() < 0.05);
-        assert!((contrast_ratio(VCS_DELETED_DARK, SURFACE_OVERLAY_DARK) - 7.70).abs() < 0.05);
+        assert!((contrast_ratio(VCS_MODIFIED_DARK, SURFACE_EDITOR_DARK) - 8.12).abs() < 0.05);
+        assert!((contrast_ratio(VCS_ADDED_DARK, SURFACE_EDITOR_DARK) - 8.44).abs() < 0.05);
+        assert!((contrast_ratio(VCS_CONFLICT_DARK, SURFACE_EDITOR_DARK) - 7.48).abs() < 0.05);
+        assert!((contrast_ratio(VCS_DELETED_DARK, SURFACE_OVERLAY_DARK) - 5.94).abs() < 0.05);
         assert!((contrast_ratio(VCS_MODIFIED_LIGHT, SURFACE_EDITOR_LIGHT) - 6.75).abs() < 0.05);
         assert!((contrast_ratio(VCS_CONFLICT_LIGHT, SURFACE_EDITOR_LIGHT) - 6.56).abs() < 0.05);
-        assert!((contrast_ratio(VCS_DELETED_LIGHT, SURFACE_RAIL_LIGHT) - 5.47).abs() < 0.05);
-        assert!((contrast_ratio(VCS_ADDED_LIGHT, SURFACE_RAIL_LIGHT) - 5.58).abs() < 0.05);
+        assert!((contrast_ratio(VCS_DELETED_LIGHT, SURFACE_RAIL_LIGHT) - 5.44).abs() < 0.05);
+        assert!((contrast_ratio(VCS_ADDED_LIGHT, SURFACE_RAIL_LIGHT) - 5.61).abs() < 0.05);
     }
 
-    /// 深色正文色在 RFC Dark 表面上的 AA 断言。
+    /// Darcula 正文色在 RFC Dark 表面上的 AA 断言。
     ///
-    /// 正文 `#ececf0` 在 Dark 表面集上最小 13.85（分组卡片底），强调前景
-    /// `#ffffff` 在 overlay 上 17.18，全部远高于 4.5:1。
+    /// 正文 `#dfe1e5` 在 Dark 表面集上最小 9.53（分组卡片底），强调前景
+    /// `#ffffff` 在 overlay 上 13.24，全部远高于 4.5:1。
     #[test]
     fn wcag_aa_darcula_body_text_on_dark_surfaces() {
         let mut failures: Vec<String> = Vec::new();
         for (surface_name, surface) in rfc_surfaces_dark() {
-            for (text_name, text) in [("text", "#ececf0"), ("accent_fg", "#ffffff")] {
+            for (text_name, text) in [("text", "#dfe1e5"), ("accent_fg", "#ffffff")] {
                 let ratio = contrast_ratio(text, surface);
                 if ratio < 4.5 {
                     failures.push(format!(
@@ -1487,12 +1486,12 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "WCAG AA 未达标的组合：{failures:?}");
-        assert!((contrast_ratio("#ececf0", SURFACE_EDITOR_DARK) - 16.37).abs() < 0.05);
-        assert!((contrast_ratio("#ececf0", SURFACE_OVERLAY_DARK) - 14.58).abs() < 0.05);
-        assert!((contrast_ratio("#ffffff", SURFACE_OVERLAY_DARK) - 17.18).abs() < 0.05);
+        assert!((contrast_ratio("#dfe1e5", SURFACE_EDITOR_DARK) - 12.58).abs() < 0.05);
+        assert!((contrast_ratio("#dfe1e5", SURFACE_OVERLAY_DARK) - 10.11).abs() < 0.05);
+        assert!((contrast_ratio("#ffffff", SURFACE_OVERLAY_DARK) - 13.24).abs() < 0.05);
     }
 
-    /// Phase 0 已知缺口（已修复）：深色次要文字旧值 `#8a8f98` 在
+    /// Phase 0 已知缺口（已修复）：Darcula 次要文字旧值 `#8a8f98` 在
     /// chrome / overlay 上不达标（实算 4.42 / 4.08），行号色旧值
     /// `#6b6f78` 在编辑器上仅 3.23。Phase 1 把两者统一调亮为
     /// `#9aa0aa`（全表面 ≥ 4.5:1，最小为 overlay 上的 5.03）。
@@ -1503,16 +1502,16 @@ mod tests {
     fn wcag_aa_muted_text_on_all_dark_surfaces() {
         for surface in rfc_surfaces_dark() {
             assert!(
-                contrast_ratio("#9d9da6", surface.1) >= 4.5,
-                "text_muted #9d9da6 在 {}（{}）上低于 AA",
+                contrast_ratio("#a1a7b3", surface.1) >= 4.5,
+                "text_muted #a1a7b3 在 {}（{}）上低于 AA",
                 surface.0,
                 surface.1
             );
         }
-        assert!((contrast_ratio("#9d9da6", SURFACE_OVERLAY_DARK) - 6.39).abs() < 0.05);
-        // 分组卡片底是 Dark 表面集里最亮的一档，次要文字在其上 6.04。
-        assert!((contrast_ratio("#9d9da6", SURFACE_CARD_DARK) - 6.04).abs() < 0.05);
-        assert!((contrast_ratio("#9d9da6", SURFACE_EDITOR_DARK) - 7.17).abs() < 0.05);
+        assert!((contrast_ratio("#a1a7b3", SURFACE_OVERLAY_DARK) - 5.48).abs() < 0.05);
+        // 分组卡片底是 Dark 表面集里最亮的一档，次要文字在其上 5.17。
+        assert!((contrast_ratio("#a1a7b3", SURFACE_CARD_DARK) - 5.17).abs() < 0.05);
+        assert!((contrast_ratio("#a1a7b3", SURFACE_EDITOR_DARK) - 6.82).abs() < 0.05);
     }
 
     /// text_secondary（非激活 Tab、状态栏面包屑）在深浅全部表面
@@ -1521,20 +1520,20 @@ mod tests {
     fn wcag_aa_secondary_text_on_all_surfaces() {
         for surface in rfc_surfaces_dark() {
             assert!(
-                contrast_ratio("#c8c8ce", surface.1) >= 4.5,
+                contrast_ratio("#c9ced8", surface.1) >= 4.5,
                 "dark text_secondary 在 {} 上低于 AA",
                 surface.0
             );
         }
         for surface in rfc_surfaces_light() {
             assert!(
-                contrast_ratio("#3d3d44", surface.1) >= 4.5,
+                contrast_ratio("#3a4048", surface.1) >= 4.5,
                 "light text_secondary 在 {} 上低于 AA",
                 surface.0
             );
         }
-        assert_eq!(FlintEditColors::darcula().text_secondary, c(0xc8c8ce));
-        assert_eq!(FlintEditColors::light().text_secondary, c(0x3d3d44));
+        assert_eq!(FlintEditColors::darcula().text_secondary, c(0xc9ced8));
+        assert_eq!(FlintEditColors::light().text_secondary, c(0x3a4048));
     }
 
     /// Phase 1 退出标准：全仓零旧倒置色值。
@@ -1571,12 +1570,12 @@ mod tests {
     #[test]
     fn palette_fields_match_rfc_token_constants() {
         let dark = FlintEditColors::darcula();
-        assert_eq!(dark.surface_rail, c(0x111113));
-        assert_eq!(dark.surface_overlay, c(0x1b1b1e));
-        assert_eq!(dark.surface_card, c(0x202024));
-        assert_eq!(dark.surface_input, c(0x0a0a0c));
-        assert_eq!(dark.surface_hover, c(0x232327));
-        assert_eq!(dark.surface_active, c(0x2c2c31));
+        assert_eq!(dark.surface_rail, c(0x23252a));
+        assert_eq!(dark.surface_overlay, c(0x2d3035));
+        assert_eq!(dark.surface_card, c(0x31343a));
+        assert_eq!(dark.surface_input, c(0x1b1c1f));
+        assert_eq!(dark.surface_hover, c(0x33363b));
+        assert_eq!(dark.surface_active, c(0x3a3e44));
         assert_eq!(dark.vcs_modified, c(0x92b6ff));
         assert_eq!(dark.vcs_added, c(0x8ec796));
         assert_eq!(dark.vcs_untracked, c(0xe3aa83));
@@ -1585,52 +1584,52 @@ mod tests {
 
         let light = FlintEditColors::light();
         assert_eq!(light.editor_bg, c(0xffffff));
-        assert_eq!(light.sidebar_bg, c(0xf6f6f7));
-        assert_eq!(light.chrome_bg, c(0xf0f0f2));
-        assert_eq!(light.surface_rail, c(0xe9e9ec));
+        assert_eq!(light.sidebar_bg, c(0xf3f4f6));
+        assert_eq!(light.chrome_bg, c(0xeef0f3));
+        assert_eq!(light.surface_rail, c(0xe8eaee));
         assert_eq!(light.surface_overlay, c(0xffffff));
-        assert_eq!(light.surface_card, c(0xf2f2f4));
+        assert_eq!(light.surface_card, c(0xeef0f3));
         assert_eq!(light.surface_input, c(0xffffff));
-        assert_eq!(light.surface_hover, c(0xe8e8eb));
-        assert_eq!(light.surface_active, c(0xdedee2));
-        assert_eq!(light.selection_bg, c(0xe2e6ef));
+        assert_eq!(light.surface_hover, c(0xe6e9ee));
+        assert_eq!(light.surface_active, c(0xdadee5));
+        assert_eq!(light.selection_bg, c(0xd3e1f7));
         assert_eq!(light.vcs_modified, c(0x275c9e));
         assert_eq!(light.vcs_added, c(0x2c6739));
         assert_eq!(light.vcs_untracked, c(0x874a23));
-        assert_eq!(light.vcs_deleted, c(0x5c5c64));
+        assert_eq!(light.vcs_deleted, c(0x575e68));
         assert_eq!(light.vcs_conflict, c(0xa93140));
     }
 
-    /// Phase 4 定稿：Light 正文色 `#1c1c20` 与次要文字 `#5c5c64`
+    /// Phase 4 定稿：Light 正文色 `#1e2026` 与次要文字 `#575e68`
     /// 是 FlintEdit 的定稿选择（RFC 未定义，见 `light()` 的注释），
-    /// 在全部 Light 表面（含分组卡片底）上均 ≥ 4.5:1：正文最小 14.02（rail），
-    /// 次要文字最小 5.47（rail）。数值断言的期望值是用同一算法实算的。
+    /// 在全部 Light 表面（含分组卡片底）上均 ≥ 4.5:1：正文最小 13.52（rail），
+    /// 次要文字最小 5.44（rail）。数值断言的期望值是用同一算法实算的。
     #[test]
     fn wcag_aa_light_text_on_all_light_surfaces() {
         for surface in rfc_surfaces_light() {
             assert!(
-                contrast_ratio("#1c1c20", surface.1) >= 4.5,
-                "Light 正文 #1c1c20 在 {}（{}）上低于 AA",
+                contrast_ratio("#1e2026", surface.1) >= 4.5,
+                "Light 正文 #1e2026 在 {}（{}）上低于 AA",
                 surface.0,
                 surface.1
             );
             assert!(
-                contrast_ratio("#5c5c64", surface.1) >= 4.5,
-                "Light 次要文字 #5c5c64 在 {}（{}）上低于 AA",
+                contrast_ratio("#575e68", surface.1) >= 4.5,
+                "Light 次要文字 #575e68 在 {}（{}）上低于 AA",
                 surface.0,
                 surface.1
             );
         }
-        assert!((contrast_ratio("#1c1c20", SURFACE_RAIL_LIGHT) - 14.02).abs() < 0.05);
-        assert!((contrast_ratio("#5c5c64", SURFACE_RAIL_LIGHT) - 5.47).abs() < 0.05);
-        // 分组卡片浅灰底上次要文字 5.93、正文 15.19。
-        assert!((contrast_ratio("#5c5c64", SURFACE_CARD_LIGHT) - 5.93).abs() < 0.05);
-        assert!((contrast_ratio("#1c1c20", SURFACE_CARD_LIGHT) - 15.19).abs() < 0.05);
+        assert!((contrast_ratio("#1e2026", SURFACE_RAIL_LIGHT) - 13.52).abs() < 0.05);
+        assert!((contrast_ratio("#575e68", SURFACE_RAIL_LIGHT) - 5.44).abs() < 0.05);
+        // 分组卡片浅灰底上次要文字 5.74、正文 14.26。
+        assert!((contrast_ratio("#575e68", SURFACE_CARD_LIGHT) - 5.74).abs() < 0.05);
+        assert!((contrast_ratio("#1e2026", SURFACE_CARD_LIGHT) - 14.26).abs() < 0.05);
         // 正文在 Diff / Merge 底色上同样 ≥ 4.5:1（最小为合并对方底色上的 13.34）。
-        for bg in ["#e6f2e8", "#fae9e7", "#ececef", "#e4eaf4"] {
+        for bg in ["#e2f0e4", "#fbe4e1", "#e8eaee", "#dbeafe"] {
             assert!(
-                contrast_ratio("#1c1c20", bg) >= 4.5,
-                "Light 正文 #1c1c20 在 Diff/Merge 底色 {bg} 上低于 AA"
+                contrast_ratio("#1e2026", bg) >= 4.5,
+                "Light 正文 #1e2026 在 Diff/Merge 底色 {bg} 上低于 AA"
             );
         }
     }
@@ -1661,37 +1660,37 @@ mod tests {
 
     #[test]
     fn wcag_aa_error_surfaces_and_danger_text() {
-        // Dark: danger (#f08078) 在全部 Dark 表面 + diff_hunk_bg + log_error (#2e1719) ≥ 4.5:1
+        // Dark: danger (#f08078) 在全部 Dark 表面 + diff_hunk_bg + log_error (#3f2224) ≥ 4.5:1
         for (_, bg) in rfc_surfaces_dark()
             .into_iter()
-            .chain([("diff_hunk_bg", "#1e1e22"), ("log_error", "#2e1719")])
+            .chain([("diff_hunk_bg", "#33363c"), ("log_error", "#3f2224")])
         {
             assert!(
                 contrast_ratio("#f08078", bg) >= 4.5,
                 "dark danger #f08078 在 {bg} 上低于 AA"
             );
         }
-        assert!(contrast_ratio("#c77dd6", "#2e1719") >= 4.5);
-        assert!(contrast_ratio("#ececf0", "#2e1719") >= 4.5);
+        assert!(contrast_ratio("#c77dd6", "#3f2224") >= 4.5);
+        assert!(contrast_ratio("#dfe1e5", "#3f2224") >= 4.5);
 
-        // Light: danger/status_conflicted (#a93140) 与 text (#1c1c20) 在 log_error (#fde8ea) ≥ 4.5:1
+        // Light: danger/status_conflicted (#a93140) 与 text (#1e2026) 在 log_error (#fde8ea) ≥ 4.5:1
         for (_, bg) in rfc_surfaces_light()
             .into_iter()
-            .chain([("diff_hunk_bg", "#ececef"), ("log_error", "#fde8ea")])
+            .chain([("diff_hunk_bg", "#e8eaee"), ("log_error", "#fde8ea")])
         {
             assert!(
                 contrast_ratio("#a93140", bg) >= 4.5,
                 "light danger #a93140 在 {bg} 上低于 AA"
             );
         }
-        assert!(contrast_ratio("#1c1c20", "#fde8ea") >= 4.5);
+        assert!(contrast_ratio("#1e2026", "#fde8ea") >= 4.5);
     }
 
     #[test]
     fn wcag_aa_accent_text_and_diff_badge_in_both_themes() {
         for (_, bg) in rfc_surfaces_dark()
             .into_iter()
-            .chain([("diff_hunk_bg", "#1e1e22")])
+            .chain([("diff_hunk_bg", "#33363c")])
         {
             assert!(
                 contrast_ratio("#75baff", bg) >= 4.5,
@@ -1700,7 +1699,7 @@ mod tests {
         }
         for (_, bg) in rfc_surfaces_light()
             .into_iter()
-            .chain([("diff_hunk_bg", "#ececef"), ("selection_bg", "#e2e6ef")])
+            .chain([("diff_hunk_bg", "#e8eaee"), ("selection_bg", "#d3e1f7")])
         {
             assert!(
                 contrast_ratio("#2054b5", bg) >= 4.5,
@@ -1830,8 +1829,8 @@ mod tests {
     #[test]
     fn syntax_colors_pass_wcag_aa() {
         let dark = [
-            "#d0a8e0", "#9ec49a", "#8fc8c8", "#a8c8ec", "#c8a8d8", "#8e8e96", "#c9bd8a", "#e0c48c",
-            "#b8b8be", "#ececf0",
+            "#cf8e6d", "#6aab73", "#2aacb8", "#56a8f5", "#c77dbb", "#8b9099", "#b3ae60", "#d5b778",
+            "#bcbec4", "#dfe1e5",
         ];
         for color in dark {
             assert!(
@@ -1840,8 +1839,8 @@ mod tests {
             );
         }
         let light = [
-            "#5b3ea8", "#2c6739", "#0e7490", "#1f5fa8", "#7a3e8f", "#66666e", "#7a6a00", "#3d3d44",
-            "#1c1c20",
+            "#0033b3", "#067d17", "#1750eb", "#00627a", "#871094", "#6e6e6e", "#7a6a00", "#3a4048",
+            "#1e2026",
         ];
         for color in light {
             assert!(
@@ -1867,13 +1866,12 @@ mod tests {
                 }
             }
         }
-        let keyword = syntax_colors(ThemeVariant::Dark)
-            .style("keyword")
-            .and_then(|style| style.color)
-            .expect("dark keyword syntax color");
-        let expected = c(0xd0a8e0);
-        assert!((keyword.h - expected.h).abs() < 1e-4);
-        assert!((keyword.l - expected.l).abs() < 1e-4);
+        assert_eq!(
+            syntax_colors(ThemeVariant::Dark)
+                .style("keyword")
+                .and_then(|style| style.color),
+            Some(c(0xcf8e6d))
+        );
     }
 
     /// RFC §4.2 全部表面与 VCS 令牌常量都是合法的 `#rrggbb`。
