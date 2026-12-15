@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **顶部栏项目下拉菜单恢复**：点击项目名重新展开项目菜单
+  （Open… / New Window / 最近项目 / Open in New Window），
+  不再直接打开系统目录选择器；Esc 与点击外部关闭，
+  提交历史弹出层同样恢复统一关闭。
+
 ### Changed
 
 - **设计规范落实**：浅色 NavRail 改高对比深炭灰锚点轨（深色为
