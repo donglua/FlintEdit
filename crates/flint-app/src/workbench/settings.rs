@@ -296,8 +296,6 @@ struct AiDraft {
     timeout_secs: String,
     status: Option<String>,
     fetched_models: Vec<String>,
-    fetching: bool,
-    saving: bool,
 }
 
 /// AI 输入框标识（订阅 Change 时分发到草稿字段）。
@@ -357,6 +355,70 @@ pub fn next_settings_zone(current: usize, count: usize, delta: isize) -> usize {
     segmented_next(current, count, delta)
 }
 
+/// AI 保存 / 拉取两个异步操作的世代与忙碌状态。
+///
+/// 两操作各有独立世代号：保存后点拉取（或反之）不得作废
+/// 对方回调——共享世代号时先发操作的回调因陈旧提前返回，
+/// 忙碌标志永远不清、按钮卡在 Saving… 且档案未保存。
+/// 完成回调先按本操作世代判定并清标志，再决定是否应用
+/// 结果；两操作互斥，任一进行中另一不得启动。
+#[derive(Debug, Default)]
+struct AiOpState {
+    save_generation: u64,
+    fetch_generation: u64,
+    saving: bool,
+    fetching: bool,
+}
+
+impl AiOpState {
+    /// 启动保存；任一操作进行中返回 None（互斥）。
+    fn begin_save(&mut self) -> Option<u64> {
+        if self.saving || self.fetching {
+            return None;
+        }
+        self.saving = true;
+        self.save_generation = self.save_generation.wrapping_add(1);
+        Some(self.save_generation)
+    }
+
+    fn begin_fetch(&mut self) -> Option<u64> {
+        if self.saving || self.fetching {
+            return None;
+        }
+        self.fetching = true;
+        self.fetch_generation = self.fetch_generation.wrapping_add(1);
+        Some(self.fetch_generation)
+    }
+
+    /// 保存完成：清忙碌标志；返回结果是否仍应应用
+    /// （世代被更新的保存取代时为 false）。
+    fn finish_save(&mut self, generation: u64) -> bool {
+        if generation == self.save_generation {
+            self.saving = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn finish_fetch(&mut self, generation: u64) -> bool {
+        if generation == self.fetch_generation {
+            self.fetching = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 取消编辑：作废在途结果并清标志。
+    fn cancel_all(&mut self) {
+        self.save_generation = self.save_generation.wrapping_add(1);
+        self.fetch_generation = self.fetch_generation.wrapping_add(1);
+        self.saving = false;
+        self.fetching = false;
+    }
+}
+
 pub struct SettingsModal {
     pub open: bool,
     pub focus: Option<FocusHandle>,
@@ -373,8 +435,8 @@ pub struct SettingsModal {
     custom_instructions: String,
     /// 任一 AI 输入框聚焦中（防 Enter 误关模态）。
     ai_input_focused: bool,
-    /// 拉取模型 / 保存的世代号，过期结果作废。
-    ai_generation: u64,
+    /// 拉取模型 / 保存的世代与忙碌状态（独立世代、互斥）。
+    ai_ops: AiOpState,
     scroll: ScrollHandle,
 }
 
@@ -391,7 +453,7 @@ impl SettingsModal {
             ai_inputs: Vec::new(),
             custom_instructions: String::new(),
             ai_input_focused: false,
-            ai_generation: 0,
+            ai_ops: AiOpState::default(),
             scroll: ScrollHandle::new(),
         }
     }
@@ -996,8 +1058,6 @@ impl SettingsModal {
                 .unwrap_or_default(),
             status: None,
             fetched_models: Vec::new(),
-            fetching: false,
-            saving: false,
         };
         self.sync_ai_inputs(window, cx);
         cx.notify();
@@ -1088,10 +1148,10 @@ impl SettingsModal {
         } else {
             KeyEdit::from_input(&self.ai_draft.key_input)
         };
-        self.ai_draft.saving = true;
+        let Some(generation) = self.ai_ops.begin_save() else {
+            return;
+        };
         self.ai_draft.status = None;
-        self.ai_generation += 1;
-        let generation = self.ai_generation;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let outcome = cx
@@ -1106,10 +1166,10 @@ impl SettingsModal {
                 })
                 .await;
             this.update(cx, |this, cx| {
-                if this.ai_generation != generation {
+                if !this.ai_ops.finish_save(generation) {
+                    cx.notify();
                     return;
                 }
-                this.ai_draft.saving = false;
                 match outcome {
                     Ok(profile) => {
                         let id = profile.id.clone();
@@ -1168,6 +1228,7 @@ impl SettingsModal {
                 self.settings.ai.profiles.first().map(|p| p.id.clone());
         }
         if self.ai_draft.editing_id.as_deref() == Some(id.as_str()) {
+            self.ai_ops.cancel_all();
             self.ai_draft = AiDraft::default();
         }
         let _ = self.settings.save();
@@ -1214,11 +1275,11 @@ impl SettingsModal {
             profile.model
         };
         let key_input = self.ai_draft.key_input.trim().to_string();
-        self.ai_draft.fetching = true;
+        let Some(generation) = self.ai_ops.begin_fetch() else {
+            return;
+        };
         self.ai_draft.status =
             Some(i18n::tr("Fetching model list…", "正在拉取模型列表…").to_string());
-        self.ai_generation += 1;
-        let generation = self.ai_generation;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let outcome = cx
@@ -1236,10 +1297,10 @@ impl SettingsModal {
                 })
                 .await;
             this.update(cx, |this, cx| {
-                if this.ai_generation != generation {
+                if !this.ai_ops.finish_fetch(generation) {
+                    cx.notify();
                     return;
                 }
-                this.ai_draft.fetching = false;
                 match outcome {
                     Ok(models) if !models.is_empty() => {
                         this.ai_draft.status = Some(if i18n::is_zh() {
@@ -1585,12 +1646,12 @@ impl SettingsModal {
                 )
                 .into_any_element(),
             );
-            let fetch_label = if self.ai_draft.fetching {
+            let fetch_label = if self.ai_ops.fetching {
                 i18n::tr("Fetching…", "拉取中…")
             } else {
                 i18n::tr("Fetch Models", "拉取模型")
             };
-            let save_label = if self.ai_draft.saving {
+            let save_label = if self.ai_ops.saving {
                 i18n::tr("Saving…", "保存中…")
             } else {
                 i18n::tr("Save Profile", "保存档案")
@@ -1607,7 +1668,7 @@ impl SettingsModal {
                     colors,
                     cx,
                     |this, _, cx| {
-                        if !this.ai_draft.fetching {
+                        if !this.ai_ops.fetching && !this.ai_ops.saving {
                             this.fetch_ai_models(cx);
                         }
                     },
@@ -1618,7 +1679,7 @@ impl SettingsModal {
                     colors,
                     cx,
                     |this, _, cx| {
-                        if !this.ai_draft.saving {
+                        if !this.ai_ops.saving && !this.ai_ops.fetching {
                             this.save_ai_profile(cx);
                         }
                     },
@@ -1629,6 +1690,7 @@ impl SettingsModal {
                     colors,
                     cx,
                     |this, window, cx| {
+                        this.ai_ops.cancel_all();
                         this.ai_draft = AiDraft::default();
                         this.sync_ai_inputs(window, cx);
                         cx.notify();
@@ -2491,5 +2553,38 @@ mod tests {
         assert_eq!(next_settings_zone(3, 4, 1), 0);
         assert_eq!(next_settings_zone(0, 4, -1), 3);
         assert_eq!(next_settings_zone(0, 0, 1), 0);
+    }
+    #[test]
+    fn ai_ops_interleaved_completion_clears_flags() {
+        // 回归：Save 后点 Fetch 不得让 Save 回调陈旧返回、
+        // 按钮永久 Saving…。互斥下 Fetch 在 Save 完成前
+        // 根本启动不了；两世代独立，互不作废。
+        let mut ops = AiOpState::default();
+        let save_gen = ops.begin_save().expect("save starts");
+        assert!(ops.saving);
+        assert_eq!(ops.begin_fetch(), None, "fetch blocked while saving");
+        assert_eq!(ops.begin_save(), None, "save blocked while saving");
+        // Save 完成：标志清、结果应用。
+        assert!(ops.finish_save(save_gen));
+        assert!(!ops.saving);
+        // 之后 Fetch 可启动并完成。
+        let fetch_gen = ops.begin_fetch().expect("fetch starts after save");
+        assert_eq!(ops.begin_save(), None, "save blocked while fetching");
+        assert!(ops.finish_fetch(fetch_gen));
+        assert!(!ops.fetching);
+    }
+
+    #[test]
+    fn ai_ops_stale_completion_does_not_apply_or_stick() {
+        let mut ops = AiOpState::default();
+        let first = ops.begin_save().unwrap();
+        ops.cancel_all();
+        assert!(!ops.saving && !ops.fetching);
+        let second = ops.begin_save().unwrap();
+        // 旧回调晚到：不应用、不清新操作的忙碌标志。
+        assert!(!ops.finish_save(first));
+        assert!(ops.saving);
+        assert!(ops.finish_save(second));
+        assert!(!ops.saving);
     }
 }
