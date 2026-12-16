@@ -10,7 +10,7 @@
 //! 文件树重扫、Git 状态刷新。失败（重名 / 非法名 / IO 错误）
 //! 留在弹窗内显示错误，不关窗、不崩溃，用户改完名字可直接重试。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
@@ -397,10 +397,13 @@ impl FileOpsDialog {
                 }
                 let rel = join_rel(parent_rel(&path), &name);
                 let abs_to = root.join(&rel);
-                // 仅大小写不同的改名（Main.rs → main.rs）：目标「存在」
-                // 的正是源文件自己（大小写不敏感文件系统上），放行。
-                let case_only = rel.to_lowercase() == path.to_lowercase();
-                if !case_only && abs_to.symlink_metadata().is_ok() {
+                // 目标已存在且不是源文件本身则拒绝。仅大小写
+                // 不同的改名在大小写不敏感文件系统上目标就是
+                // 源自己（同一 inode），放行；大小写敏感文件
+                // 系统上 A.txt 与 a.txt 是两个文件，字符串折叠
+                // 判断会误放行并让 rename 原子覆盖目标丢数据，
+                // 因此必须比 inode，不能比名字。
+                if rename_target_blocked(&root.join(&path), &abs_to) {
                     self.error = Some(if crate::i18n::is_zh() {
                         format!("已存在：{rel}")
                     } else {
@@ -427,6 +430,35 @@ impl FileOpsDialog {
                     }
                 }
             }
+        }
+    }
+}
+
+/// 重命名目标是否被占用：目标存在且与源不是同一文件。
+fn rename_target_blocked(from: &Path, to: &Path) -> bool {
+    if to.symlink_metadata().is_err() {
+        return false;
+    }
+    !same_file(from, to)
+}
+
+/// 两条路径是否指向同一文件（同一 inode）。
+/// Unix 比 dev+ino；其它平台退化为 canonical 路径比较
+/// （大小写不敏感卷上 canonical 形式一致）。
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (a.symlink_metadata(), b.symlink_metadata()) {
+            (Ok(ma), Ok(mb)) => ma.dev() == mb.dev() && ma.ino() == mb.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+            (Ok(ca), Ok(cb)) => ca == cb,
+            _ => false,
         }
     }
 }
@@ -778,6 +810,65 @@ mod tests {
         assert!(d.open && d.error.is_some());
         assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "b");
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn case_only_rename_onto_sibling_is_rejected_on_case_sensitive_fs() {
+        let root = temp_root("rename_case");
+        std::fs::write(root.join("A.txt"), "upper").unwrap();
+        // 大小写敏感文件系统上 a.txt 是另一个文件；不敏感
+        // 文件系统上写入会落到同一文件，此时跳过本断言。
+        std::fs::write(root.join("a.txt"), "lower").unwrap();
+        if std::fs::read_to_string(root.join("A.txt")).unwrap() != "upper" {
+            let _ = std::fs::remove_dir_all(&root);
+            return;
+        }
+        let mut d = dialog(
+            &root,
+            Mode::Rename {
+                path: "A.txt".into(),
+                is_dir: false,
+            },
+            "a.txt",
+        );
+        assert_eq!(d.confirm(), None);
+        assert!(d.open && d.error.is_some());
+        // 两个文件内容都不得被覆盖。
+        assert_eq!(
+            std::fs::read_to_string(root.join("A.txt")).unwrap(),
+            "upper"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.txt")).unwrap(),
+            "lower"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn case_only_rename_same_file_is_allowed() {
+        let root = temp_root("rename_case_same");
+        std::fs::write(root.join("Main.rs"), "x").unwrap();
+        // 目标不存在（敏感 FS）或就是源自己（不敏感 FS），
+        // 两种情形都应放行。
+        assert!(!rename_target_blocked(
+            &root.join("Main.rs"),
+            &root.join("main.rs")
+        ));
+        assert!(!rename_target_blocked(
+            &root.join("Main.rs"),
+            &root.join("Main.rs")
+        ));
+        let mut d = dialog(
+            &root,
+            Mode::Rename {
+                path: "Main.rs".into(),
+                is_dir: false,
+            },
+            "main.rs",
+        );
+        assert!(matches!(d.confirm(), Some(FileOpsEvent::Renamed { .. })));
+        assert!(root.join("main.rs").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
