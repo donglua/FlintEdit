@@ -3,7 +3,11 @@
 macOS 优先、Linux 一等兼容的纯 Rust（GPUI）极速轻量文本 / 代码编辑器，内置一流 Git 工作台。Linux 兼容规划见 [docs/linux.md](docs/linux.md)。
 
 - **编辑器优先**：EditPlus 级秒开体验，支持单文件、无标题草稿（Untitled Scratchpad）与普通非 Git 目录；无 Git 仓库时 Git 控件自动收起，不阻断编辑。
-- **内置 Git 工作台**：Changes / Commit、Stash、Git Log（底部抽屉）、WorkingDiff / CommitDiff / Merge 与编辑器 Tab 共处同一条 TabBar；Blame 行侧注释可点击跳转到对应提交。
+- **命令面板与多光标**：`Cmd/Ctrl+Shift+P` 模糊检索 64 条命令（拼音首字母、最近使用置顶、无仓库时 Git 命令置灰）；`Cmd/Ctrl+D` 逐个添加相同词选区，另支持 `Alt+Click` 添加光标与列选区。
+- **全局搜索与替换**：`Cmd/Ctrl+Shift+F` 居中模态框（分组结果、匹配高亮、上下文预览、正则 / 全词 / glob、查询历史），替换页签逐条勾选预览后写回；文件内查找 `Cmd/Ctrl+F`、替换 `Cmd/Ctrl+Alt+F`。
+- **内置终端**：`Ctrl+\`` 底部抽屉单会话终端，登录 shell、10000 行 scrollback、选区复制粘贴、主题跟随；多页签与 IME 组合输入为后续里程碑。
+- **事件通知**：操作结果以右下角浮层卡片呈现（最多 3 张堆叠、合并计数、悬停暂停、Error 不自动消失），状态栏只保留常驻状态。
+- **内置 Git 工作台**：Changes / Commit、Stash、Git Log（底部抽屉）、WorkingDiff / CommitDiff / Merge 与编辑器 Tab 共处同一条 TabBar；Blame 行侧注释可点击跳转到对应提交。Commit 面板文件勾选即提交范围、Diff 跟随选中文件，Amend / 全部（-a）与 Commit / Commit & Push 同处底行，带提交前检查行。
 - **界面语言**：English（默认）/ 简体中文，在设置中切换、即时生效并持久化到 `settings.json` 的 `language` 字段（`en` / `zh-CN`）；覆盖原生菜单、NavRail、面板标题、主要弹窗、状态栏与空状态。
 - **多窗口与会话恢复**：`Ctrl+N`（macOS `Cmd+N`，代码分支已实现、待 Mac 实机验证）或文件菜单新建空窗口；同一仓库重复打开只激活已有窗口。退出时保存全部仓库窗口，单独关窗则把该仓库移出恢复列表；无参数启动恢复上次的仓库窗口（几何、Tab、文件树展开目录与左栏面板），无可恢复窗口时回退到当前目录。
 - **CLI**：`flint` —— `flint <file>` 打开单个文件，`flint <dir>` 按目录打开工作区，`flint`（无参数）恢复上次仓库窗口，无可恢复窗口时在当前目录打开（非仓库则带空草稿）。
@@ -24,7 +28,7 @@ FlintEdit 源自 [`donglua/JetGit`](https://github.com/donglua/JetGit) 深化而
 | 热启动 | ≤ 220 ms | **151 / 154 / 160 ms**（macOS 真机，2026-12-15）✅；Linux 无 GPU VM 参考值 115 ms |
 | 10 Tab 稳态内存 | ≤ 50 MB | **43–49 MB** `phys_footprint`（macOS 真机，惰性 43 / 48 / 48 MB、eager 49 MB，2026-12-15）✅；Linux 无 GPU VM 为 132 MB PSS（含约 40 MB 软件渲染栈，不可互比） |
 | Release `.dmg`（macOS） | ≤ 15 MiB | **11.09 MiB**（macOS 真机打包实测，2026-12-15，签名校验有效）✅ |
-| Release `.tar.xz`（Linux） | ≤ 15 MiB | 10.99 MiB（xz -9e 实测，2026-12-14；门禁调整见 `docs/BENCHMARKS.md` 第十六节） |
+| Release `.tar.xz`（Linux） | ≤ 15 MiB | **11.86 MiB**（未发布构建实测，2026-12-16）✅；v0.2.0 为 10.99 MiB（xz -9e 实测，2026-12-14） |
 
 门禁脚本：`scripts/bench_gpui.sh`（启动耗时、10 Tab 内存与 `.dmg` 包体；`--linux` 变体改测 `.tar.xz` 体积门禁）。
 
@@ -61,6 +65,12 @@ FlintEdit/
 ## 验证状态（Linux 与 macOS 分开）
 
 功能对齐审计与修复批次 1–4 的逐项判定见 [docs/FEATURE_AUDIT.md](docs/FEATURE_AUDIT.md)。
+**未发布（v0.3 开发中）**：命令面板、多光标、内置终端、
+事件通知浮层、全局搜索模态框与替换、Commit 面板重新
+设计、左侧栏开关位置修正与代码评审修复已落地，版本号
+未改、未打 tag；Linux 包 11.86 MiB、全仓测试 904 项
+通过，macOS 实机验收待完成。明细见 `CHANGELOG.md`
+Unreleased 段与 [docs/ROADMAP.md](docs/ROADMAP.md)。
 **v0.2.0**（2026-12-15），macOS arm64 `.dmg` 与
 Linux x86_64 `.tar.xz` 见 GitHub Releases。性能门禁
 2026-12-15 macOS 真机复测：热启动 151 / 154 / 160 ms、
