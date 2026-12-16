@@ -1365,12 +1365,43 @@ impl Workbench {
         if host.phase() == crate::symbols_host::IndexPhase::Ready {
             return (true, false);
         }
+        // 文件树未加载时不在 UI 线程同步扫仓：触发后台扫描，
+        // 完成后重试（retry 意图保留在 symbols_poll_retry）。
         let files = {
             let tree = self.left_panel.read(cx);
             if tree.loaded && !tree.all_files.is_empty() {
                 tree.all_files.clone()
             } else {
-                crate::state::list_tracked_files(&root, 25_000)
+                let panel = self.left_panel.clone();
+                let root_for_scan = root.clone();
+                panel.update(cx, |tree, cx| tree.load_files_async(root_for_scan, cx));
+                if retry.is_some() {
+                    self.symbols_poll_retry = retry;
+                }
+                let weak = cx.weak_entity();
+                cx.spawn_in(window, async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(100))
+                            .await;
+                        let done = this.update_in(cx, |wb, window, cx| {
+                            if wb.left_panel.read(cx).loaded {
+                                let retry = wb.symbols_poll_retry.take();
+                                wb.ensure_symbols_index(window, cx, retry);
+                                true
+                            } else {
+                                false
+                            }
+                        });
+                        match done {
+                            Ok(true) | Err(_) => break,
+                            Ok(false) => continue,
+                        }
+                    }
+                    let _ = weak;
+                })
+                .detach();
+                return (false, false);
             }
         };
         let Some(host) = self.symbols_host.as_mut() else {
@@ -2891,21 +2922,63 @@ impl Workbench {
             cx.notify();
             return;
         }
-        let candidates = {
+        // 绝不在 UI 线程同步扫全仓：文件树后台扫描未完成时
+        // 先显示 indexing…，扫描完成后把候选换入弹窗。
+        let (candidates, indexing, root) = {
             let tree = self.left_panel.read(cx);
+            let root = self.repo_store.read(cx).root().map(|p| p.to_path_buf());
             if tree.loaded {
-                tree.all_files.clone()
-            } else if let Some(root) = self.repo_store.read(cx).root() {
-                crate::state::list_tracked_files(root, 20_000)
+                (tree.all_files.clone(), false, root)
             } else {
-                Vec::new()
+                (Vec::new(), root.is_some(), root)
             }
         };
         self.close_overlays_except(OverlayKind::QuickOpen, window, cx);
         let qo = self.ensure_quick_open(window, cx);
         qo.update(cx, |qo, cx| {
             qo.show_and_focus(candidates, window, cx);
+            qo.indexing = indexing;
+            cx.notify();
         });
+        if indexing {
+            if let Some(root) = root.clone() {
+                let panel = self.left_panel.clone();
+                panel.update(cx, |tree, cx| tree.load_files_async(root, cx));
+            }
+            // 轮询文件树扫描完成（50ms），期间弹窗关闭或切仓
+            // 则放弃换入，避免旧仓库候选落进新弹窗。
+            cx.spawn(async move |this, cx| loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+                let done = this.update(cx, |wb, cx| {
+                    let Some(qo) = wb.quick_open.clone() else {
+                        return true;
+                    };
+                    if !qo.read(cx).open {
+                        return true;
+                    }
+                    if wb.repo_store.read(cx).root().map(|p| p.to_path_buf()) != root {
+                        return true;
+                    }
+                    let tree = wb.left_panel.read(cx);
+                    if tree.loaded {
+                        let files = tree.all_files.clone();
+                        qo.update(cx, |qo, cx| {
+                            qo.set_candidates(files);
+                            cx.notify();
+                        });
+                        return true;
+                    }
+                    false
+                });
+                match done {
+                    Ok(true) | Err(_) => break,
+                    Ok(false) => continue,
+                }
+            })
+            .detach();
+        }
         cx.notify();
     }
 
@@ -3751,8 +3824,10 @@ impl Workbench {
         self.tab_host.update(cx, |host, _| {
             host.bind_session(root.clone(), session_store);
         });
-        self.left_panel.update(cx, |tree, _| {
-            tree.load_files(&root);
+        // 文件树后台扫描，不在 UI 线程同步遍历目录。
+        self.left_panel.update(cx, |tree, cx| {
+            tree.loaded = false;
+            tree.load_files_async(root.clone(), cx);
         });
         let title = format!("FlintEdit — {}", root.to_string_lossy());
         window.set_window_title(&title);

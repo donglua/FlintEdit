@@ -41,6 +41,9 @@ pub struct QuickOpen {
     pub ranked: Vec<(String, i32)>,
     /// 是否打开。
     pub open: bool,
+    /// 候选仍在后台索引中（文件树扫描未完成）：显示
+    /// indexing… 而不是在 UI 线程同步扫全仓。
+    pub indexing: bool,
     /// 单行输入状态（仅真窗口模式下存在）。
     input: Option<Entity<InputState>>,
     overlay_focus: OverlayFocus,
@@ -55,6 +58,7 @@ impl QuickOpen {
             active: 0,
             ranked: Vec::new(),
             open: false,
+            indexing: false,
             input: None,
             overlay_focus: OverlayFocus::new(),
             scroll_handle: ScrollHandle::new(),
@@ -117,8 +121,17 @@ impl QuickOpen {
         cx.notify();
     }
 
+    /// 后台索引完成：换入候选并按当前查询重排。
+    pub fn set_candidates(&mut self, candidates: Vec<String>) {
+        self.candidates = candidates;
+        self.indexing = false;
+        self.active = 0;
+        self.recompute();
+    }
+
     pub fn hide(&mut self) {
         self.open = false;
+        self.indexing = false;
         self.query.clear();
         self.ranked.clear();
     }
@@ -199,7 +212,11 @@ impl Render for QuickOpen {
                     .p_2()
                     .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .text_color(colors.text_muted)
-                    .child(tr("No matching files", "没有匹配的文件")),
+                    .child(if self.indexing {
+                        tr("Indexing files…", "正在索引文件…")
+                    } else {
+                        tr("No matching files", "没有匹配的文件")
+                    }),
             );
         }
 
