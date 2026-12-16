@@ -503,6 +503,8 @@ pub struct ChangesPanel {
     /// 提交信息历史弹出层是否打开。
     pub history_open: bool,
     pub commit_all: bool,
+    /// 当前选中文件（路径 + 是否已暂存侧）：行高亮，Diff 跟随选中。
+    selected: Option<(String, bool)>,
     /// AI 生成世代号：取消 / 用户编辑 / 新一轮生成都会递增，
     /// 过期流式结果一律作废，不覆盖用户编辑。
     ai_generation: u64,
@@ -539,6 +541,7 @@ impl ChangesPanel {
             pre_amend_draft: None,
             history_open: false,
             commit_all: false,
+            selected: None,
             ai_generation: 0,
             ai_generating: false,
             ai_cancel: None,
@@ -1074,6 +1077,35 @@ pub fn discard_confirm_text(path: &str) -> String {
     }
 }
 
+/// 勾选框视觉：勾选即提交范围。已暂存 = 勾选，未暂存 = 未勾选；
+/// 点击切换暂存状态（调用方绑定）。
+fn commit_checkbox(checked: bool, colors: &theme::FlintEditColors) -> Div {
+    let mut box_ = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(14.))
+        .h(px(14.))
+        .rounded(px(3.))
+        .border_1()
+        .border_color(if checked {
+            colors.accent
+        } else {
+            colors.border_strong
+        })
+        .bg(if checked {
+            colors.accent
+        } else {
+            colors.surface_input
+        })
+        .text_color(colors.accent_fg)
+        .text_size(px(10.));
+    if checked {
+        box_ = box_.child(icon(FlintIconName::Check));
+    }
+    box_
+}
+
 impl Render for ChangesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme::colors(cx);
@@ -1366,12 +1398,21 @@ impl Render for ChangesPanel {
                 let is_conflicted = row.status == FileStatusKind::Conflicted;
                 let expand_paths = rows_to_paths(&rows_snapshot, &row);
 
+                let row_selected = !row.is_dir
+                    && self.selected.as_ref().is_some_and(|(path, staged_side)| {
+                        path == &row.path && *staged_side == (side == ChangeSide::Staged)
+                    });
                 let mut line = div()
                     .id(ElementId::Name(SharedString::from(format!(
                         "chg-{}-{}",
                         side.label(),
                         row.path
                     ))))
+                    .bg(if row_selected {
+                        colors.selection_bg
+                    } else {
+                        colors.sidebar_bg
+                    })
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1387,6 +1428,8 @@ impl Render for ChangesPanel {
                         if is_dir {
                             return;
                         }
+                        this.selected = Some((row_path.clone(), side == ChangeSide::Staged));
+                        cx.notify();
                         // 冲突文件必须进三方合并视图：普通 Diff 只给出
                         // 「工作区 vs Index」的两侧对比，而冲突文件的
                         // 工作区内容里带着 `<<<<<<<` 标记，逐行暂存毫无意义。
@@ -1408,45 +1451,33 @@ impl Render for ChangesPanel {
                     }))
                     .child(
                         div()
+                            .id(ElementId::Name(SharedString::from(format!(
+                                "chg-check-{}-{}",
+                                side.label(),
+                                row_idx
+                            ))))
+                            .cursor_pointer()
+                            .child(commit_checkbox(side == ChangeSide::Staged, &colors))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.stop_propagation();
+                                match side {
+                                    ChangeSide::Unstaged => {
+                                        cx.emit(ChangesEvent::StagePaths(expand_paths.clone()));
+                                    }
+                                    ChangeSide::Staged => {
+                                        cx.emit(ChangesEvent::UnstagePaths(expand_paths.clone()));
+                                    }
+                                }
+                            })),
+                    )
+                    .child(
+                        div()
                             .flex_1()
                             .overflow_hidden()
                             .text_size(px(crate::ui_kit::theme::ui_font_size()))
                             .text_color(text_color)
                             .child(SharedString::from(label)),
                     );
-
-                // 行操作：暂存 / 取消暂存；未暂存文件额外提供 Discard 按钮。
-                line = line.child(
-                    div()
-                        .id(ElementId::Name(SharedString::from(format!(
-                            "chg-act-{}-{}",
-                            side.label(),
-                            row_idx
-                        ))))
-                        .px_1()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.text_muted)
-                        .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
-                        // Phase 3：暂存 / 取消暂存用 `FlintIcons` 的 Plus /
-                        // Minus，**不用「+ / −」字符替身**。
-                        .child(match side {
-                            ChangeSide::Unstaged => icon(FlintIconName::Plus),
-                            ChangeSide::Staged => icon(FlintIconName::Minus),
-                        })
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.stop_propagation();
-                            match side {
-                                ChangeSide::Unstaged => {
-                                    cx.emit(ChangesEvent::StagePaths(expand_paths.clone()));
-                                }
-                                ChangeSide::Staged => {
-                                    cx.emit(ChangesEvent::UnstagePaths(expand_paths.clone()));
-                                }
-                            }
-                        })),
-                );
 
                 // 未跟踪文件才给「加入 .gitignore」：已跟踪文件加 ignore
                 // 不会让它从变更列表消失，只会造成误解。
@@ -1639,39 +1670,23 @@ impl Render for ChangesPanel {
                             }),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                FlintButton::new(tr("History", "历史"))
-                                    .icon(if self.history_open {
-                                        FlintIconName::ChevronUp
-                                    } else {
-                                        FlintIconName::ChevronDown
-                                    })
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::Xs)
-                                    .active(self.history_open)
-                                    .render(&colors)
-                                    .id("commit-history-toggle")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.history_open = !this.history_open;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                FlintButton::new("Amend")
-                                    .variant(ButtonVariant::Ghost)
-                                    .size(ButtonSize::Xs)
-                                    .active(self.amend)
-                                    .render(&colors)
-                                    .id("amend-toggle")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.toggle_amend(window, cx)
-                                    })),
-                            ),
+                        div().flex().flex_row().items_center().gap_1().child(
+                            FlintButton::new(tr("History", "历史"))
+                                .icon(if self.history_open {
+                                    FlintIconName::ChevronUp
+                                } else {
+                                    FlintIconName::ChevronDown
+                                })
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Xs)
+                                .active(self.history_open)
+                                .render(&colors)
+                                .id("commit-history-toggle")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.history_open = !this.history_open;
+                                    cx.notify();
+                                })),
+                        ),
                     )
                     .children(history_popup),
             )
@@ -1835,11 +1850,11 @@ impl Render for ChangesPanel {
         if let Some(input) = &self.message_input {
             commit_panel = commit_panel.child(
                 div()
-                    .h(px(64.))
+                    .h(px(96.))
                     .w_full()
                     .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                     .bg(colors.surface_input)
-                    .child(Textarea::new(input).h(px(64.))),
+                    .child(Textarea::new(input).h(px(96.))),
             );
         } else {
             let _ = window;
@@ -1869,11 +1884,124 @@ impl Render for ChangesPanel {
                 }))
         });
 
+        // 提交前检查行：一眼看清提交范围与阻断项。
+        let check_line = {
+            let staged_n = staged.len();
+            let unstaged_n = unstaged.len();
+            let (mark, text, color) = if has_conflicts {
+                (
+                    "!",
+                    tr(
+                        "Unresolved conflicts block committing",
+                        "存在未解决冲突，不能提交",
+                    )
+                    .to_string(),
+                    colors.danger,
+                )
+            } else if self.message.trim().is_empty() {
+                (
+                    "!",
+                    if crate::i18n::is_zh() {
+                        format!("已勾选 {staged_n} 个文件 · 填写提交信息后可提交")
+                    } else {
+                        format!("{staged_n} file(s) checked · add a message to commit")
+                    },
+                    colors.text_muted,
+                )
+            } else if staged_n == 0 && !self.commit_all && !self.amend {
+                (
+                    "!",
+                    tr(
+                        "No files checked; check files above to include them",
+                        "尚未勾选文件，勾选上方文件即纳入提交",
+                    )
+                    .to_string(),
+                    colors.text_muted,
+                )
+            } else {
+                let scope = if self.commit_all {
+                    staged_n + unstaged_n
+                } else {
+                    staged_n
+                };
+                (
+                    "✓",
+                    if crate::i18n::is_zh() {
+                        if unstaged_n > 0 && !self.commit_all {
+                            format!("将提交 {scope} 个文件 · 另有 {unstaged_n} 个未勾选不会提交")
+                        } else {
+                            format!("将提交 {scope} 个文件")
+                        }
+                    } else if unstaged_n > 0 && !self.commit_all {
+                        format!("Committing {scope} file(s) · {unstaged_n} unchecked left out")
+                    } else {
+                        format!("Committing {scope} file(s)")
+                    },
+                    colors.status_added,
+                )
+            };
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                .text_color(color)
+                .child(SharedString::from(mark))
+                .child(SharedString::from(text))
+        };
+        commit_panel = commit_panel.child(check_line);
+
         commit_panel = commit_panel.child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .id("amend-toggle")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .cursor_pointer()
+                        .child(commit_checkbox(self.amend, &colors))
+                        .child(
+                            div()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                                .text_color(colors.text)
+                                .child("Amend"),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_amend(window, cx))),
+                )
+                .child(
+                    div()
+                        .id("commit-all-toggle")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .cursor_pointer()
+                        .child(commit_checkbox(self.commit_all, &colors))
+                        .child(
+                            div()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                                .text_color(colors.text)
+                                .child(tr("All (-a)", "全部(-a)")),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.commit_all = !this.commit_all;
+                            cx.notify();
+                        })),
+                ),
+        );
+        commit_panel = commit_panel.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_end()
                 .gap_1()
                 .child(
                     FlintButton::new(if self.amend { "Amend" } else { "Commit" })
@@ -1896,19 +2024,7 @@ impl Render for ChangesPanel {
                             this.try_commit(false, cx);
                         })),
                 )
-                .children(commit_and_push_button)
-                .child(
-                    FlintButton::new(tr("All (-a)", "全部(-a)"))
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Xs)
-                        .active(self.commit_all)
-                        .render(&colors)
-                        .id("commit-all-toggle")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.commit_all = !this.commit_all;
-                            cx.notify();
-                        })),
-                ),
+                .children(commit_and_push_button),
         );
 
         root = root.child(commit_panel);

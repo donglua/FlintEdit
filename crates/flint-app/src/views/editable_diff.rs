@@ -2145,7 +2145,6 @@ fn render_hunk_header(
                             "hunk-rollback-{row_id}"
                         ))))
                         .text_color(colors.danger)
-                        .hover(|s| s.bg(colors.log_error).text_color(colors.danger))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(DiffEvent::DiscardHunk {
                                 path: path2.clone(),

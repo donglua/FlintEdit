@@ -463,7 +463,6 @@ impl Render for StashPanel {
                                     "stash-drop-{index}"
                                 ))))
                                 .text_color(colors.danger)
-                                .hover(|s| s.bg(colors.log_error).text_color(colors.danger))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.request_drop(index);
                                     cx.notify();
