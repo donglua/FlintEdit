@@ -259,6 +259,8 @@ struct PreviewCtx<'a> {
     colors: &'a FlintEditColors,
     mono: &'a str,
     base_dir: Option<&'a Path>,
+    /// 工作区根：本地链接/图片不得逃出此边界。
+    root: Option<&'a Path>,
     on_link: Option<&'a LinkHandler>,
     selection: &'a MdSelection,
     notify: &'a NotifyHandler,
@@ -277,6 +279,9 @@ pub enum MdLinkTarget {
     External(String),
     /// 其它 scheme：不执行，避免预览点击触发任意协议处理程序。
     Unsupported(String),
+    /// 本地路径逃出工作区根：拒绝打开（相对 `../` 逃逸、
+    /// 绝对路径、符号链接目标在界外都归此类）。
+    OutsideWorkspace(PathBuf),
 }
 
 /// 解析 Markdown 链接地址。
@@ -290,6 +295,7 @@ pub fn resolve_md_link(
     url: &str,
     base_dir: Option<&Path>,
     current_file: Option<&Path>,
+    root: Option<&Path>,
 ) -> Option<MdLinkTarget> {
     let url = url.trim();
     if url.is_empty() {
@@ -326,26 +332,65 @@ pub fn resolve_md_link(
     } else {
         base_dir?.join(path)
     };
+    let Some(normalized) = normalize_lexical(&joined) else {
+        // `..` 越过文件系统根：必然在工作区外。
+        return Some(MdLinkTarget::OutsideWorkspace(joined));
+    };
+    if let Some(root) = root {
+        if !is_within_workspace(&normalized, root) {
+            return Some(MdLinkTarget::OutsideWorkspace(normalized));
+        }
+    }
     Some(MdLinkTarget::Local {
-        path: normalize_lexical(&joined),
+        path: normalized,
         anchor,
     })
 }
 
 /// 词法归一化路径：消解 `.` 与可消解的 `..`，不访问文件系统。
-/// 根目录之上的 `..` 直接丢弃（与操作系统解析一致）。
-fn normalize_lexical(path: &Path) -> PathBuf {
+/// 越界的 `..`（已在根目录/相对路径顶层之上）返回 `None`，
+/// 与 `platform::normalize_repo_path` 同款：静默夹取会把越界
+/// 路径变成合法路径，进而打开错误的文件。
+fn normalize_lexical(path: &Path) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
             Component::CurDir => {}
             Component::ParentDir => {
-                out.pop();
+                // 只有末尾是普通段时才能上跳；根目录之上越界。
+                match out.components().next_back() {
+                    Some(Component::Normal(_)) => {
+                        out.pop();
+                    }
+                    _ => return None,
+                }
             }
             other => out.push(other.as_os_str()),
         }
     }
-    out
+    Some(out)
+}
+
+/// 路径是否在工作区根内：词法归一化后前缀判定；目标存在时
+/// 再做 canonical 判定，符号链接指向界外同样拒绝。
+pub fn is_within_workspace(path: &Path, root: &Path) -> bool {
+    let Some(normalized) = normalize_lexical(path) else {
+        return false;
+    };
+    let Some(normalized_root) = normalize_lexical(root) else {
+        return false;
+    };
+    if !normalized.starts_with(&normalized_root) {
+        return false;
+    }
+    // 符号链接逃逸：两边都能 canonicalize 时以真实路径为准。
+    if let (Ok(real), Ok(real_root)) = (
+        std::fs::canonicalize(&normalized),
+        std::fs::canonicalize(&normalized_root),
+    ) {
+        return real.starts_with(&real_root);
+    }
+    true
 }
 
 /// GitHub 风格标题锚点：小写、去标点、空格转连字符。
@@ -421,6 +466,7 @@ pub fn render_preview(
     mono_family: &str,
     scroll: &ScrollHandle,
     base_dir: Option<&Path>,
+    root: Option<&Path>,
     on_link: Option<&LinkHandler>,
     selection: &MdSelection,
     notify: &NotifyHandler,
@@ -430,6 +476,7 @@ pub fn render_preview(
         colors,
         mono: mono_family,
         base_dir,
+        root,
         on_link,
         selection,
         notify,
@@ -728,7 +775,11 @@ fn render_block(block: &MdBlock, ctx: &PreviewCtx, block_id: &mut usize) -> AnyE
 /// 预览渲染不发起网络请求。本地相对路径以 Markdown 文件所在
 /// 目录为基准；`file://` 前缀剥离；百分号编码解码；
 /// 查询串与片段对本地文件无意义，一并去掉。
-pub fn resolve_local_image(url: &str, base_dir: Option<&Path>) -> Option<PathBuf> {
+pub fn resolve_local_image(
+    url: &str,
+    base_dir: Option<&Path>,
+    root: Option<&Path>,
+) -> Option<PathBuf> {
     let url = url.trim();
     if url.is_empty() {
         return None;
@@ -746,11 +797,18 @@ pub fn resolve_local_image(url: &str, base_dir: Option<&Path>) -> Option<PathBuf
         return None;
     }
     let path = PathBuf::from(&decoded);
-    if path.is_absolute() {
-        Some(path)
+    let joined = if path.is_absolute() {
+        path
     } else {
-        base_dir.map(|base| base.join(path))
+        base_dir?.join(path)
+    };
+    let normalized = normalize_lexical(&joined)?;
+    if let Some(root) = root {
+        if !is_within_workspace(&normalized, root) {
+            return None;
+        }
     }
+    Some(normalized)
 }
 
 /// 是否带 URI scheme（`http:`、`data:` 等）。
@@ -800,6 +858,7 @@ fn render_paragraph_with_images(
 ) -> AnyElement {
     let colors = ctx.colors;
     let base_dir = ctx.base_dir;
+    let root = ctx.root;
     let mut column = div().flex().flex_col().gap_2().w_full();
     let mut text_run: Vec<MdSpan> = Vec::new();
     let flush_text = |column: Div, run: &mut Vec<MdSpan>, block_id: &mut usize| -> Div {
@@ -819,7 +878,7 @@ fn render_paragraph_with_images(
         match span {
             MdSpan::Image { alt, url } => {
                 column = flush_text(column, &mut text_run, block_id);
-                column = column.child(render_md_image(alt, url, colors, base_dir));
+                column = column.child(render_md_image(alt, url, colors, base_dir, root));
             }
             other => text_run.push(other.clone()),
         }
@@ -835,6 +894,7 @@ fn render_md_image(
     url: &str,
     colors: &FlintEditColors,
     base_dir: Option<&Path>,
+    root: Option<&Path>,
 ) -> AnyElement {
     let placeholder = |colors: &FlintEditColors, note: String| {
         div()
@@ -850,7 +910,7 @@ fn render_md_image(
             .child(note)
             .into_any_element()
     };
-    let Some(path) = resolve_local_image(url, base_dir) else {
+    let Some(path) = resolve_local_image(url, base_dir, root) else {
         let label = if crate::i18n::is_zh() {
             if alt.is_empty() {
                 format!("[图片 {url}]（远程图片不加载）")
@@ -1244,36 +1304,56 @@ mod tests {
     fn local_image_resolution() {
         let base = Path::new("/repo/docs");
         assert_eq!(
-            resolve_local_image("img/a.png", Some(base)),
+            resolve_local_image("img/a.png", Some(base), Some(Path::new("/repo"))),
             Some(PathBuf::from("/repo/docs/img/a.png"))
         );
         assert_eq!(
-            resolve_local_image("../assets/a%20b.png", Some(base)),
-            Some(PathBuf::from("/repo/docs/../assets/a b.png"))
+            resolve_local_image("../assets/a%20b.png", Some(base), Some(Path::new("/repo"))),
+            Some(PathBuf::from("/repo/assets/a b.png"))
         );
         assert_eq!(
-            resolve_local_image("/abs/a.png", Some(base)),
-            Some(PathBuf::from("/abs/a.png"))
+            resolve_local_image("/abs/a.png", Some(base), Some(Path::new("/repo"))),
+            None
         );
         assert_eq!(
-            resolve_local_image("file:///abs/a.png", Some(base)),
-            Some(PathBuf::from("/abs/a.png"))
+            resolve_local_image("file:///abs/a.png", Some(base), Some(Path::new("/repo"))),
+            None
+        );
+        // 相对逃逸同样拒绝。
+        assert_eq!(
+            resolve_local_image("../../etc/a.png", Some(base), Some(Path::new("/repo"))),
+            None
         );
         // 远程地址不加载：预览渲染不发起网络请求。
         assert_eq!(
-            resolve_local_image("https://example.com/a.png", Some(base)),
+            resolve_local_image(
+                "https://example.com/a.png",
+                Some(base),
+                Some(Path::new("/repo"))
+            ),
             None
         );
         assert_eq!(
-            resolve_local_image("http://example.com/a.png", Some(base)),
+            resolve_local_image(
+                "http://example.com/a.png",
+                Some(base),
+                Some(Path::new("/repo"))
+            ),
             None
         );
         assert_eq!(
-            resolve_local_image("data:image/png;base64,AAAA", Some(base)),
+            resolve_local_image(
+                "data:image/png;base64,AAAA",
+                Some(base),
+                Some(Path::new("/repo"))
+            ),
             None
         );
-        assert_eq!(resolve_local_image("", Some(base)), None);
-        assert_eq!(resolve_local_image("img/a.png", None), None);
+        assert_eq!(
+            resolve_local_image("", Some(base), Some(Path::new("/repo"))),
+            None
+        );
+        assert_eq!(resolve_local_image("img/a.png", None, None), None);
     }
 
     #[test]
@@ -1348,14 +1428,24 @@ mod tests {
         let base = Path::new("/repo/docs");
         let current = Path::new("/repo/docs/guide.md");
         assert_eq!(
-            resolve_md_link("./other.md", Some(base), Some(current)),
+            resolve_md_link(
+                "./other.md",
+                Some(base),
+                Some(current),
+                Some(Path::new("/repo"))
+            ),
             Some(MdLinkTarget::Local {
                 path: PathBuf::from("/repo/docs/other.md"),
                 anchor: None,
             })
         );
         assert_eq!(
-            resolve_md_link("../README.md#快速-开始", Some(base), Some(current)),
+            resolve_md_link(
+                "../README.md#快速-开始",
+                Some(base),
+                Some(current),
+                Some(Path::new("/repo"))
+            ),
             Some(MdLinkTarget::Local {
                 path: PathBuf::from("/repo/README.md"),
                 anchor: Some("快速-开始".to_string()),
@@ -1363,48 +1453,120 @@ mod tests {
         );
         // 纯锚点指向当前文档；百分号编码解码；查询串去掉。
         assert_eq!(
-            resolve_md_link("#section-1", Some(base), Some(current)),
+            resolve_md_link(
+                "#section-1",
+                Some(base),
+                Some(current),
+                Some(Path::new("/repo"))
+            ),
             Some(MdLinkTarget::Local {
                 path: PathBuf::from("/repo/docs/guide.md"),
                 anchor: Some("section-1".to_string()),
             })
         );
         assert_eq!(
-            resolve_md_link("a%20b.md?x=1#frag", Some(base), Some(current)),
+            resolve_md_link(
+                "a%20b.md?x=1#frag",
+                Some(base),
+                Some(current),
+                Some(Path::new("/repo"))
+            ),
             Some(MdLinkTarget::Local {
                 path: PathBuf::from("/repo/docs/a b.md"),
                 anchor: Some("frag".to_string()),
             })
         );
         assert_eq!(
-            resolve_md_link("/abs/x.md", Some(base), Some(current)),
+            resolve_md_link(
+                "/abs/x.md",
+                Some(base),
+                Some(current),
+                Some(Path::new("/repo"))
+            ),
+            Some(MdLinkTarget::OutsideWorkspace(PathBuf::from("/abs/x.md")))
+        );
+        assert_eq!(
+            resolve_md_link(
+                "file:///abs/x.md",
+                Some(base),
+                Some(current),
+                Some(Path::new("/repo"))
+            ),
+            Some(MdLinkTarget::OutsideWorkspace(PathBuf::from("/abs/x.md")))
+        );
+        // 相对逃逸：多级 ../ 越出工作区根。
+        assert_eq!(
+            resolve_md_link(
+                "../../../etc/passwd",
+                Some(base),
+                Some(current),
+                Some(Path::new("/repo"))
+            ),
+            Some(MdLinkTarget::OutsideWorkspace(PathBuf::from(
+                "/repo/docs/../../../etc/passwd"
+            )))
+        );
+        // 工作区内绝对路径仍可打开。
+        assert_eq!(
+            resolve_md_link(
+                "/repo/README.md",
+                Some(base),
+                Some(current),
+                Some(Path::new("/repo"))
+            ),
             Some(MdLinkTarget::Local {
-                path: PathBuf::from("/abs/x.md"),
+                path: PathBuf::from("/repo/README.md"),
                 anchor: None,
             })
         );
         assert_eq!(
-            resolve_md_link("file:///abs/x.md", Some(base), Some(current)),
-            Some(MdLinkTarget::Local {
-                path: PathBuf::from("/abs/x.md"),
-                anchor: None,
-            })
-        );
-        assert_eq!(
-            resolve_md_link("https://example.com/a", Some(base), Some(current)),
+            resolve_md_link(
+                "https://example.com/a",
+                Some(base),
+                Some(current),
+                Some(Path::new("/repo"))
+            ),
             Some(MdLinkTarget::External("https://example.com/a".to_string()))
         );
         assert_eq!(
-            resolve_md_link("mailto:a@example.com", Some(base), Some(current)),
+            resolve_md_link(
+                "mailto:a@example.com",
+                Some(base),
+                Some(current),
+                Some(Path::new("/repo"))
+            ),
             Some(MdLinkTarget::External("mailto:a@example.com".to_string()))
         );
         // 未知 scheme 不执行。
         assert_eq!(
-            resolve_md_link("vscode://file/x", Some(base), Some(current)),
+            resolve_md_link(
+                "vscode://file/x",
+                Some(base),
+                Some(current),
+                Some(Path::new("/repo"))
+            ),
             Some(MdLinkTarget::Unsupported("vscode://file/x".to_string()))
         );
-        assert_eq!(resolve_md_link("", Some(base), Some(current)), None);
-        assert_eq!(resolve_md_link("other.md", None, None), None);
+        assert_eq!(
+            resolve_md_link("", Some(base), Some(current), Some(Path::new("/repo"))),
+            None
+        );
+        assert_eq!(resolve_md_link("other.md", None, None, None), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_escape_is_rejected() {
+        let base = std::env::temp_dir().join(format!("flint-md-escape-{}", std::process::id()));
+        let root = base.join("repo");
+        let outside = base.join("outside.txt");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&outside, "secret").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link.txt")).unwrap();
+        assert!(!is_within_workspace(&root.join("link.txt"), &root));
+        assert!(is_within_workspace(&root.join("docs/a.md"), &root));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

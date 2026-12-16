@@ -1762,7 +1762,12 @@ impl TabHost {
         let base_dir = current_file
             .as_deref()
             .and_then(|file| file.parent().map(|p| p.to_path_buf()));
-        match resolve_md_link(url, base_dir.as_deref(), current_file.as_deref()) {
+        match resolve_md_link(
+            url,
+            base_dir.as_deref(),
+            current_file.as_deref(),
+            Some(root.as_path()),
+        ) {
             Some(MdLinkTarget::External(external)) => {
                 if !crate::platform::open_external_url(&external) {
                     cx.emit(TabHostEvent::toast_error(format!(
@@ -1775,7 +1780,21 @@ impl TabHost {
                     "不支持的链接类型，未打开：{raw}"
                 )));
             }
+            Some(MdLinkTarget::OutsideWorkspace(path)) => {
+                cx.emit(TabHostEvent::toast_warning(format!(
+                    "链接目标在工作区外，未打开：{}",
+                    path.display()
+                )));
+            }
             Some(MdLinkTarget::Local { path, anchor }) => {
+                // 符号链接等 canonical 逃逸的最后一道校验。
+                if !super::markdown_preview::is_within_workspace(&path, &root) {
+                    cx.emit(TabHostEvent::toast_warning(format!(
+                        "链接目标在工作区外，未打开：{}",
+                        path.display()
+                    )));
+                    return;
+                }
                 if !path.is_file() {
                     cx.emit(TabHostEvent::toast_warning(format!(
                         "链接目标不存在：{}",
@@ -1784,8 +1803,7 @@ impl TabHost {
                     return;
                 }
                 // 仓库内用相对路径作 Tab 标识（与文件树打开一致，
-                // 同一文件不重复开 Tab）；仓库外用绝对路径，
-                // `root.join(绝对路径)` 仍解析到目标本身。
+                // 同一文件不重复开 Tab）。界外目标已在上方拒绝。
                 let tab_path = match path.strip_prefix(&root) {
                     Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
                     Err(_) => path.to_string_lossy().into_owned(),
@@ -4463,6 +4481,7 @@ impl Render for TabHost {
                             theme::mono_font_family(cx),
                             &self.md_scroll,
                             base_dir.as_deref(),
+                            self.repo_root.as_deref(),
                             Some(&on_link),
                             &self.md_selection,
                             &on_notify,
