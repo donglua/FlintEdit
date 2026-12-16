@@ -16,7 +16,6 @@ use crate::ui_kit::prelude::*;
 use flint_core::text::encoding::EncodingChoice;
 
 use crate::state::RepoStore;
-use crate::ui_kit::motion;
 use crate::ui_kit::theme;
 
 /// 编码选择器里的可选项。
@@ -75,11 +74,12 @@ pub enum StatusBarEvent {
 
 impl EventEmitter<StatusBarEvent> for StatusBar {}
 
-/// Toast 语义类别：决定状态栏提示的底色与语义圆点色。
+/// Toast 语义类别：决定通知浮层的语义色与自动消失时长。
 ///
 /// 此前所有 Toast 同一种选中蓝底，成功、警告与失败长得一样，
 /// 用户只能读文字区分。类别由发出方显式给出（见
 /// `RepoEvent::toast_success` 等构造器），不在渲染时按文案猜。
+/// 事件通知只走右下角浮层（`workbench::toast`），状态栏只留常驻状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToastKind {
     /// 中性信息（字号变化、模式提示）。
@@ -117,11 +117,6 @@ pub struct StatusBar {
     pub degrade_reason: Option<String>,
     /// 最近一条失败命令的摘要，点击可展开底栏。
     pub last_failure: Option<String>,
-    /// 最近操作提示（Toast）及其语义类别。
-    pub toast: Option<(String, ToastKind)>,
-    /// Toast 世代号：自动过期定时器靠它判断自己清的是不是当前这条，
-    /// 避免旧定时器把新提示提前清掉。
-    toast_generation: u64,
     /// 撤销栈是否非空（非空时在状态栏显示「撤销回滚」）。
     pub can_undo_discard: bool,
     /// 活动编辑器光标（1-based 行/列 + 选区数量）；无活动编辑器
@@ -154,8 +149,6 @@ impl StatusBar {
             line_ending: String::new(),
             degrade_reason: None,
             last_failure: None,
-            toast: None,
-            toast_generation: 0,
             can_undo_discard: false,
             cursor: None,
             loading: false,
@@ -175,30 +168,6 @@ impl StatusBar {
         self.encoding_menu_open = false;
         self.pending_convert = None;
         was_open
-    }
-
-    /// 显示一条操作提示，6 秒后自动清除。
-    ///
-    /// 此前 Toast 只写不清：Push 被拒的 `To <remote>` 一行会一直挂在
-    /// 状态栏，直到下一条提示把它顶掉，用户无从判断它是不是刚发生的
-    /// （审计小问题「状态栏错误文案残留」的一半）。失败摘要
-    /// （`last_failure`）不在此列：它由命令结果驱动，成功即清。
-    pub fn set_toast(&mut self, msg: String, kind: ToastKind, cx: &mut Context<Self>) {
-        self.toast = Some((msg, kind));
-        self.toast_generation = self.toast_generation.wrapping_add(1);
-        let generation = self.toast_generation;
-        let executor = cx.background_executor().clone();
-        cx.spawn(async move |this, cx| {
-            executor.timer(std::time::Duration::from_secs(6)).await;
-            let _ = this.update(cx, |sb, cx| {
-                if sb.toast_generation == generation && sb.toast.is_some() {
-                    sb.toast = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        cx.notify();
     }
 
     /// 从 `RepoStore` 同步一次展示状态。
@@ -353,28 +322,6 @@ impl Render for StatusBar {
                         cx.emit(StatusBarEvent::OpenBottomBar);
                     })),
             );
-        }
-
-        if let Some((toast, kind)) = self.toast.clone() {
-            // 代次作动画 id：连续 Toast 每条都重播滑入。语义色：
-            // 底色倾向 + 圆点（见 `ToastKind::style`）。
-            let (bg, dot) = kind.style(&colors);
-            let toast_el = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_1p5()
-                .px_2()
-                .rounded(px(crate::ui_kit::theme::RADIUS_SM))
-                .bg(bg)
-                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                .text_color(colors.text)
-                .child(div().w(px(6.)).h(px(6.)).rounded_full().bg(dot))
-                .child(SharedString::from(toast));
-            left = left.child(motion::toast_in(
-                ElementId::NamedInteger("statusbar-toast".into(), self.toast_generation),
-                toast_el,
-            ));
         }
 
         if self.can_undo_discard {

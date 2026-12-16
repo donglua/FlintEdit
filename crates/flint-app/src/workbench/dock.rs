@@ -44,6 +44,7 @@ use crate::workbench::status_bar::{StatusBar, StatusBarEvent, ToastKind};
 use crate::workbench::tabs::{TabHost, TabHostEvent, WelcomeAction};
 use crate::workbench::tag_dialog::{TagDialog as TagDialogModal, TagDialogEvent};
 use crate::workbench::terminal::TerminalPanel;
+use crate::workbench::toast::ToastStack;
 
 /// 左侧栏宽度（逻辑像素）。Darcula 的默认观感约 240，够放两级目录。
 pub const LEFT_DOCK_WIDTH: Pixels = px(240.);
@@ -124,6 +125,8 @@ enum SyncAction {
 pub struct Workbench {
     pub dock_area: Entity<DockArea>,
     pub status_bar: Entity<StatusBar>,
+    /// 右下角事件通知浮层（状态栏只留常驻状态）。
+    pub toast_stack: Entity<ToastStack>,
     /// 共享的仓库状态。所有面板持同一个 `Entity`，写后刷新只需通知一次。
     pub repo_store: Entity<RepoStore>,
     pub left_panel: Entity<FileTreePanel>,
@@ -323,6 +326,7 @@ impl Workbench {
         let tab_host = cx.new(|cx| TabHost::new(repo_store.clone(), window, cx));
         let diff_view = cx.new(EditableDiff::with_context);
         let status_bar = cx.new(|_cx| StatusBar::new(repo_store.clone()));
+        let toast_stack = cx.new(|_| ToastStack::new());
 
         // 非首屏的四个面板默认不构造（RFC-003 §3.2）。
         //
@@ -346,6 +350,7 @@ impl Workbench {
         let mut workbench = Self {
             dock_area: dock_area.clone(),
             status_bar,
+            toast_stack,
             repo_store,
             left_panel: left_panel.clone(),
             changes_panel: changes_panel.clone(),
@@ -745,8 +750,8 @@ impl Workbench {
             RepoEvent::Toast(msg, kind) => {
                 let msg = msg.clone();
                 let kind = *kind;
-                this.status_bar.update(cx, |sb, cx| {
-                    sb.set_toast(msg, kind, cx);
+                this.toast_stack.update(cx, |stack, cx| {
+                    stack.push(msg, kind, cx);
                     cx.notify();
                 });
             }
@@ -1136,8 +1141,8 @@ impl Workbench {
                 TabHostEvent::Toast(msg, kind) => {
                     let msg = msg.clone();
                     let kind = *kind;
-                    this.status_bar.update(cx, |sb, cx| {
-                        sb.set_toast(msg, kind, cx);
+                    this.toast_stack.update(cx, |stack, cx| {
+                        stack.push(msg, kind, cx);
                         cx.notify();
                     });
                 }
@@ -1853,8 +1858,8 @@ impl Workbench {
         let _ = settings.save();
         theme::set_font_sizes(settings.font_size_px, settings.mono_font_size_px);
         theme::apply_preference(cx, self.theme_preference, theme::system_dark(window));
-        self.status_bar.update(cx, |sb, cx| {
-            sb.set_toast(
+        self.toast_stack.update(cx, |stack, cx| {
+            stack.push(
                 if i18n::is_zh() {
                     format!("编辑器字号：{}px", next as i32)
                 } else {
@@ -2280,8 +2285,8 @@ impl Workbench {
             cx.notify();
         });
         if let Some(running) = busy {
-            self.status_bar.update(cx, |sb, cx| {
-                sb.set_toast(
+            self.toast_stack.update(cx, |stack, cx| {
+                stack.push(
                     if i18n::is_zh() {
                         format!("{} 正在进行中，请等它完成", running.label())
                     } else {
@@ -3025,8 +3030,8 @@ impl Workbench {
 
     /// 阻断类提示（未打开仓库、无法显示等）：黄色语义。
     fn toast(&mut self, msg: String, cx: &mut Context<Self>) {
-        self.status_bar.update(cx, |sb, cx| {
-            sb.set_toast(msg, ToastKind::Warning, cx);
+        self.toast_stack.update(cx, |stack, cx| {
+            stack.push(msg, ToastKind::Warning, cx);
             cx.notify();
         });
     }
@@ -3362,8 +3367,8 @@ impl Workbench {
                             cx.notify();
                         });
                         if let Some(running) = busy {
-                            this.status_bar.update(cx, |sb, cx| {
-                                sb.set_toast(
+                            this.toast_stack.update(cx, |stack, cx| {
+                                stack.push(
                                     if i18n::is_zh() {
                                         format!("{} 正在进行中，请等它完成", running.label())
                                     } else {
@@ -3403,8 +3408,8 @@ impl Workbench {
                             cx.notify();
                         });
                         if let Some(running) = busy {
-                            this.status_bar.update(cx, |sb, cx| {
-                                sb.set_toast(
+                            this.toast_stack.update(cx, |stack, cx| {
+                                stack.push(
                                     if i18n::is_zh() {
                                         format!("{} 正在进行中，请等它完成", running.label())
                                     } else {
@@ -4012,8 +4017,8 @@ impl Workbench {
     /// 走进来的兜底。
     fn select_nav_item(&mut self, item: NavRailItem, window: &mut Window, cx: &mut Context<Self>) {
         if item.git_only() && !self.effective_mode(cx).is_git() {
-            self.status_bar.update(cx, |sb, cx| {
-                sb.set_toast(
+            self.toast_stack.update(cx, |stack, cx| {
+                stack.push(
                     i18n::tr(
                         "Not a Git repository; this panel is unavailable",
                         "当前不是 Git 仓库，该面板不可用",
@@ -5612,8 +5617,8 @@ impl Render for Workbench {
                         this.open_merge_resolver(path, window, cx);
                     }
                     None => {
-                        this.status_bar.update(cx, |sb, cx| {
-                            sb.set_toast(
+                        this.toast_stack.update(cx, |stack, cx| {
+                            stack.push(
                                 i18n::tr("No conflicted files", "当前没有冲突文件").to_string(),
                                 ToastKind::Info,
                                 cx,
@@ -5652,8 +5657,8 @@ impl Render for Workbench {
                         this.show_bottom_graph(graph.clone(), window, cx);
                     }
                     None => {
-                        this.status_bar.update(cx, |sb, cx| {
-                            sb.set_toast(
+                        this.toast_stack.update(cx, |stack, cx| {
+                            stack.push(
                                 i18n::tr("No file selected", "没有选中的文件").to_string(),
                                 ToastKind::Warning,
                                 cx,
@@ -5806,6 +5811,12 @@ impl Render for Workbench {
         .flatten()
         {
             root = root.child(modal.into_overlay(window, cx));
+        }
+
+        // 事件通知浮层在最上层：模态打开时通知仍可见（操作结果
+        // 往往正是模态关闭的原因），锚定右下角状态栏上方。
+        if !self.toast_stack.read(cx).is_empty() {
+            root = root.child(self.toast_stack.clone());
         }
 
         root

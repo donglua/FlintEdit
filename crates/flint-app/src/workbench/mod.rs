@@ -24,6 +24,7 @@ pub mod status_bar;
 pub mod tabs;
 pub mod tag_dialog;
 pub mod terminal;
+pub mod toast;
 
 /// 同步按钮文案：有可 Pull / Push 的提交数时把计数带在按钮上
 /// （`Pull ↓2` / `Push ↑3`），为 0 只显示动作名，避免常驻
