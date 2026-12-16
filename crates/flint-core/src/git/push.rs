@@ -352,9 +352,20 @@ impl GitRepo {
         }
         let out = self.run_logged(&args)?;
         if !out.success {
-            // 首次推送时 `HEAD` 可能指向空仓库，此时 `git log` 会失败；
-            // 这不是错误，只是没有提交可列。
-            return Ok(Vec::new());
+            // 仅空仓库无 HEAD 时容忍（没有提交可列）；其他失败
+            // 上抛，避免预览出现「计数 >0、列表为空」的矛盾。
+            let stderr = &out.stderr;
+            if stderr.contains("ambiguous argument 'HEAD'")
+                || stderr.contains("unknown revision")
+                || stderr.contains("bad revision")
+                || stderr.contains("does not have any commits")
+            {
+                return Ok(Vec::new());
+            }
+            return Err(crate::error::GitError::CommandFailed {
+                code: out.exit_code,
+                stderr: out.stderr,
+            });
         }
         Ok(crate::git::history::parse_log_output(&out.stdout))
     }

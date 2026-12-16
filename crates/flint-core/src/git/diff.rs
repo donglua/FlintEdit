@@ -208,15 +208,17 @@ pub fn parse_unified_diff(raw: &str) -> Vec<FileDiff> {
                 // git 在含空格文件名的 ---/+++ 头尾追加制表符分隔，
                 // 不是路径的一部分；并入路径会让高亮与补丁头全错。
                 let p = p.strip_suffix('\t').unwrap_or(p);
+                let p = unquote_c_path(p);
                 // `/dev/null` 表示新增文件，保留 old_path 原值（通常是同名新路径）。
                 if p != "/dev/null" {
-                    file.old_path = p.strip_prefix("a/").unwrap_or(p).to_string();
+                    file.old_path = p.strip_prefix("a/").unwrap_or(&p).to_string();
                 }
                 file.raw_headers.push(line.to_string());
             } else if let Some(p) = line.strip_prefix("+++ ") {
                 let p = p.strip_suffix('\t').unwrap_or(p);
+                let p = unquote_c_path(p);
                 if p != "/dev/null" {
-                    file.new_path = p.strip_prefix("b/").unwrap_or(p).to_string();
+                    file.new_path = p.strip_prefix("b/").unwrap_or(&p).to_string();
                 }
                 file.raw_headers.push(line.to_string());
             } else if !line.is_empty() && file.hunks.is_empty() {
@@ -247,10 +249,86 @@ fn flush_file(files: &mut Vec<FileDiff>, file: &mut Option<FileDiff>, hunk: &mut
 /// 退化为空串，由后续 `---` / `+++` 行覆盖。
 fn parse_diff_git_paths(line: &str) -> (String, String) {
     let rest = line.strip_prefix("diff --git ").unwrap_or("");
+    // C-style 引号路径：含 tab/引号/换行的文件名即使
+    // core.quotepath=false 也会被引号化，形如 "a/x\ty" "b/x\ty"。
+    if rest.starts_with('"') {
+        if let Some((a, tail)) = split_c_quoted(rest) {
+            let b = unquote_c_path(tail.trim_start());
+            let a = unquote_c_path(&a);
+            return (
+                a.strip_prefix("a/").unwrap_or(&a).to_string(),
+                b.strip_prefix("b/").unwrap_or(&b).to_string(),
+            );
+        }
+    }
     if let Some((a, b)) = rest.rsplit_once(" b/") {
         return (a.strip_prefix("a/").unwrap_or(a).to_string(), b.to_string());
     }
     (String::new(), String::new())
+}
+
+/// 切出首个 C-style 引号 token，返回 (token 含引号, 剩余)。
+fn split_c_quoted(s: &str) -> Option<(String, &str)> {
+    let bytes = s.as_bytes();
+    if bytes.first() != Some(&b'"') {
+        return None;
+    }
+    let mut i = 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' => return Some((s[..=i].to_string(), &s[i + 1..])),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// 解 Git C-style 引号路径；非引号路径原样返回。
+/// 处理 `\t \n \" \\` 等转义与 `\ooo` 八进制字节。
+fn unquote_c_path(p: &str) -> String {
+    if !(p.len() >= 2 && p.starts_with('"') && p.ends_with('"')) {
+        return p.to_string();
+    }
+    let inner = &p[1..p.len() - 1];
+    let bytes = inner.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            let c = bytes[i + 1];
+            let simple = match c {
+                b'n' => Some(b'\n'),
+                b't' => Some(b'\t'),
+                b'r' => Some(b'\r'),
+                b'a' => Some(7),
+                b'b' => Some(8),
+                b'f' => Some(12),
+                b'v' => Some(11),
+                b'"' => Some(b'"'),
+                b'\\' => Some(b'\\'),
+                _ => None,
+            };
+            if let Some(v) = simple {
+                out.push(v);
+                i += 2;
+                continue;
+            }
+            if (b'0'..=b'7').contains(&c) && i + 3 < bytes.len() + 1 && i + 4 <= bytes.len() {
+                let oct = &inner[i + 1..i + 4];
+                if oct.bytes().all(|d| (b'0'..=b'7').contains(&d)) {
+                    if let Ok(v) = u8::from_str_radix(oct, 8) {
+                        out.push(v);
+                        i += 4;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// 解析 `@@ -old_start[,old_count] +new_start[,new_count] @@[ context]`。
@@ -449,6 +527,15 @@ diff --git a/next.txt b/next.txt
         assert_eq!(files.len(), 2);
         assert_eq!(files[1].new_path, "next.txt");
         assert_eq!(files[1].stats(), (1, 1));
+    }
+
+    #[test]
+    fn c_quoted_tab_filename_is_unquoted() {
+        let raw = "diff --git \"a/x\\ty.txt\" \"b/x\\ty.txt\"\n--- \"a/x\\ty.txt\"\n+++ \"b/x\\ty.txt\"\n@@ -1 +1 @@\n-a\n+b\n";
+        let files = parse_unified_diff(raw);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].old_path, "x\ty.txt");
+        assert_eq!(files[0].new_path, "x\ty.txt");
     }
 
     #[test]

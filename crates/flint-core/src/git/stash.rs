@@ -134,7 +134,7 @@ impl GitRepo {
     /// `-u` 收进的未跟踪文件不会出现在预览里，与实际 stash 内容不符。
     pub fn stash_show_diff(&self, index: usize) -> Result<Vec<FileDiff>> {
         let reference = format!("stash@{{{index}}}");
-        let out = self.run_logged(&[
+        let mut out = self.run_logged(&[
             "stash",
             "show",
             "-p",
@@ -142,6 +142,11 @@ impl GitRepo {
             "--no-color",
             &reference,
         ])?;
+        if !out.success && out.stderr.contains("unknown option") {
+            // Git < 2.32 无 --include-untracked：回退普通预览
+            // （未跟踪文件不出现在预览里，但不硬失败）。
+            out = self.run_logged(&["stash", "show", "-p", "--no-color", &reference])?;
+        }
         if !out.success {
             return Err(GitError::CommandFailed {
                 code: out.exit_code,

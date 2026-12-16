@@ -41,6 +41,42 @@ fn pick_remote_ref(refs: &str, head: &str) -> Option<String> {
     fallback
 }
 
+/// 仓库相对路径校验：拒绝空、绝对路径与 `..`/根/前缀分量。
+/// 所有接收路径的 pub 入口在拼 `root.join(path)` 前必须先过此关，
+/// 否则 `../x` 可越界读写仓库外文件。
+pub(crate) fn validate_rel_path(rel_path: &str) -> Result<()> {
+    let rel = std::path::Path::new(rel_path);
+    if rel_path.trim().is_empty()
+        || rel.is_absolute()
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return Err(GitError::CommandFailed {
+            code: None,
+            stderr: format!("非法路径 `{rel_path}`：必须是仓库相对路径"),
+        });
+    }
+    Ok(())
+}
+
+/// 是否「空仓库无 HEAD」类错误（可回退空树基准）。
+pub(crate) fn is_no_head_error(err: &GitError) -> bool {
+    match err {
+        GitError::CommandFailed { stderr, .. } => {
+            stderr.contains("ambiguous argument 'HEAD'")
+                || stderr.contains("unknown revision")
+                || stderr.contains("bad revision 'HEAD'")
+        }
+        _ => false,
+    }
+}
+
 /// 把仓库相对路径包装成字面 pathspec。
 ///
 /// `--` 只能挡选项注入，挡不住 glob：仓库同时有 `a*.txt` 与 `ab.txt` 时，
@@ -199,7 +235,7 @@ pub struct GitRepo {
     /// `git rev-parse`。`OnceLock` 本身不可 `Clone`，包一层 `Arc` 即可。
     git_dir: Arc<OnceLock<PathBuf>>,
     /// 空树 OID 的惰性缓存，见 [`Self::empty_tree_oid`]。
-    empty_tree: Arc<OnceLock<Option<String>>>,
+    empty_tree: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl GitRepo {
@@ -285,7 +321,7 @@ impl GitRepo {
             read_timeout: DEFAULT_READ_TIMEOUT,
             network_timeout: DEFAULT_NETWORK_TIMEOUT,
             git_dir: Arc::new(OnceLock::new()),
-            empty_tree: Arc::new(OnceLock::new()),
+            empty_tree: Arc::new(std::sync::Mutex::new(None)),
         })
     }
 
@@ -523,9 +559,17 @@ impl GitRepo {
     /// 该路径是否未进入 Index（纯未跟踪；intent-to-add 占位已在
     /// Index 中，返回 `false`）。
     pub fn is_untracked_path(&self, rel_path: &str) -> bool {
+        if validate_rel_path(rel_path).is_err() {
+            return false;
+        }
         let spec = literal_pathspec(rel_path);
-        self.run(&["ls-files", "--error-unmatch", "--", &spec])
-            .is_err()
+        // 仅「不在 Index」（exit 1）算未跟踪；超时/仓库损坏/
+        // 越界 pathspec（exit 128 等）保守返回 false，避免把
+        // 真错误误判为未跟踪后走 --no-index 预览。
+        match self.run_logged(&["ls-files", "--error-unmatch", "--", &spec]) {
+            Ok(out) => !out.success && out.exit_code == Some(1),
+            Err(_) => false,
+        }
     }
 
     /// 未跟踪文件的只读预览 Diff：`git diff --no-index /dev/null <path>`。
@@ -537,6 +581,7 @@ impl GitRepo {
         rel_path: &str,
         context_lines: usize,
     ) -> Result<Option<FileDiff>> {
+        validate_rel_path(rel_path)?;
         if !self.is_untracked_path(rel_path) {
             return Ok(None);
         }
@@ -619,29 +664,42 @@ impl GitRepo {
     /// `git hash-object -t tree --stdin` 喂空输入，git 按仓库的
     /// 对象格式算出对应空树（不写对象库，hash-object 默认不落盘）。
     pub fn empty_tree_oid(&self) -> Result<String> {
-        let cached = self.empty_tree.get_or_init(|| {
-            let mut cmd = self.git_command();
-            cmd.args(["hash-object", "-t", "tree", "--stdin"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-            let output = run_command_with_timeout(
-                cmd,
-                Some(Vec::new()),
-                self.read_timeout,
-                "git hash-object -t tree --stdin".to_string(),
-            )
-            .ok()?;
-            if !output.status.success() {
-                return None;
-            }
-            let oid = String::from_utf8(output.stdout).ok()?.trim().to_string();
-            (!oid.is_empty()).then_some(oid)
-        });
-        cached.clone().ok_or_else(|| GitError::CommandFailed {
-            code: None,
-            stderr: "无法解析空树 OID".to_string(),
-        })
+        // 只缓存成功：瞬时失败（超时/spawn 失败）不写入，
+        // 下次调用重试，避免一次故障让整个会话不可用。
+        if let Some(oid) = self
+            .empty_tree
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Ok(oid);
+        }
+        let mut cmd = self.git_command();
+        cmd.args(["hash-object", "-t", "tree", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output = run_command_with_timeout(
+            cmd,
+            Some(Vec::new()),
+            self.read_timeout,
+            "git hash-object -t tree --stdin".to_string(),
+        )?;
+        if !output.status.success() {
+            return Err(GitError::CommandFailed {
+                code: output.status.code(),
+                stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            });
+        }
+        let oid = String::from_utf8(output.stdout)?.trim().to_string();
+        if oid.is_empty() {
+            return Err(GitError::CommandFailed {
+                code: None,
+                stderr: "无法解析空树 OID".to_string(),
+            });
+        }
+        *self.empty_tree.lock().unwrap_or_else(|e| e.into_inner()) = Some(oid.clone());
+        Ok(oid)
     }
 
     /// 读取单文件未提交 Diff：工作区与 HEAD 的差异（暂存与未暂存合并）。
@@ -664,8 +722,9 @@ impl GitRepo {
             &spec,
         ]) {
             Ok(raw) => raw,
-            Err(_) => {
+            Err(err) if is_no_head_error(&err) => {
                 // 空仓库无 HEAD：以本仓库对象格式的空树为基准。
+                // 其他错误上抛，不用空树回退掩盖真实失败。
                 let empty_tree = self.empty_tree_oid()?;
                 self.run_string(&[
                     "diff",
@@ -677,6 +736,7 @@ impl GitRepo {
                     &spec,
                 ])?
             }
+            Err(err) => return Err(err),
         };
         let diff = parse_unified_diff(&raw).into_iter().next();
         if diff.is_none() {

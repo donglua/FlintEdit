@@ -205,7 +205,7 @@ impl CommandSpec {
         .filter_map(|field| fuzzy_score(query, field))
         .max()?;
         // 精确命中优先于打散的子序列命中：查询整词等于某个关键词
-        // （含拼音首字母，如  之于保存）或为标题子串时加权，
+        // （含拼音首字母，如 bc 之于保存）或为标题子串时加权，
         // 避免无关命令靠字母打散命中排到前面。
         let query_lower = query.to_lowercase();
         let mut score = base;
@@ -216,7 +216,9 @@ impl CommandSpec {
         {
             score += 50;
         }
-        if self.title_en.to_lowercase().contains(&query_lower) || self.title_zh.contains(query) {
+        if self.title_en.to_lowercase().contains(&query_lower)
+            || self.title_zh.to_lowercase().contains(&query_lower)
+        {
             score += 40;
         }
         Some(score)
@@ -1126,7 +1128,7 @@ impl CommandPalette {
                 cx.notify();
             }
             InputEvent::PressEnter { .. } => {
-                if let Some(id) = this.accept() {
+                if let Some(id) = this.take_accept() {
                     cx.emit(CommandPaletteEvent::Execute(id));
                 }
             }
@@ -1218,6 +1220,18 @@ impl CommandPalette {
             .get(self.active)
             .filter(|row| row.enabled)
             .map(|row| row.id)
+    }
+
+    /// 一次性取走回车确认结果并关闭面板。
+    ///
+    /// Input 的 `PressEnter`（异步 effect）与卡片 `on_key_down`
+    /// （同步冒泡）是两条独立回车路径，同一次按键都会触达；
+    /// 先到者 hide 清空 `ranked`，后到者 `accept` 返回 `None`，
+    /// 保证命令只执行一次（与 Quick Open 等同构浮层一致）。
+    pub fn take_accept(&mut self) -> Option<CommandId> {
+        let id = self.accept()?;
+        self.hide();
+        Some(id)
     }
 
     /// 记一次执行并落盘最近记录（工作台在派发前调用）。
@@ -1330,7 +1344,8 @@ impl Render for CommandPalette {
                             cx.notify();
                         }
                     }))
-                    .on_click(cx.listener(move |_, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.hide();
                         cx.emit(CommandPaletteEvent::Execute(id));
                     }));
             }
@@ -1363,8 +1378,13 @@ impl Render for CommandPalette {
                         cx.notify();
                     }
                     "enter" => {
-                        if let Some(id) = this.accept() {
-                            cx.emit(CommandPaletteEvent::Execute(id));
+                        // 仅普通回车执行；带修饰键的回车不触发
+                        // （Cmd/Ctrl+Enter 还会经 Input 发 PressEnter）。
+                        let m = ev.keystroke.modifiers;
+                        if !m.platform && !m.control && !m.alt && !m.shift {
+                            if let Some(id) = this.take_accept() {
+                                cx.emit(CommandPaletteEvent::Execute(id));
+                            }
                         }
                     }
                     _ => {}
@@ -1579,6 +1599,17 @@ mod tests {
         );
         assert!(parse_recent("not json").is_empty());
         assert!(parse_recent("{}").is_empty());
+    }
+
+    #[test]
+    fn take_accept_is_one_shot() {
+        let mut palette = CommandPalette::new();
+        palette.show(true);
+        let first = palette.take_accept();
+        assert!(first.is_some());
+        // 第二条回车路径（异步 PressEnter）必须拿到 None。
+        assert_eq!(palette.take_accept(), None);
+        assert!(!palette.open);
     }
 
     #[test]

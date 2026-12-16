@@ -814,18 +814,24 @@ impl Workbench {
                         this.open_merge_resolver(path, window, cx);
                     }
                     ChangesEvent::StagePaths(paths) => {
-                        let handle = StoreHandle::from_store(store_entity.read(cx));
-                        store_entity.update(cx, |s, cx| {
-                            s.pending_writes += 1;
-                            handle.stage_files(paths, cx);
-                        });
+                        // 空列表不计数：stage_files 提前返回、无完成
+                        // 回调扣减，计数会只涨不落卡住「处理中」。
+                        if !paths.is_empty() {
+                            let handle = StoreHandle::from_store(store_entity.read(cx));
+                            store_entity.update(cx, |s, cx| {
+                                s.pending_writes += 1;
+                                handle.stage_files(paths, cx);
+                            });
+                        }
                     }
                     ChangesEvent::UnstagePaths(paths) => {
-                        let handle = StoreHandle::from_store(store_entity.read(cx));
-                        store_entity.update(cx, |s, cx| {
-                            s.pending_writes += 1;
-                            handle.unstage_files(paths, cx);
-                        });
+                        if !paths.is_empty() {
+                            let handle = StoreHandle::from_store(store_entity.read(cx));
+                            store_entity.update(cx, |s, cx| {
+                                s.pending_writes += 1;
+                                handle.unstage_files(paths, cx);
+                            });
+                        }
                     }
                     ChangesEvent::DiscardFile { path, is_untracked } => {
                         let handle = StoreHandle::from_store(store_entity.read(cx));
@@ -2236,6 +2242,9 @@ impl Workbench {
             notify(entity, cx);
         }
         if let Some(entity) = &self.definition_picker {
+            notify(entity, cx);
+        }
+        if let Some(entity) = &self.terminal_panel {
             notify(entity, cx);
         }
         cx.notify();

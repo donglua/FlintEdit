@@ -155,6 +155,8 @@ pub struct TerminalPanel {
     /// 供下一帧 resize 推导与鼠标选区换算。
     bounds: Rc<StdCell<Option<Bounds<Pixels>>>>,
     selecting: bool,
+    /// 触控板精确滚动的像素余量累计（满一个 cell 高才滚动）。
+    scroll_remainder: f32,
     /// 上次 spawn 的工作目录，重启时复用（回车重启/手动重启）。
     last_cwd: Option<PathBuf>,
     /// 轮询任务只启动一次。
@@ -177,6 +179,7 @@ impl TerminalPanel {
             cell_h: 18.0,
             bounds: Rc::new(StdCell::new(None)),
             selecting: false,
+            scroll_remainder: 0.0,
             last_cwd: None,
             polling: false,
         }
@@ -231,7 +234,7 @@ impl TerminalPanel {
         let options = tty::Options {
             shell: Some(tty::Shell::new(program, vec!["-l".to_string()])),
             working_directory: cwd,
-            drain_on_exit: false,
+            drain_on_exit: true,
             env,
         };
         let window_size = WindowSize {
@@ -615,7 +618,7 @@ fn palette(colors: &theme::FlintEditColors) -> Palette {
     }
 }
 
-fn resolve_color(color: Color, palette: &Palette, _is_fg: bool) -> Hsla {
+fn resolve_color(color: Color, palette: &Palette) -> Hsla {
     match color {
         Color::Named(named) => match named {
             NamedColor::Foreground | NamedColor::BrightForeground | NamedColor::DimForeground => {
@@ -675,9 +678,18 @@ impl Render for TerminalPanel {
         let mono = theme::mono_font_family(cx);
         let font_size = theme::editor_font_size();
 
-        // 网格快照：锁内只做数据拷贝，渲染不持锁。
-        let mut rows: Vec<Vec<Run>> = Vec::new();
-        let mut cursor_pos: Option<(usize, usize)> = None;
+        // 网格快照：锁内只拷贝单元格原始数据（字符/颜色/标志/
+        // 选中/光标），颜色解析与 Run 合并在锁外做，避免重输出
+        // 时 UI 线程持锁拖慢 PTY IO 线程。
+        struct CellSnap {
+            ch: char,
+            fg: Color,
+            bg: Color,
+            flags: Flags,
+            selected: bool,
+            is_cursor: bool,
+        }
+        let mut snap_rows: Vec<Vec<CellSnap>> = Vec::new();
         if let Some(session) = &self.session {
             let term = session.term.lock();
             let content = term.renderable_content();
@@ -692,14 +704,37 @@ impl Render for TerminalPanel {
                 }
                 if current_row != Some(row) {
                     current_row = Some(row);
-                    rows.push(Vec::new());
+                    snap_rows.push(Vec::new());
                 }
                 let cell: &Cell = indexed.cell;
                 if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
                     continue;
                 }
-                let mut fg = resolve_color(cell.fg, &palette, true);
-                let mut bg = resolve_color(cell.bg, &palette, false);
+                let selected =
+                    selection.is_some_and(|range| point >= range.start && point <= range.end);
+                let is_cursor = content.cursor.point == point
+                    && content.mode.contains(TermMode::SHOW_CURSOR)
+                    && !self.exited;
+                snap_rows
+                    .last_mut()
+                    .expect("row pushed above")
+                    .push(CellSnap {
+                        ch: if cell.c == '\0' { ' ' } else { cell.c },
+                        fg: cell.fg,
+                        bg: cell.bg,
+                        flags: cell.flags,
+                        selected,
+                        is_cursor,
+                    });
+            }
+        }
+        // 锁外：颜色解析 + 同属性连续单元格合并为 Run。
+        let mut rows: Vec<Vec<Run>> = Vec::with_capacity(snap_rows.len());
+        for snap_row in snap_rows {
+            let mut row_runs: Vec<Run> = Vec::new();
+            for cell in snap_row {
+                let mut fg = resolve_color(cell.fg, &palette);
+                let mut bg = resolve_color(cell.bg, &palette);
                 if cell.flags.contains(Flags::INVERSE) {
                     std::mem::swap(&mut fg, &mut bg);
                 }
@@ -709,27 +744,19 @@ impl Render for TerminalPanel {
                 if cell.flags.contains(Flags::HIDDEN) {
                     fg = bg;
                 }
-                let selected =
-                    selection.is_some_and(|range| point >= range.start && point <= range.end);
-                if selected {
+                if cell.selected {
                     bg = colors.selection_bg;
                 }
-                let is_cursor = content.cursor.point == point
-                    && content.mode.contains(TermMode::SHOW_CURSOR)
-                    && !self.exited;
-                if is_cursor {
-                    cursor_pos = Some((row as usize, point.column.0));
+                if cell.is_cursor {
                     std::mem::swap(&mut fg, &mut bg);
                     if bg == palette.bg {
                         bg = palette.cursor;
                         fg = palette.bg;
                     }
                 }
-                let ch = if cell.c == '\0' { ' ' } else { cell.c };
                 let bold = cell.flags.contains(Flags::BOLD);
                 let italic = cell.flags.contains(Flags::ITALIC);
                 let underline = cell.flags.intersects(Flags::ALL_UNDERLINES);
-                let row_runs = rows.last_mut().expect("row pushed above");
                 match row_runs.last_mut() {
                     Some(run)
                         if run.fg == fg
@@ -738,10 +765,10 @@ impl Render for TerminalPanel {
                             && run.italic == italic
                             && run.underline == underline =>
                     {
-                        run.text.push(ch);
+                        run.text.push(cell.ch);
                     }
                     _ => row_runs.push(Run {
-                        text: ch.to_string(),
+                        text: cell.ch.to_string(),
                         fg,
                         bg,
                         bold,
@@ -750,8 +777,8 @@ impl Render for TerminalPanel {
                     }),
                 }
             }
+            rows.push(row_runs);
         }
-        let _ = cursor_pos;
 
         let title = self
             .title
@@ -912,7 +939,13 @@ impl Render for TerminalPanel {
                     let delta = match ev.delta {
                         ScrollDelta::Lines(lines) => lines.y as i32,
                         ScrollDelta::Pixels(pixels) => {
-                            (f32::from(pixels.y) / this.cell_h.max(1.0)) as i32
+                            // 累计像素余量：触控板单事件常小于一个
+                            // cell 高，逐事件截断会让慢速滑动无滚动。
+                            this.scroll_remainder += f32::from(pixels.y);
+                            let cell_h = this.cell_h.max(1.0);
+                            let lines = (this.scroll_remainder / cell_h) as i32;
+                            this.scroll_remainder -= lines as f32 * cell_h;
+                            lines
                         }
                     };
                     if delta != 0 {

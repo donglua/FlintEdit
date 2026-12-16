@@ -12,7 +12,6 @@
 //! 5. **Side-by-Side 与 Unified 一键切换**。
 //! 6. **F7 / Shift+F7 上下 Hunk 跳转**。
 
-use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -851,7 +850,7 @@ pub struct EditableDiff {
     edit_editor: Option<Entity<EditorState>>,
     /// 按路径保留的未保存编辑草稿：切文件或外部改动触发重载时
     /// 不丢草稿，切回该文件恢复编辑态。
-    saved_drafts: HashMap<String, String>,
+    saved_drafts: std::collections::VecDeque<(String, String)>,
     /// 200ms 防抖：停止输入后才重算 Diff（兼容无窗口单测）。
     ///
     /// 不逐键重算的理由很实际：每次重算要起一个 `git diff --no-index`
@@ -904,7 +903,7 @@ impl EditableDiff {
             edit_dirty: false,
             edit_draft: String::new(),
             edit_editor: None,
-            saved_drafts: HashMap::new(),
+            saved_drafts: std::collections::VecDeque::new(),
             edit_debounce: crate::state::Debounce::new(std::time::Duration::from_millis(200)),
             edit_seq: 0,
             last_recomputed_seq: 0,
@@ -941,8 +940,13 @@ impl EditableDiff {
         let same_path = !self.path.is_empty() && self.path == path;
         if !same_path && self.edit_dirty && !self.path.is_empty() {
             // 离开当前文件前把脏草稿按路径存下，切回时恢复。
+            // 上限 32 份，超出淘汰最旧，避免会话内无界增长。
+            self.saved_drafts.retain(|(path, _)| path != &self.path);
             self.saved_drafts
-                .insert(self.path.clone(), self.edit_draft.clone());
+                .push_back((self.path.clone(), self.edit_draft.clone()));
+            while self.saved_drafts.len() > 32 {
+                self.saved_drafts.pop_front();
+            }
         }
         self.path = path;
         self.unified_rows = flatten_unified(&rows);
@@ -954,7 +958,12 @@ impl EditableDiff {
             self.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
             self.edit_editor = None;
             self.edit_debounce = crate::state::Debounce::new(std::time::Duration::from_millis(200));
-            if let Some(draft) = self.saved_drafts.get(&self.path).cloned() {
+            if let Some(draft) = self
+                .saved_drafts
+                .iter()
+                .find(|(path, _)| path == &self.path)
+                .map(|(_, draft)| draft.clone())
+            {
                 // 切回有草稿的文件：恢复编辑态与草稿，不丢内容。
                 self.editing_right = true;
                 self.edit_dirty = true;
@@ -1086,7 +1095,7 @@ impl EditableDiff {
 
     /// 退出编辑模式，丢弃草稿（含按路径保留的那份）。
     pub fn exit_edit_mode(&mut self) {
-        self.saved_drafts.remove(&self.path);
+        self.saved_drafts.retain(|(path, _)| path != &self.path);
         self.editing_right = false;
         self.edit_dirty = false;
         self.edit_draft.clear();

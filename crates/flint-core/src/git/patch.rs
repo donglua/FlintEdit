@@ -94,6 +94,9 @@ pub fn select_by_file_lines(
                 l.new_lineno
                     .is_some_and(|n| selected_new_lines.contains(&n))
             });
+            // 边界强制为块级：块内任一选中即连带全部边界配对。
+            // 方向保守（多暂存、可再取消，无数据丢失）；一块内
+            // 多边界配对极罕见，过选是有意为之。
             let boundary_pairs: Vec<usize> = (0..pair_count)
                 .filter(|&k| deletes[k].no_newline || adds[k].no_newline)
                 .collect();
