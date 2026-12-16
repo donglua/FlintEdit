@@ -1739,6 +1739,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "notify",
+ "regex",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

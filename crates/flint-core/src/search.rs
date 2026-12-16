@@ -13,8 +13,9 @@
 //!    在「同一行多个匹配」的列号语义上要靠两条独立代码路径对齐。这里只保留
 //!    并行扫描一条路径：单个实现、单份语义，[`SearchEngine::search`] 的
 //!    每一次结果都可复现。
-//! 3. **匹配语义是纯字符串子串**（决策 #33）。`SearchQuery::is_regex` 是
-//!    预留字段，当前恒为 `false` 且不暴露 UI；日后接 regex 不必改结构体。
+//! 3. **匹配语义**：默认纯字符串子串；`is_regex` 时按正则匹配
+//!    （无效正则显式报错，绝不静默降级为子串）。全词匹配与
+//!    包含 / 排除 glob 在同一层判定，UI 只负责收集开关。
 
 use std::collections::BTreeSet;
 use std::io::Read;
@@ -64,15 +65,16 @@ pub struct SearchQuery {
     pub ext_filters: Vec<String>,
     /// 匹配条数上限。
     pub max_matches: usize,
-    /// 预留：是否按正则解释 `pattern`。
-    ///
-    /// 当前实现**尚不支持**，任何把它置为 `true` 的请求都会被
-    /// [`SearchEngine::search`] 以 [`crate::GitError::Unsupported`] 拒绝。
-    /// 保留字段而不是干脆删掉，是因为它参与 `PartialEq`，日后接入 regex
-    /// 时不必改结构体、调用点或序列化格式。
-    ///
-    /// 决策 #33 明确本轮不暴露 regex UI，因此正常路径上恒为 `false`。
+    /// 是否按正则解释 `pattern`。无效正则由
+    /// [`SearchEngine::search`] 以
+    /// [`crate::GitError::InvalidSearchPattern`] 拒绝。
     pub is_regex: bool,
+    /// 全词匹配：命中两侧不得是单词字符（字母 / 数字 / 下划线）。
+    pub whole_word: bool,
+    /// 包含 glob（如 `src/**/*.rs`、`*.toml`）；空表示不限。
+    pub include_globs: Vec<String>,
+    /// 排除 glob（如 `target/**`、`**/*.min.js`）；命中即跳过。
+    pub exclude_globs: Vec<String>,
 }
 
 impl SearchQuery {
@@ -84,6 +86,9 @@ impl SearchQuery {
             ext_filters: Vec::new(),
             max_matches: DEFAULT_MAX_MATCHES,
             is_regex: false,
+            whole_word: false,
+            include_globs: Vec::new(),
+            exclude_globs: Vec::new(),
         }
     }
 
@@ -107,6 +112,8 @@ pub struct SearchMatch {
     pub column: usize,
     /// 匹配长度（按字符计）。
     pub match_length: usize,
+    /// 匹配长度（按字节计，替换写回定位用）。
+    pub match_byte_length: usize,
     /// 该行文本，截断至 [`MAX_LINE_TEXT_CHARS`] 字符。
     pub line_text: String,
 }
@@ -299,12 +306,9 @@ impl SearchEngine {
         if query.is_empty() {
             return Ok(SearchResponse::default());
         }
-        // 显式拒绝而不是当成子串处理：静默降级会给出「看起来对但语义错」的结果。
-        if query.is_regex {
-            return Err(crate::GitError::Unsupported {
-                what: "SearchQuery::is_regex（正则搜索尚未实现，本轮仅支持子串匹配）".to_string(),
-            });
-        }
+        // 正则先编译再扫：语法错误立即报错，不让用户等一次全仓扫描
+        // 才发现模式写错，更不静默降级为子串。
+        let matcher = Matcher::build(query)?;
         let limit = if query.max_matches == 0 {
             DEFAULT_MAX_MATCHES
         } else {
@@ -314,6 +318,7 @@ impl SearchEngine {
         let candidates: Vec<&String> = files
             .iter()
             .filter(|p| ext_matches(p, &query.ext_filters))
+            .filter(|p| path_included(p, &query.include_globs, &query.exclude_globs))
             .collect();
         if candidates.is_empty() || cancel.is_cancelled() {
             return Ok(SearchResponse {
@@ -322,7 +327,6 @@ impl SearchEngine {
             });
         }
 
-        let matcher = Matcher::new(&query.pattern, query.case_sensitive);
         let worker_count = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4)
@@ -432,40 +436,199 @@ fn ext_matches(path: &str, ext_filters: &[String]) -> bool {
     })
 }
 
-/// 子串匹配器。
-///
-/// `needle_lower` 只在非大小写敏感时才填，避免敏感路径上白做一次 `to_lowercase`。
-struct Matcher {
-    needle: String,
-    needle_lower: String,
-    match_len: usize,
-    case_sensitive: bool,
-    ascii_only: bool,
+/// 路径是否通过包含 / 排除 glob。包含为空表示不限；
+/// 排除命中任意一条即跳过（排除优先于包含）。
+pub fn path_included(path: &str, include: &[String], exclude: &[String]) -> bool {
+    if exclude.iter().any(|g| glob_match(g, path)) {
+        return false;
+    }
+    include.is_empty() || include.iter().any(|g| glob_match(g, path))
+}
+
+/// 轻量 glob 匹配：`*` 匹配段内任意字符，`?` 匹配单个字符，
+/// `**` 匹配零个或多个路径段。无 `/` 的模式匹配任意深度的
+/// 文件名（如 `*.rs`）。
+pub fn glob_match(pattern: &str, path: &str) -> bool {
+    let pattern = pattern.trim().trim_start_matches("./");
+    if pattern.is_empty() {
+        return false;
+    }
+    if !pattern.contains('/') {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        return segment_match(pattern, name);
+    }
+    let pat: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
+    let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    glob_segments(&pat, &segs)
+}
+
+fn glob_segments(pat: &[&str], segs: &[&str]) -> bool {
+    match pat.split_first() {
+        None => segs.is_empty(),
+        Some((&"**", rest)) => {
+            // `**` 吃掉 0..=n 段；模式以 `**` 结尾时其余全部命中。
+            (0..=segs.len()).any(|skip| glob_segments(rest, &segs[skip..]))
+        }
+        Some((head, rest)) => match segs.split_first() {
+            Some((seg, tail)) => segment_match(head, seg) && glob_segments(rest, tail),
+            None => false,
+        },
+    }
+}
+
+/// 单段 fnmatch：`*` 任意长、`?` 单字符，其余字面比较。
+fn segment_match(pattern: &str, text: &str) -> bool {
+    let pat: Vec<char> = pattern.chars().collect();
+    let txt: Vec<char> = text.chars().collect();
+    // 经典双指针 + 星号回溯，避免递归指数爆炸。
+    let (mut p, mut t) = (0usize, 0usize);
+    let (mut star, mut retry) = (None::<usize>, 0usize);
+    while t < txt.len() {
+        if p < pat.len() && (pat[p] == '?' || pat[p] == txt[t]) {
+            p += 1;
+            t += 1;
+        } else if p < pat.len() && pat[p] == '*' {
+            star = Some(p);
+            retry = t;
+            p += 1;
+        } else if let Some(sp) = star {
+            p = sp + 1;
+            retry += 1;
+            t = retry;
+        } else {
+            return false;
+        }
+    }
+    while p < pat.len() && pat[p] == '*' {
+        p += 1;
+    }
+    p == pat.len()
+}
+
+/// 单词字符：字母 / 数字 / 下划线（Unicode 口径）。
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// 命中区间 `[start, end)`（字节）是否满足全词边界。
+pub fn is_whole_word(line: &str, start: usize, end: usize) -> bool {
+    let before_ok = line[..start]
+        .chars()
+        .next_back()
+        .is_none_or(|c| !is_word_char(c));
+    let after_ok = line[end..].chars().next().is_none_or(|c| !is_word_char(c));
+    before_ok && after_ok
+}
+
+/// 匹配器：子串（含大小写与 ASCII 快路径）或正则。
+enum Matcher {
+    Substring {
+        needle: String,
+        needle_lower: String,
+        case_sensitive: bool,
+        ascii_only: bool,
+        whole_word: bool,
+    },
+    Regex(regex::Regex),
 }
 
 impl Matcher {
-    fn new(needle: &str, case_sensitive: bool) -> Self {
-        let needle_lower = if case_sensitive {
+    fn build(query: &SearchQuery) -> Result<Self> {
+        if query.is_regex {
+            // 全词正则用 \b 包裹；模式以非单词字符开头时
+            // \b 语义由正则引擎按 Unicode 边界判定。
+            let pattern = if query.whole_word {
+                format!(r"\b(?:{})\b", query.pattern)
+            } else {
+                query.pattern.clone()
+            };
+            return regex::RegexBuilder::new(&pattern)
+                .case_insensitive(!query.case_sensitive)
+                .build()
+                .map(Matcher::Regex)
+                .map_err(|e| crate::GitError::InvalidSearchPattern {
+                    message: e.to_string(),
+                });
+        }
+        let needle_lower = if query.case_sensitive {
             String::new()
         } else {
-            needle.to_lowercase()
+            query.pattern.to_lowercase()
         };
-        let match_len = if case_sensitive {
-            needle.chars().count()
-        } else {
-            needle_lower.chars().count()
-        };
-        Self {
-            needle: needle.to_string(),
-            ascii_only: needle.is_ascii() && needle_lower.is_ascii(),
+        Ok(Matcher::Substring {
+            ascii_only: query.pattern.is_ascii() && needle_lower.is_ascii(),
+            needle: query.pattern.clone(),
             needle_lower,
-            match_len,
-            case_sensitive,
+            case_sensitive: query.case_sensitive,
+            whole_word: query.whole_word,
+        })
+    }
+
+    /// 一行内的全部命中：`(字节列, 字节长)`，按列升序、不重叠。
+    fn find_in_line(&self, line: &str) -> Vec<(usize, usize)> {
+        match self {
+            Matcher::Regex(re) => re
+                .find_iter(line)
+                .filter(|m| m.end() > m.start())
+                .map(|m| (m.start(), m.end() - m.start()))
+                .collect(),
+            Matcher::Substring {
+                needle,
+                needle_lower,
+                case_sensitive,
+                ascii_only,
+                whole_word,
+            } => {
+                let mut hits: Vec<(usize, usize)> = Vec::new();
+                if *case_sensitive {
+                    hits.extend(
+                        line.match_indices(needle.as_str())
+                            .map(|(i, m)| (i, m.len())),
+                    );
+                } else if *ascii_only && line.is_ascii() {
+                    // ASCII 快路径：字节级大小写无关比较，避免每行
+                    // 分配小写副本；全仓扫描时这是主要热点。
+                    let n = needle_lower.as_bytes();
+                    let hay = line.as_bytes();
+                    let mut i = 0usize;
+                    while i + n.len() <= hay.len() {
+                        if hay[i..i + n.len()].eq_ignore_ascii_case(n) {
+                            hits.push((i, n.len()));
+                            i += n.len();
+                        } else {
+                            i += 1;
+                        }
+                    }
+                } else {
+                    // 非 ASCII：小写可能改变字节长度（如 `İ`），
+                    // 列号必须映射回原行，按字符序号定位。
+                    let lower = line.to_lowercase();
+                    for (byte_idx, m) in lower.match_indices(needle_lower.as_str()) {
+                        let offset = lower[..byte_idx].chars().count();
+                        let column = line
+                            .char_indices()
+                            .nth(offset)
+                            .map(|(b, _)| b)
+                            .unwrap_or(line.len());
+                        let char_len = m.chars().count();
+                        let byte_len = line[column..]
+                            .char_indices()
+                            .nth(char_len)
+                            .map(|(b, _)| b)
+                            .unwrap_or(line.len() - column);
+                        hits.push((column, byte_len));
+                    }
+                }
+                if *whole_word {
+                    hits.retain(|(start, len)| is_whole_word(line, *start, start + len));
+                }
+                hits
+            }
         }
     }
 }
 
-/// 在文件内容里扫一行一行地找，命中即追加到 `out`。
+/// 在文件内容里逐行查找，命中即追加到 `out`。
 ///
 /// 返回 `true` 表示已经到达 `limit`，调用方应停止读这个文件的后续行。
 fn scan_hits(
@@ -476,73 +639,24 @@ fn scan_hits(
     limit: usize,
 ) -> bool {
     for (idx, raw_line) in content.lines().enumerate() {
-        let mut line_text_cache: Option<String> = None;
-        // CRLF 文件里 `lines()` 已去掉 `\r`，但 `column` 是按去 `\r` 后的
-        // 字符串算的，与编辑器列号一致。
+        // CRLF 文件里 `lines()` 已去掉 `\r`，列号与编辑器一致。
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-
-        if matcher.case_sensitive {
-            for (byte_idx, _) in line.match_indices(&matcher.needle) {
-                let preview = line_text_cache.get_or_insert_with(|| truncate_line(line));
-                out.push(SearchMatch {
-                    path: rel_path.to_string(),
-                    line_number: idx + 1,
-                    column: byte_idx,
-                    match_length: matcher.match_len,
-                    line_text: preview.clone(),
-                });
-                if out.len() >= limit {
-                    return true;
-                }
-            }
-        } else if matcher.ascii_only && line.is_ascii() {
-            // ASCII 快路径：直接在字节上做大小写无关比较，避免为每行
-            // 分配一个小写副本。全仓扫描时这是主要热点。
-            let needle = matcher.needle_lower.as_bytes();
-            let hay = line.as_bytes();
-            let mut i = 0usize;
-            while i + needle.len() <= hay.len() {
-                if hay[i..i + needle.len()].eq_ignore_ascii_case(needle) {
-                    let preview = line_text_cache.get_or_insert_with(|| truncate_line(line));
-                    out.push(SearchMatch {
-                        path: rel_path.to_string(),
-                        line_number: idx + 1,
-                        column: i,
-                        match_length: matcher.match_len,
-                        line_text: preview.clone(),
-                    });
-                    if out.len() >= limit {
-                        return true;
-                    }
-                    i += needle.len();
-                } else {
-                    i += 1;
-                }
-            }
-        } else {
-            // 非 ASCII：必须走 `to_lowercase`。注意 `column` 仍按**原行**
-            // 的字节偏移给出，所以这里用原行的小写副本长度去定位是不行的
-            // —— 小写可能改变字节长度（如 `İ`）。因此逐字符比较。
-            let lower = line.to_lowercase();
-            for (byte_idx, _) in lower.match_indices(&matcher.needle_lower) {
-                // `lower[..byte_idx]` 里有多少字符，原行就跳到第几个字符。
-                let offset = lower[..byte_idx].chars().count();
-                let column = line
-                    .char_indices()
-                    .nth(offset)
-                    .map(|(b, _)| b)
-                    .unwrap_or(line.len());
-                let preview = line_text_cache.get_or_insert_with(|| truncate_line(line));
-                out.push(SearchMatch {
-                    path: rel_path.to_string(),
-                    line_number: idx + 1,
-                    column,
-                    match_length: matcher.match_len,
-                    line_text: preview.clone(),
-                });
-                if out.len() >= limit {
-                    return true;
-                }
+        let hits = matcher.find_in_line(line);
+        if hits.is_empty() {
+            continue;
+        }
+        let preview = truncate_line(line);
+        for (column, byte_len) in hits {
+            out.push(SearchMatch {
+                path: rel_path.to_string(),
+                line_number: idx + 1,
+                column,
+                match_length: line[column..column + byte_len].chars().count(),
+                match_byte_length: byte_len,
+                line_text: preview.clone(),
+            });
+            if out.len() >= limit {
+                return true;
             }
         }
     }
@@ -962,24 +1076,70 @@ mod tests {
         assert_eq!(res.matches[0].line_text, "needle", "不应残留 \\r");
     }
 
-    /// `is_regex` 是预留字段，必须显式拒绝而不是静默按子串处理。
-    ///
-    /// 静默降级会让用户以为自己在按正则搜索，实际拿到子串结果——
-    /// 「看起来成功但语义错」比直接失败危险得多。
+    /// 无效正则必须显式报错，绝不静默按子串处理。
     #[test]
-    fn regex_query_is_rejected_not_silently_degraded() {
-        let dir = TempDir::new("regex");
+    fn invalid_regex_is_rejected_not_silently_degraded() {
+        let dir = TempDir::new("regex_bad");
         dir.write("a.rs", "needle\n");
-        let mut q = SearchQuery::new("ne+dle");
+        let mut q = SearchQuery::new("ne+dle(");
         q.is_regex = true;
-
         let err = engine(&dir)
             .search(&q, &CancelToken::new())
-            .expect_err("regex 请求必须报错");
+            .expect_err("无效正则必须报错");
         assert!(
-            matches!(err, crate::GitError::Unsupported { .. }),
-            "应为 Unsupported，实际 {err:?}"
+            matches!(err, crate::GitError::InvalidSearchPattern { .. }),
+            "应为 InvalidSearchPattern，实际 {err:?}"
         );
+    }
+
+    #[test]
+    fn regex_search_reports_variable_match_lengths() {
+        let dir = TempDir::new("regex_ok");
+        dir.write("a.rs", "id=42 and id=7\nID=100\n");
+        let mut q = SearchQuery::new(r"id=\d+");
+        q.is_regex = true;
+        let res = engine(&dir).search(&q, &CancelToken::new()).unwrap();
+        assert_eq!(res.matches.len(), 3, "默认大小写不敏感");
+        assert_eq!(res.matches[0].match_byte_length, 5);
+        assert_eq!(res.matches[1].column, 10);
+        q.case_sensitive = true;
+        let res = engine(&dir).search(&q, &CancelToken::new()).unwrap();
+        assert_eq!(res.matches.len(), 2);
+    }
+
+    #[test]
+    fn whole_word_excludes_embedded_matches() {
+        let dir = TempDir::new("whole");
+        dir.write("a.rs", "search searching research search.\n");
+        let mut q = SearchQuery::new("search");
+        q.whole_word = true;
+        let res = engine(&dir).search(&q, &CancelToken::new()).unwrap();
+        assert_eq!(res.matches.len(), 2);
+        assert_eq!(res.matches[0].column, 0);
+        assert!(is_whole_word("a search b", 2, 8));
+        assert!(!is_whole_word("searching", 0, 6));
+        assert!(!is_whole_word("my_search", 3, 9), "下划线是单词字符");
+    }
+
+    #[test]
+    fn include_and_exclude_globs_filter_paths() {
+        let dir = TempDir::new("glob");
+        dir.write("src/a.rs", "needle\n");
+        dir.write("src/b.ts", "needle\n");
+        dir.write("target/c.rs", "needle\n");
+        dir.write("docs/d.md", "needle\n");
+        let mut q = SearchQuery::new("needle");
+        q.include_globs = vec!["src/**".into()];
+        let res = engine(&dir).search(&q, &CancelToken::new()).unwrap();
+        assert_eq!(res.matches.len(), 2);
+        q.include_globs.clear();
+        q.exclude_globs = vec!["target/**".into(), "*.md".into()];
+        let res = engine(&dir).search(&q, &CancelToken::new()).unwrap();
+        assert_eq!(res.matches.len(), 2);
+        assert!(glob_match("**/*.rs", "a/b/c.rs"));
+        assert!(glob_match("*.rs", "a/b/c.rs"), "无斜杠模式匹配文件名");
+        assert!(!glob_match("src/*.rs", "src/sub/c.rs"));
+        assert!(glob_match("src/**/c.rs", "src/c.rs"), "** 可吃零段");
     }
 
     #[test]

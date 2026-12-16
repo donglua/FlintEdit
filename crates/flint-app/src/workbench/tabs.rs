@@ -2834,6 +2834,27 @@ impl TabHost {
         self.tabs.active_tab().map(|t| t.path.clone())
     }
 
+    /// 活动编辑器的单行选区文本（全局搜索预填用）。
+    /// 多行选区或无选区返回 `None`。
+    pub fn selected_text(&self, cx: &App) -> Option<String> {
+        if self.showing_diff {
+            return None;
+        }
+        let editor = self.tabs.active_tab()?.editor.as_ref()?;
+        let state = editor.read(cx);
+        let range = state.selected_range();
+        if range.is_empty() {
+            return None;
+        }
+        let text = state.value().to_string();
+        let selected = text.get(range)?.trim().to_string();
+        if selected.is_empty() || selected.contains('\n') {
+            None
+        } else {
+            Some(selected)
+        }
+    }
+
     /// 活动编辑器的光标位置（1-based 行/列 + 选区数量）；
     /// 无活动编辑器时为 `None`。
     pub fn active_cursor_position(&self, cx: &App) -> Option<(usize, usize, usize)> {

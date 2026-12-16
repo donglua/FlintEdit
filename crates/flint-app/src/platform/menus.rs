@@ -158,6 +158,10 @@ pub mod app_actions {
             RecentFiles,
             /// 跳转到光标处符号的定义（F12 / Cmd+Click）。
             GotoDefinition,
+            /// 跳到钉住的搜索结果的下一个匹配（F3）。
+            NextFindMatch,
+            /// 跳到钉住的搜索结果的上一个匹配（Shift+F3）。
+            PrevFindMatch,
         ]
     );
 
@@ -335,6 +339,8 @@ pub fn install(cx: &mut App) {
         MenuItem::action(tr("Quick Open…", "快速打开…"), QuickOpen),
         MenuItem::action(tr("Command Palette…", "命令面板…"), OpenCommandPalette),
         MenuItem::action(tr("Find in Files…", "在文件中查找…"), FindInFiles),
+        MenuItem::action(tr("Find Next Match", "下一个匹配"), NextFindMatch),
+        MenuItem::action(tr("Find Previous Match", "上一个匹配"), PrevFindMatch),
         MenuItem::action(tr("Recent Files…", "最近打开的文件…"), RecentFiles),
         MenuItem::separator(),
         MenuItem::action(tr("Go to Definition", "跳转到定义"), GotoDefinition),

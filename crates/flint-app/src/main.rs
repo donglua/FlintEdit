@@ -1018,6 +1018,8 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         // `Cmd+Shift+F` 从 `Fetch` 手里接管（决策 #6）；`Fetch` 已让位到
         // `FETCH_MOD`（`Cmd+Shift+Alt+F`），因此这里不再冲突。
         KeyBinding::new(k(MS, "f"), FindInFiles, None),
+        KeyBinding::new("f3", NextFindMatch, None),
+        KeyBinding::new("shift-f3", PrevFindMatch, None),
         KeyBinding::new(k(M, "e"), RecentFiles, None),
         // F12 无修饰键，两平台一致。
         KeyBinding::new("f12", GotoDefinition, None),

@@ -33,7 +33,9 @@ use crate::workbench::file_ops_dialog::{FileOpsDialog, FileOpsEvent};
 use crate::workbench::file_tree::{
     is_at_or_under, parent_rel, remap_prefix, FileTreeEvent, FileTreePanel,
 };
-use crate::workbench::find_in_files::{FindInFilesEvent, FindInFilesPanel};
+use crate::workbench::find_in_files::{
+    FindInFilesEvent, FindInFilesPanel, FindResultsEvent, FindResultsPanel,
+};
 use crate::workbench::nav_rail::{NavRailItem, WorkspaceMode, NAV_RAIL_WIDTH_PX};
 use crate::workbench::push_dialog::{PushDialog as PushDialogModal, PushDialogEvent};
 use crate::workbench::quick_open::{QuickOpen as QuickOpenModal, QuickOpenEvent};
@@ -107,6 +109,7 @@ enum OverlayKind {
     Definition,
     Settings,
     FileOps,
+    FindInFiles,
 }
 
 /// 顶部栏右侧同步动作。
@@ -165,8 +168,10 @@ pub struct Workbench {
     pub push_dialog: Option<Entity<PushDialogModal>>,
     /// 最近文件弹窗（Cmd+E），与 QuickOpen 同构的顶层 overlay。
     pub recent_files: Option<Entity<RecentFilesModal>>,
-    /// 全局搜索面板（Cmd+Shift+F）。**dock 内面板**，不是 overlay（决策 #34）。
+    /// 全局搜索模态框（Cmd+Shift+F）。居中 overlay，不再整屏盖编辑器。
     pub find_in_files: Option<Entity<FindInFilesPanel>>,
+    /// 底部 Find 工具窗：模态框 Enter 后钉住的一批结果，可逐条遍历。
+    pub find_results: Option<Entity<FindResultsPanel>>,
     /// 符号索引持有者（F12 / Cmd+Click）。随仓库切换重建。
     pub symbols_host: Option<crate::symbols_host::SymbolsHost>,
     /// 是否已挂上后台轮询，等待符号索引构建完成。
@@ -267,14 +272,13 @@ impl Drop for Workbench {
 /// 中心区域当前挂载的面板种类。
 ///
 /// 中心与左栏一样是**单面板组**：编辑器 / 拓扑图 / 合并解决器 / 全局
-/// 搜索互斥挂载，切换时整体替换（`show_center_panel`），而不是同组
+/// 互斥挂载，切换时整体替换（`show_center_panel`），而不是同组
 /// 多面板靠 Dock 分组条切换——分组条正是效果图里不存在的那一层 tab。
 /// Diff 已经是 TabHost 里的一页，不在这里出现。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CenterKind {
     Editor,
     Merge,
-    FindInFiles,
 }
 
 /// 底栏抽屉内容：命令日志（Ctrl+J）与 Git Log 拓扑图（NavRail Log）
@@ -284,6 +288,7 @@ enum BottomKind {
     CommandLog,
     Graph,
     Terminal,
+    Find,
 }
 
 /// 终端抽屉默认高度：容纳约 12 行网格 + 面板头，可拖拽调整。
@@ -291,6 +296,9 @@ pub const TERMINAL_DRAWER_HEIGHT: Pixels = px(260.);
 
 /// Git Log 抽屉高度：要同时容纳拓扑行与右侧详情。
 pub const GRAPH_DRAWER_HEIGHT: Pixels = px(340.);
+
+/// Find 工具窗抽屉高度：容纳约 9 行分组结果。
+pub const FIND_DRAWER_HEIGHT: Pixels = px(260.);
 
 /// 单面板组切换是否需要重建布局：目标与当前不同、或调用方强制
 /// （模式切换后左栏必须回到文件树，哪怕当前显示的已经是文件树，
@@ -372,6 +380,7 @@ impl Workbench {
             push_dialog: None,
             recent_files: None,
             find_in_files: None,
+            find_results: None,
             symbols_host: None,
             symbols_polling: false,
             symbols_poll_task: None,
@@ -2182,6 +2191,9 @@ impl Workbench {
         if let Some(entity) = &self.find_in_files {
             notify(entity, cx);
         }
+        if let Some(entity) = &self.find_results {
+            notify(entity, cx);
+        }
         if let Some(entity) = &self.definition_picker {
             notify(entity, cx);
         }
@@ -2407,6 +2419,7 @@ impl Workbench {
         close!(OverlayKind::Definition, definition_picker);
         close!(OverlayKind::Settings, settings_modal);
         close!(OverlayKind::FileOps, file_ops_dialog);
+        close!(OverlayKind::FindInFiles, find_in_files);
         self.close_dropdown_menus(cx);
     }
 
@@ -2430,6 +2443,7 @@ impl Workbench {
                 }
             };
         }
+        dismiss!(find_in_files);
         dismiss!(file_ops_dialog);
         dismiss!(settings_modal);
         dismiss!(definition_picker);
@@ -2501,17 +2515,7 @@ impl Workbench {
             return true;
         }
         let tab_host = self.tab_host.clone();
-        if tab_host.update(cx, |host, cx| host.close_diff_scope_menu(cx)) {
-            return true;
-        }
-        // 全局搜索是中心面板而非浮层；焦点不在面板内时 Esc 同样回编辑器。
-        if self.center_shown == CenterKind::FindInFiles {
-            self.show_editor(window, cx);
-            window.focus(&self.focus, cx);
-            cx.notify();
-            return true;
-        }
-        false
+        tab_host.update(cx, |host, cx| host.close_diff_scope_menu(cx))
     }
 
     /// 点击浮层外部时关闭小型下拉（项目菜单 / 提交历史 /
@@ -2564,11 +2568,11 @@ impl Workbench {
         });
     }
 
-    /// 构造并挂载全局搜索面板（`Cmd+Shift+F`）。
+    /// 构造全局搜索模态框（`Cmd+Shift+F`）。
     ///
-    /// 与 `ensure_quick_open` 的差别在于它是中心单面板（打开时替换
-    /// 编辑器，见 `show_center_panel`）：决策 #34 把它定为 dock 内面板而不是 overlay —— 全局搜索是「边看结果边跳」的
-    /// 工作流，做成 overlay 会在每次跳转后立刻关掉，用户得反复重敲查询。
+    /// 居中大模态框：左侧分组结果、右侧上下文预览；Enter 打开
+    /// 文件并把整批结果钉到底部 Find 工具窗逐条遍历，不再整屏
+    /// 盖住编辑器。
     fn ensure_find_in_files(
         &mut self,
         window: &mut Window,
@@ -2582,19 +2586,30 @@ impl Workbench {
         cx.subscribe_in(
             &panel,
             window,
-            |this, _, event: &FindInFilesEvent, window, cx| match event {
+            |this, panel, event: &FindInFilesEvent, window, cx| match event {
                 FindInFilesEvent::OpenMatch {
                     path,
                     line_number,
                     column,
+                    matches,
+                    active_index,
+                    query,
                 } => {
+                    panel.update(cx, |p, cx| {
+                        p.hide();
+                        cx.notify();
+                    });
+                    this.nav_rail_active = this.left_shown;
+                    let results = this.ensure_find_results(window, cx);
+                    results.update(cx, |r, cx| {
+                        r.pin(query.clone(), matches.clone(), *active_index, cx);
+                    });
+                    this.show_bottom_find(results, window, cx);
                     this.open_editor_at(path.clone(), *line_number, *column, window, cx);
+                    cx.notify();
                 }
                 FindInFilesEvent::Dismiss => {
-                    // Esc 关闭搜索回编辑器，焦点落回工作台根节点，
-                    // 全局快捷键（挂在根节点上靠冒泡分发）继续可用。
-                    this.show_editor(window, cx);
-                    window.focus(&this.focus, cx);
+                    this.nav_rail_active = this.left_shown;
                     cx.notify();
                 }
             },
@@ -2605,33 +2620,99 @@ impl Workbench {
         panel
     }
 
-    /// 打开全局搜索面板并聚焦输入框。
+    /// 构造底部 Find 工具窗（钉住的搜索结果）。
+    fn ensure_find_results(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<FindResultsPanel> {
+        if let Some(existing) = &self.find_results {
+            return existing.clone();
+        }
+        let panel = cx.new(FindResultsPanel::new);
+        cx.subscribe_in(
+            &panel,
+            window,
+            |this, _, event: &FindResultsEvent, window, cx| match event {
+                FindResultsEvent::OpenMatch {
+                    path,
+                    line_number,
+                    column,
+                } => {
+                    this.open_editor_at(path.clone(), *line_number, *column, window, cx);
+                }
+                FindResultsEvent::Close => {
+                    this.close_bottom_drawer(window, cx);
+                }
+            },
+        )
+        .detach();
+        self.find_results = Some(panel.clone());
+        panel
+    }
+
+    /// 把 Find 工具窗挂进底部抽屉（不抢编辑器焦点）。
+    fn show_bottom_find(
+        &mut self,
+        panel: Entity<FindResultsPanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dock_area.update(cx, |area, cx| {
+            area.set_dock(
+                DockPlacement::Bottom,
+                DockLayout::tabs()
+                    .panel_view(Arc::new(PanelHandle::new(panel)), cx)
+                    .active_index(0),
+                window,
+                cx,
+            );
+            area.set_dock_size(DockPlacement::Bottom, FIND_DRAWER_HEIGHT, window, cx);
+        });
+        self.bottom_open = true;
+        self.bottom_kind = BottomKind::Find;
+        cx.notify();
+    }
+
+    /// F3 / Shift+F3：遍历钉住的搜索结果。
+    fn step_find_match(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = self.find_results.clone() else {
+            return;
+        };
+        if panel.read(cx).is_empty() {
+            return;
+        }
+        if !(self.bottom_open && self.bottom_kind == BottomKind::Find) {
+            self.show_bottom_find(panel.clone(), window, cx);
+        }
+        let next = panel.update(cx, |p, cx| p.step(delta, cx));
+        if let Some(m) = next {
+            self.open_editor_at(m.path, m.line_number, m.column, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// 打开全局搜索模态框：选中词预填、聚焦查询框。
     fn open_find_in_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlays_except(OverlayKind::FindInFiles, window, cx);
         self.nav_rail_active = NavRailItem::Search;
         let panel = self.ensure_find_in_files(window, cx);
         // 仓库可能刚切换：每次都重新对齐，保证搜的是当前仓库。
         let root = self.repo_store.read(cx).root().map(|p| p.to_path_buf());
+        let prefill = self.tab_host.read(cx).selected_text(cx);
         panel.update(cx, |p, cx| {
             p.attach_repo(root, cx);
+            p.show_and_focus(prefill, window, cx);
         });
-        self.show_center_panel(CenterKind::FindInFiles, panel.clone(), window, cx);
-        // 选中面板后必须把焦点送到输入框：`Cmd+Shift+F` 的意图就是马上打字，
-        // 焦点留在面板容器上时第一下按键会丢。
-        panel.update(cx, |p, cx| {
-            p.focus_input(window, cx);
-        });
-        // 首次打开时面板与编辑器在同一帧内互换挂载：编辑器（原焦点
-        // 持有者）卸载可能把刚送到输入框的焦点一并清掉，实机表现为
-        // 第一次打开后打字不进查询框、要再按一次快捷键才正常
-        // （审计「全局搜索焦点敏感」）。挂载完成后再重申一次焦点；
-        // 若用户已切走（Esc/点文件），center_shown 守卫保证不抢焦点。
+        // 模态刚挂载时编辑器卸载/焦点兜底可能清掉输入框焦点，
+        // 挂载完成后再重申一次；已关闭时守卫保证不抢焦点。
         let panel_for_refocus = panel.clone();
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(50))
                 .await;
-            let _ = this.update_in(cx, |wb, window, cx| {
-                if wb.center_shown == CenterKind::FindInFiles {
+            let _ = this.update_in(cx, |_wb, window, cx| {
+                if panel_for_refocus.read(cx).open {
                     panel_for_refocus.update(cx, |p, cx| {
                         p.focus_input(window, cx);
                     });
@@ -4050,11 +4131,16 @@ impl Workbench {
                 self.show_left_panel(NavRailItem::Stash, stash, false, window, cx);
             }
             NavRailItem::Search => {
-                // 中心面板已开着搜索时再点一次关闭回编辑器，
-                // 高亮回到左栏面板（与 Git Log 抽屉同一语义）。
-                if self.center_shown == CenterKind::FindInFiles {
-                    self.show_editor(window, cx);
-                    window.focus(&self.focus, cx);
+                // 模态已开时再点一次关闭，高亮回到左栏面板。
+                let is_open = self.find_in_files.as_ref().is_some_and(|p| p.read(cx).open);
+                if is_open {
+                    if let Some(panel) = self.find_in_files.clone() {
+                        panel.update(cx, |p, cx| {
+                            p.hide_and_restore(window, cx);
+                            cx.notify();
+                        });
+                    }
+                    self.nav_rail_active = self.left_shown;
                 } else {
                     self.open_find_in_files(window, cx);
                 }
@@ -5224,6 +5310,12 @@ impl Render for Workbench {
             .on_action(cx.listener(|this, _: &FindInFiles, window, cx| {
                 this.open_find_in_files(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &NextFindMatch, window, cx| {
+                this.step_find_match(1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PrevFindMatch, window, cx| {
+                this.step_find_match(-1, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &RecentFiles, window, cx| {
                 this.open_recent_files(window, cx);
             }))
@@ -5806,6 +5898,10 @@ impl Render for Workbench {
                 .clone()
                 .filter(|m| m.read(cx).open)
                 .map(Modal::CommandPalette),
+            self.find_in_files
+                .clone()
+                .filter(|m| m.read(cx).open)
+                .map(Modal::FindInFiles),
         ]
         .into_iter()
         .flatten()
@@ -5843,6 +5939,8 @@ enum Modal {
     FileOps(Entity<FileOpsDialog>),
     /// 命令面板（Cmd/Ctrl+Shift+P）。
     CommandPalette(Entity<CommandPaletteModal>),
+    /// 全局搜索模态框（Cmd/Ctrl+Shift+F）。
+    FindInFiles(Entity<FindInFilesPanel>),
 }
 
 impl Modal {
@@ -5866,6 +5964,7 @@ impl Modal {
             Modal::Settings(e) => dismiss!(e),
             Modal::FileOps(e) => dismiss!(e),
             Modal::CommandPalette(e) => dismiss!(e),
+            Modal::FindInFiles(e) => dismiss!(e),
         }
     }
 
@@ -5891,6 +5990,7 @@ impl Modal {
                 e.clone().into_any_element(),
                 false,
             ),
+            Modal::FindInFiles(e) => ("find-in-files-backdrop", e.clone().into_any_element(), true),
         };
         // 遮罩是卡片的兄弟节点而非父节点：卡片 `occlude` 后点击卡片
         // 不会命中遮罩，点击卡片之外才关闭。遮罩盖满窗口也阻断了
@@ -6162,7 +6262,6 @@ mod tests {
     #[test]
     fn close_tab_returns_to_editor_for_center_panels() {
         assert!(close_tab_returns_to_editor(CenterKind::Merge));
-        assert!(close_tab_returns_to_editor(CenterKind::FindInFiles));
         assert!(!close_tab_returns_to_editor(CenterKind::Editor));
     }
 

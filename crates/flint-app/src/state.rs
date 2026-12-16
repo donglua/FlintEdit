@@ -3201,6 +3201,7 @@ pub fn humanize_error(err: &flint_core::GitError) -> String {
         }
         // 明确区分「不支持」与「执行失败」：后者用户重试有用，前者重试永远无用。
         E::Unsupported { what } => format!("不支持的操作：{what}"),
+        E::InvalidSearchPattern { message } => format!("搜索表达式无效：{message}"),
         E::Io(e) => format!("I/O 失败：{e}"),
         E::InvalidUtf8(e) => format!("输出不是合法 UTF-8：{e}"),
         E::CommandFailed { code, stderr } => {

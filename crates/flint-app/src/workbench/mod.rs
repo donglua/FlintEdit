@@ -67,7 +67,7 @@ pub use definition_picker::{DefinitionPicker, DefinitionPickerEvent};
 pub use dialog_shell as dialog;
 pub use dock::{Workbench, WorkbenchEvent};
 pub use file_tree::FileTreePanel;
-pub use find_in_files::{FindInFilesEvent, FindInFilesPanel};
+pub use find_in_files::{FindInFilesEvent, FindInFilesPanel, FindResultsEvent, FindResultsPanel};
 pub use markdown_preview::MdMode;
 pub use nav_rail::{NavRailItem, WorkspaceMode, NAV_RAIL_WIDTH_PX};
 pub use quick_open::QuickOpen;
