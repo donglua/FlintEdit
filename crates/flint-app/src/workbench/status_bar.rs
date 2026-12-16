@@ -64,6 +64,8 @@ impl EncodingOption {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StatusBarEvent {
     OpenBottomBar,
+    /// 开关底部终端抽屉（状态栏终端图标按钮）。
+    ToggleTerminal,
     UndoDiscard,
     ToggleLineEnding,
     /// Reopen：按指定编码重新解码当前文件，**不改磁盘**。
@@ -139,6 +141,8 @@ pub struct StatusBar {
     /// 这个状态必须存在实体上而不是局部变量：确认按钮与取消按钮分布在
     /// 两次独立的 render 之间，没有它就无法表达「正在等用户确认」。
     pub pending_convert: Option<EncodingChoice>,
+    /// 终端抽屉是否展开（由工作台每帧同步，驱动图标激活态）。
+    pub terminal_open: bool,
 }
 
 impl StatusBar {
@@ -158,6 +162,7 @@ impl StatusBar {
             active_file: None,
             encoding_menu_open: false,
             pending_convert: None,
+            terminal_open: false,
         }
     }
 
@@ -346,6 +351,45 @@ impl Render for StatusBar {
         }
 
         let mut right = div().flex().flex_row().items_center().gap_3();
+
+        // 终端入口：图标按钮开关底部终端抽屉，与 View 菜单项、
+        // Ctrl+` 共用同一动作；展开时激活底色，Tooltip 带快捷键。
+        right = right.child(
+            attach_tooltip(
+                div().id("statusbar-terminal"),
+                tooltip_label(tr("Terminal", "终端"), Some("Ctrl+`")),
+            )
+            .px_2()
+            .py(px(2.))
+            .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(if self.terminal_open {
+                colors.selection_bg
+            } else {
+                colors.chrome_bg
+            })
+            .hover(|style| style.bg(colors.surface_hover))
+            .text_color(if self.terminal_open {
+                colors.accent_text
+            } else {
+                colors.text_muted
+            })
+            .child(
+                div()
+                    .w(px(14.))
+                    .h(px(14.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(FlintIconName::Terminal)),
+            )
+            .on_click(cx.listener(|_, _, _, cx| {
+                cx.emit(StatusBarEvent::ToggleTerminal);
+            })),
+        );
 
         if let Some(label) = cursor_label(self.cursor) {
             right = right.child(

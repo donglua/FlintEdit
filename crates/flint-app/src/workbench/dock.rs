@@ -1200,6 +1200,9 @@ impl Workbench {
                         cx.notify();
                     });
                 }
+                StatusBarEvent::ToggleTerminal => {
+                    this.toggle_terminal(window, cx);
+                }
                 StatusBarEvent::UndoDiscard => {
                     this.perform_undo_discard(cx);
                 }
@@ -4867,6 +4870,15 @@ impl Render for Workbench {
             self.goto_definition_for_symbol(symbol, path, window, cx);
         }
         let colors = theme::colors(cx);
+        // 状态栏终端图标激活态跟随抽屉真实状态（菜单/快捷键/
+        // 状态栏三处开关都收敛到 bottom_open + bottom_kind）。
+        let terminal_open = self.bottom_open && self.bottom_kind == BottomKind::Terminal;
+        self.status_bar.update(cx, |sb, cx| {
+            if sb.terminal_open != terminal_open {
+                sb.terminal_open = terminal_open;
+                cx.notify();
+            }
+        });
         // 弹窗未构造时不可能处于打开状态，因此 `None` 直接等价于「不画」。
         let qo_open = self.quick_open.as_ref().is_some_and(|qo| qo.read(cx).open);
         // 52px NavRail：渲染在主体行最左侧，DockArea 之外。
