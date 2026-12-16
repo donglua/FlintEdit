@@ -5041,6 +5041,24 @@ impl Render for Workbench {
                 .bg(colors.chrome_bg)
                 .border_b_1()
                 .border_color(colors.border)
+                // 左侧栏开关放在顶栏最左（紧邻它控制的左栏），
+                // 图标 PanelLeft + Tooltip 明示「左侧栏」，避免
+                // 放在右上角被误解为右侧栏开关。
+                .child(
+                    FlintButton::icon_only(FlintIconName::PanelLeft)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Md)
+                        .muted(true)
+                        .active(self.left_open)
+                        .tooltip(tooltip_label(
+                            i18n::tr("Toggle Left Sidebar", "切换左侧栏"),
+                            None,
+                        ))
+                        .render_stateful("top-panel-toggle", &colors, window, cx)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_left_panel(window, cx);
+                        })),
+                )
                 .child(
                     attach_tooltip(
                         div().id("project-switcher"),
@@ -5248,17 +5266,6 @@ impl Render for Workbench {
                         .render_stateful("top-settings", &colors, window, cx)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_settings(window, cx);
-                        })),
-                )
-                .child(
-                    FlintButton::icon_only(FlintIconName::PanelLeft)
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Md)
-                        .muted(true)
-                        .tooltip(tooltip_label(i18n::tr("Toggle Sidebar", "切换侧栏"), None))
-                        .render_stateful("top-panel-toggle", &colors, window, cx)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_left_panel(window, cx);
                         })),
                 )
         };
