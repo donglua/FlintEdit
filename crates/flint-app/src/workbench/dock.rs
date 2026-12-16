@@ -345,6 +345,16 @@ impl Workbench {
         // Phase 4：设置持久化——启动时读 `settings.json`（不存在则默认），
         // 主题偏好与字号由此生效；`install()` 的默认深色随后由外观订阅纠正。
         let settings = AppSettings::load();
+        if let Some(notice) = crate::workbench::settings::take_settings_notice() {
+            let stack = toast_stack.clone();
+            cx.spawn(async move |_, cx| {
+                stack.update(cx, |stack, cx| {
+                    stack.push(notice, ToastKind::Warning, cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         theme::set_font_sizes(settings.font_size_px, settings.mono_font_size_px);
         // 界面语言同理：首帧渲染前把持久化语言装进全局，
         // 面板与菜单文案从第一帧起就是该语言。

@@ -13,8 +13,10 @@
 //!
 //! 持久化：`app_data_dir()/settings.json`（与会话存储同一目录，
 //! macOS `~/Library/Application Support/FlintEdit`，Linux
-//! `~/.local/share/flintedit`）。文件缺失、损坏或字段非法时整份
-//! 回落到默认值，绝不 panic——设置文件坏了不能导致应用起不来。
+//! `~/.local/share/flintedit`）。逐字段容错：单个坏字段只丢
+//! 该字段、其余设置保留；整份不可解析时回落默认值。解析
+//! 丢弃过内容时先把原文备份为 `settings.json.bak-<时间戳>`
+//! 并经通知告知用户，绝不静默重置后被下一次保存永久化。
 //!
 //! 模态窗用已有的 `OverlayCard`（`BoxShadow` 投影）与 BranchPopover
 //! 同一套焦点往返写法：打开时记住焦点，关闭时还回去。改动即保存、
@@ -122,33 +124,74 @@ impl AppSettings {
             .clamp(MONO_FONT_SIZE_MIN, MONO_FONT_SIZE_MAX);
     }
 
-    /// 从 JSON 文本解析；任何错误（非法 JSON、未知主题字面量、类型不对）
-    /// 都回落到默认值，不 panic、不返回错误——调用方不该为一份设置文件
-    /// 写三路错误处理。
+    /// 从 JSON 文本解析，逐字段容错：坏字段只丢该字段。
     pub fn from_json(text: &str) -> Self {
-        // AI 段单独容错：ai 字段损坏只丢 AI 配置，不连带丢主题/字号；
-        // 其余字段保持整份回落的既有语义。
-        let Ok(mut value) = serde_json::from_str::<serde_json::Value>(text) else {
-            return Self::default();
-        };
-        let ai_value = value.as_object_mut().and_then(|obj| obj.remove("ai"));
-        let mut settings: Self = match serde_json::from_value(value) {
-            Ok(s) => s,
-            Err(_) => return Self::default(),
-        };
-        settings.ai = ai_value
-            .and_then(|v| serde_json::from_value::<AiSettings>(v).ok())
-            .unwrap_or_default()
-            .sanitized();
-        settings.clamp_font_sizes();
-        settings
+        Self::from_json_report(text).0
     }
 
-    /// 读盘；文件不存在或读失败时返回默认值。
+    /// 解析并报告丢弃的字段名（整份不可解析时返回 `["<file>"]`）。
+    /// 调用方据此备份原文并提示，避免静默重置。
+    pub fn from_json_report(text: &str) -> (Self, Vec<&'static str>) {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+            return (Self::default(), vec!["<file>"]);
+        };
+        let Some(obj) = value.as_object() else {
+            return (Self::default(), vec!["<file>"]);
+        };
+        let mut dropped: Vec<&'static str> = Vec::new();
+        macro_rules! field {
+            ($name:literal, $ty:ty, $default:expr) => {
+                match obj.get($name) {
+                    None => $default,
+                    Some(v) => match serde_json::from_value::<$ty>(v.clone()) {
+                        Ok(parsed) => parsed,
+                        Err(_) => {
+                            dropped.push($name);
+                            $default
+                        }
+                    },
+                }
+            };
+        }
+        let defaults = Self::default();
+        let mut settings = Self {
+            theme: field!("theme", ThemePreference, defaults.theme),
+            font_size_px: field!("font_size_px", f32, defaults.font_size_px),
+            mono_font_size_px: field!("mono_font_size_px", f32, defaults.mono_font_size_px),
+            pull_strategy: field!("pull_strategy", PullStrategy, defaults.pull_strategy),
+            ai: field!("ai", AiSettings, defaults.ai.clone()).sanitized(),
+            language: field!("language", Language, defaults.language),
+            inline_blame: field!("inline_blame", bool, defaults.inline_blame),
+        };
+        settings.clamp_font_sizes();
+        (settings, dropped)
+    }
+
+    /// 读盘；文件不存在或读失败时返回默认值。解析丢弃过
+    /// 内容时备份原文并登记一条待显示通知（每份坏内容只
+    /// 备份/提示一次，重复 load 不刷屏）。
     pub fn load() -> Self {
-        std::fs::read_to_string(Self::path())
-            .map(|text| Self::from_json(&text))
-            .unwrap_or_default()
+        Self::load_from(&Self::path())
+    }
+
+    fn load_from(path: &std::path::Path) -> Self {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        let (settings, dropped) = Self::from_json_report(&text);
+        if !dropped.is_empty() {
+            if let Some(backup) = backup_settings_file(path, &text) {
+                set_settings_notice(format!(
+                    "settings.json 部分内容无法解析（{}），已备份到 {}，其余设置已保留",
+                    dropped.join(", "),
+                    backup
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                ));
+            }
+        }
+        settings
     }
 
     /// 写盘（父目录不存在时先建）。调用方忽略错误即可：设置丢了只是
@@ -163,6 +206,50 @@ impl AppSettings {
         // 原子写：临时文件 + sync + rename，崩溃不留半份 JSON。
         write_atomic_0600(&path, text.as_bytes())
     }
+}
+
+/// 待显示的设置解析通知（load 时登记，工作台首帧取走弹 Toast）。
+static SETTINGS_NOTICE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn set_settings_notice(msg: String) {
+    if let Ok(mut slot) = SETTINGS_NOTICE.lock() {
+        if slot.is_none() {
+            *slot = Some(msg);
+        }
+    }
+}
+
+/// 取走待显示的设置解析通知（只取一次）。
+pub fn take_settings_notice() -> Option<String> {
+    SETTINGS_NOTICE.lock().ok().and_then(|mut slot| slot.take())
+}
+
+/// 把坏掉的 settings.json 原文备份为 `settings.json.bak-<unix秒>`。
+/// 已有内容相同的备份时不重复写，返回既有备份路径。
+fn backup_settings_file(path: &std::path::Path, text: &str) -> Option<PathBuf> {
+    let dir = path.parent()?;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("settings.json.bak-")
+                && std::fs::read_to_string(entry.path()).is_ok_and(|old| old == text)
+            {
+                return Some(entry.path());
+            }
+        }
+    }
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut backup = dir.join(format!("settings.json.bak-{ts}"));
+    let mut n = 1;
+    while backup.exists() {
+        backup = dir.join(format!("settings.json.bak-{ts}-{n}"));
+        n += 1;
+    }
+    std::fs::write(&backup, text).ok()?;
+    Some(backup)
 }
 
 /// 设置模态窗发出的变更事件（`Workbench` 订阅后应用 + 重订阅外观）。
@@ -2194,10 +2281,12 @@ mod tests {
         assert_eq!(back.font_size_px, 15.0);
         let back = AppSettings::from_json(r#"{"pull_strategy": "rebase"}"#);
         assert_eq!(back.pull_strategy, PullStrategy::Rebase);
-        // 未知策略字面量使整份设置解析失败、回落到默认
-        //（与主题未知字面量的处理一致，见 `from_json` 注释）。
-        let back = AppSettings::from_json(r#"{"pull_strategy": "squash"}"#);
-        assert_eq!(back, AppSettings::default());
+        // 未知策略字面量只丢该字段，其余保留。
+        let (back, dropped) =
+            AppSettings::from_json_report(r#"{"pull_strategy": "squash", "font_size_px": 15.0}"#);
+        assert_eq!(back.pull_strategy, PullStrategy::Merge);
+        assert_eq!(back.font_size_px, 15.0);
+        assert_eq!(dropped, vec!["pull_strategy"]);
     }
 
     #[test]
@@ -2213,10 +2302,12 @@ mod tests {
         assert_eq!(back.language, Language::SimplifiedChinese);
         let back = AppSettings::from_json(r#"{"language": "en"}"#);
         assert_eq!(back.language, Language::English);
-        // 未知语言字面量使整份设置解析失败、回落到默认
-        //（与主题未知字面量的处理一致，见 `from_json` 注释）。
-        let back = AppSettings::from_json(r#"{"language": "fr"}"#);
-        assert_eq!(back, AppSettings::default());
+        // 未知语言字面量只丢该字段，其余保留。
+        let (back, dropped) =
+            AppSettings::from_json_report(r#"{"language": "fr", "theme": "dark"}"#);
+        assert_eq!(back.language, Language::English);
+        assert_eq!(back.theme, ThemePreference::Dark);
+        assert_eq!(dropped, vec!["language"]);
     }
 
     #[test]
@@ -2240,13 +2331,56 @@ mod tests {
     }
 
     #[test]
-    fn settings_unknown_theme_falls_back_to_default() {
-        // 未知主题字面量（手改文件写错）不能让整份设置解析失败后静默
-        // 丢掉字号：这里整份回默认是刻意的设计（见 `from_json` 注释）。
-        let back = AppSettings::from_json(
+    fn settings_unknown_theme_drops_only_theme() {
+        // 未知主题字面量（手改文件写错）只丢主题字段，
+        // 字号等其余设置保留，不再整份静默重置。
+        let (back, dropped) = AppSettings::from_json_report(
             r#"{"theme": "neon", "font_size_px": 15.0, "mono_font_size_px": 14.0}"#,
         );
-        assert_eq!(back, AppSettings::default());
+        assert_eq!(back.theme, ThemePreference::System);
+        assert_eq!(back.font_size_px, 15.0);
+        assert_eq!(back.mono_font_size_px, 14.0);
+        assert_eq!(dropped, vec!["theme"]);
+    }
+
+    #[test]
+    fn settings_load_backs_up_unparseable_file_once() {
+        let dir = std::env::temp_dir().join(format!("flint-settings-bak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, r#"{"theme": "neon", "font_size_px": 15.0}"#).unwrap();
+        let loaded = AppSettings::load_from(&path);
+        assert_eq!(loaded.font_size_px, 15.0);
+        // 原文件未被改写（save 前不覆盖未解析内容），备份已生成。
+        assert!(std::fs::read_to_string(&path).unwrap().contains("neon"));
+        let backups: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("settings.json.bak-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert!(std::fs::read_to_string(backups[0].path())
+            .unwrap()
+            .contains("neon"));
+        // 重复 load 不再生成第二份备份。
+        let _ = AppSettings::load_from(&path);
+        let count = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("settings.json.bak-")
+            })
+            .count();
+        assert_eq!(count, 1);
+        let _ = take_settings_notice();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
