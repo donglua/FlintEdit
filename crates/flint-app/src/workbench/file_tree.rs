@@ -597,6 +597,10 @@ pub struct FileTreePanel {
     pub loaded: bool,
     /// 是否正在后台扫描文件树（避免渲染帧重复 spawn）。
     loading_files: bool,
+    /// 扫描世代：切仓后旧扫描结果作废，不写进新仓库文件树。
+    scan_generation: u64,
+    /// 正在扫描的根（同根重复请求直接返回，异根取代旧扫描）。
+    scanning_root: Option<PathBuf>,
     /// 上一次同步的 `RepoStore.status_generation`，避免重复重建且确保清空生效。
     last_status_gen: Option<u64>,
     /// 上一次加载的仓库根路径（切仓时自动重扫）。
@@ -621,6 +625,8 @@ impl FileTreePanel {
             statuses: HashMap::new(),
             loaded: false,
             loading_files: false,
+            scan_generation: 0,
+            scanning_root: None,
             last_status_gen: None,
             loaded_root: None,
             visible_rows: Vec::new(),
@@ -652,10 +658,13 @@ impl FileTreePanel {
 
     /// 在后台线程扫描仓库文件树，绝不阻塞 GPUI 渲染线程。
     pub fn load_files_async(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        if self.loading_files {
+        if self.loading_files && self.scanning_root.as_ref() == Some(&root) {
             return;
         }
         self.loading_files = true;
+        self.scanning_root = Some(root.clone());
+        self.scan_generation = self.scan_generation.wrapping_add(1);
+        let generation = self.scan_generation;
         let root_for_check = root.clone();
         cx.spawn(async move |this, cx| {
             let (files, dirs) = cx
@@ -669,7 +678,11 @@ impl FileTreePanel {
                 })
                 .await;
             this.update(cx, |panel, cx| {
+                if panel.scan_generation != generation {
+                    return;
+                }
                 panel.loading_files = false;
+                panel.scanning_root = None;
                 panel.all_files = files;
                 panel.all_dirs = dirs;
                 panel.loaded = true;
@@ -1114,7 +1127,9 @@ impl Render for FileTreePanel {
         }
 
         if let Some(root) = root_opt {
-            if (!self.loaded || self.loaded_root.as_ref() != Some(&root)) && !self.loading_files {
+            if (!self.loaded || self.loaded_root.as_ref() != Some(&root))
+                && !(self.loading_files && self.scanning_root.as_ref() == Some(&root))
+            {
                 self.load_files_async(root, cx);
             }
         }

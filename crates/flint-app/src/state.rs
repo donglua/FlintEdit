@@ -660,6 +660,37 @@ impl StoreHandle {
         }
     }
 
+    /// 统一的异步加载投递：后台执行 `work`，回主线程先做
+    /// 仓库世代守卫（`ids` Arc 身份）再应用结果。切换仓库
+    /// 后 `replace_with` 换入新的 `ids`，旧仓库的迟到结果
+    /// 在此被丢弃，不会写进新仓库 UI。所有只读加载都应走
+    /// 这里，不靠每个函数自觉加守卫。
+    fn spawn_load<T, W, A>(&self, cx: &mut Context<RepoStore>, work: W, apply: A)
+    where
+        T: Send + 'static,
+        W: FnOnce(&GitRepo) -> T + Send + 'static,
+        A: FnOnce(T, &mut RepoStore, &mut Context<RepoStore>) + 'static,
+    {
+        let Some(repo) = self.repo.clone() else {
+            return;
+        };
+        let ids = self.ids.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { work(&repo) })
+                .await;
+            this.update(cx, |store, cx| {
+                if !Arc::ptr_eq(&store.ids, &ids) {
+                    return;
+                }
+                apply(result, store, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// 发起一次状态刷新。
     ///
     /// 状态查询会在后台线程跑 `git status --porcelain=v2`，
@@ -1609,15 +1640,10 @@ impl StoreHandle {
     /// **纯本地计算，不联网**（见 core 的 `push_preview` 文档）。想拿联网后的
     /// 真实数字，用户应在弹窗里点「Fetch」按钮，那会显式触发 `fetch_and_preview`。
     pub fn load_push_preview(&self, remote: Option<String>, cx: &mut Context<RepoStore>) {
-        let Some(repo) = self.repo.clone() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { repo.push_preview(remote.as_deref()) })
-                .await;
-            this.update(cx, |store, cx| {
+        self.spawn_load(
+            cx,
+            move |repo| repo.push_preview(remote.as_deref()),
+            |res, store, cx| {
                 match res {
                     Ok(preview) => {
                         store.push_preview = Some(Arc::new(preview));
@@ -1630,19 +1656,10 @@ impl StoreHandle {
                     }
                 }
                 cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+            },
+        );
     }
 
-    /// 先 fetch 再重算预览 —— 弹窗里的「刷新」按钮走这条路径。
-    ///
-    /// fetch 是网络命令，可能很慢甚至超时；因此它是**用户显式触发**的，
-    /// 不在弹窗打开时自动执行（否则离线/弱网下弹窗直接卡死）。
-    ///
-    /// 走 `spawn_write_with_result` + `run_exclusive`，确保写队列串行化、
-    /// `pending_writes` 对称扣减，且把命令结果送进 `BottomBar`。
     pub fn fetch_and_preview(&self, remote: Option<String>, cx: &mut Context<RepoStore>) {
         let cmd = match remote.as_deref() {
             Some(name) => format!("git fetch --prune {name}"),
@@ -1674,47 +1691,32 @@ impl StoreHandle {
 
     /// 刷新标签列表。
     pub fn refresh_tags(&self, cx: &mut Context<RepoStore>) {
-        let Some(repo) = self.repo.clone() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let tags = cx
-                .background_executor()
-                .spawn(async move { repo.list_tags() })
-                .await;
-            this.update(cx, |store, cx| {
+        self.spawn_load(
+            cx,
+            |repo| repo.list_tags(),
+            |tags, store, cx| {
                 if let Ok(tags) = tags {
                     store.tags = tags;
                     cx.notify();
                 }
-            })
-            .ok();
-        })
-        .detach();
+            },
+        );
     }
 
     /// 刷新远端列表。
     pub fn refresh_remotes(&self, cx: &mut Context<RepoStore>) {
-        let Some(repo) = self.repo.clone() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let remotes = cx
-                .background_executor()
-                .spawn(async move { repo.list_remotes() })
-                .await;
-            this.update(cx, |store, cx| {
+        self.spawn_load(
+            cx,
+            |repo| repo.list_remotes(),
+            |remotes, store, cx| {
                 if let Ok(remotes) = remotes {
                     store.remotes = remotes;
                     cx.notify();
                 }
-            })
-            .ok();
-        })
-        .detach();
+            },
+        );
     }
 
-    /// 把文件加入 `.gitignore`。
     pub fn add_to_gitignore(&self, pattern: String, cx: &mut Context<RepoStore>) {
         self.spawn_write(
             format!("add to .gitignore: {pattern}"),
@@ -2078,15 +2080,10 @@ impl StoreHandle {
         append: bool,
         cx: &mut Context<RepoStore>,
     ) {
-        let Some(repo) = self.repo.clone() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { repo.history_page_for(rev.as_deref(), skip, limit) })
-                .await;
-            this.update(cx, |store, cx| match result {
+        self.spawn_load(
+            cx,
+            move |repo| repo.history_page_for(rev.as_deref(), skip, limit),
+            move |result, store, cx| match result {
                 Ok(page) => {
                     if append {
                         store.history_page.rows.extend(page.rows);
@@ -2103,10 +2100,8 @@ impl StoreHandle {
                 Err(err) => {
                     cx.emit(RepoEvent::toast_error(humanize_error(&err)));
                 }
-            })
-            .ok();
-        })
-        .detach();
+            },
+        );
     }
 
     /// 按路径加载单文件历史（供 File History 视图）。
@@ -2118,15 +2113,10 @@ impl StoreHandle {
         append: bool,
         cx: &mut Context<RepoStore>,
     ) {
-        let Some(repo) = self.repo.clone() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { repo.file_history(&path, skip, limit) })
-                .await;
-            this.update(cx, |store, cx| match result {
+        self.spawn_load(
+            cx,
+            move |repo| repo.file_history(&path, skip, limit),
+            move |result, store, cx| match result {
                 Ok(page) => {
                     if append {
                         store.history_page.rows.extend(page.rows);
@@ -2143,13 +2133,10 @@ impl StoreHandle {
                 Err(err) => {
                     cx.emit(RepoEvent::toast_error(humanize_error(&err)));
                 }
-            })
-            .ok();
-        })
-        .detach();
+            },
+        );
     }
 
-    /// 加载某个提交的变更文件列表。
     pub fn load_commit_diffs(&self, oid: String, cx: &mut Context<RepoStore>) {
         let Some(repo) = self.repo.clone() else {
             return;
@@ -2197,15 +2184,10 @@ impl StoreHandle {
 
     /// 加载冲突文件的三方内容。
     pub fn load_merge_file(&self, path: String, cx: &mut Context<RepoStore>) {
-        let Some(repo) = self.repo.clone() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { repo.merge_file(&path) })
-                .await;
-            this.update(cx, |store, cx| match result {
+        self.spawn_load(
+            cx,
+            move |repo| repo.merge_file(&path),
+            |result, store, cx| match result {
                 Ok(file) => {
                     store.merge_file = Some(file);
                     store.merge_generation = store.merge_generation.wrapping_add(1);
@@ -2214,13 +2196,10 @@ impl StoreHandle {
                 Err(err) => {
                     cx.emit(RepoEvent::toast_error(humanize_error(&err)));
                 }
-            })
-            .ok();
-        })
-        .detach();
+            },
+        );
     }
 
-    /// 写回已解决的冲突内容并 `git add`。
     pub fn resolve_merge_file(&self, path: String, content: String, cx: &mut Context<RepoStore>) {
         let Some(repo) = self.repo.clone() else {
             return;
@@ -2360,26 +2339,18 @@ impl StoreHandle {
 
     /// 刷新 Stash 列表。
     pub fn refresh_stashes(&self, cx: &mut Context<RepoStore>) {
-        let Some(repo) = self.repo.clone() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { repo.stash_list() })
-                .await;
-            this.update(cx, |store, cx| {
+        self.spawn_load(
+            cx,
+            |repo| repo.stash_list(),
+            |result, store, cx| {
                 if let Ok(list) = result {
                     store.stashes = list;
                     cx.notify();
                 }
-            })
-            .ok();
-        })
-        .detach();
+            },
+        );
     }
 
-    /// 创建一条 stash。
     pub fn create_stash(
         &self,
         message: Option<String>,
@@ -2471,39 +2442,27 @@ impl StoreHandle {
 
     /// 预览一条 stash 的 Diff。
     pub fn load_stash_diff(&self, index: usize, cx: &mut Context<RepoStore>) {
-        let Some(repo) = self.repo.clone() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { repo.stash_show_diff(index) })
-                .await;
-            this.update(cx, |store, cx| match result {
+        self.spawn_load(
+            cx,
+            move |repo| repo.stash_show_diff(index),
+            |result, store, cx| match result {
                 Ok(diffs) => {
                     store.stash_diffs = Arc::new(diffs);
                     store.stash_diff_generation = store.stash_diff_generation.wrapping_add(1);
                     cx.notify();
                 }
                 Err(err) => cx.emit(RepoEvent::toast_error(humanize_error(&err))),
-            })
-            .ok();
-        })
-        .detach();
+            },
+        );
     }
 
     /// 拉取单文件 blame。
     pub fn load_blame(&self, path: String, cx: &mut Context<RepoStore>) {
-        let Some(repo) = self.repo.clone() else {
-            return;
-        };
         let path_for_store = path.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { repo.blame_file(&path) })
-                .await;
-            this.update(cx, |store, cx| match result {
+        self.spawn_load(
+            cx,
+            move |repo| repo.blame_file(&path),
+            move |result, store, cx| match result {
                 Ok(lines) => {
                     store.blame_path = Some(path_for_store);
                     store.blame_lines = Arc::new(lines);
@@ -2519,10 +2478,8 @@ impl StoreHandle {
                     store.blame_generation = store.blame_generation.wrapping_add(1);
                     cx.notify();
                 }
-            })
-            .ok();
-        })
-        .detach();
+            },
+        );
     }
 
     /// 后台加载最近提交信息，缓存到 `RepoStore`（Amend 回填 + 历史复用）。
@@ -2531,15 +2488,10 @@ impl StoreHandle {
     /// 读取失败（空仓库无提交）时保留旧值不清零，避免一次瞬时
     /// 失败让回填与历史列表同时失效。
     pub fn load_commit_messages(&self, cx: &mut Context<RepoStore>) {
-        let Some(repo) = self.repo.clone() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let messages = cx
-                .background_executor()
-                .spawn(async move { repo.recent_commit_messages(20) })
-                .await;
-            this.update(cx, |store, cx| {
+        self.spawn_load(
+            cx,
+            |repo| repo.recent_commit_messages(20),
+            |messages, store, cx| {
                 if let Ok(messages) = messages {
                     if !messages.is_empty() {
                         store.last_commit_message = messages.first().cloned();
@@ -2547,31 +2499,22 @@ impl StoreHandle {
                         cx.notify();
                     }
                 }
-            })
-            .ok();
-        })
-        .detach();
+            },
+        );
     }
 
     /// 刷新分支列表。
     pub fn refresh_branches(&self, cx: &mut Context<RepoStore>) {
-        let Some(repo) = self.repo.clone() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let branches = cx
-                .background_executor()
-                .spawn(async move { repo.list_branches() })
-                .await;
-            this.update(cx, |store, cx| {
+        self.spawn_load(
+            cx,
+            |repo| repo.list_branches(),
+            |branches, store, cx| {
                 if let Ok(branches) = branches {
                     store.branches = branches;
                     cx.notify();
                 }
-            })
-            .ok();
-        })
-        .detach();
+            },
+        );
     }
 }
 
