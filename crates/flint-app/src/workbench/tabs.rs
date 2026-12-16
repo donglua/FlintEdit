@@ -346,6 +346,12 @@ pub fn inline_blame_label(line: &flint_core::git::blame::BlameLine, now: i64) ->
     format!("{} · {} · {}", line.author, when, summary)
 }
 
+/// 行内 Blame 注释是否应显示：空行（仅空白）不显示——注释
+/// 挂在空行上没有归属对象，「未提交的改动」只会误导。
+pub fn blame_annotation_visible(line_text: &str) -> bool {
+    !line_text.trim().is_empty()
+}
+
 /// TabHost 向工作台发出的事件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabHostEvent {
@@ -2775,6 +2781,11 @@ impl TabHost {
         if end > start && text.char_at(end - 1) == Some('\r') {
             end -= 1;
         }
+        // 空行不显示注释（见 `blame_annotation_visible`）。
+        let line_text: String = (start..end).filter_map(|i| text.char_at(i)).collect();
+        if !blame_annotation_visible(&line_text) {
+            return None;
+        }
         let end_bounds = state.range_to_bounds(&(start..end))?;
         let input = state.input_bounds();
         // 光标行已滚出视口（上一帧几何过期）时不画，避免注释
@@ -4802,6 +4813,14 @@ mod tests {
         // 未提交行只显示标记，不带 git 占位作者/摘要。
         let local = blame_line("0000000000000000000000000000000000000000", 2);
         assert_eq!(inline_blame_label(&local, now), "Uncommitted changes");
+    }
+
+    #[test]
+    fn blame_annotation_hidden_on_blank_lines() {
+        assert!(!blame_annotation_visible(""));
+        assert!(!blame_annotation_visible("   \t "));
+        assert!(blame_annotation_visible("let x = 1;"));
+        assert!(blame_annotation_visible("  }"));
     }
 
     // ---- 惰性 Tab（RFC-003 §3.2 / Open Question 3）----
