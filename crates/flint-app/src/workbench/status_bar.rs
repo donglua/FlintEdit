@@ -352,8 +352,10 @@ impl Render for StatusBar {
 
         let mut right = div().flex().flex_row().items_center().gap_3();
 
-        // 终端入口：图标按钮开关底部终端抽屉，与 View 菜单项、
-        // Ctrl+` 共用同一动作；展开时激活底色，Tooltip 带快捷键。
+        // 终端入口：图标+文字胶囊按钮开关底部终端抽屉，与 View
+        // 菜单项、Ctrl+` 共用同一动作。纯图标太容易被漏看，故常显
+        // 「Terminal」文字并带描边底色；展开时激活底色，Tooltip
+        // 带快捷键。
         right = right.child(
             attach_tooltip(
                 div().id("statusbar-terminal"),
@@ -362,20 +364,29 @@ impl Render for StatusBar {
             .px_2()
             .py(px(2.))
             .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+            .border_1()
+            .border_color(if self.terminal_open {
+                colors.accent
+            } else {
+                colors.border
+            })
             .cursor_pointer()
             .flex()
+            .flex_row()
             .items_center()
             .justify_center()
+            .gap_1p5()
             .bg(if self.terminal_open {
                 colors.selection_bg
             } else {
-                colors.chrome_bg
+                colors.surface_card
             })
             .hover(|style| style.bg(colors.surface_hover))
+            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
             .text_color(if self.terminal_open {
                 colors.accent_text
             } else {
-                colors.text_muted
+                colors.text
             })
             .child(
                 div()
@@ -386,6 +397,7 @@ impl Render for StatusBar {
                     .justify_center()
                     .child(icon(FlintIconName::Terminal)),
             )
+            .child(SharedString::from(tr("Terminal", "终端")))
             .on_click(cx.listener(|_, _, _, cx| {
                 cx.emit(StatusBarEvent::ToggleTerminal);
             })),
