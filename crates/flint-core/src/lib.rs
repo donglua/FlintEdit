@@ -82,7 +82,8 @@ pub use git::{
 pub use image::{is_image_path, probe_image, ImageFormat, ImageInfo};
 pub use markdown::{is_markdown_path, parse_markdown, MdAlign, MdBlock, MdListItem, MdSpan};
 pub use search::{
-    CancelToken, SearchEngine, SearchMatch, SearchQuery, SearchResponse, DEFAULT_MAX_MATCHES,
+    apply_replacements, expand_replacement, CancelToken, ReplaceItem, ReplaceOutcome, SearchEngine,
+    SearchMatch, SearchQuery, SearchResponse, DEFAULT_MAX_MATCHES,
 };
 pub use session::{SessionSnapshot, SessionStore, TabSnapshot, MAX_RECENT_FILES};
 #[cfg(feature = "symbols")]

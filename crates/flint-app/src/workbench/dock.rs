@@ -34,7 +34,7 @@ use crate::workbench::file_tree::{
     is_at_or_under, parent_rel, remap_prefix, FileTreeEvent, FileTreePanel,
 };
 use crate::workbench::find_in_files::{
-    FindInFilesEvent, FindInFilesPanel, FindResultsEvent, FindResultsPanel,
+    FindInFilesEvent, FindInFilesPanel, FindResultsEvent, FindResultsPanel, FindTab,
 };
 use crate::workbench::nav_rail::{NavRailItem, WorkspaceMode, NAV_RAIL_WIDTH_PX};
 use crate::workbench::push_dialog::{PushDialog as PushDialogModal, PushDialogEvent};
@@ -2612,12 +2612,101 @@ impl Workbench {
                     this.nav_rail_active = this.left_shown;
                     cx.notify();
                 }
+                FindInFilesEvent::Replace { items } => {
+                    this.execute_replace(items.clone(), window, cx);
+                }
             },
         )
         .detach();
 
         self.find_in_files = Some(panel.clone());
         panel
+    }
+
+    /// 执行全局替换：走仓库写队列排他区，脏文件整文件跳过，
+    /// 每条写前校验原文（内核 `apply_replacements`），完成后
+    /// Toast 汇总并刷新搜索结果与仓库状态。
+    fn execute_replace(
+        &mut self,
+        items: Vec<flint_core::ReplaceItem>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(repo) = self.repo_store.read(cx).repo().cloned() else {
+            return;
+        };
+        let root = repo.root().to_path_buf();
+        let dirty: std::collections::BTreeSet<String> =
+            self.tab_host.read(cx).dirty_paths(cx).into_iter().collect();
+        self.repo_store.update(cx, |s, _| s.pending_writes += 1);
+        let store = self.repo_store.clone();
+        let panel = self.find_in_files.clone();
+        let toast_stack = self.toast_stack.clone();
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    repo.run_exclusive(|| flint_core::apply_replacements(&root, &items, &dirty))
+                })
+                .await;
+            let _ = this.update(cx, |wb, cx| {
+                store.update(cx, |s, cx| {
+                    s.pending_writes = s.pending_writes.saturating_sub(1);
+                    let handle = StoreHandle::from_store(s);
+                    handle.refresh_status(cx);
+                    cx.notify();
+                });
+                let (msg, kind) = match outcome {
+                    Ok(o) => {
+                        let mut msg = if crate::i18n::is_zh() {
+                            format!("已替换 {} 条 · {} 个文件", o.replaced, o.files_changed)
+                        } else {
+                            format!(
+                                "Replaced {} matches in {} files",
+                                o.replaced, o.files_changed
+                            )
+                        };
+                        if o.skipped_dirty > 0 {
+                            msg.push_str(&if crate::i18n::is_zh() {
+                                format!("；{} 条因文件未保存跳过", o.skipped_dirty)
+                            } else {
+                                format!("; {} skipped (unsaved changes)", o.skipped_dirty)
+                            });
+                        }
+                        if o.skipped_stale > 0 {
+                            msg.push_str(&if crate::i18n::is_zh() {
+                                format!("；{} 条因内容已变化跳过", o.skipped_stale)
+                            } else {
+                                format!("; {} skipped (content changed)", o.skipped_stale)
+                            });
+                        }
+                        let kind = if o.skipped_dirty + o.skipped_stale > 0 {
+                            ToastKind::Warning
+                        } else {
+                            ToastKind::Success
+                        };
+                        (msg, kind)
+                    }
+                    Err(e) => (crate::state::humanize_error(&e), ToastKind::Error),
+                };
+                toast_stack.update(cx, |stack, cx| {
+                    stack.push(msg, kind, cx);
+                    cx.notify();
+                });
+                if let Some(panel) = panel {
+                    panel.update(cx, |p, cx| p.rerun(cx));
+                }
+                wb.invalidate_search_index(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn invalidate_search_index(&self, cx: &App) {
+        if let Some(panel) = &self.find_in_files {
+            panel.read(cx).invalidate_index();
+        }
     }
 
     /// 构造底部 Find 工具窗（钉住的搜索结果）。
@@ -2720,6 +2809,20 @@ impl Workbench {
             });
         })
         .detach();
+        cx.notify();
+    }
+
+    /// 打开全局搜索模态框的替换页签。
+    fn open_replace_in_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlays_except(OverlayKind::FindInFiles, window, cx);
+        self.nav_rail_active = NavRailItem::Search;
+        let panel = self.ensure_find_in_files(window, cx);
+        let root = self.repo_store.read(cx).root().map(|p| p.to_path_buf());
+        let prefill = self.tab_host.read(cx).selected_text(cx);
+        panel.update(cx, |p, cx| {
+            p.attach_repo(root, cx);
+            p.show_tab_and_focus(FindTab::Replace, prefill, window, cx);
+        });
         cx.notify();
     }
 
@@ -2928,6 +3031,10 @@ impl Workbench {
             cx.refresh_windows();
             return;
         }
+        if id == CommandId::ReplaceInFiles {
+            self.open_replace_in_files(window, cx);
+            return;
+        }
         let action: Box<dyn Action> = match id {
             CommandId::NewWindow => Box::new(NewWindow),
             CommandId::OpenRepo => Box::new(OpenRepo),
@@ -2936,6 +3043,8 @@ impl Workbench {
             CommandId::QuickOpen => Box::new(QuickOpen),
             CommandId::RecentFiles => Box::new(RecentFiles),
             CommandId::FindInFiles => Box::new(FindInFiles),
+            CommandId::FindInFile => Box::new(FindInFile),
+            CommandId::ReplaceInFile => Box::new(ReplaceInFile),
             CommandId::GotoDefinition => Box::new(GotoDefinition),
             CommandId::SelectNextOccurrence => Box::new(SelectNextOccurrence),
             CommandId::NextTab => Box::new(NextTab),
@@ -2986,7 +3095,8 @@ impl Workbench {
             CommandId::ShowAbout => Box::new(ShowAbout),
             CommandId::QuitApp => Box::new(QuitApp),
             // 主题 / 语言已在上方处理，不会走到这里。
-            CommandId::ThemeSystem
+            CommandId::ReplaceInFiles
+            | CommandId::ThemeSystem
             | CommandId::ThemeDark
             | CommandId::ThemeLight
             | CommandId::LanguageEnglish
@@ -4981,10 +5091,7 @@ impl Render for Workbench {
                             .overflow_hidden()
                             .child(SharedString::from(format!(
                                 "{} ({})",
-                                i18n::tr(
-                                    "Search files, symbols, commits or commands...",
-                                    "搜索文件、符号、提交或命令...",
-                                ),
+                                i18n::tr("Search files...", "搜索文件...",),
                                 crate::platform::shortcut_label(false, false, "P"),
                             ))),
                     )
@@ -5315,6 +5422,12 @@ impl Render for Workbench {
             }))
             .on_action(cx.listener(|this, _: &PrevFindMatch, window, cx| {
                 this.step_find_match(-1, window, cx);
+            }))
+            .on_action(cx.listener(|_, _: &FindInFile, window, cx| {
+                window.dispatch_action(Box::new(Search), cx);
+            }))
+            .on_action(cx.listener(|_, _: &ReplaceInFile, window, cx| {
+                window.dispatch_action(Box::new(Replace), cx);
             }))
             .on_action(cx.listener(|this, _: &RecentFiles, window, cx| {
                 this.open_recent_files(window, cx);

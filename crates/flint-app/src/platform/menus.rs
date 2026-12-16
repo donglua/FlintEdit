@@ -162,6 +162,11 @@ pub mod app_actions {
             NextFindMatch,
             /// 跳到钉住的搜索结果的上一个匹配（Shift+F3）。
             PrevFindMatch,
+            /// 文件内查找（Cmd/Ctrl+F，派发编辑器组件 Search）。
+            FindInFile,
+            /// 文件内替换（Cmd/Ctrl+Alt+F，派发编辑器组件 Replace；
+            /// Cmd/Ctrl+H 被隐藏应用占用、Cmd/Ctrl+Shift+F 是全局搜索）。
+            ReplaceInFile,
         ]
     );
 
@@ -334,7 +339,8 @@ pub fn install(cx: &mut App) {
         MenuItem::action(tr("Paste", "粘贴"), Paste),
         MenuItem::action(tr("Select All", "全选"), SelectAll),
         MenuItem::separator(),
-        MenuItem::action(tr("Find…", "查找…"), Search),
+        MenuItem::action(tr("Find…", "查找…"), FindInFile),
+        MenuItem::action(tr("Replace…", "替换…"), ReplaceInFile),
         MenuItem::separator(),
         MenuItem::action(tr("Quick Open…", "快速打开…"), QuickOpen),
         MenuItem::action(tr("Command Palette…", "命令面板…"), OpenCommandPalette),

@@ -35,6 +35,9 @@ pub enum CommandId {
     QuickOpen,
     RecentFiles,
     FindInFiles,
+    FindInFile,
+    ReplaceInFile,
+    ReplaceInFiles,
     GotoDefinition,
     SelectNextOccurrence,
     NextTab,
@@ -316,6 +319,39 @@ pub const COMMANDS: &[CommandSpec] = &[
         "编辑",
         "find search grep zwjzcz zai wenjian zhong chazhao",
         Some(ps("F")),
+        false
+    ),
+    cmd!(
+        FindInFile,
+        "edit.find-in-file",
+        "Find in File…",
+        "文件内查找…",
+        "Edit",
+        "编辑",
+        "find search file wjncz wenjian nei chazhao",
+        Some(p("F")),
+        false
+    ),
+    cmd!(
+        ReplaceInFile,
+        "edit.replace-in-file",
+        "Replace in File…",
+        "文件内替换…",
+        "Edit",
+        "编辑",
+        "replace file wjnth wenjian nei tihuan",
+        Some(pa("F")),
+        false
+    ),
+    cmd!(
+        ReplaceInFiles,
+        "edit.replace-in-files",
+        "Replace in Files…",
+        "在文件中替换…",
+        "Edit",
+        "编辑",
+        "replace search files zwjth zai wenjian zhong tihuan",
+        None,
         false
     ),
     cmd!(

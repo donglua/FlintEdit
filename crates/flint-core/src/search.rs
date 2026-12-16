@@ -133,6 +133,152 @@ pub struct SearchResponse {
     pub cancelled: bool,
 }
 
+/// 一条待执行的替换（UI 勾选后生成）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplaceItem {
+    /// 仓库相对路径。
+    pub path: String,
+    /// 1-based 行号。
+    pub line_number: usize,
+    /// 0-based 字节列。
+    pub column: usize,
+    /// 匹配字节长。
+    pub match_byte_length: usize,
+    /// 搜索时该位置的原文；写回前逐条校验，不符即跳过
+    /// （文件在搜索后被改过，宁可少替换也不错位写）。
+    pub expected: String,
+    /// 替换文本（正则模式已展开捕获组）。
+    pub replacement: String,
+}
+
+/// 一批替换的执行结果。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplaceOutcome {
+    pub replaced: usize,
+    /// 因原文校验不符跳过的条数。
+    pub skipped_stale: usize,
+    /// 因文件在编辑器中有未保存修改而整文件跳过的条数。
+    pub skipped_dirty: usize,
+    pub files_changed: usize,
+}
+
+/// 计算一条匹配的替换文本。正则模式支持 `$1` / `${name}`
+/// 捕获组展开；子串模式原样使用模板。
+pub fn expand_replacement(query: &SearchQuery, m: &SearchMatch, template: &str) -> Result<String> {
+    if !query.is_regex {
+        return Ok(template.to_string());
+    }
+    let Matcher::Regex(re) = Matcher::build(query)? else {
+        return Ok(template.to_string());
+    };
+    // line_text 可能被截断；捕获只在匹配所在行内判定，
+    // 截断行上找不到捕获时退回字面模板。
+    let Some(caps) = re
+        .captures_iter(&m.line_text)
+        .find(|c| c.get(0).is_some_and(|g| g.start() == m.column))
+    else {
+        return Ok(template.to_string());
+    };
+    let mut out = String::new();
+    caps.expand(template, &mut out);
+    Ok(out)
+}
+
+/// 执行一批替换。调用方负责串行化（写队列排他区内调用）。
+///
+/// 安全口径：
+/// - `dirty_paths` 中的文件整文件跳过（编辑器未保存内容与
+///   磁盘不一致，写回会与用户未保存编辑冲突）；
+/// - 每条替换写前校验偏移处原文与搜索时一致，不符跳过；
+/// - 同文件多条按偏移降序应用，互不移位；
+/// - 写回走同目录临时文件 + rename，并保留原文件权限。
+pub fn apply_replacements(
+    root: &Path,
+    items: &[ReplaceItem],
+    dirty_paths: &BTreeSet<String>,
+) -> Result<ReplaceOutcome> {
+    let mut outcome = ReplaceOutcome::default();
+    let mut by_file: std::collections::BTreeMap<&str, Vec<&ReplaceItem>> =
+        std::collections::BTreeMap::new();
+    for item in items {
+        by_file.entry(item.path.as_str()).or_default().push(item);
+    }
+    for (path, mut file_items) in by_file {
+        if dirty_paths.contains(path) {
+            outcome.skipped_dirty += file_items.len();
+            continue;
+        }
+        // 路径边界：只写仓库内相对路径，拒绝绝对路径与 `..` 逃逸。
+        let rel = Path::new(path);
+        if rel.is_absolute()
+            || rel
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            outcome.skipped_stale += file_items.len();
+            continue;
+        }
+        let full = root.join(rel);
+        let meta = match std::fs::symlink_metadata(&full) {
+            Ok(meta) if meta.file_type().is_file() => meta,
+            _ => {
+                outcome.skipped_stale += file_items.len();
+                continue;
+            }
+        };
+        let content = match std::fs::read_to_string(&full) {
+            Ok(content) => content,
+            Err(_) => {
+                outcome.skipped_stale += file_items.len();
+                continue;
+            }
+        };
+        // 行起始字节偏移表（保留原始换行符，CRLF 不被改写）。
+        let mut line_starts = vec![0usize];
+        for (i, b) in content.bytes().enumerate() {
+            if b == b'\n' {
+                line_starts.push(i + 1);
+            }
+        }
+        // 偏移降序应用。
+        file_items.sort_by_key(|item| std::cmp::Reverse((item.line_number, item.column)));
+        let mut updated = content;
+        let mut applied = 0usize;
+        for item in &file_items {
+            let Some(line_start) = line_starts.get(item.line_number.saturating_sub(1)) else {
+                outcome.skipped_stale += 1;
+                continue;
+            };
+            let start = line_start + item.column;
+            let end = start + item.match_byte_length;
+            if end > updated.len()
+                || !updated.is_char_boundary(start)
+                || !updated.is_char_boundary(end)
+                || &updated[start..end] != item.expected.as_str()
+            {
+                outcome.skipped_stale += 1;
+                continue;
+            }
+            updated.replace_range(start..end, &item.replacement);
+            applied += 1;
+        }
+        if applied == 0 {
+            continue;
+        }
+        // 原子写：同目录临时文件 + rename，保留权限。
+        let tmp = full.with_extension(format!("flint-replace-{}.tmp", std::process::id()));
+        std::fs::write(&tmp, &updated)?;
+        let _ = std::fs::set_permissions(&tmp, meta.permissions());
+        if let Err(e) = std::fs::rename(&tmp, &full) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+        outcome.replaced += applied;
+        outcome.files_changed += 1;
+    }
+    Ok(outcome)
+}
+
 /// 取消令牌（决策 #36 的「真中断线程」那一层）。
 ///
 /// 用 `Arc<AtomicBool>` 而不是 channel：搜索线程在逐行扫描里最需要的是
@@ -1195,5 +1341,79 @@ mod tests {
         assert_eq!(res.matches.len(), 2);
         assert_eq!(res.matches[0].line_text, "first_line needle alpha");
         assert_eq!(res.matches[1].line_text, "second_line needle beta");
+    }
+
+    fn replace_item(
+        path: &str,
+        line: usize,
+        col: usize,
+        expected: &str,
+        repl: &str,
+    ) -> ReplaceItem {
+        ReplaceItem {
+            path: path.to_string(),
+            line_number: line,
+            column: col,
+            match_byte_length: expected.len(),
+            expected: expected.to_string(),
+            replacement: repl.to_string(),
+        }
+    }
+
+    #[test]
+    fn apply_replacements_rewrites_checked_items_only() {
+        let dir = TempDir::new("replace_basic");
+        dir.write("a.txt", "foo bar foo\nfoo baz\n");
+        let items = vec![
+            replace_item("a.txt", 1, 0, "foo", "qux"),
+            replace_item("a.txt", 1, 8, "foo", "qux"),
+            // 原文校验不符（偏移处不是 foo）：跳过不写。
+            replace_item("a.txt", 2, 0, "zzz", "qux"),
+        ];
+        let outcome = apply_replacements(dir.path.as_path(), &items, &BTreeSet::new()).unwrap();
+        assert_eq!(outcome.replaced, 2);
+        assert_eq!(outcome.skipped_stale, 1);
+        assert_eq!(outcome.files_changed, 1);
+        assert_eq!(
+            std::fs::read_to_string(dir.path.join("a.txt")).unwrap(),
+            "qux bar qux\nfoo baz\n"
+        );
+    }
+
+    #[test]
+    fn apply_replacements_skips_dirty_files_and_escapes() {
+        let dir = TempDir::new("replace_dirty");
+        dir.write("a.txt", "foo\n");
+        let dirty: BTreeSet<String> = ["a.txt".to_string()].into_iter().collect();
+        let items = vec![
+            replace_item("a.txt", 1, 0, "foo", "bar"),
+            replace_item("../outside.txt", 1, 0, "foo", "bar"),
+            replace_item("/etc/passwd", 1, 0, "root", "bar"),
+        ];
+        let outcome = apply_replacements(dir.path.as_path(), &items, &dirty).unwrap();
+        assert_eq!(outcome.replaced, 0);
+        assert_eq!(outcome.skipped_dirty, 1);
+        assert_eq!(outcome.skipped_stale, 2);
+        assert_eq!(
+            std::fs::read_to_string(dir.path.join("a.txt")).unwrap(),
+            "foo\n"
+        );
+    }
+
+    #[test]
+    fn expand_replacement_supports_regex_capture_groups() {
+        let mut q = SearchQuery::new(r"(\w+)@(\w+)");
+        q.is_regex = true;
+        let m = SearchMatch {
+            path: "a.txt".to_string(),
+            line_number: 1,
+            column: 5,
+            match_length: 7,
+            match_byte_length: 7,
+            line_text: "mail user@host end".to_string(),
+        };
+        assert_eq!(expand_replacement(&q, &m, "$2/$1").unwrap(), "host/user");
+        let plain = SearchQuery::new("user");
+        assert_eq!(expand_replacement(&plain, &m, "$1").unwrap(), "$1");
     }
 }

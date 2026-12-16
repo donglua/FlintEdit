@@ -1019,6 +1019,8 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         // `FETCH_MOD`（`Cmd+Shift+Alt+F`），因此这里不再冲突。
         KeyBinding::new(k(MS, "f"), FindInFiles, None),
         KeyBinding::new("f3", NextFindMatch, None),
+        KeyBinding::new(k(M, "f"), FindInFile, None),
+        KeyBinding::new(k(ALT_MOD, "f"), ReplaceInFile, None),
         KeyBinding::new("shift-f3", PrevFindMatch, None),
         KeyBinding::new(k(M, "e"), RecentFiles, None),
         // F12 无修饰键，两平台一致。
@@ -1073,6 +1075,8 @@ mod key_binding_tests {
         let bindings = build_key_bindings();
         let keys: HashSet<String> = bindings.iter().map(key_text).collect();
         // 文本编辑键位由输入组件在 Input 上下文绑定，全局表不得占用。
+        // 例外 Cmd/Ctrl+F：全局 FindInFile 只把动作转发回组件
+        // Search，语义不变，且让菜单/命令面板能登记同一入口。
         for reserved in [
             "cmd-z",
             "ctrl-z",
@@ -1086,8 +1090,6 @@ mod key_binding_tests {
             "ctrl-v",
             "cmd-a",
             "ctrl-a",
-            "cmd-f",
-            "ctrl-f",
         ] {
             assert!(
                 !keys.contains(reserved),

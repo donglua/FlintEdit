@@ -70,7 +70,8 @@ pub mod prelude {
     };
     pub use gpui_kit::component::input::{
         Copy, Cut, DefinitionProvider, Editor, EditorState, Input, InputEvent, InputState, Paste,
-        Position, Redo, Rope, RopeExt as _, Search, SelectAll, Textarea, TextareaState, Undo,
+        Position, Redo, Replace, Rope, RopeExt as _, Search, SelectAll, Textarea, TextareaState,
+        Undo,
     };
     pub use gpui_kit::component::label::Label;
     // Tooltip 气泡视图：只由 `components::tooltip` 构造，业务代码经

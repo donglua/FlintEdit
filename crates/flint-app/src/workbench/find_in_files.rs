@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use flint_core::search::{CancelToken, SearchEngine, SearchMatch, SearchQuery};
+use flint_core::search::{
+    expand_replacement, CancelToken, ReplaceItem, SearchEngine, SearchMatch, SearchQuery,
+};
 
 use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
@@ -54,6 +56,16 @@ pub enum FindInFilesEvent {
     },
     /// Esc / 点击遮罩关闭。
     Dismiss,
+    /// 替换 Tab 确认：执行勾选条目的替换（调用方走写队列排他区，
+    /// 并做脏文件冲突检测；完成后回调 `rerun` 刷新结果）。
+    Replace { items: Vec<ReplaceItem> },
+}
+
+/// 模态框页签：查找 / 替换。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FindTab {
+    Search,
+    Replace,
 }
 
 impl EventEmitter<FindInFilesEvent> for FindInFilesPanel {}
@@ -254,7 +266,11 @@ pub struct FindInFilesPanel {
     generation: u64,
 
     pub open: bool,
+    tab: FindTab,
     query: String,
+    replacement: String,
+    /// 替换 Tab 逐条勾选（与 matches 等长，新结果默认全选）。
+    checked: Vec<bool>,
     mask: String,
     exclude: String,
     case_sensitive: bool,
@@ -273,6 +289,7 @@ pub struct FindInFilesPanel {
 
     focus: FocusHandle,
     input: Option<Entity<InputState>>,
+    replace_input: Option<Entity<InputState>>,
     mask_input: Option<Entity<InputState>>,
     exclude_input: Option<Entity<InputState>>,
     overlay_focus: OverlayFocus,
@@ -287,7 +304,10 @@ impl FindInFilesPanel {
             cancel: None,
             generation: 0,
             open: false,
+            tab: FindTab::Search,
             query: String::new(),
+            replacement: String::new(),
+            checked: Vec::new(),
             mask: String::new(),
             exclude: String::new(),
             case_sensitive: false,
@@ -303,6 +323,7 @@ impl FindInFilesPanel {
             preview_generation: 0,
             focus: cx.focus_handle(),
             input: None,
+            replace_input: None,
             mask_input: None,
             exclude_input: None,
             overlay_focus: OverlayFocus::new(),
@@ -319,6 +340,19 @@ impl FindInFilesPanel {
                 let q = state.read(cx).value().to_string();
                 this.query = q;
                 this.schedule_search(cx);
+            }
+        })
+        .detach();
+        let replace_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr(
+                "Replace with… ($1 for regex groups)",
+                "替换为…（正则可用 $1）",
+            ))
+        });
+        cx.subscribe(&replace_input, |this, state, event: &InputEvent, cx| {
+            if let InputEvent::Change = event {
+                this.replacement = state.read(cx).value().to_string();
+                cx.notify();
             }
         })
         .detach();
@@ -346,6 +380,7 @@ impl FindInFilesPanel {
 
         let mut this = Self::new(cx);
         this.input = Some(input);
+        this.replace_input = Some(replace_input);
         this.mask_input = Some(mask_input);
         this.exclude_input = Some(exclude_input);
         this.history = load_history();
@@ -359,8 +394,20 @@ impl FindInFilesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_tab_and_focus(FindTab::Search, prefill, window, cx);
+    }
+
+    /// 打开模态框并定位到指定页签。
+    pub fn show_tab_and_focus(
+        &mut self,
+        tab: FindTab,
+        prefill: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.overlay_focus.capture_from(window, &*cx);
         self.open = true;
+        self.tab = tab;
         self.history_open = false;
         if let Some(text) = prefill.filter(|t| !t.trim().is_empty() && !t.contains('\n')) {
             self.query = text.trim().to_string();
@@ -405,6 +452,7 @@ impl FindInFilesPanel {
         self.engine = root.map(|r| Arc::new(SearchEngine::new(r)));
         self.state = SearchState::default();
         self.rows.clear();
+        self.checked.clear();
         self.active = 0;
         self.preview = None;
         cx.notify();
@@ -431,6 +479,7 @@ impl FindInFilesPanel {
         if self.query.trim().is_empty() {
             self.state = SearchState::default();
             self.rows.clear();
+            self.checked.clear();
             self.preview = None;
             cx.notify();
             return;
@@ -453,6 +502,7 @@ impl FindInFilesPanel {
         let Some(engine) = self.engine.clone() else {
             self.state = SearchState::default();
             self.rows.clear();
+            self.checked.clear();
             cx.notify();
             return;
         };
@@ -499,6 +549,7 @@ impl FindInFilesPanel {
                     }
                 }
                 this.rows = build_rows(&this.state.matches);
+                this.checked = vec![true; this.state.matches.len()];
                 if this.active >= this.state.matches.len() {
                     this.active = 0;
                 }
@@ -601,6 +652,73 @@ impl FindInFilesPanel {
             active_index: self.active,
             query: self.query.clone(),
         });
+    }
+
+    /// 当前查询对象（替换展开捕获组用）。
+    fn query_object(&self) -> SearchQuery {
+        let mut q = SearchQuery::new(self.query.clone());
+        q.case_sensitive = self.case_sensitive;
+        q.whole_word = self.whole_word;
+        q.is_regex = self.is_regex;
+        q
+    }
+
+    /// 一条匹配的替换后行文本（预览用）：原文行把匹配段换成展开文本。
+    fn replaced_line(&self, m: &SearchMatch) -> String {
+        let expanded = expand_replacement(&self.query_object(), m, &self.replacement)
+            .unwrap_or_else(|_| self.replacement.clone());
+        let start = m.column.min(m.line_text.len());
+        let end = (m.column + m.match_byte_length).min(m.line_text.len());
+        if !m.line_text.is_char_boundary(start) || !m.line_text.is_char_boundary(end) {
+            return m.line_text.clone();
+        }
+        format!(
+            "{}{}{}",
+            &m.line_text[..start],
+            expanded,
+            &m.line_text[end..]
+        )
+    }
+
+    fn checked_count(&self) -> usize {
+        self.checked.iter().filter(|c| **c).count()
+    }
+
+    /// 发出替换请求：只含勾选条目，expected 取搜索时原文段。
+    fn emit_replace(&mut self, cx: &mut Context<Self>) {
+        let query = self.query_object();
+        let mut items = Vec::new();
+        for (i, m) in self.state.matches.iter().enumerate() {
+            if !self.checked.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            let start = m.column.min(m.line_text.len());
+            let end = (m.column + m.match_byte_length).min(m.line_text.len());
+            if !m.line_text.is_char_boundary(start) || !m.line_text.is_char_boundary(end) {
+                continue;
+            }
+            let replacement = expand_replacement(&query, m, &self.replacement)
+                .unwrap_or_else(|_| self.replacement.clone());
+            items.push(ReplaceItem {
+                path: m.path.clone(),
+                line_number: m.line_number,
+                column: m.column,
+                match_byte_length: m.match_byte_length,
+                expected: m.line_text[start..end].to_string(),
+                replacement,
+            });
+        }
+        if items.is_empty() {
+            return;
+        }
+        push_history(&mut self.history, &self.query);
+        save_history(&self.history);
+        cx.emit(FindInFilesEvent::Replace { items });
+    }
+
+    /// 替换写回完成后刷新结果（已替换条目自然消失）。
+    pub fn rerun(&mut self, cx: &mut Context<Self>) {
+        self.schedule_search(cx);
     }
 
     fn summary(&self) -> String {
@@ -747,6 +865,85 @@ impl Render for FindInFilesPanel {
                 .id(id)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle(which, cx)))
         };
+
+        // 页签行：查找 / 替换。
+        let tab_btn = |label: &'static str,
+                       tab: FindTab,
+                       id: &'static str,
+                       colors: &theme::FlintEditColors,
+                       cx: &mut Context<Self>| {
+            FlintButton::new(label)
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .active(self.tab == tab)
+                .render(colors)
+                .id(id)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.tab = tab;
+                    cx.notify();
+                }))
+        };
+        let tabs_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .child(tab_btn(
+                tr("Find", "查找"),
+                FindTab::Search,
+                "fif-tab-search",
+                &colors,
+                cx,
+            ))
+            .child(tab_btn(
+                tr("Replace", "替换"),
+                FindTab::Replace,
+                "fif-tab-replace",
+                &colors,
+                cx,
+            ));
+
+        // 替换行（仅替换页签）：替换文本 + 全选/全不选 + 执行。
+        let replace_row = (self.tab == FindTab::Replace).then(|| {
+            let mut row = div().flex().flex_row().items_center().gap_2();
+            if let Some(input) = &self.replace_input {
+                row = row.child(div().flex_1().min_w_0().child(Input::new(input)));
+            }
+            row.child(
+                FlintButton::new(tr("Select all", "全选"))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .render(&colors)
+                    .id("fif-check-all")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.checked.iter_mut().for_each(|c| *c = true);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                FlintButton::new(tr("Select none", "全不选"))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .render(&colors)
+                    .id("fif-check-none")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.checked.iter_mut().for_each(|c| *c = false);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                FlintButton::new(SharedString::from(if crate::i18n::is_zh() {
+                    format!("替换已选 {} 条", self.checked_count())
+                } else {
+                    format!("Replace {} selected", self.checked_count())
+                }))
+                .variant(ButtonVariant::Primary)
+                .size(ButtonSize::Sm)
+                .render(&colors)
+                .id("fif-replace-selected")
+                .on_click(cx.listener(|this, _, _, cx| this.emit_replace(cx))),
+            )
+        });
 
         // 查询行：输入框内嵌开关组。
         // 输入框自带边框与焦点环，外层只排开关组，不再套第二层框。
@@ -920,6 +1117,8 @@ impl Render for FindInFilesPanel {
                             let is_active = index == this.active;
                             let (text, hl_start, hl_len) =
                                 display_window(&m.line_text, m.column, m.match_byte_length, 90);
+                            let checked = this.checked.get(index).copied().unwrap_or(false);
+                            let in_replace = this.tab == FindTab::Replace;
                             div()
                                 .id(ElementId::Name(SharedString::from(format!(
                                     "fif-row-{index}"
@@ -935,6 +1134,21 @@ impl Render for FindInFilesPanel {
                                 .cursor_pointer()
                                 .when(is_active, |d| d.bg(colors.selection_bg))
                                 .when(!is_active, |d| d.hover(|s| s.bg(colors.surface_hover)))
+                                .children(in_replace.then(|| {
+                                    div()
+                                        .id(ElementId::Name(SharedString::from(format!(
+                                            "fif-check-{index}"
+                                        ))))
+                                        .cursor_pointer()
+                                        .child(checkbox_box(checked, &colors))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(slot) = this.checked.get_mut(index) {
+                                                *slot = !*slot;
+                                            }
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        }))
+                                }))
                                 .child(
                                     div()
                                         .w(px(44.))
@@ -1055,6 +1269,37 @@ impl Render for FindInFilesPanel {
                     );
                 }
                 preview = preview.child(body);
+                if self.tab == FindTab::Replace {
+                    if let Some(m) = &active_match {
+                        let after = self.replaced_line(m);
+                        preview = preview.child(
+                            div()
+                                .px_3()
+                                .py_2()
+                                .border_t_1()
+                                .border_color(colors.border_hairline)
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(px(theme::ui_font_size_xs()))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(colors.text_secondary)
+                                        .child(tr("After replacement", "替换后")),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(mono)
+                                        .text_size(px(theme::editor_font_size_sm()))
+                                        .text_color(colors.text)
+                                        .whitespace_nowrap()
+                                        .overflow_hidden()
+                                        .child(SharedString::from(after)),
+                                ),
+                        );
+                    }
+                }
             }
             None => {
                 preview = preview.child(empty_state(
@@ -1117,7 +1362,9 @@ impl Render for FindInFilesPanel {
                 ),
                 cx,
             ))
+            .child(tabs_row)
             .child(query_row)
+            .children(replace_row)
             .child(scope_row)
             .children(history_list)
             .child(
@@ -1144,10 +1391,17 @@ impl Render for FindInFilesPanel {
                 div()
                     .text_size(px(theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
-                    .child(tr(
-                        "Enter opens the file and pins results to the Find tool window",
-                        "Enter 打开文件，结果保留在底部 Find 工具窗可逐条跳转",
-                    )),
+                    .child(if self.tab == FindTab::Replace {
+                        tr(
+                            "Checked matches are replaced on disk; files with unsaved changes are skipped",
+                            "勾选条目写回磁盘；有未保存修改的文件整文件跳过并在结果中说明",
+                        )
+                    } else {
+                        tr(
+                            "Enter opens the file and pins results to the Find tool window",
+                            "Enter 打开文件，结果保留在底部 Find 工具窗可逐条跳转",
+                        )
+                    }),
             );
         let _ = window;
         card = card.occlude();
