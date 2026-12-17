@@ -1,10 +1,19 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.0] - 2026-12-17
 
-未发布，版本号仍为 0.2.0。Linux `.tar.xz` 实测
-11.86 MiB（≤ 15 MiB 门禁），全仓测试 904 项通过；
-macOS 实机验收（菜单、IME、终端、观感）待完成。
+Linux `.tar.xz` 实测 11.86 MiB（≤ 15 MiB 门禁），
+全仓测试 905 项通过；macOS 实机验收（观感、IME、
+终端中文输入）已通过。
+
+### Known limitations
+
+- macOS `.dmg` 为 ad-hoc 签名、未公证。下载后首次打开可能被
+  Gatekeeper 拦截。将 `FlintEdit.app` 移入「应用程序」后执行
+  `xattr -dr com.apple.quarantine /Applications/FlintEdit.app`
+  再打开。
+- 内置终端为单会话版：多页签、鼠标上报与链接识别后续里程碑。
+- 界面语言切换覆盖主要界面，次要长尾文案仍可能为中文。
 
 ### Added
 

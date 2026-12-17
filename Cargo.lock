@@ -1715,7 +1715,7 @@ dependencies = [
 
 [[package]]
 name = "flint-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -1733,7 +1733,7 @@ dependencies = [
 
 [[package]]
 name = "flint-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chardetng",
  "encoding_rs",

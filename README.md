@@ -28,7 +28,7 @@ FlintEdit 源自 [`donglua/JetGit`](https://github.com/donglua/JetGit) 深化而
 | 热启动 | ≤ 220 ms | **151 / 154 / 160 ms**（macOS 真机，2026-12-15）✅；Linux 无 GPU VM 参考值 115 ms |
 | 10 Tab 稳态内存 | ≤ 50 MB | **43–49 MB** `phys_footprint`（macOS 真机，惰性 43 / 48 / 48 MB、eager 49 MB，2026-12-15）✅；Linux 无 GPU VM 为 132 MB PSS（含约 40 MB 软件渲染栈，不可互比） |
 | Release `.dmg`（macOS） | ≤ 15 MiB | **11.09 MiB**（macOS 真机打包实测，2026-12-15，签名校验有效）✅ |
-| Release `.tar.xz`（Linux） | ≤ 15 MiB | **11.86 MiB**（未发布构建实测，2026-12-16）✅；v0.2.0 为 10.99 MiB（xz -9e 实测，2026-12-14） |
+| Release `.tar.xz`（Linux） | ≤ 15 MiB | **11.86 MiB**（v0.3.0 构建实测，2026-12-16）✅；v0.2.0 为 10.99 MiB（xz -9e 实测，2026-12-14） |
 
 门禁脚本：`scripts/bench_gpui.sh`（启动耗时、10 Tab 内存与 `.dmg` 包体；`--linux` 变体改测 `.tar.xz` 体积门禁）。
 
@@ -65,14 +65,14 @@ FlintEdit/
 ## 验证状态（Linux 与 macOS 分开）
 
 功能对齐审计与修复批次 1–4 的逐项判定见 [docs/FEATURE_AUDIT.md](docs/FEATURE_AUDIT.md)。
-**未发布（v0.3 开发中）**：命令面板、多光标、内置终端、
+**v0.3.0**（2026-12-17）：命令面板、多光标、内置终端、
 事件通知浮层、全局搜索模态框与替换、Commit 面板重新
-设计、左侧栏开关位置修正与代码评审修复已落地，版本号
-未改、未打 tag；Linux 包 11.86 MiB、全仓测试 904 项
-通过，macOS 实机验收待完成。明细见 `CHANGELOG.md`
-Unreleased 段与 [docs/ROADMAP.md](docs/ROADMAP.md)。
-**v0.2.0**（2026-12-15），macOS arm64 `.dmg` 与
-Linux x86_64 `.tar.xz` 见 GitHub Releases。性能门禁
+设计、左侧栏开关位置修正与代码评审修复；Linux 包
+11.86 MiB、全仓测试 905 项通过，macOS 实机验收（观感、
+IME、终端中文输入）已通过。macOS arm64 `.dmg` 与
+Linux x86_64 `.tar.xz` 见 GitHub Releases。明细见
+`CHANGELOG.md` 与 [docs/ROADMAP.md](docs/ROADMAP.md)。
+**v0.2.0**（2026-12-15）。性能门禁
 2026-12-15 macOS 真机复测：热启动 151 / 154 / 160 ms、
 10 Tab 稳态 43–49 MB、`.dmg` 11.09 MiB，均通过门禁；macOS `.dmg` 内 `.app` 为
 ad-hoc 签名、未公证，首次打开会被 Gatekeeper 按「无法验证
