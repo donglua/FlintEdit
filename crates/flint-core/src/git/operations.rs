@@ -89,6 +89,64 @@ impl GitRepo {
         self.run_logged(&["rebase", onto])
     }
 
+    /// 当前分支名；detached HEAD 时报错而不是猜一个基准。
+    ///
+    /// Checkout and Rebase / Merge 都以「操作前的当前分支」为基准，
+    /// detached 时没有分支可作基准（拿 HEAD oid 硬凑会让目标分支
+    /// 变基到一个无名提交上，结果不可预期），必须明确拒绝。
+    fn current_branch_name(&self) -> Result<String> {
+        let out = self.run_logged(&["symbolic-ref", "--short", "HEAD"])?;
+        let name = out.stdout.trim().to_string();
+        if !out.success || name.is_empty() {
+            return Err(GitError::CommandFailed {
+                code: out.exit_code,
+                stderr: "当前不在任何分支上（detached HEAD），无法执行切换并变基/合并".to_string(),
+            });
+        }
+        Ok(name)
+    }
+
+    /// 切换到 `target` 并把 `target` 变基到操作前的当前分支上
+    /// （Android Studio 的 Checkout and Rebase）。
+    ///
+    /// `git rebase <current> <target>` 一条命令即完成「检出 target +
+    /// 变基到 current」，且冲突时停在 target 上的 rebase 中间态，
+    /// 与分两步执行等价但少一个中间失败面。冲突返回
+    /// `Ok(success: false)`，语义同 [`Self::rebase`]。
+    pub fn checkout_and_rebase(&self, target: &str) -> Result<CommandOutcome> {
+        crate::git::repo::validate_non_flag(target, "目标分支")?;
+        let current = self.current_branch_name()?;
+        if current == target {
+            return Err(GitError::CommandFailed {
+                code: None,
+                stderr: format!("已经在分支 {target} 上，无需切换并变基"),
+            });
+        }
+        self.run_logged(&["rebase", &current, target])
+    }
+
+    /// 切换到 `target` 并把操作前的当前分支合并进 `target`
+    /// （Checkout and Merge）。
+    ///
+    /// 切换失败（工作区改动冲突等）时直接返回切换的结果、不再合并：
+    /// 在错误的分支上合并比不合并糟得多。合并冲突返回
+    /// `Ok(success: false)`，仓库停在 target 上的 merge 中间态。
+    pub fn checkout_and_merge(&self, target: &str) -> Result<CommandOutcome> {
+        crate::git::repo::validate_non_flag(target, "目标分支")?;
+        let current = self.current_branch_name()?;
+        if current == target {
+            return Err(GitError::CommandFailed {
+                code: None,
+                stderr: format!("已经在分支 {target} 上，无需切换并合并"),
+            });
+        }
+        let switched = self.switch_branch(target, false)?;
+        if !switched.success {
+            return Ok(switched);
+        }
+        self.merge_branch(&current)
+    }
+
     // ------------------------------------------------------ Cherry-pick
 
     /// 把某个提交摘到当前分支。

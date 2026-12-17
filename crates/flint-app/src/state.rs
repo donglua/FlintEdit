@@ -1490,6 +1490,80 @@ impl StoreHandle {
         );
     }
 
+    /// 切换到目标分支并把目标分支变基到操作前的当前分支
+    /// （Checkout and Rebase）。二次确认由 UI 负责。
+    pub fn checkout_and_rebase(&self, target: String, cx: &mut Context<RepoStore>) {
+        let target_for_toast = target.clone();
+        self.spawn_logged_write(
+            cx,
+            move |repo| repo.run_exclusive(|| repo.checkout_and_rebase(&target)),
+            move |outcome, store, cx| {
+                let handle = StoreHandle::from_store(store);
+                handle.refresh_branches(cx);
+                if outcome.success {
+                    cx.emit(RepoEvent::toast_success(format!(
+                        "已切换至 {target_for_toast} 并完成变基"
+                    )));
+                }
+            },
+        );
+    }
+
+    /// 切换到目标分支并把操作前的当前分支合并进去
+    /// （Checkout and Merge）。二次确认由 UI 负责。
+    pub fn checkout_and_merge(&self, target: String, cx: &mut Context<RepoStore>) {
+        let target_for_toast = target.clone();
+        self.spawn_logged_write(
+            cx,
+            move |repo| repo.run_exclusive(|| repo.checkout_and_merge(&target)),
+            move |outcome, store, cx| {
+                let handle = StoreHandle::from_store(store);
+                handle.refresh_branches(cx);
+                if outcome.success {
+                    cx.emit(RepoEvent::toast_success(format!(
+                        "已切换至 {target_for_toast} 并完成合并"
+                    )));
+                }
+            },
+        );
+    }
+
+    /// 以 `base` 为起点新建分支并切换（New Branch from …）。
+    pub fn create_branch_from(&self, name: String, base: String, cx: &mut Context<RepoStore>) {
+        let name_for_toast = name.clone();
+        self.spawn_logged_write(
+            cx,
+            move |repo| repo.run_exclusive(|| repo.create_branch_from(&name, &base)),
+            move |outcome, store, cx| {
+                if outcome.success {
+                    let handle = StoreHandle::from_store(store);
+                    handle.refresh_branches(cx);
+                    cx.emit(RepoEvent::toast_success(format!(
+                        "已新建并切换至分支 {name_for_toast}"
+                    )));
+                }
+            },
+        );
+    }
+
+    /// 重命名分支。
+    pub fn rename_branch(&self, old: String, new: String, cx: &mut Context<RepoStore>) {
+        let new_for_toast = new.clone();
+        self.spawn_logged_write(
+            cx,
+            move |repo| repo.run_exclusive(|| repo.rename_branch(&old, &new)),
+            move |outcome, store, cx| {
+                if outcome.success {
+                    let handle = StoreHandle::from_store(store);
+                    handle.refresh_branches(cx);
+                    cx.emit(RepoEvent::toast_success(format!(
+                        "已重命名为 {new_for_toast}"
+                    )));
+                }
+            },
+        );
+    }
+
     /// 摘取提交。
     pub fn cherry_pick(&self, oid: String, cx: &mut Context<RepoStore>) {
         self.spawn_logged_write(

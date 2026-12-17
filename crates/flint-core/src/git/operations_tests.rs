@@ -133,6 +133,124 @@ mod tests {
 
     // ------------------------------------------------------------- Rebase
 
+    // ------------------------------------------- Checkout and Rebase/Merge
+
+    /// 分叉夹具：main 与 topic 各有一个独立提交，当前在 main。
+    fn diverged(tag: &str) -> TempRepo {
+        let r = TempRepo::new(tag);
+        r.commit_file("a.txt", "base\n", "base");
+        r.git(&["checkout", "-b", "topic"]);
+        r.commit_file("topic.txt", "topic\n", "topic work");
+        r.git(&["checkout", "main"]);
+        r.commit_file("main.txt", "main\n", "main work");
+        r
+    }
+
+    #[test]
+    fn checkout_and_rebase_moves_target_onto_current() {
+        let r = diverged("checkout_rebase");
+        let repo = r.open();
+        let out = repo.checkout_and_rebase("topic").unwrap();
+        assert!(out.success, "切换并变基应成功: {}", out.stderr);
+        // 已切到 topic，且 main 的提交成为 topic 历史的一部分（线性）。
+        assert_eq!(
+            r.try_git(&["symbolic-ref", "--short", "HEAD"])
+                .unwrap()
+                .trim(),
+            "topic"
+        );
+        assert!(r.read("main.txt").is_some(), "变基后应含 main 的文件");
+        assert!(r.read("topic.txt").is_some(), "变基后应保留 topic 的文件");
+        let parents = r
+            .try_git(&["rev-list", "--parents", "-n", "1", "HEAD"])
+            .unwrap();
+        assert_eq!(
+            parents.split_whitespace().count(),
+            2,
+            "变基不应产生合并提交"
+        );
+    }
+
+    #[test]
+    fn checkout_and_merge_merges_current_into_target() {
+        let r = diverged("checkout_merge");
+        let repo = r.open();
+        let out = repo.checkout_and_merge("topic").unwrap();
+        assert!(out.success, "切换并合并应成功: {}", out.stderr);
+        assert_eq!(
+            r.try_git(&["symbolic-ref", "--short", "HEAD"])
+                .unwrap()
+                .trim(),
+            "topic"
+        );
+        assert!(r.read("main.txt").is_some() && r.read("topic.txt").is_some());
+        let parents = r
+            .try_git(&["rev-list", "--parents", "-n", "1", "HEAD"])
+            .unwrap();
+        assert_eq!(parents.split_whitespace().count(), 3, "应产生合并提交");
+    }
+
+    #[test]
+    fn checkout_and_rebase_conflict_stays_on_target_in_rebase() {
+        let r = TempRepo::new("checkout_rebase_conflict");
+        r.commit_file("f.txt", "base\n", "base");
+        r.git(&["checkout", "-b", "topic"]);
+        r.commit_file("f.txt", "topic\n", "topic change");
+        r.git(&["checkout", "main"]);
+        r.commit_file("f.txt", "main\n", "main change");
+        let repo = r.open();
+        let out = repo.checkout_and_rebase("topic").unwrap();
+        assert!(!out.success, "冲突应返回 Ok(success: false)");
+        assert_eq!(
+            repo.status().unwrap().in_progress_op,
+            Some(InProgressOp::Rebase),
+            "冲突后应停在 rebase 中间态供继续/中止"
+        );
+    }
+
+    #[test]
+    fn checkout_and_rebase_rejects_current_branch_and_detached_head() {
+        let r = diverged("checkout_rebase_reject");
+        let repo = r.open();
+        assert!(
+            repo.checkout_and_rebase("main").is_err(),
+            "目标即当前分支应拒绝"
+        );
+        r.git(&["checkout", "--detach", "HEAD"]);
+        assert!(
+            repo.checkout_and_rebase("topic").is_err(),
+            "detached HEAD 无基准分支应拒绝"
+        );
+        assert!(repo.checkout_and_merge("topic").is_err());
+    }
+
+    #[test]
+    fn create_branch_from_and_rename_branch() {
+        let r = diverged("create_from_rename");
+        let repo = r.open();
+        let out = repo
+            .create_branch_from("feature/from-topic", "topic")
+            .unwrap();
+        assert!(out.success, "从 topic 新建应成功: {}", out.stderr);
+        assert_eq!(
+            r.try_git(&["symbolic-ref", "--short", "HEAD"])
+                .unwrap()
+                .trim(),
+            "feature/from-topic"
+        );
+        assert!(r.read("topic.txt").is_some(), "新分支应以 topic 为起点");
+        let out = repo
+            .rename_branch("feature/from-topic", "feature/renamed")
+            .unwrap();
+        assert!(out.success, "重命名当前分支应成功: {}", out.stderr);
+        assert_eq!(
+            r.try_git(&["symbolic-ref", "--short", "HEAD"])
+                .unwrap()
+                .trim(),
+            "feature/renamed"
+        );
+    }
+
     #[test]
     fn conflicting_rebase_marks_rebase_in_progress() {
         let r = TempRepo::new("rebase_conflict");

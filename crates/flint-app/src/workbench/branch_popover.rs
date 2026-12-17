@@ -1,6 +1,9 @@
-//! 分支弹窗（`Cmd+B`）：本地与远程跟踪分支列表、切换、新建、删除、
-//! Merge、Rebase。远程分支只提供「跟踪切换」（本地同名不存在时新建
-//! 并设置上游），不提供删除/Merge/Rebase 行内操作。
+//! 分支弹窗（`Cmd+B`）：本地与远程跟踪分支列表与 Android Studio
+//! 分支菜单同形态的操作集。行内保留「切换」与「操作 ›」，展开
+//! 操作面板后提供 Checkout and Rebase、Checkout and Merge、
+//! Merge into Current、Rebase Current onto、New Branch from、
+//! Rename、Delete。远程分支提供「跟踪切换」与「从此新建」，
+//! 不提供删除/Merge/Rebase，避免误操作远程跟踪引用。
 //!
 //! 与 QuickOpen 的分工：QuickOpen 在**文件**之间跳，这里在**分支**之间跳。
 //! 两者都是「输入过滤 + 上下选择 + 回车确认」的形态，但本弹窗每一行还带
@@ -43,6 +46,16 @@ pub enum BranchPopoverEvent {
     Merge(String),
     /// 把当前分支变基到该分支。
     Rebase(String),
+    /// 切换到该分支并把该分支变基到操作前的当前分支
+    /// （Checkout and Rebase）。
+    CheckoutAndRebase(String),
+    /// 切换到该分支并把操作前的当前分支合并进去
+    /// （Checkout and Merge）。
+    CheckoutAndMerge(String),
+    /// 以 `base` 为起点新建 `name` 并切换（New Branch from …）。
+    CreateFrom { base: String, name: String },
+    /// 重命名分支。
+    Rename { old: String, new: String },
     /// 关闭弹窗。
     Dismiss,
 }
@@ -58,6 +71,17 @@ pub enum BranchIntent {
     None,
     ConfirmDelete(String),
     ConfirmRebase(String),
+    ConfirmCheckoutRebase(String),
+    ConfirmCheckoutMerge(String),
+}
+
+/// 等待用户在输入框里给出新名字的操作。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingInput {
+    /// 从该分支新建：输入新分支名。
+    CreateFrom(String),
+    /// 重命名该分支：输入新名字（预填旧名）。
+    Rename(String),
 }
 
 /// 分支弹窗状态。
@@ -70,6 +94,10 @@ pub struct BranchPopover {
     pub creating: bool,
     /// 待确认的破坏性操作。
     pub intent: BranchIntent,
+    /// 已展开操作面板的分支名（Android Studio 形态的子菜单）。
+    pub expanded: Option<String>,
+    /// 等待输入新名字的操作（新建自 / 重命名）。
+    pub pending_input: Option<PendingInput>,
     input: Option<Entity<InputState>>,
     focus: Option<FocusHandle>,
     /// 打开前焦点的往返状态机（Phase 3：关闭时把焦点还给触发弹窗的控件）。
@@ -85,6 +113,8 @@ impl BranchPopover {
             active: 0,
             creating: false,
             intent: BranchIntent::None,
+            expanded: None,
+            pending_input: None,
             input: None,
             focus: None,
             overlay_focus: OverlayFocus::new(),
@@ -132,6 +162,8 @@ impl BranchPopover {
         self.active = 0;
         self.creating = false;
         self.intent = BranchIntent::None;
+        self.expanded = None;
+        self.pending_input = None;
         self.open = true;
         // Phase 3：打开前记住当前焦点，关闭时由 `hide_and_restore` 还回去。
         self.overlay_focus.capture_from(window, &*cx);
@@ -149,6 +181,30 @@ impl BranchPopover {
         self.query.clear();
         self.creating = false;
         self.intent = BranchIntent::None;
+        self.expanded = None;
+        self.pending_input = None;
+    }
+
+    /// 当前分支名（操作面板文案与确认提示用）。
+    pub fn current_name(&self) -> Option<String> {
+        self.branches
+            .iter()
+            .find(|b| b.is_head)
+            .map(|b| b.name.clone())
+    }
+
+    /// 进入「等待输入新名字」模式：清空筛选、收起操作面板。
+    /// 重命名预填旧名由调用方写进输入框（这里只管状态）。
+    pub fn begin_pending_input(&mut self, pending: PendingInput) {
+        self.pending_input = Some(pending);
+        self.expanded = None;
+        self.intent = BranchIntent::None;
+        self.query.clear();
+    }
+
+    pub fn cancel_pending_input(&mut self) {
+        self.pending_input = None;
+        self.query.clear();
     }
 
     /// 关闭并把焦点还给打开前的句柄（Phase 3）。
@@ -239,6 +295,19 @@ impl BranchPopover {
     /// 这个双义是有意设计的（与 VS Code 一致）：输入一个新名字直接回车即可
     /// 创建，不必先点「新建」再输入。
     pub fn accept(&mut self) -> Option<BranchPopoverEvent> {
+        // 等待输入新名字时回车只对该操作生效：空名、与已有分支重名、
+        // 重命名成同名都不发事件（弹窗保持打开让用户改）。
+        if let Some(pending) = self.pending_input.clone() {
+            let name = self.query.trim().to_string();
+            if name.is_empty() || self.branches.iter().any(|b| b.name == name) {
+                return None;
+            }
+            self.pending_input = None;
+            return Some(match pending {
+                PendingInput::CreateFrom(base) => BranchPopoverEvent::CreateFrom { base, name },
+                PendingInput::Rename(old) => BranchPopoverEvent::Rename { old, new: name },
+            });
+        }
         let name = self.query.trim().to_string();
         let exact = self.branches.iter().find(|b| b.name == name);
         if !name.is_empty() && exact.is_none() {
@@ -285,6 +354,12 @@ impl BranchPopover {
         match intent {
             BranchIntent::ConfirmDelete(name) => Some(BranchPopoverEvent::Delete(name)),
             BranchIntent::ConfirmRebase(name) => Some(BranchPopoverEvent::Rebase(name)),
+            BranchIntent::ConfirmCheckoutRebase(name) => {
+                Some(BranchPopoverEvent::CheckoutAndRebase(name))
+            }
+            BranchIntent::ConfirmCheckoutMerge(name) => {
+                Some(BranchPopoverEvent::CheckoutAndMerge(name))
+            }
             BranchIntent::None => None,
         }
     }
@@ -322,6 +397,26 @@ impl BranchPopover {
                     "Rebase the current branch onto {name}? This rewrites its history (y confirm / n cancel)"
                 )
             }),
+            BranchIntent::ConfirmCheckoutRebase(name) => {
+                let current = self.current_name().unwrap_or_default();
+                Some(if crate::i18n::is_zh() {
+                    format!(
+                        "确认切换到 {name} 并把 {name} 变基到 {current}？这会重写 {name} 的历史（y 确认 / n 取消）"
+                    )
+                } else {
+                    format!(
+                        "Checkout {name} and rebase it onto {current}? This rewrites {name} history (y confirm / n cancel)"
+                    )
+                })
+            }
+            BranchIntent::ConfirmCheckoutMerge(name) => {
+                let current = self.current_name().unwrap_or_default();
+                Some(if crate::i18n::is_zh() {
+                    format!("确认切换到 {name} 并把 {current} 合并进 {name}？（y 确认 / n 取消）")
+                } else {
+                    format!("Checkout {name} and merge {current} into it? (y confirm / n cancel)")
+                })
+            }
             BranchIntent::None => None,
         }
     }
@@ -412,9 +507,9 @@ impl Render for BranchPopover {
                 row = row.child(pill(tr("current", "当前"), PillTone::Accent, &colors));
             }
 
+            // 行内只保留最常用动作 + 「操作 ›」展开钮（Android Studio
+            // 分支子菜单形态）：组合操作全塞行内会把长分支名挤没。
             if is_remote {
-                // 远程分支只给「跟踪切换」：删除远程跟踪引用、直接对
-                // 远程分支 Merge/Rebase 都不在此提供，避免误操作。
                 row = row.child(action_chip(
                     tr("Track & Switch", "跟踪切换"),
                     "branch-track",
@@ -424,54 +519,16 @@ impl Render for BranchPopover {
                     BranchPopoverEvent::SwitchRemote(name.clone()),
                 ));
             } else if !is_head {
-                // 操作按钮只在非当前本地分支上出现：合并/变基/删除自己都没有意义。
-                let n_switch = name.clone();
-                let n_merge = name.clone();
-                row = row.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap_1()
-                        // 切换与合并是**非破坏性**的：切换可随时切回，合并没有
-                        // 冲突时会直接生成合并提交、冲突时停在可 abort 的状态。
-                        // 两者点一下即执行。
-                        .child(action_chip(
-                            tr("Switch", "切换"),
-                            "branch-switch",
-                            i,
-                            colors,
-                            cx,
-                            BranchPopoverEvent::Switch(n_switch.clone()),
-                        ))
-                        .child(action_chip(
-                            tr("Merge", "合并"),
-                            "branch-merge",
-                            i,
-                            colors,
-                            cx,
-                            BranchPopoverEvent::Merge(n_merge.clone()),
-                        ))
-                        // 变基与删除是**破坏性**的：变基重写当前分支历史，
-                        // 删除会丢掉分支引用。两者都必须先进入确认态 ——
-                        // 因此这里不直接 emit，而是先选中该行再请求确认。
-                        .child(confirm_chip(
-                            tr("Rebase", "变基"),
-                            "branch-rebase",
-                            i,
-                            colors,
-                            cx,
-                            ConfirmKind::Rebase,
-                        ))
-                        .child(confirm_chip(
-                            tr("Delete", "删除"),
-                            "branch-del",
-                            i,
-                            colors,
-                            cx,
-                            ConfirmKind::Delete,
-                        )),
-                );
+                row = row.child(action_chip(
+                    tr("Switch", "切换"),
+                    "branch-switch",
+                    i,
+                    colors,
+                    cx,
+                    BranchPopoverEvent::Switch(name.clone()),
+                ));
             }
+            row = row.child(actions_toggle_chip(i, name.clone(), colors, cx));
 
             list = list.child(motion::selection_transition(
                 SharedString::from(format!("branch-row-{i}")),
@@ -480,6 +537,13 @@ impl Render for BranchPopover {
                 colors.selection_bg,
                 row,
             ));
+
+            // 展开的操作面板（子菜单）：只展开一行，点其它行「操作 ›」切换。
+            if self.expanded.as_deref() == Some(name.as_str()) {
+                list = list.child(branch_actions_panel(
+                    i, &name, is_head, is_remote, colors, cx,
+                ));
+            }
         }
 
         // 卡片走 `dialog_shell::card` 统一外壳（`overlay_card`
@@ -536,6 +600,18 @@ impl Render for BranchPopover {
                     }
                     return;
                 }
+                // 等待输入新名字时 Esc 只取消该操作，不关弹窗。
+                if key == "escape" && this.pending_input.is_some() {
+                    this.cancel_pending_input();
+                    if let Some(input) = this.input.clone() {
+                        input.update(cx, |state, cx| {
+                            state.set_value("", window, cx);
+                            state.focus(window, cx);
+                        });
+                    }
+                    cx.notify();
+                    return;
+                }
                 match key {
                     "up" => {
                         this.move_up();
@@ -583,6 +659,7 @@ impl Render for BranchPopover {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .text_size(px(crate::ui_kit::theme::ui_font_size()))
                             .text_color(colors.text)
                             .child(SharedString::from(prompt)),
@@ -630,6 +707,35 @@ impl Render for BranchPopover {
             );
         }
 
+        if let Some(pending) = &self.pending_input {
+            let hint = match pending {
+                PendingInput::CreateFrom(base) => {
+                    if crate::i18n::is_zh() {
+                        format!("从 {base} 新建分支：输入新分支名，回车创建并切换（Esc 取消）")
+                    } else {
+                        format!(
+                            "New branch from {base}: type a name, Enter to create (Esc cancels)"
+                        )
+                    }
+                }
+                PendingInput::Rename(old) => {
+                    if crate::i18n::is_zh() {
+                        format!("重命名 {old}：输入新名字，回车确认（Esc 取消）")
+                    } else {
+                        format!("Rename {old}: type the new name, Enter to confirm (Esc cancels)")
+                    }
+                }
+            };
+            card = card.child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                    .text_color(colors.text_secondary)
+                    .child(SharedString::from(hint)),
+            );
+        }
+
         card.child(list).into_any_element()
     }
 }
@@ -639,6 +745,8 @@ impl Render for BranchPopover {
 enum ConfirmKind {
     Delete,
     Rebase,
+    CheckoutRebase,
+    CheckoutMerge,
 }
 
 /// 需要二次确认的行内按钮：点击只进入确认态，不直接执行。
@@ -673,12 +781,179 @@ fn confirm_chip(
                         false
                     }
                 }
+                ConfirmKind::CheckoutRebase => {
+                    if let Some(name) = this.active_name() {
+                        this.intent = BranchIntent::ConfirmCheckoutRebase(name);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                ConfirmKind::CheckoutMerge => {
+                    if let Some(name) = this.active_name() {
+                        this.intent = BranchIntent::ConfirmCheckoutMerge(name);
+                        true
+                    } else {
+                        false
+                    }
+                }
             };
             if entered {
                 this.focus_confirm(window, cx);
             }
             cx.notify();
         }))
+}
+
+/// 「操作 ›」展开钮：切换该行的操作面板（子菜单）。
+fn actions_toggle_chip(
+    row: usize,
+    name: String,
+    colors: crate::ui_kit::theme::FlintEditColors,
+    cx: &mut Context<BranchPopover>,
+) -> impl IntoElement {
+    FlintButton::new(tr("Actions ›", "操作 ›"))
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Xs)
+        .render(&colors)
+        .id(ElementId::Name(SharedString::from(format!(
+            "branch-actions-{row}"
+        ))))
+        .on_click(cx.listener(move |this, _, _window, cx| {
+            this.active = row;
+            this.intent = BranchIntent::None;
+            this.expanded = if this.expanded.as_deref() == Some(name.as_str()) {
+                None
+            } else {
+                Some(name.clone())
+            };
+            cx.notify();
+        }))
+}
+
+/// 进入等待输入模式的行内按钮（从此新建 / 重命名）。
+fn pending_input_chip(
+    label: &'static str,
+    prefix: &'static str,
+    row: usize,
+    colors: crate::ui_kit::theme::FlintEditColors,
+    cx: &mut Context<BranchPopover>,
+    pending: PendingInput,
+) -> impl IntoElement {
+    FlintButton::new(label)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Xs)
+        .render(&colors)
+        .id(ElementId::Name(SharedString::from(format!(
+            "{prefix}-{row}"
+        ))))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.active = row;
+            let prefill = match &pending {
+                PendingInput::Rename(old) => old.clone(),
+                PendingInput::CreateFrom(_) => String::new(),
+            };
+            this.begin_pending_input(pending.clone());
+            if let Some(input) = this.input.clone() {
+                input.update(cx, |state, cx| {
+                    state.set_value(prefill, window, cx);
+                    state.focus(window, cx);
+                });
+            }
+            cx.notify();
+        }))
+}
+
+/// 展开的操作面板：Android Studio 分支子菜单的操作集。
+///
+/// 本地非当前分支：Checkout and Rebase / Checkout and Merge /
+/// Merge into Current / Rebase Current onto / New Branch from /
+/// Rename / Delete。当前分支只有 New Branch from / Rename
+/// （对自己合并/变基/删除没有意义）；远程分支只有 New Branch from
+/// （跟踪切换在行内）。
+fn branch_actions_panel(
+    row: usize,
+    name: &str,
+    is_head: bool,
+    is_remote: bool,
+    colors: crate::ui_kit::theme::FlintEditColors,
+    cx: &mut Context<BranchPopover>,
+) -> impl IntoElement {
+    let mut panel = div()
+        .id(SharedString::from(format!("branch-actions-panel-{row}")))
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap_1()
+        .px_2()
+        .py_1()
+        .bg(colors.surface_overlay);
+    if !is_head && !is_remote {
+        // 组合操作与变基/删除同属破坏性或改写目标分支的操作，
+        // 一律先进入确认态；合并到当前是非破坏性的，点一下即执行。
+        panel = panel
+            .child(confirm_chip(
+                tr("Checkout and Rebase", "切换并变基"),
+                "branch-checkout-rebase",
+                row,
+                colors,
+                cx,
+                ConfirmKind::CheckoutRebase,
+            ))
+            .child(confirm_chip(
+                tr("Checkout and Merge", "切换并合并"),
+                "branch-checkout-merge",
+                row,
+                colors,
+                cx,
+                ConfirmKind::CheckoutMerge,
+            ))
+            .child(action_chip(
+                tr("Merge into Current", "合并到当前"),
+                "branch-merge",
+                row,
+                colors,
+                cx,
+                BranchPopoverEvent::Merge(name.to_string()),
+            ))
+            .child(confirm_chip(
+                tr("Rebase Current onto This", "当前变基到此"),
+                "branch-rebase",
+                row,
+                colors,
+                cx,
+                ConfirmKind::Rebase,
+            ));
+    }
+    panel = panel.child(pending_input_chip(
+        tr("New Branch from This…", "从此新建分支…"),
+        "branch-create-from",
+        row,
+        colors,
+        cx,
+        PendingInput::CreateFrom(name.to_string()),
+    ));
+    if !is_remote {
+        panel = panel.child(pending_input_chip(
+            tr("Rename…", "重命名…"),
+            "branch-rename",
+            row,
+            colors,
+            cx,
+            PendingInput::Rename(name.to_string()),
+        ));
+    }
+    if !is_head && !is_remote {
+        panel = panel.child(confirm_chip(
+            tr("Delete", "删除"),
+            "branch-del",
+            row,
+            colors,
+            cx,
+            ConfirmKind::Delete,
+        ));
+    }
+    panel
 }
 
 /// 行内小按钮（点击立即生效）。
@@ -926,6 +1201,60 @@ mod tests {
         // 高亮远程行时 Del 不进入删除确认。
         assert!(!p.request_delete());
         assert_eq!(p.intent, BranchIntent::None);
+    }
+
+    #[test]
+    fn checkout_rebase_and_merge_intents_confirm_to_events() {
+        let mut p = BranchPopover::new();
+        p.branches = branches();
+        p.intent = BranchIntent::ConfirmCheckoutRebase("feature/login".into());
+        let prompt = p.confirm_prompt().expect("确认提示");
+        assert!(
+            prompt.contains("feature/login") && prompt.contains("main"),
+            "{prompt}"
+        );
+        assert_eq!(
+            p.confirm_intent(),
+            Some(BranchPopoverEvent::CheckoutAndRebase(
+                "feature/login".into()
+            ))
+        );
+        p.intent = BranchIntent::ConfirmCheckoutMerge("fix/typo".into());
+        assert!(p.confirm_prompt().is_some());
+        assert_eq!(
+            p.confirm_intent(),
+            Some(BranchPopoverEvent::CheckoutAndMerge("fix/typo".into()))
+        );
+    }
+
+    #[test]
+    fn pending_input_create_from_and_rename_accept() {
+        let mut p = BranchPopover::new();
+        p.branches = branches();
+        p.begin_pending_input(PendingInput::CreateFrom("feature/login".into()));
+        p.set_query("feature/new");
+        assert_eq!(
+            p.accept(),
+            Some(BranchPopoverEvent::CreateFrom {
+                base: "feature/login".into(),
+                name: "feature/new".into(),
+            })
+        );
+        assert_eq!(p.pending_input, None);
+
+        p.begin_pending_input(PendingInput::Rename("fix/typo".into()));
+        // 重名（含同名）不发事件，保持等待输入。
+        p.set_query("main");
+        assert_eq!(p.accept(), None);
+        assert!(p.pending_input.is_some());
+        p.set_query("fix/typo-2");
+        assert_eq!(
+            p.accept(),
+            Some(BranchPopoverEvent::Rename {
+                old: "fix/typo".into(),
+                new: "fix/typo-2".into(),
+            })
+        );
     }
 
     #[test]

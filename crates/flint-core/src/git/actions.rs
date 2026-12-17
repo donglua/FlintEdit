@@ -204,6 +204,25 @@ impl GitRepo {
         }
     }
 
+    /// 以 `base` 为起点新建分支并切换过去（New Branch from …）。
+    ///
+    /// `base` 可以是本地分支或远程跟踪分支名；新建分支不设置上游
+    /// （与从远程跟踪切换的 `--track` 语义不同：这里是新分支，
+    /// 上游应由首次 push 决定）。
+    pub fn create_branch_from(&self, name: &str, base: &str) -> Result<CommandOutcome> {
+        crate::git::repo::validate_non_flag(name, "分支名")?;
+        crate::git::repo::validate_non_flag(base, "起始分支")?;
+        self.run_logged(&["switch", "-c", name, base])
+    }
+
+    /// 重命名分支（`git branch -m`）。重命名当前分支同样允许，
+    /// 上游配置由 git 一并迁移。
+    pub fn rename_branch(&self, old: &str, new: &str) -> Result<CommandOutcome> {
+        crate::git::repo::validate_non_flag(old, "原分支名")?;
+        crate::git::repo::validate_non_flag(new, "新分支名")?;
+        self.run_logged(&["branch", "-m", old, new])
+    }
+
     /// 删除分支。`force = true` 时用 `-D`（高危，UI 必须二次确认）。
     pub fn delete_branch(&self, name: &str, force: bool) -> Result<CommandOutcome> {
         crate::git::repo::validate_non_flag(name, "分支名")?;

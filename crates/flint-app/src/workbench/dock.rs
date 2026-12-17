@@ -3574,6 +3574,30 @@ impl Workbench {
                             handle.rebase_onto(name.clone(), cx);
                         });
                     }
+                    BranchPopoverEvent::CheckoutAndRebase(name) => {
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.checkout_and_rebase(name.clone(), cx);
+                        });
+                    }
+                    BranchPopoverEvent::CheckoutAndMerge(name) => {
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.checkout_and_merge(name.clone(), cx);
+                        });
+                    }
+                    BranchPopoverEvent::CreateFrom { base, name } => {
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.create_branch_from(name.clone(), base.clone(), cx);
+                        });
+                    }
+                    BranchPopoverEvent::Rename { old, new } => {
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.rename_branch(old.clone(), new.clone(), cx);
+                        });
+                    }
                     BranchPopoverEvent::Dismiss => {}
                 }
                 cx.notify();

@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- **分支菜单补齐 Android Studio 操作集**：分支弹窗每行保留
+  「切换」与「操作 ›」，展开操作面板提供 Checkout and Rebase
+  （切换并把目标分支变基到当前分支）、Checkout and Merge
+  （切换并把当前分支合并进目标）、Merge into Current、
+  Rebase Current onto This、New Branch from This、Rename 与
+  Delete；当前分支可从此新建与重命名，远程分支可从此新建。
+  组合操作与变基 / 删除一样先二次确认并点名两个分支，
+  detached HEAD 时明确拒绝；新建自 / 重命名在弹窗内输入
+  新名字回车确认，Esc 只取消该操作不关弹窗。
+
 ### Changed
 
 - **Blame 改为左侧标注栏（Android Studio Annotate 形态）**：
