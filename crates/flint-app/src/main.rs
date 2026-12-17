@@ -1020,6 +1020,9 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(k(MS, "f"), FindInFiles, None),
         KeyBinding::new("f3", NextFindMatch, None),
         KeyBinding::new(k(M, "f"), FindInFile, None),
+        // 终端焦点内 Cmd/Ctrl+F 改开终端搜索栏（上下文绑定优先于
+        // 全局 FindInFile；终端外仍是文件内查找）。
+        KeyBinding::new(k(M, "f"), ToggleTerminalSearch, Some("Terminal")),
         KeyBinding::new(k(ALT_MOD, "f"), ReplaceInFile, None),
         KeyBinding::new("shift-f3", PrevFindMatch, None),
         KeyBinding::new(k(M, "e"), RecentFiles, None),
@@ -1103,7 +1106,9 @@ mod key_binding_tests {
         let bindings = build_key_bindings();
         let mut seen = HashSet::new();
         for binding in &bindings {
-            let key = key_text(binding);
+            // 同键不同上下文不算重复（如终端内 Cmd/Ctrl+F 覆盖
+            // 全局 FindInFile）；上下文以 predicate 调试串区分。
+            let key = format!("{}|{:?}", key_text(binding), binding.predicate());
             assert!(seen.insert(key.clone()), "duplicate global binding {key}");
         }
     }

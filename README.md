@@ -5,7 +5,7 @@ macOS 优先、Linux 一等兼容的纯 Rust（GPUI）极速轻量文本 / 代�
 - **编辑器优先**：EditPlus 级秒开体验，支持单文件、无标题草稿（Untitled Scratchpad）与普通非 Git 目录；无 Git 仓库时 Git 控件自动收起，不阻断编辑。
 - **命令面板与多光标**：`Cmd/Ctrl+Shift+P` 模糊检索 64 条命令（拼音首字母、最近使用置顶、无仓库时 Git 命令置灰）；`Cmd/Ctrl+D` 逐个添加相同词选区，另支持 `Alt+Click` 添加光标与列选区。
 - **全局搜索与替换**：`Cmd/Ctrl+Shift+F` 居中模态框（分组结果、匹配高亮、上下文预览、正则 / 全词 / glob、查询历史），替换页签逐条勾选预览后写回；文件内查找 `Cmd/Ctrl+F`、替换 `Cmd/Ctrl+Alt+F`。
-- **内置终端**：`Ctrl+\`` 底部抽屉单会话终端，登录 shell、10000 行 scrollback、选区复制粘贴、主题跟随；多页签与 IME 组合输入为后续里程碑。
+- **内置终端**：`Ctrl+\`` 底部抽屉单会话终端，登录 shell、10000 行 scrollback、终端内搜索（Cmd/Ctrl+F）、URL 识别（Cmd/Ctrl+点击打开）、双击选词/三击选行/全选与右键复制粘贴、主题跟随；多页签与 IME 组合输入为后续里程碑。
 - **事件通知**：操作结果以右下角浮层卡片呈现（最多 3 张堆叠、合并计数、悬停暂停、Error 不自动消失），状态栏只保留常驻状态。
 - **内置 Git 工作台**：Changes / Commit、Stash、Git Log（底部抽屉）、WorkingDiff / CommitDiff / Merge 与编辑器 Tab 共处同一条 TabBar；Blame 行侧注释可点击跳转到对应提交。Commit 面板文件勾选即提交范围、Diff 跟随选中文件，Amend / 全部（-a）与 Commit / Commit & Push 同处底行，带提交前检查行。
 - **界面语言**：English（默认）/ 简体中文，在设置中切换、即时生效并持久化到 `settings.json` 的 `language` 字段（`en` / `zh-CN`）；覆盖原生菜单、NavRail、面板标题、主要弹窗、状态栏与空状态。

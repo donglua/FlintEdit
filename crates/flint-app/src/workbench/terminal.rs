@@ -10,8 +10,10 @@
 //! 会话继续运行；进程退出后保留输出，面板头提供重启入口。
 //!
 //! 已知边界（后续里程碑）：单会话（无多页签）、无鼠标上报
-//! （拖拽用于文本选区）、无链接识别、IME 组合输入未接入
+//! （拖拽用于文本选区）、IME 组合输入未接入
 //! （普通按键走 `on_key_down`，组合文本不进 PTY）。
+//! 搜索与链接识别按物理行匹配，跨自动换行的长 URL / 匹配串
+//! 不拼接（与多数终端的逐行高亮一致）。
 
 use std::cell::Cell as StdCell;
 use std::collections::HashMap;
@@ -155,6 +157,12 @@ pub struct TerminalPanel {
     /// 供下一帧 resize 推导与鼠标选区换算。
     bounds: Rc<StdCell<Option<Bounds<Pixels>>>>,
     selecting: bool,
+    /// 搜索栏状态：打开时键盘输入进查询串而非 PTY。
+    search_open: bool,
+    search_query: String,
+    search_matches: Vec<SearchMatch>,
+    /// 当前匹配下标（`search_matches` 非空时有效）。
+    search_current: usize,
     /// 触控板精确滚动的像素余量累计（满一个 cell 高才滚动）。
     scroll_remainder: f32,
     /// 上次 spawn 的工作目录，重启时复用（回车重启/手动重启）。
@@ -179,6 +187,10 @@ impl TerminalPanel {
             cell_h: 18.0,
             bounds: Rc::new(StdCell::new(None)),
             selecting: false,
+            search_open: false,
+            search_query: String::new(),
+            search_matches: Vec::new(),
+            search_current: 0,
             scroll_remainder: 0.0,
             last_cwd: None,
             polling: false,
@@ -319,6 +331,11 @@ impl TerminalPanel {
             }
         }
         if dirty {
+            // 输出滚动会让匹配行号失效；搜索栏打开时随输出重算
+            // （上限 SEARCH_MATCH_CAP 截断，成本有界）。
+            if self.search_open && !self.search_query.is_empty() {
+                self.recompute_search(false);
+            }
             cx.notify();
         }
     }
@@ -329,6 +346,11 @@ impl TerminalPanel {
                 session.notifier.notify(bytes);
             }
         }
+    }
+
+    /// 网格区上方 chrome 总高（面板头 + 可选搜索栏）。
+    fn chrome_height(&self) -> f32 {
+        HEADER_HEIGHT + if self.search_open { SEARCH_HEIGHT } else { 0.0 }
     }
 
     /// 按当前 bounds 与单元格尺寸推导列/行，变化时同步网格与 PTY。
@@ -346,7 +368,7 @@ impl TerminalPanel {
         };
         // 面板头占一行高（见 render），网格区扣掉头部与内边距。
         let avail_w = f32::from(bounds.size.width) - PADDING * 2.0;
-        let avail_h = f32::from(bounds.size.height) - HEADER_HEIGHT - PADDING;
+        let avail_h = f32::from(bounds.size.height) - self.chrome_height() - PADDING;
         if avail_w < self.cell_w || avail_h < self.cell_h {
             return;
         }
@@ -376,7 +398,7 @@ impl TerminalPanel {
     fn point_at(&self, position: Point<Pixels>) -> Option<TermPoint> {
         let bounds = self.bounds.get()?;
         let x = f32::from(position.x - bounds.origin.x) - PADDING;
-        let y = f32::from(position.y - bounds.origin.y) - HEADER_HEIGHT;
+        let y = f32::from(position.y - bounds.origin.y) - self.chrome_height();
         if x < 0.0 || y < 0.0 {
             return None;
         }
@@ -393,6 +415,199 @@ impl TerminalPanel {
         ))
     }
 
+    /// 复制当前选区到剪贴板（逐行去尾空格、去尾部空行）。
+    fn copy_selection(&self, cx: &mut Context<Self>) -> bool {
+        if let Some(session) = &self.session {
+            if let Some(text) = session.term.lock().selection_to_string() {
+                let text = normalize_copy_text(&text);
+                if !text.is_empty() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// 从剪贴板粘贴进 PTY（bracketed paste 感知）。
+    fn paste_clipboard(&self, cx: &mut Context<Self>) {
+        if let Some(item) = cx.read_from_clipboard() {
+            if let Some(text) = item.text() {
+                let bracketed = self
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.term.lock().mode().contains(TermMode::BRACKETED_PASTE));
+                self.write_input(paste_bytes(&text, bracketed));
+            }
+        }
+    }
+
+    /// 全选 scrollback + 可见区。
+    fn select_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session {
+            let mut term = session.term.lock();
+            let grid = term.grid();
+            let history = grid.total_lines() - grid.screen_lines();
+            let last_line = grid.screen_lines().saturating_sub(1) as i32;
+            let last_col = grid.columns().saturating_sub(1);
+            let mut selection = Selection::new(
+                SelectionType::Simple,
+                TermPoint::new(Line(-(history as i32)), Column(0)),
+                Side::Left,
+            );
+            selection.update(
+                TermPoint::new(Line(last_line), Column(last_col)),
+                Side::Right,
+            );
+            term.selection = Some(selection);
+            cx.notify();
+        }
+    }
+
+    fn toggle_search(&mut self, cx: &mut Context<Self>) {
+        self.search_open = !self.search_open;
+        if self.search_open {
+            self.recompute_search(true);
+        }
+        cx.notify();
+    }
+
+    /// 重算全部匹配。`scroll` 为真时把当前匹配滚到可见区中部；
+    /// 输出驱动的重算不滚动，避免用户回看时被拽走。
+    fn recompute_search(&mut self, scroll: bool) {
+        self.search_matches.clear();
+        if !self.search_query.is_empty() {
+            if let Some(session) = &self.session {
+                let term = session.term.lock();
+                let grid = term.grid();
+                let history = (grid.total_lines() - grid.screen_lines()) as i32;
+                let screen = grid.screen_lines() as i32;
+                let query = self.search_query.to_lowercase();
+                'outer: for line in -history..screen {
+                    let (text, cols) = row_text(grid, line);
+                    for (start, end) in find_line_matches(&text, &query) {
+                        if self.search_matches.len() >= SEARCH_MATCH_CAP {
+                            break 'outer;
+                        }
+                        self.search_matches.push(SearchMatch {
+                            line,
+                            start_col: cols[start],
+                            end_col: cols[end - 1],
+                        });
+                    }
+                }
+            }
+        }
+        if self.search_current >= self.search_matches.len() {
+            self.search_current = self.search_matches.len().saturating_sub(1);
+        }
+        if scroll {
+            self.scroll_to_current_match();
+        }
+    }
+
+    fn goto_match(&mut self, delta: i32, cx: &mut Context<Self>) {
+        if self.search_matches.is_empty() {
+            return;
+        }
+        let n = self.search_matches.len() as i32;
+        self.search_current = (self.search_current as i32 + delta).rem_euclid(n) as usize;
+        self.scroll_to_current_match();
+        cx.notify();
+    }
+
+    fn scroll_to_current_match(&self) {
+        let Some(m) = self.search_matches.get(self.search_current) else {
+            return;
+        };
+        if let Some(session) = &self.session {
+            let mut term = session.term.lock();
+            let history = (term.grid().total_lines() - term.grid().screen_lines()) as i32;
+            let rows = term.grid().screen_lines() as i32;
+            // 可见行区间为 [-offset, -offset+rows)；把匹配行放中部。
+            let target = (rows / 2 - m.line).clamp(0, history);
+            let current = term.grid().display_offset() as i32;
+            if target != current {
+                term.scroll_display(Scroll::Delta(target - current));
+            }
+        }
+    }
+
+    /// 网格点处的 URL（Cmd/Ctrl+点击打开用）。
+    fn url_at_point(&self, point: TermPoint) -> Option<String> {
+        let session = self.session.as_ref()?;
+        let term = session.term.lock();
+        let (text, cols) = row_text(term.grid(), point.line.0);
+        for (start, end, url) in detect_urls(&text) {
+            if point.column.0 >= cols[start] && point.column.0 <= cols[end - 1] {
+                return Some(url);
+            }
+        }
+        None
+    }
+
+    /// 搜索栏打开时的键盘处理；返回 true 表示已消费（不进 PTY）。
+    fn handle_search_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let ks = &ev.keystroke;
+        match ks.key.as_str() {
+            "escape" => {
+                self.search_open = false;
+                cx.notify();
+                true
+            }
+            "enter" => {
+                self.goto_match(if ks.modifiers.shift { -1 } else { 1 }, cx);
+                true
+            }
+            "down" => {
+                self.goto_match(1, cx);
+                true
+            }
+            "up" => {
+                self.goto_match(-1, cx);
+                true
+            }
+            "backspace" => {
+                self.search_query.pop();
+                self.search_current = 0;
+                self.recompute_search(true);
+                cx.notify();
+                true
+            }
+            _ => {
+                // 粘贴进查询串（取首行）。
+                let paste_mod = if cfg!(target_os = "macos") {
+                    ks.modifiers.platform && !ks.modifiers.control
+                } else {
+                    ks.modifiers.control && ks.modifiers.shift
+                };
+                if paste_mod && ks.key == "v" {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                        let first = text.lines().next().unwrap_or("").trim();
+                        self.search_query.push_str(first);
+                        self.search_current = 0;
+                        self.recompute_search(true);
+                        cx.notify();
+                    }
+                    return true;
+                }
+                if ks.modifiers.control || ks.modifiers.platform {
+                    return false;
+                }
+                match ks.key_char.as_deref() {
+                    Some(text) if !text.is_empty() && !text.chars().all(|c| c.is_control()) => {
+                        self.search_query.push_str(text);
+                        self.search_current = 0;
+                        self.recompute_search(true);
+                        cx.notify();
+                        true
+                    }
+                    _ => false,
+                }
+            }
+        }
+    }
+
     fn handle_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         // 复制 / 粘贴：macOS Cmd+C/V，其它平台 Ctrl+Shift+C/V
@@ -402,27 +617,35 @@ impl TerminalPanel {
         } else {
             ks.modifiers.control && ks.modifiers.shift
         };
+        // 搜索开关主入口是上下文绑定的 ToggleTerminalSearch
+        // action（Cmd/Ctrl+F）；此处兜底处理未走 action 的路径。
+        let search_mod = if cfg!(target_os = "macos") {
+            ks.modifiers.platform && !ks.modifiers.control
+        } else {
+            ks.modifiers.control && !ks.modifiers.shift
+        };
+        if search_mod && ks.key == "f" {
+            self.toggle_search(cx);
+            cx.stop_propagation();
+            return;
+        }
+        if self.search_open && self.handle_search_key(ev, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if copy_paste_mod && ks.key == "c" {
-            if let Some(session) = &self.session {
-                if let Some(text) = session.term.lock().selection_to_string() {
-                    if !text.is_empty() {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    }
-                }
-            }
+            self.copy_selection(cx);
             cx.stop_propagation();
             return;
         }
         if copy_paste_mod && ks.key == "v" {
-            if let Some(item) = cx.read_from_clipboard() {
-                if let Some(text) = item.text() {
-                    let bracketed = self
-                        .session
-                        .as_ref()
-                        .is_some_and(|s| s.term.lock().mode().contains(TermMode::BRACKETED_PASTE));
-                    self.write_input(paste_bytes(&text, bracketed));
-                }
-            }
+            self.paste_clipboard(cx);
+            cx.stop_propagation();
+            return;
+        }
+        // 全选：macOS Cmd+A，其它平台 Ctrl+Shift+A。
+        if copy_paste_mod && ks.key == "a" {
+            self.select_all(cx);
             cx.stop_propagation();
             return;
         }
@@ -469,8 +692,21 @@ impl TerminalPanel {
     }
 }
 
-/// 面板头高度（px）：标题 + 重启/关闭按钮行。
+/// 面板头高度（px）：标题 + 搜索/复制/重启按钮行。
 const HEADER_HEIGHT: f32 = 30.0;
+/// 搜索栏高度（px），打开时位于面板头下方。
+const SEARCH_HEIGHT: f32 = 30.0;
+/// 搜索匹配上限：单字符查询在满 scrollback 上可达数十万，
+/// 截断后计数显示带 `+`，避免每帧高亮集过大。
+const SEARCH_MATCH_CAP: usize = 10_000;
+
+/// 一处搜索匹配（物理行 + 列区间，闭区间）。
+#[derive(Clone, Copy)]
+struct SearchMatch {
+    line: i32,
+    start_col: usize,
+    end_col: usize,
+}
 
 /// shell 选择：`$SHELL` 优先，缺失时按平台回退；以登录 shell
 /// 启动（`-l`，zsh/bash/fish/sh 均支持）。
@@ -588,6 +824,128 @@ pub fn encode_key(
     Some(bytes)
 }
 
+/// 一行网格的文本与逐字符列号（宽字符占两列、spacer 跳过，
+/// 故字符下标与列号需映射表对齐）。
+fn row_text(grid: &alacritty_terminal::grid::Grid<Cell>, line: i32) -> (String, Vec<usize>) {
+    let row = &grid[Line(line)];
+    let mut text = String::new();
+    let mut cols = Vec::new();
+    for col in 0..grid.columns() {
+        let cell = &row[Column(col)];
+        if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+            continue;
+        }
+        text.push(if cell.c == '\0' { ' ' } else { cell.c });
+        cols.push(col);
+    }
+    (text, cols)
+}
+
+/// 行内大小写不敏感子串匹配，返回字符下标区间 `[start, end)`。
+/// `query_lower` 须已小写化；不重叠推进。
+pub fn find_line_matches(text: &str, query_lower: &str) -> Vec<(usize, usize)> {
+    if query_lower.is_empty() {
+        return Vec::new();
+    }
+    let lower = text.to_lowercase();
+    let qchars = query_lower.chars().count();
+    let mut out = Vec::new();
+    let mut from_byte = 0;
+    while let Some(rel) = lower[from_byte..].find(query_lower) {
+        let start_byte = from_byte + rel;
+        let start = lower[..start_byte].chars().count();
+        out.push((start, start + qchars));
+        from_byte = start_byte + query_lower.len();
+    }
+    out
+}
+
+/// 行内 URL 识别：`http://` / `https://` / `www.` 开头，
+/// 返回字符下标区间与可打开的 URL（`www.` 补 `https://`）。
+/// 尾部标点与未配对的右括号不算入 URL（日志/报错文本常见）。
+pub fn detect_urls(text: &str) -> Vec<(usize, usize, String)> {
+    let lower = text.to_lowercase();
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut from_byte = 0;
+    loop {
+        // 找下一个候选起点（三种前缀取最早者）。
+        let mut best: Option<(usize, usize)> = None; // (byte, prefix_len)
+        for prefix in ["https://", "http://", "www."] {
+            if let Some(rel) = lower[from_byte..].find(prefix) {
+                let at = from_byte + rel;
+                if best.is_none_or(|(b, _)| at < b) {
+                    best = Some((at, prefix.len()));
+                }
+            }
+        }
+        let Some((start_byte, prefix_len)) = best else {
+            break;
+        };
+        let start = lower[..start_byte].chars().count();
+        // 向右扩展到空白或定界符。
+        let mut end = start;
+        while end < chars.len() {
+            let c = chars[end];
+            if c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '`' | '|') {
+                break;
+            }
+            end += 1;
+        }
+        // 尾部标点剥离；右括号仅在未配对时剥离。
+        while end > start {
+            let c = chars[end - 1];
+            let strip = matches!(c, '.' | ',' | ';' | ':' | '!' | '?')
+                || (c == ')'
+                    && chars[start..end].iter().filter(|&&x| x == '(').count()
+                        < chars[start..end].iter().filter(|&&x| x == ')').count())
+                || (c == ']'
+                    && chars[start..end].iter().filter(|&&x| x == '[').count()
+                        < chars[start..end].iter().filter(|&&x| x == ']').count())
+                || (c == '}'
+                    && chars[start..end].iter().filter(|&&x| x == '{').count()
+                        < chars[start..end].iter().filter(|&&x| x == '}').count());
+            if !strip {
+                break;
+            }
+            end -= 1;
+        }
+        let raw: String = chars[start..end].iter().collect();
+        if raw.len() <= prefix_len {
+            from_byte = start_byte + prefix_len;
+            continue;
+        }
+        // 主机部分须含点且非空，避免把 "www." 或裸 scheme 当链接。
+        let host = raw[prefix_len..]
+            .split(['/', '?', '#', ':'])
+            .next()
+            .unwrap_or("");
+        if (host.contains('.') || host == "localhost")
+            && !host.starts_with('.')
+            && !host.ends_with('.')
+        {
+            let url = if prefix_len == 4 {
+                format!("https://{raw}")
+            } else {
+                raw
+            };
+            out.push((start, end, url));
+        }
+        from_byte = start_byte + prefix_len;
+    }
+    out
+}
+
+/// 复制文本规范化：逐行去尾空格、去掉尾部空行。
+/// 选区常带网格填充空格，直接粘贴会污染目标文本。
+pub fn normalize_copy_text(text: &str) -> String {
+    let mut lines: Vec<&str> = text.lines().map(|l| l.trim_end()).collect();
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
 /// ANSI 16 色 + 前景/背景/光标：从主题深浅派生两套固定色板，
 /// 与编辑器语义色同源（深色低饱和、浅色高对比），不新增设置。
 struct Palette {
@@ -682,6 +1040,8 @@ impl Render for TerminalPanel {
         // 选中/光标），颜色解析与 Run 合并在锁外做，避免重输出
         // 时 UI 线程持锁拖慢 PTY IO 线程。
         struct CellSnap {
+            line: i32,
+            col: usize,
             ch: char,
             fg: Color,
             bg: Color,
@@ -690,10 +1050,12 @@ impl Render for TerminalPanel {
             is_cursor: bool,
         }
         let mut snap_rows: Vec<Vec<CellSnap>> = Vec::new();
+        let mut has_selection = false;
         if let Some(session) = &self.session {
             let term = session.term.lock();
             let content = term.renderable_content();
             let selection = content.selection;
+            has_selection = selection.is_some();
             let display_offset = content.display_offset as i32;
             let mut current_row: Option<i32> = None;
             for indexed in content.display_iter {
@@ -719,6 +1081,8 @@ impl Render for TerminalPanel {
                     .last_mut()
                     .expect("row pushed above")
                     .push(CellSnap {
+                        line: point.line.0,
+                        col: point.column.0,
                         ch: if cell.c == '\0' { ' ' } else { cell.c },
                         fg: cell.fg,
                         bg: cell.bg,
@@ -731,8 +1095,36 @@ impl Render for TerminalPanel {
         // 锁外：颜色解析 + 同属性连续单元格合并为 Run。
         let mut rows: Vec<Vec<Run>> = Vec::with_capacity(snap_rows.len());
         for snap_row in snap_rows {
+            // 本行 URL 列区间（下划线 + 强调色，Cmd/Ctrl+点击打开）。
+            let row_line = snap_row.first().map(|c| c.line);
+            let row_string: String = snap_row.iter().map(|c| c.ch).collect();
+            let row_cols: Vec<usize> = snap_row.iter().map(|c| c.col).collect();
+            let url_ranges: Vec<(usize, usize)> = detect_urls(&row_string)
+                .into_iter()
+                .filter(|(a, b, _)| *b > *a && *b <= row_cols.len())
+                .map(|(a, b, _)| (row_cols[a], row_cols[b - 1]))
+                .collect();
+            // 本行搜索匹配（预过滤，避免逐单元格扫全部匹配）。
+            let row_matches: Vec<(usize, usize, bool)> = if self.search_open {
+                self.search_matches
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| Some(m.line) == row_line)
+                    .map(|(i, m)| (m.start_col, m.end_col, i == self.search_current))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let mut row_runs: Vec<Run> = Vec::new();
             for cell in snap_row {
+                let is_url = url_ranges
+                    .iter()
+                    .any(|(a, b)| cell.col >= *a && cell.col <= *b);
+                // 搜索匹配：当前匹配强高亮，其余弱高亮。
+                let match_kind = row_matches
+                    .iter()
+                    .find(|(a, b, _)| cell.col >= *a && cell.col <= *b)
+                    .map(|(_, _, current)| *current);
                 let mut fg = resolve_color(cell.fg, &palette);
                 let mut bg = resolve_color(cell.bg, &palette);
                 if cell.flags.contains(Flags::INVERSE) {
@@ -743,6 +1135,19 @@ impl Render for TerminalPanel {
                 }
                 if cell.flags.contains(Flags::HIDDEN) {
                     fg = bg;
+                }
+                if is_url && !cell.selected {
+                    fg = colors.accent_text;
+                }
+                match match_kind {
+                    Some(true) => {
+                        bg = colors.accent;
+                        fg = colors.accent_fg;
+                    }
+                    Some(false) => {
+                        bg = colors.warning.opacity(0.4);
+                    }
+                    None => {}
                 }
                 if cell.selected {
                     bg = colors.selection_bg;
@@ -756,7 +1161,7 @@ impl Render for TerminalPanel {
                 }
                 let bold = cell.flags.contains(Flags::BOLD);
                 let italic = cell.flags.contains(Flags::ITALIC);
-                let underline = cell.flags.intersects(Flags::ALL_UNDERLINES);
+                let underline = cell.flags.intersects(Flags::ALL_UNDERLINES) || is_url;
                 match row_runs.last_mut() {
                     Some(run)
                         if run.fg == fg
@@ -809,18 +1214,159 @@ impl Render for TerminalPanel {
             )
             .child(
                 div()
-                    .id("terminal-restart")
-                    .px_2()
-                    .rounded(px(theme::RADIUS_SM))
-                    .cursor_pointer()
-                    .text_size(px(theme::ui_font_size_xs()))
-                    .text_color(colors.text_muted)
-                    .hover(|s| s.bg(colors.surface_hover))
-                    .child(tr("Restart", "重启"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.restart(None, cx);
-                    })),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id("terminal-search")
+                            .px_2()
+                            .rounded(px(theme::RADIUS_SM))
+                            .cursor_pointer()
+                            .text_size(px(theme::ui_font_size_xs()))
+                            .text_color(if self.search_open {
+                                colors.accent_text
+                            } else {
+                                colors.text_muted
+                            })
+                            .hover(|s| s.bg(colors.surface_hover))
+                            .child(tr("Search", "搜索"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_search(cx);
+                                this.focus.focus(window, cx);
+                            })),
+                    )
+                    .when(has_selection, |row| {
+                        row.child(
+                            div()
+                                .id("terminal-copy")
+                                .px_2()
+                                .rounded(px(theme::RADIUS_SM))
+                                .cursor_pointer()
+                                .text_size(px(theme::ui_font_size_xs()))
+                                .text_color(colors.text_muted)
+                                .hover(|s| s.bg(colors.surface_hover))
+                                .child(tr("Copy", "复制"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.copy_selection(cx);
+                                })),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("terminal-restart")
+                            .px_2()
+                            .rounded(px(theme::RADIUS_SM))
+                            .cursor_pointer()
+                            .text_size(px(theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .hover(|s| s.bg(colors.surface_hover))
+                            .child(tr("Restart", "重启"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.restart(None, cx);
+                            })),
+                    ),
             );
+
+        // 搜索栏：查询串 + 计数 + 上/下一个 + 关闭。键盘输入由
+        // handle_search_key 消费，焦点仍在终端面板上。
+        let search_bar = self.search_open.then(|| {
+            let count = if self.search_query.is_empty() {
+                String::new()
+            } else if self.search_matches.is_empty() {
+                tr("No results", "无结果").to_string()
+            } else if self.search_matches.len() >= SEARCH_MATCH_CAP {
+                format!("{}/{}+", self.search_current + 1, SEARCH_MATCH_CAP)
+            } else {
+                format!("{}/{}", self.search_current + 1, self.search_matches.len())
+            };
+            let query_display = if self.search_query.is_empty() {
+                tr("Search terminal…", "搜索终端内容…").to_string()
+            } else {
+                format!("{}▌", self.search_query)
+            };
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .h(px(SEARCH_HEIGHT))
+                .px_2()
+                .bg(colors.chrome_bg)
+                .border_b_1()
+                .border_color(colors.border)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .px_2()
+                        .py(px(2.0))
+                        .rounded(px(theme::RADIUS_SM))
+                        .bg(colors.surface_input)
+                        .border_1()
+                        .border_color(colors.border)
+                        .font_family(mono)
+                        .text_size(px(theme::ui_font_size_xs()))
+                        .text_color(if self.search_query.is_empty() {
+                            colors.text_muted
+                        } else {
+                            colors.text
+                        })
+                        .child(SharedString::from(query_display)),
+                )
+                .child(
+                    div()
+                        .text_size(px(theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .child(SharedString::from(count)),
+                )
+                .child(
+                    div()
+                        .id("terminal-search-prev")
+                        .px_2()
+                        .rounded(px(theme::RADIUS_SM))
+                        .cursor_pointer()
+                        .text_size(px(theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .hover(|s| s.bg(colors.surface_hover))
+                        .child(tr("Prev", "上一个"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.goto_match(-1, cx);
+                        })),
+                )
+                .child(
+                    div()
+                        .id("terminal-search-next")
+                        .px_2()
+                        .rounded(px(theme::RADIUS_SM))
+                        .cursor_pointer()
+                        .text_size(px(theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .hover(|s| s.bg(colors.surface_hover))
+                        .child(tr("Next", "下一个"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.goto_match(1, cx);
+                        })),
+                )
+                .child(
+                    div()
+                        .id("terminal-search-close")
+                        .px_2()
+                        .rounded(px(theme::RADIUS_SM))
+                        .cursor_pointer()
+                        .text_size(px(theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .hover(|s| s.bg(colors.surface_hover))
+                        .child(tr("Close", "关闭"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.search_open = false;
+                            cx.notify();
+                        })),
+                )
+        });
 
         let mut grid = div()
             .flex()
@@ -897,6 +1443,15 @@ impl Render for TerminalPanel {
             .min_h_0()
             .bg(palette.bg)
             .track_focus(&self.focus)
+            .key_context("Terminal")
+            .on_action(cx.listener(
+                |this,
+                 _: &crate::platform::menus::app_actions::ToggleTerminalSearch,
+                 _window,
+                 cx| {
+                    this.toggle_search(cx);
+                },
+            ))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
                 this.handle_key(ev, cx);
             }))
@@ -904,15 +1459,47 @@ impl Render for TerminalPanel {
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                     this.focus.focus(window, cx);
-                    if let (Some(session), Some(point)) =
-                        (&this.session, this.point_at(ev.position))
-                    {
+                    let Some(point) = this.point_at(ev.position) else {
+                        return;
+                    };
+                    // Cmd（macOS）/ Ctrl（其它）+ 点击打开 URL，
+                    // 普通点击仍是选区，不抢。
+                    let link_mod = if cfg!(target_os = "macos") {
+                        ev.modifiers.platform
+                    } else {
+                        ev.modifiers.control
+                    };
+                    if link_mod {
+                        if let Some(url) = this.url_at_point(point) {
+                            cx.open_url(&url);
+                            cx.stop_propagation();
+                            return;
+                        }
+                    }
+                    if let Some(session) = &this.session {
+                        // 双击选词、三击选行（主流终端行为）。
+                        let ty = match ev.click_count {
+                            2 => SelectionType::Semantic,
+                            n if n >= 3 => SelectionType::Lines,
+                            _ => SelectionType::Simple,
+                        };
                         let mut term = session.term.lock();
-                        term.selection =
-                            Some(Selection::new(SelectionType::Simple, point, Side::Left));
+                        term.selection = Some(Selection::new(ty, point, Side::Left));
                         this.selecting = true;
                         cx.notify();
                     }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _ev: &MouseDownEvent, window, cx| {
+                    this.focus.focus(window, cx);
+                    // 右键：有选区复制、无选区粘贴（Windows
+                    // Terminal 式），省一次快捷键往返。
+                    if !this.copy_selection(cx) {
+                        this.paste_clipboard(cx);
+                    }
+                    cx.stop_propagation();
                 }),
             )
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _window, cx| {
@@ -958,6 +1545,7 @@ impl Render for TerminalPanel {
                 }
             }))
             .child(header)
+            .when_some(search_bar, |el, bar| el.child(bar))
             .child(grid)
             .child(
                 canvas(
@@ -1005,6 +1593,40 @@ mod tests {
             encode_key("a", Some("a"), false, false, false, false),
             Some(b"a".to_vec())
         );
+    }
+
+    #[test]
+    fn detect_urls_trims_punctuation_and_adds_scheme() {
+        let urls = detect_urls("see https://example.com/a(b), and www.rust-lang.org/x.");
+        assert_eq!(urls.len(), 2);
+        assert_eq!(urls[0].2, "https://example.com/a(b)");
+        assert_eq!(urls[1].2, "https://www.rust-lang.org/x");
+        // 裸 scheme / 无点主机不当链接。
+        assert_eq!(
+            detect_urls("http://localhost:8080/x")[0].2,
+            "http://localhost:8080/x"
+        );
+        assert!(detect_urls("www. foo").is_empty());
+        let bracketed = detect_urls("[docs](https://example.com/guide)");
+        assert_eq!(bracketed[0].2, "https://example.com/guide");
+    }
+
+    #[test]
+    fn find_line_matches_case_insensitive_non_overlapping() {
+        assert_eq!(find_line_matches("Error error ERROR", "error").len(), 3);
+        assert_eq!(find_line_matches("aaa", "aa"), vec![(0, 2)]);
+        assert!(find_line_matches("abc", "").is_empty());
+        assert!(find_line_matches("abc", "d").is_empty());
+    }
+
+    #[test]
+    fn normalize_copy_text_trims_padding() {
+        assert_eq!(
+            normalize_copy_text("ls -la   \nfoo\t \n\n  \n"),
+            "ls -la\nfoo"
+        );
+        assert_eq!(normalize_copy_text(""), "");
+        assert_eq!(normalize_copy_text("a\n\nb"), "a\n\nb");
     }
 
     #[test]

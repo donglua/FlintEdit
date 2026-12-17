@@ -106,6 +106,8 @@ pub mod app_actions {
         [
             /// 切换 Stash 面板可见性。
             ToggleStashPanel,
+            /// 切换终端内搜索栏（终端焦点内 Cmd/Ctrl+F）。
+            ToggleTerminalSearch,
         ]
     );
 
