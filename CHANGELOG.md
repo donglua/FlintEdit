@@ -13,7 +13,8 @@
   滚动同步。设置 → Git 的行内开关去掉（旧 `settings.json`
   的 `inline_blame` 字段解析时忽略），标注栏经菜单 /
   命令面板「Blame 标注」或 `Cmd/Ctrl+Shift+B` 切换，打开
-  文件时不再预拉 blame 数据。
+  文件时不再预拉 blame 数据。标注栏宽度按最长标签
+  自适应收紧，不再固定宽留空白。
 
 - **文档独立化清理**：README、NOTICE、工具链注释与
   BENCHMARKS 口径说明去除旧项目来源表述，文档自包含；

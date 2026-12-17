@@ -349,6 +349,36 @@ pub fn blame_gutter_label(
     )
 }
 
+/// Blame 标注栏宽度：按最长组首行标签估算自适应收紧，
+/// 不再固定 190px 留大片空白。等宽字体下 ASCII 约
+/// 0.60em、CJK 约 0.92em；两侧各 6px 内边距。长作者名
+/// 钳到上限截断（Tooltip 有全文），短标签钳到下限
+/// 保证 Local 标记放得下。
+pub fn blame_gutter_width(
+    lines: &[flint_core::git::blame::BlameLine],
+    now: i64,
+    font_size: f32,
+) -> f32 {
+    let metas = blame_row_metas(lines);
+    let widest = lines
+        .iter()
+        .zip(metas.iter())
+        .map(|(line, meta)| {
+            blame_gutter_label(line, *meta, now)
+                .chars()
+                .map(|c| {
+                    if c.is_ascii() || c == '\u{00b7}' {
+                        font_size * 0.60
+                    } else {
+                        font_size * 0.92
+                    }
+                })
+                .sum::<f32>()
+        })
+        .fold(0.0_f32, f32::max);
+    (widest + 12.0).clamp(96.0, 164.0)
+}
+
 /// Blame 标注底色强度（选中色 alpha）：越新的提交越浓，
 /// 与 Android Studio Annotate 按年龄着色一致；未提交行最浓。
 pub fn blame_age_alpha(timestamp: i64, now: i64, is_local: bool) -> f32 {
@@ -4407,13 +4437,22 @@ impl Render for TabHost {
                         .borrow()
                         .base_handle
                         .set_offset(Point::new(px(0.), px(scroll_y)));
+                    let gutter_now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or(0);
+                    let gutter_width = blame_gutter_width(
+                        &self.blame_lines,
+                        gutter_now,
+                        crate::ui_kit::theme::editor_font_size_sm(),
+                    );
                     let wheel_editor = editor.clone();
                     let gutter = if self.blame_lines.is_empty() {
                         div()
                             .id("blame-gutter-column")
                             .flex()
                             .flex_col()
-                            .w(px(190.))
+                            .w(px(gutter_width))
                             .h_full()
                             .flex_shrink_0()
                             .bg(colors.gutter_bg)
@@ -4427,7 +4466,7 @@ impl Render for TabHost {
                     } else {
                         div()
                             .id("blame-gutter-column")
-                            .w(px(190.))
+                            .w(px(gutter_width))
                             .h_full()
                             .flex_shrink_0()
                             .bg(colors.gutter_bg)
@@ -4506,7 +4545,7 @@ impl Render for TabHost {
                                                     .h(px(
                                                         crate::ui_kit::theme::editor_line_height(),
                                                     ))
-                                                    .px_2()
+                                                    .px(px(6.))
                                                     .flex()
                                                     .items_center()
                                                     .overflow_hidden()
@@ -4941,6 +4980,23 @@ mod tests {
             blame_gutter_label(&local, local_meta, now),
             "Local \u{00b7} uncommitted"
         );
+    }
+
+    #[test]
+    fn blame_gutter_width_tightens_to_longest_label() {
+        let now = 1_800_000_000;
+        // 空数据走下限，不留固定宽空白。
+        assert_eq!(blame_gutter_width(&[], now, 12.0), 96.0);
+        let mut line = blame_line("aaaaaaa1", 1);
+        line.author = "Alice".to_string();
+        line.timestamp = now - 2 * 86_400;
+        // "Alice \u{00b7} 2 days ago" 18 个 ASCII 字符：
+        // 18 * 12 * 0.60 + 12 \u{2248} 142，明显窄于旧固定 190。
+        let w = blame_gutter_width(&[line.clone()], now, 12.0);
+        assert!((140.0..150.0).contains(&w), "width {w}");
+        // 长作者名钳到上限截断，不无限撑宽。
+        line.author = "A".repeat(60);
+        assert_eq!(blame_gutter_width(&[line], now, 12.0), 164.0);
     }
 
     #[test]
