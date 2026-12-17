@@ -359,11 +359,6 @@ impl Workbench {
         // 界面语言同理：首帧渲染前把持久化语言装进全局，
         // 面板与菜单文案从第一帧起就是该语言。
         i18n::set_current(settings.language);
-        // 行内 Blame 开关同理：首帧前注入 TabHost，打开文件时
-        // `sync_blame_for_active` 据此决定是否拉取 blame。
-        tab_host.update(cx, |host, cx| {
-            host.set_inline_blame(settings.inline_blame, cx);
-        });
 
         let mut workbench = Self {
             dock_area: dock_area.clone(),
@@ -2315,16 +2310,6 @@ impl Workbench {
                             this.theme_preference,
                             theme::system_dark(window),
                         );
-                    }
-                    SettingsEvent::InlineBlameChanged(enabled) => {
-                        let target = this
-                            .tab_host
-                            .update(cx, |host, cx| host.set_inline_blame(enabled, cx));
-                        if let Some(path) = target {
-                            let store_entity = this.repo_store.clone();
-                            let handle = StoreHandle::from_store(store_entity.read(cx));
-                            store_entity.update(cx, |_, cx| handle.load_blame(path, cx));
-                        }
                     }
                     SettingsEvent::LanguageChanged(language) => {
                         // 全局语言已由设置模态窗更新；这里重建原生

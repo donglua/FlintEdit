@@ -470,11 +470,11 @@ pub const COMMANDS: &[CommandSpec] = &[
     cmd!(
         ToggleBlame,
         "view.blame",
-        "Blame Gutter",
-        "Blame 栏",
+        "Annotate (Blame)",
+        "Blame 标注",
         "View",
         "视图",
-        "blame gutter annotation",
+        "annotate blame gutter annotation bz biaozhu",
         Some(ps("B")),
         true
     ),

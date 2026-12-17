@@ -291,10 +291,10 @@ pub fn blame_row_metas(lines: &[flint_core::git::blame::BlameLine]) -> Vec<Blame
     out
 }
 
-/// 相对时间标签（行内 Blame 注释用）：`3 days ago` / `3 天前`。
+/// 相对时间标签（Git Log 等列表用）：`3 days ago` / `3 天前`。
 ///
 /// 只做粗粒度分档（分钟/小时/天/周/月/年），不引日期库：
-/// 注释要的是「这行大概多久以前改的」，精确日期在提交详情里。
+/// 列表要的是「大概多久以前」，精确日期在提交详情里。
 /// 未来时间（时钟偏差、伪造提交时间）按「刚刚」处理，不显示负数。
 pub fn relative_time_label(timestamp: i64, now: i64) -> String {
     let delta = now.saturating_sub(timestamp);
@@ -327,29 +327,60 @@ pub fn relative_time_label(timestamp: i64, now: i64) -> String {
     }
 }
 
-/// 行内 Blame 注释文案：`作者 · 相对时间 · 提交摘要`。
-///
-/// 未提交行只显示未提交标记（作者与摘要是 git 的占位文本，
-/// 显示出来只会误导）。摘要截断到 60 个字符，避免长标题
-/// 把注释推出视口；完整信息点击注释进提交详情看。
-pub fn inline_blame_label(line: &flint_core::git::blame::BlameLine, now: i64) -> String {
+/// Blame 标注栏（Android Studio Annotate 形态）组首行文案：
+/// `作者 · 相对时间`；同提交的后续行留空，靠底色连成一块。
+/// 未提交组显示 Local 标记。提交摘要与短 oid 进 Tooltip，
+/// 不占标注栏宽度。
+pub fn blame_gutter_label(
+    line: &flint_core::git::blame::BlameLine,
+    meta: BlameRowMeta,
+    now: i64,
+) -> String {
+    if !meta.is_group_start {
+        return String::new();
+    }
+    if meta.is_local {
+        return tr("Local · uncommitted", "Local · 未提交").to_string();
+    }
+    format!(
+        "{} · {}",
+        line.author,
+        relative_time_label(line.timestamp, now)
+    )
+}
+
+/// Blame 标注底色强度（选中色 alpha）：越新的提交越浓，
+/// 与 Android Studio Annotate 按年龄着色一致；未提交行最浓。
+pub fn blame_age_alpha(timestamp: i64, now: i64, is_local: bool) -> f32 {
+    if is_local {
+        return 0.85;
+    }
+    let age = now.saturating_sub(timestamp);
+    if age < 7 * 86_400 {
+        0.55
+    } else if age < 30 * 86_400 {
+        0.42
+    } else if age < 90 * 86_400 {
+        0.30
+    } else if age < 365 * 86_400 {
+        0.20
+    } else {
+        0.10
+    }
+}
+
+/// Blame 标注行 Tooltip：提交摘要 + 短 oid / 作者 / 相对时间。
+pub fn blame_tooltip(line: &flint_core::git::blame::BlameLine, now: i64) -> String {
     if line.is_local() {
         return tr("Uncommitted changes", "未提交的改动").to_string();
     }
-    let summary: String = if line.summary.chars().count() > 60 {
-        let cut: String = line.summary.chars().take(59).collect();
-        format!("{cut}…")
-    } else {
-        line.summary.clone()
-    };
-    let when = relative_time_label(line.timestamp, now);
-    format!("{} · {} · {}", line.author, when, summary)
-}
-
-/// 行内 Blame 注释是否应显示：空行（仅空白）不显示——注释
-/// 挂在空行上没有归属对象，「未提交的改动」只会误导。
-pub fn blame_annotation_visible(line_text: &str) -> bool {
-    !line_text.trim().is_empty()
+    format!(
+        "{}\n{} · {} · {}",
+        line.summary,
+        line.short_oid,
+        line.author,
+        relative_time_label(line.timestamp, now)
+    )
 }
 
 /// TabHost 向工作台发出的事件。
@@ -558,9 +589,6 @@ pub struct TabHost {
     recent_write: Task<()>,
     /// 是否显示行侧 Blame 注释栏（菜单/快捷键切换，不持久化）。
     pub blame_visible: bool,
-    /// 是否在光标行行尾显示行内 Blame 注释（设置持久化，
-    /// 默认开；启动时由 `Workbench` 按 `settings.json` 注入）。
-    pub inline_blame: bool,
     /// Blame 数据（按行）。空表示未加载或不支持（未跟踪文件）。
     pub blame_lines: Arc<Vec<flint_core::git::blame::BlameLine>>,
     /// 当前 `blame_lines` 对应的文件相对路径。
@@ -767,7 +795,6 @@ impl TabHost {
             recent_projects: Vec::new(),
             recent_write: Task::ready(()),
             blame_visible: false,
-            inline_blame: true,
             blame_lines: Arc::new(Vec::new()),
             blame_path: None,
             blame_scroll: UniformListScrollHandle::new(),
@@ -1601,10 +1628,10 @@ impl TabHost {
                 .is_some_and(|active| active.entity_id() == editor.entity_id());
             if is_active {
                 cx.emit(TabHostEvent::CursorChanged(host.active_cursor_position(cx)));
-                // 行内 Blame 注释锚在光标行：光标移动与滚动都要
-                // 重渲染宿主把注释挪到新行。编辑器实体的通知
-                // 本身不触发宿主渲染（状态栏走上面的事件）。
-                if host.inline_blame {
+                // Blame 标注栏与编辑器滚动同步：编辑器滚动 / 光标
+                // 变化都要重渲染宿主，render 里把标注栏偏移对齐
+                // 编辑器 scroll_y。标注栏未开时不付这个代价。
+                if host.blame_visible {
                     cx.notify();
                 }
             }
@@ -2010,10 +2037,10 @@ impl TabHost {
                 .is_some_and(|active| active.entity_id() == editor.entity_id());
             if is_active {
                 cx.emit(TabHostEvent::CursorChanged(host.active_cursor_position(cx)));
-                // 行内 Blame 注释锚在光标行：光标移动与滚动都要
-                // 重渲染宿主把注释挪到新行。编辑器实体的通知
-                // 本身不触发宿主渲染（状态栏走上面的事件）。
-                if host.inline_blame {
+                // Blame 标注栏与编辑器滚动同步：编辑器滚动 / 光标
+                // 变化都要重渲染宿主，render 里把标注栏偏移对齐
+                // 编辑器 scroll_y。标注栏未开时不付这个代价。
+                if host.blame_visible {
                     cx.notify();
                 }
             }
@@ -2432,8 +2459,8 @@ impl TabHost {
                             }
                         }
                         // 保存后磁盘内容变了，blame 归属随之变化
-                        //（未提交行集合更新）：注释开着时重新拉取。
-                        if (host.blame_visible || host.inline_blame)
+                        //（未提交行集合更新）：Blame 栏开着时重新拉取。
+                        if host.blame_visible
                             && host.active_path().as_deref() == Some(path.as_str())
                         {
                             cx.emit(TabHostEvent::BlameNeeded(path.clone()));
@@ -2772,10 +2799,10 @@ impl TabHost {
                 .is_some_and(|active| active.entity_id() == editor.entity_id());
             if is_active {
                 cx.emit(TabHostEvent::CursorChanged(host.active_cursor_position(cx)));
-                // 行内 Blame 注释锚在光标行：光标移动与滚动都要
-                // 重渲染宿主把注释挪到新行。编辑器实体的通知
-                // 本身不触发宿主渲染（状态栏走上面的事件）。
-                if host.inline_blame {
+                // Blame 标注栏与编辑器滚动同步：编辑器滚动 / 光标
+                // 变化都要重渲染宿主，render 里把标注栏偏移对齐
+                // 编辑器 scroll_y。标注栏未开时不付这个代价。
+                if host.blame_visible {
                     cx.notify();
                 }
             }
@@ -2837,124 +2864,6 @@ impl TabHost {
         }
     }
 
-    /// 设置行内 Blame 注释开关（设置界面 / 启动注入）。
-    ///
-    /// 返回「需要加载哪一个文件的 blame」：开启且当前文件
-    /// 还没有数据时返回其路径，调用方去后台取；其余情况
-    /// 返回 `None`。关闭时不清空数据，行侧栏可能还在用。
-    pub fn set_inline_blame(&mut self, enabled: bool, cx: &mut Context<Self>) -> Option<String> {
-        self.inline_blame = enabled;
-        cx.notify();
-        if !enabled {
-            return None;
-        }
-        let path = self.tabs.active_tab()?.path.clone();
-        if is_scratch_path(&path)
-            || flint_core::image::is_image_path(&path)
-            || flint_core::archive::is_archive_path(&path)
-            || self.binary_views.contains_key(&path)
-        {
-            return None;
-        }
-        if self.blame_path.as_deref() != Some(path.as_str()) || self.blame_lines.is_empty() {
-            Some(path)
-        } else {
-            None
-        }
-    }
-
-    /// 光标行行尾的行内 Blame 注释元素；无数据/未开启时 `None`。
-    ///
-    /// 定位用编辑器上一帧布局给出的几何（`range_to_bounds` /
-    /// `input_bounds`，窗口坐标），换算到编辑器容器坐标时补上
-    /// 组件外框的内边距：边框 1px + 编辑器内边距（左 6 / 上 8，
-    /// 见 gpui-component `Input` 对多行编辑器的 paddings）。
-    /// 注释是绝对定位浮层，不进文本布局，不影响编辑与选区；
-    /// 行尾超出视口时被容器裁掉，与代码本身的横向滚动一致。
-    fn inline_blame_annotation(
-        &self,
-        editor: &Entity<EditorState>,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !self.inline_blame || self.blame_lines.is_empty() {
-            return None;
-        }
-        // 数据必须属于当前文件：切 Tab 后新数据到达前不显示旧注释。
-        if self.blame_path.as_deref() != self.active_path().as_deref() {
-            return None;
-        }
-        let state = editor.read(cx);
-        let line = state.cursor_position().line as usize;
-        // 光标行超出 blame 行数（新增行尚未保存/提交）按未提交处理。
-        let (label, oid) = match self.blame_lines.get(line) {
-            Some(entry) if entry.lineno == line + 1 => {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or(0);
-                let oid = (!entry.is_local()).then(|| entry.oid.clone());
-                (inline_blame_label(entry, now), oid)
-            }
-            _ => (tr("Uncommitted changes", "未提交的改动").to_string(), None),
-        };
-        // 当前行文本的字节范围（不含行尾换行），行尾坐标由此而来。
-        let text = state.text();
-        if line >= text.lines_len() {
-            return None;
-        }
-        let start = text.line_start_offset(line);
-        // `line_end_offset` 指向行尾 `\n`（或文末）；CRLF 时再退一格
-        // 越过 `\r`，避免注释锚到换行符之后。
-        let mut end = text.line_end_offset(line);
-        if end > start && text.char_at(end - 1) == Some('\r') {
-            end -= 1;
-        }
-        // 空行不显示注释（见 `blame_annotation_visible`）。
-        let line_text: String = (start..end).filter_map(|i| text.char_at(i)).collect();
-        if !blame_annotation_visible(&line_text) {
-            return None;
-        }
-        let end_bounds = state.range_to_bounds(&(start..end))?;
-        let input = state.input_bounds();
-        // 光标行已滚出视口（上一帧几何过期）时不画，避免注释
-        // 悬在错误的行上；下一帧布局更新后自然恢复。
-        if end_bounds.origin.y < input.origin.y - end_bounds.size.height
-            || end_bounds.origin.y > input.origin.y + input.size.height
-        {
-            return None;
-        }
-        const FRAME_LEFT: f32 = 7.0;
-        const FRAME_TOP: f32 = 9.0;
-        const GAP: f32 = 28.0;
-        let left = end_bounds.right() - input.origin.x + px(FRAME_LEFT + GAP);
-        let top = end_bounds.origin.y - input.origin.y + px(FRAME_TOP);
-        let colors = theme::colors(cx);
-        let clickable = oid.is_some();
-        Some(
-            div()
-                .id("inline-blame-annotation")
-                .absolute()
-                .left(left)
-                .top(top)
-                .h(px(theme::editor_line_height()))
-                .flex()
-                .items_center()
-                .whitespace_nowrap()
-                .text_size(px(theme::editor_font_size_sm()))
-                .text_color(colors.text_muted)
-                .when(clickable, |d| {
-                    d.cursor_pointer().hover(|s| s.text_color(colors.accent))
-                })
-                .child(SharedString::from(label))
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    if let Some(oid) = &oid {
-                        cx.emit(TabHostEvent::BlameCommit(oid.clone()));
-                    }
-                }))
-                .into_any_element(),
-        )
-    }
-
     /// 载入 blame 结果。
     pub fn set_blame_lines(
         &mut self,
@@ -2973,7 +2882,7 @@ impl TabHost {
         }
         self.blame_lines = Arc::new(Vec::new());
         self.blame_path = None;
-        if self.blame_visible || self.inline_blame {
+        if self.blame_visible {
             if let Some(path) = current {
                 if !is_scratch_path(&path)
                     && !flint_core::image::is_image_path(&path)
@@ -3619,6 +3528,30 @@ impl TabHost {
                 .child(div().flex_1().min_h(px(24.)))
                 .child(panel)
                 .child(div().flex_1().min_h(px(24.))),
+        )
+    }
+}
+
+/// Blame 标注栏右键菜单：关闭标注（Android Studio Annotate
+/// 在标注栏右键关闭的同款入口；菜单 / 命令面板 / 快捷键亦可）。
+fn blame_gutter_context_menu(
+    weak: WeakEntity<TabHost>,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu {
+    move |menu, _window, _app| {
+        let weak = weak.clone();
+        menu.item(
+            PopupMenuItem::new(tr("Close Annotations", "关闭 Blame 标注")).on_click(
+                move |_, window, app| {
+                    if let Some(host) = weak.upgrade() {
+                        host.update(app, |host, cx| {
+                            if host.blame_visible {
+                                host.toggle_blame(cx);
+                            }
+                            host.focus_active_content(window, cx);
+                        });
+                    }
+                },
+            ),
         )
     }
 }
@@ -4410,7 +4343,6 @@ impl Render for TabHost {
                 // 移到点击处，然后事件冒泡到这一层；此时读 `cursor_position`
                 // 拿到的就是「点中的那个字符」，不必自己做坐标→字符的反解，
                 // 也就不用依赖 `Editor` 内部的布局细节（决策 §10 假设 4）。
-                let annotation = self.inline_blame_annotation(&editor, cx);
                 let editor_el = div()
                     .relative()
                     .overflow_hidden()
@@ -4455,35 +4387,73 @@ impl Render for TabHost {
                             }
                         }),
                     )
-                    .child(Editor::new(&editor).size_full())
-                    .when_some(annotation, |d, annotation| d.child(annotation));
-                // Blame 栏：固定在左侧的窄列，使用 `uniform_list` 虚拟化渲染，
-                // 只显示「短 oid · 作者」，大文件也能无上限展示。
+                    .child(Editor::new(&editor).size_full());
+                // Blame 标注栏（Android Studio Annotate 形态）：编辑器
+                // 左侧固定列，`uniform_list` 虚拟化渲染，每行与编辑器
+                // 同行高；组首行显示「作者 · 相对时间」，同提交后续行
+                // 留空靠年龄着色底连成块，悬停 Tooltip 看提交摘要，
+                // 点击跳提交详情，右键可关闭。滚动与编辑器同步：
+                // render 时把列表偏移设为编辑器 scroll_y（编辑器滚动
+                // 经 observe 通知宿主重渲染），不做行尾浮层注释——
+                // 浮层用上一帧几何定位，滑动时必然跟不上。
                 let source_el = if self.blame_visible {
                     let colors = theme::colors(cx);
+                    // 与编辑器滚动对齐。编辑器顶部内边距 2px 由标注栏
+                    // 容器 pt 补齐，首行与编辑器首行同高。
+                    // scroll_y_f64 为 <= 0 的偏移，与列表 offset 同号。
+                    let scroll_y = editor.read(cx).scroll_y_f64() as f32;
+                    self.blame_scroll
+                        .0
+                        .borrow()
+                        .base_handle
+                        .set_offset(Point::new(px(0.), px(scroll_y)));
+                    let wheel_editor = editor.clone();
                     let gutter = if self.blame_lines.is_empty() {
                         div()
+                            .id("blame-gutter-column")
                             .flex()
                             .flex_col()
                             .w(px(190.))
                             .h_full()
                             .flex_shrink_0()
-                            .bg(colors.sidebar_bg)
+                            .bg(colors.gutter_bg)
                             .border_r_1()
                             .border_color(colors.border)
                             .p_1()
                             .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                             .text_color(colors.text_muted)
                             .child(tr("No blame data for this file", "该文件没有 blame 数据"))
+                            .context_menu(blame_gutter_context_menu(cx.weak_entity()))
                     } else {
                         div()
+                            .id("blame-gutter-column")
                             .w(px(190.))
                             .h_full()
                             .flex_shrink_0()
-                            .bg(colors.sidebar_bg)
+                            .bg(colors.gutter_bg)
                             .border_r_1()
                             .border_color(colors.border)
-                            .px_1()
+                            .pt(px(2.))
+                            // 标注栏上滚轮转发给编辑器（与 AS 一致：
+                            // 在标注栏滚动即滚动代码），列表自身偏移
+                            // 随后在 render 里被同步值覆盖，不会漂移。
+                            .on_scroll(cx.listener(move |_, ev: &ScrollEvent, _, cx| {
+                                let delta = ev
+                                    .delta
+                                    .pixel_delta(px(crate::ui_kit::theme::editor_line_height()))
+                                    .y;
+                                let current = wheel_editor.read(cx).scroll_y_f64();
+                                wheel_editor.update(cx, |state, cx| {
+                                    // scroll_y <= 0：向下滚 delta 为负，
+                                    // 直接相加并钳到 <= 0。
+                                    state.set_scroll_y_f64(
+                                        (current + f64::from(delta)).min(0.0),
+                                        cx,
+                                    );
+                                });
+                                cx.notify();
+                            }))
+                            .context_menu(blame_gutter_context_menu(cx.weak_entity()))
                             .child(
                                 uniform_list(
                                     "blame-gutter",
@@ -4493,63 +4463,83 @@ impl Render for TabHost {
                                             let colors = theme::colors(cx);
                                             let mono = theme::mono_font_family(cx);
                                             let metas = blame_row_metas(&this.blame_lines);
+                                            let now = std::time::SystemTime::now()
+                                                .duration_since(std::time::UNIX_EPOCH)
+                                                .map(|d| d.as_secs() as i64)
+                                                .unwrap_or(0);
+                                            let cursor_line = this
+                                                .tabs
+                                                .active_tab()
+                                                .and_then(|tab| tab.editor.as_ref())
+                                                .map(|editor| {
+                                                    editor.read(cx).cursor_position().line as usize
+                                                });
                                             let mut out = Vec::with_capacity(range.len());
                                             for idx in range {
                                                 let Some(line) = this.blame_lines.get(idx) else {
                                                     continue;
                                                 };
                                                 let meta = metas[idx];
-                                                // 分组着色：相邻组交替底色；本地未提交行
-                                                // 用选中底色 + Local 标记突出。
-                                                let bg = if meta.is_local {
-                                                    colors.selection_bg
-                                                } else if meta.group_index.is_multiple_of(2) {
-                                                    colors.sidebar_bg
+                                                let is_cursor = cursor_line == Some(idx);
+                                                // 年龄着色：选中色按新旧调 alpha
+                                                // 压在 gutter 底上；光标行整行
+                                                // 用选中底色标出当前归属。
+                                                let mut bg = colors.selection_bg;
+                                                bg.a = if is_cursor {
+                                                    1.0
                                                 } else {
-                                                    colors.diff_hunk_bg
+                                                    blame_age_alpha(
+                                                        line.timestamp,
+                                                        now,
+                                                        meta.is_local,
+                                                    )
                                                 };
-                                                let label = if meta.is_local {
-                                                    if meta.is_group_start {
-                                                        tr("Local · uncommitted", "Local · 未提交").to_string()
-                                                    } else {
-                                                        String::new()
-                                                    }
-                                                } else if meta.is_group_start {
-                                                    format!("{} · {}", line.short_oid, line.author)
-                                                } else {
-                                                    String::new()
-                                                };
+                                                let label = blame_gutter_label(line, meta, now);
+                                                let tooltip = blame_tooltip(line, now);
                                                 let oid = line.oid.clone();
                                                 let clickable = !meta.is_local;
-                                                out.push(
-                                                    div()
-                                                        .id(ElementId::Name(SharedString::from(
-                                                            format!("blame-row-{idx}"),
-                                                        )))
-                                                        .h(px(crate::ui_kit::theme::editor_line_height()))
-                                                        .overflow_hidden()
-                                                        .bg(bg)
-                                                        .font_family(mono)
-                                                        .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
-                                                        .text_color(if meta.is_local {
-                                                            colors.text
+                                                let row = div()
+                                                    .id(ElementId::Name(SharedString::from(
+                                                        format!("blame-row-{idx}"),
+                                                    )))
+                                                    .w_full()
+                                                    .h(px(
+                                                        crate::ui_kit::theme::editor_line_height(),
+                                                    ))
+                                                    .px_2()
+                                                    .flex()
+                                                    .items_center()
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .bg(bg)
+                                                    .border_t_1()
+                                                    .border_color(
+                                                        if meta.is_group_start && idx > 0 {
+                                                            colors.border_subtle
                                                         } else {
-                                                            colors.text_muted
-                                                        })
-                                                        .when(clickable, |d| d.cursor_pointer())
-                                                        .child(SharedString::from(label))
-                                                        .on_click(cx.listener(
-                                                            move |_, _, _, cx| {
-                                                                if clickable {
-                                                                    cx.emit(
-                                                                        TabHostEvent::BlameCommit(
-                                                                            oid.clone(),
-                                                                        ),
-                                                                    );
-                                                                }
-                                                            },
-                                                        )),
-                                                );
+                                                            transparent_black()
+                                                        },
+                                                    )
+                                                    .font_family(mono)
+                                                    .text_size(px(
+                                                        crate::ui_kit::theme::editor_font_size_sm(),
+                                                    ))
+                                                    .text_color(if is_cursor || meta.is_local {
+                                                        colors.text
+                                                    } else {
+                                                        colors.text_secondary
+                                                    })
+                                                    .hover(|style| style.bg(colors.surface_hover))
+                                                    .when(clickable, |d| d.cursor_pointer())
+                                                    .child(SharedString::from(label))
+                                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                                        if clickable {
+                                                            cx.emit(TabHostEvent::BlameCommit(
+                                                                oid.clone(),
+                                                            ));
+                                                        }
+                                                    }));
+                                                out.push(attach_tooltip(row, tooltip));
                                             }
                                             out
                                         },
@@ -4920,35 +4910,65 @@ mod tests {
     }
 
     #[test]
-    fn inline_blame_label_formats_author_time_summary() {
+    fn blame_gutter_label_group_start_only() {
+        let now = 1_800_000_000;
+        let mut line = blame_line("aaaaaaa1", 1);
+        line.author = "Alice".to_string();
+        line.timestamp = now - 2 * 86_400;
+        let start = BlameRowMeta {
+            is_group_start: true,
+            group_index: 0,
+            is_local: false,
+        };
+        assert_eq!(
+            blame_gutter_label(&line, start, now),
+            "Alice \u{00b7} 2 days ago"
+        );
+        // 同提交后续行留空，靠底色连块。
+        let cont = BlameRowMeta {
+            is_group_start: false,
+            ..start
+        };
+        assert_eq!(blame_gutter_label(&line, cont, now), "");
+        // 未提交组首行显示 Local 标记。
+        let local = blame_line("0000000000000000000000000000000000000000", 2);
+        let local_meta = BlameRowMeta {
+            is_group_start: true,
+            group_index: 1,
+            is_local: true,
+        };
+        assert_eq!(
+            blame_gutter_label(&local, local_meta, now),
+            "Local \u{00b7} uncommitted"
+        );
+    }
+
+    #[test]
+    fn blame_age_alpha_newer_is_stronger() {
+        let now = 1_800_000_000;
+        assert!(blame_age_alpha(now, now, false) > blame_age_alpha(now - 40 * 86_400, now, false));
+        assert!(
+            blame_age_alpha(now - 40 * 86_400, now, false)
+                > blame_age_alpha(now - 400 * 86_400, now, false)
+        );
+        // 未提交最浓；未来时间按最新处理不 panic。
+        assert_eq!(blame_age_alpha(now, now, true), 0.85);
+        assert_eq!(blame_age_alpha(now + 86_400, now, false), 0.55);
+    }
+
+    #[test]
+    fn blame_tooltip_carries_summary_and_short_oid() {
         let now = 1_800_000_000;
         let mut line = blame_line("aaaaaaa1", 1);
         line.author = "Alice".to_string();
         line.timestamp = now - 2 * 86_400;
         line.summary = "fix parser".to_string();
         assert_eq!(
-            inline_blame_label(&line, now),
-            "Alice \u{00b7} 2 days ago \u{00b7} fix parser"
+            blame_tooltip(&line, now),
+            "fix parser\naaaaaaa \u{00b7} Alice \u{00b7} 2 days ago"
         );
-        // 长摘要截断到 60 字符（含省略号）。
-        line.summary = "x".repeat(100);
-        let label = inline_blame_label(&line, now);
-        assert!(label.ends_with('…'));
-        assert_eq!(
-            label.chars().count(),
-            "Alice \u{00b7} 2 days ago \u{00b7} ".chars().count() + 60
-        );
-        // 未提交行只显示标记，不带 git 占位作者/摘要。
         let local = blame_line("0000000000000000000000000000000000000000", 2);
-        assert_eq!(inline_blame_label(&local, now), "Uncommitted changes");
-    }
-
-    #[test]
-    fn blame_annotation_hidden_on_blank_lines() {
-        assert!(!blame_annotation_visible(""));
-        assert!(!blame_annotation_visible("   \t "));
-        assert!(blame_annotation_visible("let x = 1;"));
-        assert!(blame_annotation_visible("  }"));
+        assert_eq!(blame_tooltip(&local, now), "Uncommitted changes");
     }
 
     // ---- 惰性 Tab（RFC-003 §3.2 / Open Question 3）----
