@@ -25,7 +25,7 @@ use crate::views::{
 use crate::window_manager::ExitFlush;
 use crate::workbench::bottom_bar::BottomBar;
 use crate::workbench::branch_popover::{BranchPopover as BranchPopoverDialog, BranchPopoverEvent};
-use crate::workbench::changes::{ChangesEvent, ChangesPanel};
+use crate::workbench::changes::{render_rollback_dialog, ChangesEvent, ChangesPanel};
 use crate::workbench::command_palette::{
     CommandId, CommandPalette as CommandPaletteModal, CommandPaletteEvent,
 };
@@ -723,58 +723,79 @@ impl Workbench {
 
         // 监听 RepoStore 命令日志与 Toast 事件。
         let repo_store = self.repo_store.clone();
-        cx.subscribe(&repo_store, |this, _, event: &RepoEvent, cx| match event {
-            RepoEvent::CommandFinished(outcome) => {
-                let outcome = outcome.clone();
-                // 状态栏失败文案只跟随**最近一条**命令的结果：失败才贴，
-                // 成功就清。此前按 `has_unseen_failure` 判定，失败后任何
-                // 一条后续命令（哪怕成功，如 Fetch）都会把上一条失败文案
-                // 重新贴回状态栏，看起来像新操作也失败了（审计小问题）。
-                // 失败记录本身仍留在底栏日志里，清的只是状态栏摘要与
-                // 未读标记。
-                let failure_summary = if outcome.success {
-                    None
-                } else {
-                    Some(if i18n::is_zh() {
-                        format!("命令失败：{} (点击查看)", outcome.command)
+        cx.subscribe_in(
+            &repo_store,
+            window,
+            |this, _, event: &RepoEvent, window, cx| match event {
+                RepoEvent::CommandFinished(outcome) => {
+                    let outcome = outcome.clone();
+                    // 状态栏失败文案只跟随**最近一条**命令的结果：失败才贴，
+                    // 成功就清。此前按 `has_unseen_failure` 判定，失败后任何
+                    // 一条后续命令（哪怕成功，如 Fetch）都会把上一条失败文案
+                    // 重新贴回状态栏，看起来像新操作也失败了（审计小问题）。
+                    // 失败记录本身仍留在底栏日志里，清的只是状态栏摘要与
+                    // 未读标记。
+                    let failure_summary = if outcome.success {
+                        None
                     } else {
-                        format!("Command failed: {} (click to view)", outcome.command)
-                    })
-                };
-                let succeeded = outcome.success;
-                this.bottom_bar.update(cx, |bar, cx| {
-                    bar.record(outcome, cx);
-                    if succeeded {
-                        bar.log.mark_seen();
+                        Some(if i18n::is_zh() {
+                            format!("命令失败：{} (点击查看)", outcome.command)
+                        } else {
+                            format!("Command failed: {} (click to view)", outcome.command)
+                        })
+                    };
+                    let succeeded = outcome.success;
+                    this.bottom_bar.update(cx, |bar, cx| {
+                        bar.record(outcome, cx);
+                        if succeeded {
+                            bar.log.mark_seen();
+                        }
+                    });
+                    this.status_bar.update(cx, |sb, cx| {
+                        if sb.last_failure != failure_summary {
+                            sb.last_failure = failure_summary;
+                            cx.notify();
+                        }
+                    });
+                }
+                RepoEvent::MergeFailed(err) => {
+                    let err = err.clone();
+                    // 失败只可能来自「已经打开过解决器」的写回路径，
+                    // 因此这里 `None` 等价于无事可做，不需要构造面板。
+                    if let Some(merge) = this.merge_view.clone() {
+                        merge.update(cx, |m, cx| {
+                            m.fail_saving(err);
+                            cx.notify();
+                        });
                     }
-                });
-                this.status_bar.update(cx, |sb, cx| {
-                    if sb.last_failure != failure_summary {
-                        sb.last_failure = failure_summary;
-                        cx.notify();
-                    }
-                });
-            }
-            RepoEvent::MergeFailed(err) => {
-                let err = err.clone();
-                // 失败只可能来自「已经打开过解决器」的写回路径，
-                // 因此这里 `None` 等价于无事可做，不需要构造面板。
-                if let Some(merge) = this.merge_view.clone() {
-                    merge.update(cx, |m, cx| {
-                        m.fail_saving(err);
+                }
+                RepoEvent::Toast(msg, kind) => {
+                    let msg = msg.clone();
+                    let kind = *kind;
+                    this.toast_stack.update(cx, |stack, cx| {
+                        stack.push(msg, kind, cx);
                         cx.notify();
                     });
                 }
-            }
-            RepoEvent::Toast(msg, kind) => {
-                let msg = msg.clone();
-                let kind = *kind;
-                this.toast_stack.update(cx, |stack, cx| {
-                    stack.push(msg, kind, cx);
-                    cx.notify();
-                });
-            }
-        })
+                RepoEvent::FilesRolledBack { restored, deleted } => {
+                    // 回滚已落地：重载已打开文件、关闭已删文件 Tab、
+                    // 清 Diff 草稿，旧 buffer 不得保存覆盖回滚结果。
+                    // Git 状态与 Diff 刷新由写后 after_write 完成。
+                    let restored = restored.clone();
+                    let deleted = deleted.clone();
+                    let mut all = restored.clone();
+                    all.extend(deleted.iter().cloned());
+                    this.diff_view.update(cx, |diff, cx| {
+                        diff.discard_drafts_for(&all);
+                        cx.notify();
+                    });
+                    this.tab_host.update(cx, |host, cx| {
+                        host.reload_paths(&restored, window, cx);
+                        host.discard_tabs(&deleted, cx);
+                    });
+                }
+            },
+        )
         .detach();
 
         // 监听 ChangesPanel 交互事件。
@@ -833,12 +854,14 @@ impl Workbench {
                             });
                         }
                     }
-                    ChangesEvent::DiscardFile { path, is_untracked } => {
-                        let handle = StoreHandle::from_store(store_entity.read(cx));
-                        store_entity.update(cx, |s, cx| {
-                            s.pending_writes += 1;
-                            handle.discard_file(path, is_untracked, cx);
-                        });
+                    ChangesEvent::RollbackFiles(targets) => {
+                        if !targets.is_empty() {
+                            let handle = StoreHandle::from_store(store_entity.read(cx));
+                            store_entity.update(cx, |s, cx| {
+                                s.pending_writes += 1;
+                                handle.rollback_files(targets, cx);
+                            });
+                        }
                     }
                     ChangesEvent::Commit {
                         message,
@@ -2495,6 +2518,18 @@ impl Workbench {
                     return true;
                 }
             };
+        }
+        // 回滚确认框是危险操作模态，Esc 先取消它（安全默认）。
+        let cancelled_rollback = self.changes_panel.update(cx, |panel, cx| {
+            let was_open = panel.pending_rollback.is_some();
+            if was_open {
+                panel.cancel_rollback(cx);
+            }
+            was_open
+        });
+        if cancelled_rollback {
+            cx.notify();
+            return true;
         }
         dismiss!(find_in_files);
         dismiss!(file_ops_dialog);
@@ -6141,6 +6176,62 @@ impl Render for Workbench {
         .flatten()
         {
             root = root.child(modal.into_overlay(window, cx));
+        }
+
+        // 回滚确认框：窗口层居中模态（面板太窄放不下文件
+        // 清单）。遮罩点击 = 取消，焦点陷阱与其它模态框同套；
+        // Cancel 在打开时已获焦，回车落在安全侧。
+        if let Some(request) = self.changes_panel.read(cx).pending_rollback.clone() {
+            let dirty_open = request
+                .files
+                .iter()
+                .map(|f| self.tab_host.read(cx).count_dirty_under(&f.path, cx))
+                .sum::<usize>();
+            let panel = self.changes_panel.clone();
+            let panel_backdrop = panel.clone();
+            let panel_backdrop_right = panel.clone();
+            let backdrop = div()
+                .id("rollback-backdrop")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .bg(colors.backdrop)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    panel_backdrop.update(cx, |panel, cx| panel.cancel_rollback(cx));
+                    cx.notify();
+                }))
+                // 右键同样拦截：不拦的话确认框打开时右键面板行
+                // 还能弹出上下文菜单，模态形同虚设。
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        panel_backdrop_right.update(cx, |panel, cx| panel.cancel_rollback(cx));
+                        cx.notify();
+                    }),
+                );
+            let trap_focus = window
+                .use_keyed_state("rollback-dialog-trap", cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone();
+            root = root.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(backdrop)
+                    .child(div().focus_trap("rollback-dialog-trap", &trap_focus).child(
+                        motion::pop_in(
+                            "rollback-dialog-pop",
+                            render_rollback_dialog(panel, &request, dirty_open, window, cx),
+                        ),
+                    )),
+            );
         }
 
         // 事件通知浮层在最上层：模态打开时通知仍可见（操作结果

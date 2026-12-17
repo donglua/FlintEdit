@@ -626,4 +626,200 @@ mod tests {
         assert!(repo.revert_commit("--no-commit", false).is_err());
         assert!(repo.reset_to_commit("--hard", ResetMode::Soft).is_err());
     }
+
+    // ------------------------------------------------------------- Rollback
+
+    use crate::git::repo::{RollbackScope, RollbackTarget};
+
+    #[test]
+    fn rollback_staged_restores_head_and_drops_unstaged_too() {
+        let r = TempRepo::new("rollback_staged");
+        r.commit_file("a.txt", "v1\n", "base");
+        r.write("a.txt", "v2\n");
+        r.git(&["add", "a.txt"]);
+        r.write("a.txt", "v3\n");
+
+        let repo = r.open();
+        let out = repo
+            .rollback_paths(&[RollbackTarget::staged("a.txt")])
+            .unwrap();
+        assert_eq!(out.restored_paths, vec!["a.txt"]);
+        assert!(out.deleted_paths.is_empty());
+        assert_eq!(r.read("a.txt").as_deref(), Some("v1\n"));
+        assert!(repo.status().unwrap().is_clean());
+    }
+
+    #[test]
+    fn rollback_unstaged_keeps_staged_content() {
+        let r = TempRepo::new("rollback_unstaged");
+        r.commit_file("a.txt", "v1\n", "base");
+        r.write("a.txt", "v2\n");
+        r.git(&["add", "a.txt"]);
+        r.write("a.txt", "v3\n");
+
+        let repo = r.open();
+        let out = repo
+            .rollback_paths(&[RollbackTarget::unstaged("a.txt")])
+            .unwrap();
+        assert_eq!(out.restored_paths, vec!["a.txt"]);
+        assert_eq!(r.read("a.txt").as_deref(), Some("v2\n"));
+        let status = repo.status().unwrap();
+        assert_eq!(status.entries.len(), 1);
+        assert!(status.entries[0].has_staged_changes());
+        assert!(!status.entries[0].has_unstaged_changes());
+    }
+
+    #[test]
+    fn rollback_staged_added_and_deleted() {
+        let r = TempRepo::new("rollback_staged_add_del");
+        r.commit_file("gone.txt", "keep\n", "base");
+        r.git(&["rm", "-q", "gone.txt"]);
+        r.write("new.txt", "new\n");
+        r.git(&["add", "new.txt"]);
+        r.write("new.txt", "newer\n");
+
+        let repo = r.open();
+        let out = repo
+            .rollback_paths(&[
+                RollbackTarget::staged("gone.txt"),
+                RollbackTarget::staged("new.txt"),
+            ])
+            .unwrap();
+        assert_eq!(out.restored_paths, vec!["gone.txt"]);
+        assert_eq!(out.deleted_paths, vec!["new.txt"]);
+        assert_eq!(r.read("gone.txt").as_deref(), Some("keep\n"));
+        assert_eq!(r.read("new.txt"), None);
+        assert!(repo.status().unwrap().is_clean());
+    }
+
+    #[test]
+    fn rollback_staged_rename_restores_original_path() {
+        let r = TempRepo::new("rollback_staged_rename");
+        r.commit_file("old.txt", "hello\n", "base");
+        r.git(&["mv", "old.txt", "new.txt"]);
+        r.write("new.txt", "hello\nchanged\n");
+
+        let repo = r.open();
+        let out = repo
+            .rollback_paths(&[RollbackTarget::staged("new.txt")])
+            .unwrap();
+        assert_eq!(out.deleted_paths, vec!["new.txt"]);
+        assert_eq!(out.restored_paths, vec!["old.txt"]);
+        assert_eq!(r.read("old.txt").as_deref(), Some("hello\n"));
+        assert_eq!(r.read("new.txt"), None);
+        assert!(repo.status().unwrap().is_clean());
+    }
+
+    #[test]
+    fn rollback_unstaged_deleted_and_untracked_and_intent() {
+        let r = TempRepo::new("rollback_unstaged_mix");
+        r.commit_file("a.txt", "v1\n", "base");
+        r.remove("a.txt");
+        r.write("u.txt", "untracked\n");
+        r.write("i.txt", "intent\n");
+        r.git(&["add", "-N", "i.txt"]);
+
+        let repo = r.open();
+        let out = repo
+            .rollback_paths(&[
+                RollbackTarget::unstaged("a.txt"),
+                RollbackTarget::unstaged("u.txt"),
+                RollbackTarget::unstaged("i.txt"),
+            ])
+            .unwrap();
+        assert_eq!(out.restored_paths, vec!["a.txt"]);
+        assert_eq!(out.deleted_paths, vec!["u.txt", "i.txt"]);
+        assert_eq!(r.read("a.txt").as_deref(), Some("v1\n"));
+        assert_eq!(r.read("u.txt"), None);
+        assert_eq!(r.read("i.txt"), None);
+        assert!(repo.status().unwrap().is_clean());
+    }
+
+    #[test]
+    fn rollback_directory_batch_mixed_unstaged() {
+        let r = TempRepo::new("rollback_dir_batch");
+        r.commit_file("src/a.txt", "a1\n", "base");
+        r.commit_file("src/b.txt", "b1\n", "base b");
+        r.commit_file("other.txt", "o1\n", "base other");
+        r.write("src/a.txt", "a2\n");
+        r.write("src/c.txt", "untracked\n");
+        r.write("other.txt", "o2\n");
+
+        let repo = r.open();
+        let out = repo
+            .rollback_paths(&[
+                RollbackTarget::unstaged("src/a.txt"),
+                RollbackTarget::unstaged("src/b.txt"),
+                RollbackTarget::unstaged("src/c.txt"),
+            ])
+            .unwrap();
+        // b.txt 无改动：跳过而不是让整批 pathspec 失败。
+        assert_eq!(out.skipped_paths, vec!["src/b.txt"]);
+        assert_eq!(out.rolled_back_count(), 2);
+        assert_eq!(r.read("src/a.txt").as_deref(), Some("a1\n"));
+        assert_eq!(r.read("src/c.txt"), None);
+        // 目录外文件不受批量影响。
+        assert_eq!(r.read("other.txt").as_deref(), Some("o2\n"));
+    }
+
+    #[test]
+    fn rollback_staged_added_without_head() {
+        let r = TempRepo::new("rollback_no_head");
+        r.write("new.txt", "new\n");
+        r.git(&["add", "new.txt"]);
+        r.write("gone.txt", "gone\n");
+        r.git(&["add", "gone.txt"]);
+        r.remove("gone.txt");
+
+        let repo = r.open();
+        let out = repo
+            .rollback_paths(&[
+                RollbackTarget::staged("new.txt"),
+                RollbackTarget::staged("gone.txt"),
+            ])
+            .unwrap();
+        assert_eq!(out.deleted_paths, vec!["new.txt", "gone.txt"]);
+        assert_eq!(r.read("new.txt"), None);
+        assert!(repo.status().unwrap().is_clean());
+    }
+
+    #[test]
+    fn rollback_conflicted_is_rejected_before_any_change() {
+        let r = TempRepo::new("rollback_conflict");
+        r.start_conflicting_merge();
+        r.write("other.txt", "untracked\n");
+
+        let repo = r.open();
+        let err = repo
+            .rollback_paths(&[
+                RollbackTarget::unstaged("other.txt"),
+                RollbackTarget::unstaged("keep.txt"),
+            ])
+            .unwrap_err();
+        assert!(err.to_string().contains("merge resolver"), "{err}");
+        // 整批拒绝：排在冲突文件之前的未跟踪文件也没有被删。
+        assert_eq!(r.read("other.txt").as_deref(), Some("untracked\n"));
+        assert!(repo.status().unwrap().conflicted_count() > 0);
+    }
+
+    #[test]
+    fn rollback_glob_filename_is_literal() {
+        let r = TempRepo::new("rollback_glob");
+        r.commit_file("a*.txt", "glob1\n", "base");
+        r.commit_file("ab.txt", "ab1\n", "base ab");
+        r.write("a*.txt", "glob2\n");
+        r.write("ab.txt", "ab2\n");
+        r.git(&["add", "-A"]);
+
+        let repo = r.open();
+        repo.rollback_paths(&[RollbackTarget {
+            path: "a*.txt".to_string(),
+            scope: RollbackScope::Staged,
+        }])
+        .unwrap();
+        assert_eq!(r.read("a*.txt").as_deref(), Some("glob1\n"));
+        // 字面 pathspec：ab.txt 的暂存改动不得被 glob 误伤。
+        assert_eq!(r.read("ab.txt").as_deref(), Some("ab2\n"));
+        assert_eq!(repo.status().unwrap().entries.len(), 1);
+    }
 }

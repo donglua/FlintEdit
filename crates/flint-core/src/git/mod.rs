@@ -31,7 +31,10 @@ pub use patch::{
     LineSelection, PatchDirection,
 };
 pub use push::{PullStrategy, PushOptions, PushPreview, RemoteInfo};
-pub use repo::{literal_pathspec, resolve_git_program, GitRepo, StagedDiff};
+pub use repo::{
+    literal_pathspec, resolve_git_program, GitRepo, RollbackOutcome, RollbackScope, RollbackTarget,
+    StagedDiff,
+};
 pub use stash::{parse_stash_list, StashEntry};
 pub use status::{
     detect_in_progress_op, parse_porcelain_v2_z, BranchInfo, FileStatusEntry, FileStatusKind,

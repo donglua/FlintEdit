@@ -133,6 +133,28 @@ pub fn dialog_button(
         .render_stateful(id, &colors, window, cx)
 }
 
+/// 同 [`dialog_button`]，但焦点句柄由调用方持有：危险确认框
+/// 打开时要主动把焦点送到 Cancel（安全默认），句柄必须在
+/// 渲染前就存在于业务实体里，不能等 keyed state 建好再找。
+pub fn dialog_button_with_focus(
+    id: &'static str,
+    label: &'static str,
+    variant: ButtonVariant,
+    focus: &FocusHandle,
+    cx: &App,
+) -> Stateful<Div> {
+    let colors = theme::colors(cx);
+    let ring = crate::ui_kit::theme::focus_ring(&colors);
+    FlintButton::new(label)
+        .variant(variant)
+        .size(ButtonSize::Md)
+        .render(&colors)
+        .id(id)
+        .focus_visible(move |s| s.shadow(ring))
+        .track_focus(focus)
+        .tab_index(0)
+}
+
 /// 对话框正文：界面字号、次要文字色、1.45 倍行高。
 pub fn body_text(text: impl Into<SharedString>, cx: &App) -> Div {
     let colors = theme::colors(cx);

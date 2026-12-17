@@ -5,8 +5,10 @@
 //!   两组——「暂存了一半」是 git 的正常状态，UI 不能强行归到一边。
 //! - Untracked 文件预览 Diff 走只读 `--no-index`，不写 Index；只有
 //!   真正行级暂存时才建立 intent-to-add 占位。
-//! - 整文件 Discard 等高危操作必须二次确认，且**默认焦点不落在确认按钮上**
-//!   （否则一个回车就把用户的改动删了）。
+//! - 整文件 Rollback 等高危操作必须二次确认，且**默认焦点落在
+//!   Cancel 上**（否则一个回车就把用户的改动删了）。右键菜单与
+//!   行内按钮按 Android Studio Commit 工具窗习惯：`Rollback…`
+//!   为危险项，确认框列出文件与不可撤销说明。
 //! - Commit 面板支持 Commit / Amend / 历史消息复用 / Conventional Commits 前缀。
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,6 +18,7 @@ use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 use crate::workbench::settings::AppSettings;
 
+use flint_core::git::repo::{RollbackScope, RollbackTarget};
 use flint_core::git::status::{FileStatusEntry, FileStatusKind, InProgressOp};
 
 use crate::state::{CommitBlocked, RepoStore};
@@ -100,6 +103,90 @@ pub fn rows_to_paths(rows: &[ChangeRow], target: &ChangeRow) -> Vec<String> {
         .filter(|r| !r.is_dir && r.path.starts_with(&prefix) && r.side == target.side)
         .map(|r| r.path.clone())
         .collect()
+}
+
+/// 一次待确认的整文件回滚请求（单文件或目录批量）。
+///
+/// 确认框与执行共用同一份文件清单：用户在对话框里看到的每个
+/// 文件，就是确认后发给内核的目标，不存在「框里列 A、执行 B」
+/// 的快照漂移。执行时内核还会以最新状态复核并跳过已干净项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RollbackRequest {
+    pub side: ChangeSide,
+    /// 触发行标签：文件路径或目录路径（确认文案点名用）。
+    pub label: String,
+    pub files: Vec<RollbackFile>,
+}
+
+/// 回滚请求里的一个文件。`is_untracked` 只影响确认文案
+/// （未跟踪文件回滚即删除，必须在框里说清），执行分类由
+/// 内核以最新状态复核，不采信这份渲染快照。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RollbackFile {
+    pub path: String,
+    pub is_untracked: bool,
+}
+
+impl RollbackRequest {
+    /// 翻译成内核回滚目标（侧别决定恢复到 HEAD 还是只丢工作区）。
+    pub fn targets(&self) -> Vec<RollbackTarget> {
+        let scope = match self.side {
+            ChangeSide::Staged => RollbackScope::Staged,
+            ChangeSide::Unstaged => RollbackScope::Unstaged,
+        };
+        self.files
+            .iter()
+            .map(|f| RollbackTarget {
+                path: f.path.clone(),
+                scope,
+            })
+            .collect()
+    }
+
+    pub fn untracked_count(&self) -> usize {
+        self.files.iter().filter(|f| f.is_untracked).count()
+    }
+}
+
+/// 把一行（文件或目录）翻译成回滚请求：目录展开为其下全部
+/// 同侧文件（与勾选框的目录语义一致），文件即自身。
+pub fn rollback_request(rows: &[ChangeRow], target: &ChangeRow) -> RollbackRequest {
+    let files = if target.is_dir {
+        let prefix = format!("{}/", target.path);
+        rows.iter()
+            .filter(|r| !r.is_dir && r.path.starts_with(&prefix) && r.side == target.side)
+            .map(|r| RollbackFile {
+                path: r.path.clone(),
+                is_untracked: r.is_untracked_like,
+            })
+            .collect()
+    } else {
+        vec![RollbackFile {
+            path: target.path.clone(),
+            is_untracked: target.is_untracked_like,
+        }]
+    };
+    RollbackRequest {
+        side: target.side,
+        label: target.path.clone(),
+        files,
+    }
+}
+
+/// 右键菜单 / 行内按钮的回滚文案（Android Studio 习惯：
+/// `Rollback…`，省略号表示还要过确认框；目录批量带文件数）。
+pub fn rollback_menu_label(request: &RollbackRequest, is_dir: bool) -> String {
+    if is_dir {
+        if crate::i18n::is_zh() {
+            format!("回滚 {} 个文件…", request.files.len())
+        } else if request.files.len() == 1 {
+            "Rollback 1 File…".to_string()
+        } else {
+            format!("Rollback {} Files…", request.files.len())
+        }
+    } else {
+        tr("Rollback…", "回滚…").to_string()
+    }
 }
 
 /// 把一侧的变更文件列表拍成可渲染行。
@@ -456,10 +543,8 @@ pub enum ChangesEvent {
     },
     StagePaths(Vec<String>),
     UnstagePaths(Vec<String>),
-    DiscardFile {
-        path: String,
-        is_untracked: bool,
-    },
+    /// 确认框已通过的整文件回滚（单文件或目录批量展开）。
+    RollbackFiles(Vec<RollbackTarget>),
     Commit {
         message: String,
         amend: bool,
@@ -491,8 +576,13 @@ pub struct ChangesPanel {
     /// 停靠面板必需的焦点句柄；`dock.rs` 里的 `Focusable` 实现要读它。
     pub(crate) focus: FocusHandle,
     pub mode: ChangesViewMode,
-    /// 正在等待二次确认的整文件 Discard 目标（路径 + 是否 untracked）。
-    pub pending_discard: Option<(String, bool)>,
+    /// 正在等待二次确认的整文件回滚请求。确认框由工作台在
+    /// 窗口层居中渲染（面板只有 240px 宽，框内文件清单放不下），
+    /// 状态仍归本面板：请求、取消、确认都在这里收口。
+    pub pending_rollback: Option<RollbackRequest>,
+    /// 确认框 Cancel 按钮的焦点句柄：打开确认框时主动聚焦，
+    /// 默认回车落在安全侧而不是危险确认上。
+    rollback_cancel_focus: FocusHandle,
     /// Commit 消息草稿（与 `RepoStore.commit_draft` 双向同步）。
     pub message: String,
     /// 多行提交信息输入控件。
@@ -534,7 +624,8 @@ impl ChangesPanel {
             repo_store,
             focus: cx.focus_handle(),
             mode: ChangesViewMode::Tree,
-            pending_discard: None,
+            pending_rollback: None,
+            rollback_cancel_focus: cx.focus_handle(),
             message: String::new(),
             message_input: None,
             amend: false,
@@ -668,15 +759,39 @@ impl ChangesPanel {
         }
     }
 
-    /// 请求整文件 Discard：进入二次确认态，不立即执行。
-    pub fn request_discard(&mut self, path: String, is_untracked: bool, cx: &mut Context<Self>) {
-        self.pending_discard = Some((path, is_untracked));
+    /// 请求整文件回滚：进入二次确认态，不立即执行。
+    /// 打开时把焦点送到 Cancel（安全默认），回车不会误触确认。
+    pub fn request_rollback(
+        &mut self,
+        request: RollbackRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if request.files.is_empty() {
+            return;
+        }
+        self.pending_rollback = Some(request);
+        self.rollback_cancel_focus.focus(window, cx);
         cx.notify();
     }
 
-    pub fn cancel_discard(&mut self, cx: &mut Context<Self>) {
-        self.pending_discard = None;
+    pub fn cancel_rollback(&mut self, cx: &mut Context<Self>) {
+        self.pending_rollback = None;
         cx.notify();
+    }
+
+    /// 确认回滚：取走待确认请求并发事件。`take` 即防双发——
+    /// 连点确认第二次拿到的是 `None`，不会重复执行。
+    pub fn confirm_rollback(&mut self, cx: &mut Context<Self>) {
+        if let Some(request) = self.pending_rollback.take() {
+            cx.emit(ChangesEvent::RollbackFiles(request.targets()));
+        }
+        cx.notify();
+    }
+
+    /// 确认框 Cancel 按钮要挂的焦点句柄（工作台渲染确认框用）。
+    pub fn rollback_cancel_focus(&self) -> FocusHandle {
+        self.rollback_cancel_focus.clone()
     }
 
     /// 按 settings.json 的 mtime 刷新档案元数据缓存（渲染期调用，
@@ -1066,15 +1181,92 @@ impl ChangesPanel {
     }
 }
 
-/// 二次确认框的文案。
+/// 回滚确认框标题（Android Studio 的 Rollback Changes 对话框）。
+pub fn rollback_dialog_title() -> &'static str {
+    tr("Rollback Changes", "回滚改动")
+}
+
+/// 回滚确认框正文：点名文件 / 数量、说明作用侧与不可撤销。
 ///
-/// 刻意把文件名放进去：用户在高危操作时最需要确认的就是「删的是不是这个」。
-pub fn discard_confirm_text(path: &str) -> String {
-    if crate::i18n::is_zh() {
-        format!("确定丢弃 {path} 的全部未暂存改动？此操作不可撤销。")
+/// 作用侧必须说清：已暂存侧恢复到 HEAD（连未暂存一起丢），
+/// 未暂存侧只丢工作区（暂存保留），未跟踪文件是删除。三种
+/// 后果差别很大，只写一句「确定回滚？」等于让用户猜。
+pub fn rollback_confirm_text(request: &RollbackRequest) -> String {
+    let zh = crate::i18n::is_zh();
+    let count = request.files.len();
+    let untracked = request.untracked_count();
+    let head = if count == 1 {
+        let file = &request.files[0];
+        if file.is_untracked {
+            if zh {
+                format!("删除未跟踪文件 {}？", file.path)
+            } else {
+                format!("Delete untracked file {}?", file.path)
+            }
+        } else {
+            match request.side {
+                ChangeSide::Staged => {
+                    if zh {
+                        format!(
+                            "将 {} 恢复到 HEAD？已暂存与未暂存改动都会被丢弃。",
+                            file.path
+                        )
+                    } else {
+                        format!(
+                            "Restore {} to HEAD? Both staged and unstaged changes will be discarded.",
+                            file.path
+                        )
+                    }
+                }
+                ChangeSide::Unstaged => {
+                    if zh {
+                        format!("丢弃 {} 的未暂存改动？已暂存内容保留。", file.path)
+                    } else {
+                        format!(
+                            "Discard unstaged changes in {}? Staged changes will be kept.",
+                            file.path
+                        )
+                    }
+                }
+            }
+        }
+    } else if zh {
+        match request.side {
+            ChangeSide::Staged => format!(
+                "将 {} 下 {count} 个文件恢复到 HEAD？已暂存与未暂存改动都会被丢弃。",
+                request.label
+            ),
+            ChangeSide::Unstaged => format!(
+                "丢弃 {} 下 {count} 个文件的未暂存改动？已暂存内容保留。",
+                request.label
+            ),
+        }
     } else {
-        format!("Discard all unstaged changes in {path}? This cannot be undone.")
+        match request.side {
+            ChangeSide::Staged => format!(
+                "Restore {count} files in {} to HEAD? Both staged and unstaged changes will be discarded.",
+                request.label
+            ),
+            ChangeSide::Unstaged => format!(
+                "Discard unstaged changes in {count} files in {}? Staged changes will be kept.",
+                request.label
+            ),
+        }
+    };
+    let mut text = head;
+    if count > 1 && untracked > 0 {
+        if zh {
+            text.push_str(&format!("其中 {untracked} 个未跟踪文件将被删除。"));
+        } else {
+            text.push_str(&format!(" {untracked} untracked file(s) will be deleted."));
+        }
     }
+    if zh {
+        text.push_str("此操作不可撤销。");
+    } else {
+        text.push_str(" This operation cannot be undone.");
+    }
+    text
 }
 
 /// 勾选框视觉：勾选即提交范围。已暂存 = 勾选，未暂存 = 未勾选；
@@ -1104,6 +1296,108 @@ fn commit_checkbox(checked: bool, colors: &theme::FlintEditColors) -> Div {
         box_ = box_.child(icon(FlintIconName::Check));
     }
     box_
+}
+
+/// 构造变更行右键菜单（文件行与目录行共用，Android Studio
+/// Commit 工具窗形态）：查看 Diff、暂存切换、加入 .gitignore
+/// 与危险项 `Rollback…`。回滚只发确认请求，真正执行要过
+/// 确认框；冲突行回滚禁用（先走合并解决器，内核也会整批拒绝）。
+///
+/// `PopupMenuItem::on_click` 拿到的是 `&mut App`，与文件树 /
+/// GitGraph 右键菜单同一解法：捕获面板 `WeakEntity` 回到
+/// `Context<Self>` 再发事件。
+fn changes_context_menu(
+    weak: WeakEntity<ChangesPanel>,
+    row: ChangeRow,
+    expand_paths: Vec<String>,
+    request: RollbackRequest,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu {
+    move |menu, _window, _app| {
+        let side = row.side;
+        let is_dir = row.is_dir;
+        let is_conflicted = row.status == FileStatusKind::Conflicted;
+        let emit = {
+            let weak = weak.clone();
+            move |event: ChangesEvent, app: &mut App| {
+                if let Some(panel) = weak.upgrade() {
+                    panel.update(app, |_, cx| {
+                        cx.emit(event);
+                        cx.notify();
+                    });
+                }
+            }
+        };
+
+        let mut menu = menu;
+        if !is_dir {
+            let emit_diff = emit.clone();
+            let path = row.path.clone();
+            let is_untracked = row.is_untracked_like;
+            menu = menu.item(
+                PopupMenuItem::new(if is_conflicted {
+                    tr("Resolve Conflicts…", "解决冲突…")
+                } else {
+                    tr("Show Diff", "查看 Diff")
+                })
+                .on_click(move |_, _, app| {
+                    if is_conflicted {
+                        emit_diff(ChangesEvent::OpenMerge { path: path.clone() }, app);
+                    } else {
+                        emit_diff(
+                            ChangesEvent::OpenDiff {
+                                path: path.clone(),
+                                staged: side == ChangeSide::Staged,
+                                is_untracked,
+                            },
+                            app,
+                        );
+                    }
+                }),
+            );
+        }
+        {
+            let emit_stage = emit.clone();
+            let paths = expand_paths.clone();
+            menu = menu.item(
+                PopupMenuItem::new(match side {
+                    ChangeSide::Unstaged => tr("Stage", "暂存"),
+                    ChangeSide::Staged => tr("Unstage", "取消暂存"),
+                })
+                .on_click(move |_, _, app| match side {
+                    ChangeSide::Unstaged => {
+                        emit_stage(ChangesEvent::StagePaths(paths.clone()), app)
+                    }
+                    ChangeSide::Staged => {
+                        emit_stage(ChangesEvent::UnstagePaths(paths.clone()), app)
+                    }
+                }),
+            );
+        }
+        if side == ChangeSide::Unstaged && !is_dir && row.is_untracked_like {
+            let emit_ignore = emit.clone();
+            let path = row.path.clone();
+            menu = menu.item(
+                PopupMenuItem::new(tr("Add to .gitignore", "加入 .gitignore")).on_click(
+                    move |_, _, app| emit_ignore(ChangesEvent::AddToGitignore(path.clone()), app),
+                ),
+            );
+        }
+        let weak_rollback = weak.clone();
+        let request = request.clone();
+        menu.separator().item(
+            PopupMenuItem::new(rollback_menu_label(&request, is_dir))
+                .danger()
+                .disabled(is_conflicted)
+                .on_click(move |_, window, app| {
+                    if let Some(panel) = weak_rollback.upgrade() {
+                        let request = request.clone();
+                        panel.update(app, |this, cx| {
+                            this.request_rollback(request, window, cx);
+                        });
+                    }
+                }),
+        )
+    }
 }
 
 impl Render for ChangesPanel {
@@ -1397,11 +1691,12 @@ impl Render for ChangesPanel {
                 let is_untracked = row.is_untracked_like;
                 let is_conflicted = row.status == FileStatusKind::Conflicted;
                 let expand_paths = rows_to_paths(&rows_snapshot, &row);
+                let expand_paths_menu = expand_paths.clone();
+                let request = rollback_request(&rows_snapshot, &row);
 
-                let row_selected = !row.is_dir
-                    && self.selected.as_ref().is_some_and(|(path, staged_side)| {
-                        path == &row.path && *staged_side == (side == ChangeSide::Staged)
-                    });
+                let row_selected = self.selected.as_ref().is_some_and(|(path, staged_side)| {
+                    path == &row.path && *staged_side == (side == ChangeSide::Staged)
+                });
                 let mut line = div()
                     .id(ElementId::Name(SharedString::from(format!(
                         "chg-{}-{}",
@@ -1424,11 +1719,26 @@ impl Render for ChangesPanel {
                     .rounded(px(theme::RADIUS_MD))
                     .cursor_pointer()
                     .hover(|s| s.bg(colors.surface_hover))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener({
+                            let row_path = row_path.clone();
+                            move |this, _, _, cx| {
+                                // 右键先选中该行（AS 习惯），菜单目标与
+                                // 高亮行恒一致，不会出现「菜单作用于
+                                // 另一行」的错位。
+                                this.selected =
+                                    Some((row_path.clone(), side == ChangeSide::Staged));
+                                cx.notify();
+                            }
+                        }),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected = Some((row_path.clone(), side == ChangeSide::Staged));
                         if is_dir {
+                            cx.notify();
                             return;
                         }
-                        this.selected = Some((row_path.clone(), side == ChangeSide::Staged));
                         cx.notify();
                         // 冲突文件必须进三方合并视图：普通 Diff 只给出
                         // 「工作区 vs Index」的两侧对比，而冲突文件的
@@ -1483,7 +1793,7 @@ impl Render for ChangesPanel {
                 // 不会让它从变更列表消失，只会造成误解。
                 if side == ChangeSide::Unstaged && !is_dir && is_untracked {
                     let ignore_path = row.path.clone();
-                    line = line.child(
+                    line = line.child(attach_tooltip(
                         div()
                             .id(ElementId::Name(SharedString::from(format!(
                                 "chg-ignore-{row_idx}"
@@ -1501,29 +1811,47 @@ impl Render for ChangesPanel {
                                 cx.stop_propagation();
                                 cx.emit(ChangesEvent::AddToGitignore(ignore_path.clone()));
                             })),
-                    );
+                        tr("Add to .gitignore", "加入 .gitignore"),
+                    ));
                 }
 
-                if side == ChangeSide::Unstaged && !is_dir {
-                    let discard_path = row.path.clone();
-                    line = line.child(
+                // 行内回滚按钮（文件与目录、两侧都有）：右键菜单
+                // 之外的可发现入口，图标与 Diff 的 Rollback Hunk
+                // 同为 Undo2。冲突行禁用并以 Tooltip 说明原因。
+                {
+                    let request = request.clone();
+                    let rollback_label = rollback_menu_label(&request, is_dir);
+                    let tooltip = if is_conflicted {
+                        tr("Resolve conflicts before rollback", "解决冲突后才能回滚").to_string()
+                    } else {
+                        rollback_label
+                    };
+                    line = line.child(attach_tooltip(
                         div()
                             .id(ElementId::Name(SharedString::from(format!(
-                                "chg-discard-{row_idx}"
+                                "chg-rollback-{}-{}",
+                                side.label(),
+                                row_idx
                             ))))
                             .px_1()
                             .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.danger)
+                            .text_color(if is_conflicted {
+                                colors.text_muted
+                            } else {
+                                colors.danger
+                            })
                             .hover(|s| s.bg(colors.log_error))
-                            // Phase 3：丢弃用 `FlintIcons` 的 X，**不用 Unicode「✕」替身**。
-                            .child(icon(FlintIconName::X))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .child(icon(FlintIconName::Undo2))
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.request_discard(discard_path.clone(), is_untracked, cx);
+                                if !is_conflicted {
+                                    this.request_rollback(request.clone(), window, cx);
+                                }
                             })),
-                    );
+                        tooltip,
+                    ));
                 }
 
                 line = line.child(
@@ -1534,6 +1862,12 @@ impl Render for ChangesPanel {
                         .child(SharedString::from(glyph)),
                 );
 
+                let line = line.context_menu(changes_context_menu(
+                    cx.weak_entity(),
+                    row.clone(),
+                    expand_paths_menu,
+                    request.clone(),
+                ));
                 lists_area = lists_area.child(line);
             }
         }
@@ -2029,67 +2363,133 @@ impl Render for ChangesPanel {
 
         root = root.child(commit_panel);
 
-        // 二次确认浮层：与确认对话框同一套卡片/按钮样式，
-        // 不整块染危险色；取消在左、危险动作在右。
-        if let Some((target, is_untracked)) = self.pending_discard.clone() {
-            root = root.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .m_2()
-                    .p_4()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_XL))
-                    .border_1()
-                    .border_color(colors.border_strong)
-                    .bg(colors.surface_overlay)
-                    .shadow(crate::ui_kit::theme::overlay_shadow(&colors))
-                    .child(shell::body_text(discard_confirm_text(&target), cx))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .justify_end()
-                            .gap_2()
-                            .child(
-                                shell::dialog_button(
-                                    "discard-cancel",
-                                    tr("Cancel", "取消"),
-                                    ButtonVariant::Secondary,
-                                    window,
-                                    cx,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.cancel_discard(cx);
-                                    },
-                                )),
-                            )
-                            .child(
-                                shell::dialog_button(
-                                    "discard-confirm",
-                                    tr("Discard", "确认丢弃"),
-                                    ButtonVariant::Danger,
-                                    window,
-                                    cx,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.pending_discard = None;
-                                        cx.emit(ChangesEvent::DiscardFile {
-                                            path: target.clone(),
-                                            is_untracked,
-                                        });
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                    ),
-            );
-        }
+        // 回滚确认框不在面板内渲染：面板只有 240px 宽，文件
+        // 清单与后果说明放不下。工作台读 `pending_rollback`
+        // 在窗口层居中渲染模态框（见 `render_rollback_dialog`）。
 
         motion::panel_in("panel-changes-in", root)
     }
+}
+
+/// 回滚确认框卡片（工作台在窗口层居中挂载，遮罩与焦点陷阱
+/// 由工作台负责，与其它模态框同一套）。
+///
+/// Android Studio Rollback Changes 形态：标题、正文说明作用
+/// 侧与不可撤销、文件清单、Cancel 在左 / 危险确认在右。
+/// `dirty_open` 是目标中已打开且有未保存改动的 Tab 数——回滚
+/// 后这些 buffer 会被重载丢弃，必须在确认前说清。
+pub fn render_rollback_dialog(
+    panel: Entity<ChangesPanel>,
+    request: &RollbackRequest,
+    dirty_open: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let colors = theme::colors(cx);
+    let mut list = div()
+        .id("rollback-file-list")
+        .flex()
+        .flex_col()
+        .max_h(px(180.))
+        .overflow_y_scroll()
+        .rounded(px(theme::RADIUS_MD))
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.surface_input)
+        .p_1();
+    for file in &request.files {
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .h(px(26.))
+            .px_2()
+            .rounded(px(theme::RADIUS_SM))
+            .text_size(px(crate::ui_kit::theme::ui_font_size()))
+            .text_color(colors.text)
+            .child(
+                div()
+                    .text_color(colors.text_muted)
+                    .child(icon(FlintIconName::File)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(SharedString::from(file.path.clone())),
+            );
+        if file.is_untracked {
+            row = row.child(
+                div()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_color(colors.danger)
+                    .child(tr("untracked · will be deleted", "未跟踪 · 将删除")),
+            );
+        }
+        list = list.child(row);
+    }
+
+    let cancel_focus = panel.read(cx).rollback_cancel_focus();
+    let panel_cancel = panel.clone();
+    let panel_confirm = panel.clone();
+    let mut card = shell::card("rollback-dialog", 480., cx)
+        .child(shell::dialog_header(
+            rollback_dialog_title(),
+            tr("Esc to cancel", "Esc 取消"),
+            cx,
+        ))
+        .child(shell::body_text(rollback_confirm_text(request), cx))
+        .child(list);
+    if dirty_open > 0 {
+        card = card.child(shell::error_text(
+            if crate::i18n::is_zh() {
+                format!(
+                    "{dirty_open} 个已打开文件有未保存改动，回滚后将被丢弃并重载。"
+                )
+            } else {
+                format!(
+                    "{dirty_open} open file(s) have unsaved changes; they will be discarded and reloaded."
+                )
+            },
+            cx,
+        ));
+    }
+    card.child(
+        div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .gap_2()
+            .child(
+                shell::dialog_button_with_focus(
+                    "rollback-cancel",
+                    tr("Cancel", "取消"),
+                    ButtonVariant::Secondary,
+                    &cancel_focus,
+                    cx,
+                )
+                .on_click(move |_, _, app| {
+                    panel_cancel.update(app, |this, cx| this.cancel_rollback(cx));
+                }),
+            )
+            .child(
+                shell::dialog_button(
+                    "rollback-confirm",
+                    tr("Rollback", "回滚"),
+                    ButtonVariant::Danger,
+                    window,
+                    cx,
+                )
+                .on_click(move |_, _, app| {
+                    panel_confirm.update(app, |this, cx| this.confirm_rollback(cx));
+                }),
+            ),
+    )
+    .into_any_element()
 }
 
 #[cfg(test)]
@@ -2286,14 +2686,99 @@ mod tests {
 
     // ---- 危险操作文案 ----
 
+    fn rollback_req(side: ChangeSide, label: &str, files: &[(&str, bool)]) -> RollbackRequest {
+        RollbackRequest {
+            side,
+            label: label.to_string(),
+            files: files
+                .iter()
+                .map(|(path, untracked)| RollbackFile {
+                    path: path.to_string(),
+                    is_untracked: *untracked,
+                })
+                .collect(),
+        }
+    }
+
     #[test]
-    fn discard_confirm_text_names_the_file() {
-        let text = discard_confirm_text("src/main.rs");
-        assert!(text.contains("src/main.rs"), "必须点名具体文件: {text}");
+    fn rollback_confirm_text_names_file_and_side_effect() {
+        let staged = rollback_confirm_text(&rollback_req(
+            ChangeSide::Staged,
+            "src/main.rs",
+            &[("src/main.rs", false)],
+        ));
+        assert!(staged.contains("src/main.rs"), "必须点名具体文件: {staged}");
         assert!(
-            text.contains("cannot be undone"),
-            "必须说明不可撤销: {text}"
+            staged.contains("cannot be undone") || staged.contains("不可撤销"),
+            "必须说明不可撤销: {staged}"
         );
+        assert!(
+            staged.contains("HEAD"),
+            "已暂存侧必须说明恢复到 HEAD: {staged}"
+        );
+
+        let unstaged = rollback_confirm_text(&rollback_req(
+            ChangeSide::Unstaged,
+            "src/main.rs",
+            &[("src/main.rs", false)],
+        ));
+        assert_ne!(staged, unstaged, "两侧后果文案必须区分");
+
+        let untracked = rollback_confirm_text(&rollback_req(
+            ChangeSide::Unstaged,
+            "new.txt",
+            &[("new.txt", true)],
+        ));
+        assert!(
+            untracked.contains("new.txt")
+                && (untracked.contains("Delete") || untracked.contains("删除")),
+            "未跟踪回滚必须说明是删除: {untracked}"
+        );
+    }
+
+    #[test]
+    fn rollback_confirm_text_counts_directory_batch() {
+        let text = rollback_confirm_text(&rollback_req(
+            ChangeSide::Unstaged,
+            "src",
+            &[("src/a.rs", false), ("src/b.rs", true)],
+        ));
+        assert!(text.contains('2'), "批量必须写清数量: {text}");
+        assert!(text.contains("src"), "批量必须点名目录: {text}");
+        assert!(
+            text.contains('1') && (text.contains("deleted") || text.contains("删除")),
+            "批量里的未跟踪删除数必须说明: {text}"
+        );
+    }
+
+    #[test]
+    fn rollback_request_expands_directory_same_side_only() {
+        let entries = [
+            entry(
+                "src/a.rs",
+                FileStatusKind::Modified,
+                FileStatusKind::Unmodified,
+            ),
+            entry(
+                "src/b.rs",
+                FileStatusKind::Added,
+                FileStatusKind::Unmodified,
+            ),
+            entry(
+                "other.rs",
+                FileStatusKind::Modified,
+                FileStatusKind::Unmodified,
+            ),
+        ];
+        let refs: Vec<&FileStatusEntry> = entries.iter().collect();
+        let rows = build_rows(&refs, ChangeSide::Staged, ChangesViewMode::Tree);
+        let dir = rows.iter().find(|r| r.is_dir).unwrap();
+        let request = rollback_request(&rows, dir);
+        assert_eq!(request.files.len(), 2);
+        assert!(request.files.iter().all(|f| f.path.starts_with("src/")));
+        let targets = request.targets();
+        assert!(targets.iter().all(|t| t.scope == RollbackScope::Staged));
+        assert!(rollback_menu_label(&request, true).contains('2'));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use crate::error::{GitError, Result};
 use crate::git::diff::{parse_unified_diff, FileDiff};
 use crate::git::patch::{build_partial_patch, LineSelection, PatchDirection};
-use crate::git::status::{detect_in_progress_op, parse_porcelain_v2_z, RepoStatus};
+use crate::git::status::{detect_in_progress_op, parse_porcelain_v2_z, FileStatusKind, RepoStatus};
 use crate::write_queue::RepoWriteQueue;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -209,6 +209,64 @@ pub struct StagedDiff {
 impl StagedDiff {
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
+    }
+}
+
+/// 整文件回滚的作用侧，与 Changes 面板的 Staged / Unstaged 分组同口径。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RollbackScope {
+    /// 已暂存侧回滚：Index 与工作区一并恢复到 HEAD
+    /// （`git restore --staged --worktree`）。该文件若同时有未暂存
+    /// 改动，也一并丢弃——恢复到 HEAD 是这一侧的完整语义。
+    Staged,
+    /// 未暂存侧回滚：只丢弃工作区改动
+    /// （`git restore --worktree`），已暂存内容保留；未跟踪文件
+    /// （含 intent-to-add 占位）则删除文件本身。
+    Unstaged,
+}
+
+/// 一个整文件回滚目标。目录批量由调用方展开成逐文件目标，
+/// 内核只认文件级目标，分类与复核才不会被目录语义稀释。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RollbackTarget {
+    pub path: String,
+    pub scope: RollbackScope,
+}
+
+impl RollbackTarget {
+    pub fn staged(path: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            scope: RollbackScope::Staged,
+        }
+    }
+
+    pub fn unstaged(path: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            scope: RollbackScope::Unstaged,
+        }
+    }
+}
+
+/// 一次批量回滚的实际结果，供上层刷新编辑器 Tab 与提示文案。
+///
+/// `restored_paths` 是工作区文件仍存在、内容已回退的路径（编辑器
+/// 应重载）；`deleted_paths` 是文件已被移除的路径（未跟踪删除、
+/// 已暂存新增回滚、重命名的新路径，编辑器应关 Tab）；
+/// `skipped_paths` 是执行时已无对应侧改动的目标（确认对话框打开
+/// 期间被外部处理干净），不算失败，也不假装回滚过。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RollbackOutcome {
+    pub restored_paths: Vec<String>,
+    pub deleted_paths: Vec<String>,
+    pub skipped_paths: Vec<String>,
+}
+
+impl RollbackOutcome {
+    /// 实际回滚的文件数（不含跳过）。
+    pub fn rolled_back_count(&self) -> usize {
+        self.restored_paths.len() + self.deleted_paths.len()
     }
 }
 
@@ -915,6 +973,159 @@ impl GitRepo {
         self.run(&["restore", "--staged", "--", &spec])
             .or_else(|_| self.run(&["reset", "HEAD", "--", &spec]))?;
         Ok(())
+    }
+
+    /// 整文件回滚（单文件与目录批量共用）：按目标所在侧丢弃改动。
+    ///
+    /// 语义与 Changes 面板分组一致：
+    /// - [`RollbackScope::Staged`]：Index 与工作区一并恢复到 HEAD；
+    ///   已暂存的新增文件随之删除，已暂存的删除随之恢复，
+    ///   重命名同时带上原路径（只恢复新路径会留下「原文件已删」
+    ///   的半截状态）。尚无 HEAD 的初始仓库里 `git restore`
+    ///   无法解析 HEAD，改走 `git rm -f`（此时暂存侧只有新增）。
+    /// - [`RollbackScope::Unstaged`]：只恢复工作区到 Index，
+    ///   已暂存内容保留；未跟踪 / intent-to-add 文件删除文件本身。
+    ///
+    /// 调用方传入的是渲染快照，执行前在排他区内以最新 `status`
+    /// 逐目标复核：已无对应侧改动的目标跳过并记入
+    /// [`RollbackOutcome::skipped_paths`]，不让一个过期 pathspec
+    /// 使整批 `git restore` 原子失败。冲突文件整批拒绝（先走
+    /// 合并解决器），且拒绝发生在任何改动之前。
+    ///
+    /// **调用方须持有排他区**（[`Self::run_exclusive`]），与
+    /// `stage_file` / `unstage_file` 同一约定；本方法不自行加锁。
+    pub fn rollback_paths(&self, targets: &[RollbackTarget]) -> Result<RollbackOutcome> {
+        // 去重并归一：同一路径两侧都给了时，已暂存侧的「恢复到
+        // HEAD」完整覆盖未暂存侧，只执行前者，避免后者对已干净
+        // 路径再跑一次 restore 报错。
+        let mut normalized: Vec<RollbackTarget> = Vec::new();
+        for target in targets {
+            validate_rel_path(&target.path)?;
+            if normalized.iter().any(|t| t.path == target.path) {
+                if target.scope == RollbackScope::Staged {
+                    if let Some(existing) = normalized.iter_mut().find(|t| t.path == target.path) {
+                        existing.scope = RollbackScope::Staged;
+                    }
+                }
+                continue;
+            }
+            normalized.push(target.clone());
+        }
+
+        let status = self.status()?;
+        let has_head = status.branch.oid.is_some();
+        let mut outcome = RollbackOutcome::default();
+        // 三组命令分别攒 pathspec 后各跑一次：restore 的 pathspec
+        // 校验是整批原子的，逐文件跑则中途失败会留半批已回滚。
+        let mut staged_specs: Vec<String> = Vec::new();
+        let mut worktree_specs: Vec<String> = Vec::new();
+        let mut intent_specs: Vec<String> = Vec::new();
+        let mut delete_paths: Vec<String> = Vec::new();
+
+        for target in &normalized {
+            let Some(entry) = status.entries.iter().find(|e| e.path == target.path) else {
+                outcome.skipped_paths.push(target.path.clone());
+                continue;
+            };
+            if entry.is_conflicted {
+                return Err(GitError::Unsupported {
+                    what: format!(
+                        "rollback of conflicted file {} requires the merge resolver",
+                        target.path
+                    ),
+                });
+            }
+            match target.scope {
+                RollbackScope::Staged => {
+                    if !entry.has_staged_changes() {
+                        outcome.skipped_paths.push(target.path.clone());
+                        continue;
+                    }
+                    if has_head {
+                        staged_specs.push(literal_pathspec(&target.path));
+                        // 重命名必须连原路径一起恢复；复制的原文件
+                        // 本身未被这次操作改动，带上它会误回滚原
+                        // 文件自己的暂存 / 工作区改动。
+                        if entry.staged == FileStatusKind::Renamed {
+                            if let Some(orig) = &entry.orig_path {
+                                validate_rel_path(orig)?;
+                                staged_specs.push(literal_pathspec(orig));
+                                outcome.restored_paths.push(orig.clone());
+                            }
+                        }
+                    }
+                    match entry.staged {
+                        FileStatusKind::Added | FileStatusKind::Copied => {
+                            outcome.deleted_paths.push(target.path.clone());
+                        }
+                        FileStatusKind::Renamed => {
+                            outcome.deleted_paths.push(target.path.clone());
+                        }
+                        _ => outcome.restored_paths.push(target.path.clone()),
+                    }
+                }
+                RollbackScope::Unstaged => {
+                    if !entry.has_unstaged_changes() {
+                        outcome.skipped_paths.push(target.path.clone());
+                        continue;
+                    }
+                    if entry.is_untracked_like() {
+                        if entry.is_intent_to_add() {
+                            intent_specs.push(literal_pathspec(&target.path));
+                        }
+                        delete_paths.push(target.path.clone());
+                        outcome.deleted_paths.push(target.path.clone());
+                    } else {
+                        worktree_specs.push(literal_pathspec(&target.path));
+                        outcome.restored_paths.push(target.path.clone());
+                    }
+                }
+            }
+        }
+
+        if !has_head {
+            // 初始仓库暂存侧只有新增：git rm -f 同时清 Index 与
+            // 工作区（工作区已删的 AD 态同样适用）。
+            let added: Vec<String> = normalized
+                .iter()
+                .filter(|t| t.scope == RollbackScope::Staged)
+                .filter(|t| outcome.deleted_paths.contains(&t.path))
+                .map(|t| literal_pathspec(&t.path))
+                .collect();
+            if !added.is_empty() {
+                let mut args: Vec<&str> = vec!["rm", "-f", "--"];
+                args.extend(added.iter().map(String::as_str));
+                self.run(&args)?;
+            }
+        } else if !staged_specs.is_empty() {
+            let mut args: Vec<&str> = vec!["restore", "--staged", "--worktree", "--"];
+            args.extend(staged_specs.iter().map(String::as_str));
+            self.run(&args)?;
+        }
+        if !worktree_specs.is_empty() {
+            let mut args: Vec<&str> = vec!["restore", "--worktree", "--"];
+            args.extend(worktree_specs.iter().map(String::as_str));
+            self.run(&args)?;
+        }
+        if !intent_specs.is_empty() {
+            let mut args: Vec<&str> = vec!["restore", "--staged", "--"];
+            args.extend(intent_specs.iter().map(String::as_str));
+            self.run(&args)?;
+        }
+        // 未跟踪删除放在 git 命令之后：前面的 restore 失败时文件
+        // 还在，不会出现「报错但文件已删」的半截结果。
+        for path in &delete_paths {
+            let full = self.root.join(path);
+            // symlink_metadata 而非 is_dir：指向目录的符号链接只删
+            // 链接本身，绝不跟随进去删目标目录的内容。
+            match std::fs::symlink_metadata(&full) {
+                Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(&full)?,
+                Ok(_) => std::fs::remove_file(&full)?,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Ok(outcome)
     }
 
     /// 按选中行精准暂存（`git apply --cached`）。

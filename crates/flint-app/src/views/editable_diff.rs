@@ -1104,6 +1104,17 @@ impl EditableDiff {
         self.last_recomputed_seq = self.edit_seq;
     }
 
+    /// 回滚落地后丢弃这些路径的 Diff 编辑草稿：同路径重载
+    /// 默认保留草稿（防抖重算不能丢编辑），但回滚已明确丢弃
+    /// 改动，草稿留着会在保存时把回滚结果覆盖回去。
+    pub fn discard_drafts_for(&mut self, paths: &[String]) {
+        self.saved_drafts
+            .retain(|(path, _)| !paths.iter().any(|p| p == path));
+        if paths.iter().any(|p| p == &self.path) {
+            self.exit_edit_mode();
+        }
+    }
+
     /// 编辑区实体（供渲染层取用）。
     pub fn edit_editor(&self) -> Option<&Entity<EditorState>> {
         self.edit_editor.as_ref()
@@ -3444,6 +3455,26 @@ diff --git a/a.rs b/a.rs
         assert!(view.editing_right, "同文件重载必须保留编辑态");
         assert!(view.edit_dirty, "草稿脏标记不能丢");
         assert_eq!(view.edit_draft, "draft edited");
+    }
+
+    /// 回滚后丢弃草稿：当前文件退出编辑态，切回也不恢复。
+    #[test]
+    fn discard_drafts_for_rollback_clears_current_and_saved() {
+        let (rows, diff) = rows_from(SAMPLE);
+        let mut view = EditableDiff::new();
+        view.load("demo.rs".into(), rows.clone(), Some(diff.clone()));
+        view.enter_edit_mode("draft".into());
+        view.mark_edit_changed("draft edited");
+        view.load("other.rs".into(), rows.clone(), Some(diff.clone()));
+        view.enter_edit_mode("other".into());
+        view.mark_edit_changed("other edited");
+
+        view.discard_drafts_for(&["demo.rs".to_string(), "other.rs".to_string()]);
+        assert!(!view.editing_right);
+        assert!(!view.edit_dirty);
+        assert!(view.edit_draft.is_empty());
+        view.load("demo.rs".into(), rows, Some(diff));
+        assert!(!view.editing_right, "回滚丢弃的草稿不得恢复");
     }
 
     /// 内容没有实际变化时不应标记为脏，也不应重置防抖。

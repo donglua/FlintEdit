@@ -2245,6 +2245,134 @@ impl TabHost {
         }
     }
 
+    /// 回滚落地后重载已打开文件：磁盘内容已回退，旧 buffer
+    /// （含未保存改动与会话草稿）必须丢弃，否则一按保存就把
+    /// 回滚结果覆盖回去。惰性 Tab 只清草稿与脏标记，激活时
+    /// 自然读到新内容；图片 / 二进制 / 归档视图原地刷新。
+    pub fn reload_paths(&mut self, paths: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.repo_root.clone() else {
+            return;
+        };
+        let root_str = root.to_string_lossy().into_owned();
+        let mut changed = false;
+        for path in paths {
+            if let Some(store) = &self.session_store {
+                let _ = store.remove_draft(&root_str, path);
+            }
+            let Some(idx) = self.tabs.find(path) else {
+                continue;
+            };
+            if self.image_views.contains_key(path) {
+                if let Some(state) = super::image_view::ImageTabState::load(root.join(path)) {
+                    self.image_views.insert(path.clone(), state);
+                    changed = true;
+                }
+                continue;
+            }
+            if self.archive_views.contains_key(path) {
+                if let Some(kind) = flint_core::archive::archive_kind_for_path(path) {
+                    if let Some(state) =
+                        super::archive_view::ArchiveTabState::load(root.join(path), kind)
+                    {
+                        self.archive_views.insert(path.clone(), state);
+                        changed = true;
+                    }
+                }
+                continue;
+            }
+            if self.binary_views.contains_key(path) {
+                if let Ok(bytes) = std::fs::read(root.join(path)) {
+                    self.binary_views.insert(
+                        path.clone(),
+                        flint_core::binary::BinaryCard::from_bytes(&bytes, bytes.len() as u64),
+                    );
+                    changed = true;
+                }
+                continue;
+            }
+            let editor = self.tabs.tabs[idx].editor.clone();
+            match editor {
+                Some(editor) => {
+                    let Ok(bytes) = std::fs::read(root.join(path)) else {
+                        continue;
+                    };
+                    let decoded = flint_core::text::encoding::detect_encoding(&bytes, None);
+                    let text = decoded.text.clone();
+                    let cursor = editor.read(cx).cursor_position();
+                    editor.update(cx, |state, cx| {
+                        state.set_value(text.clone(), window, cx);
+                        // 光标尽量留在原处，行数变少时钳到末行。
+                        let last_line = text.lines().count().saturating_sub(1) as u32;
+                        state.set_cursor_position(
+                            Position {
+                                line: cursor.line.min(last_line),
+                                character: cursor.character,
+                            },
+                            window,
+                            cx,
+                        );
+                    });
+                    let tab = &mut self.tabs.tabs[idx];
+                    tab.mark_saved(&text);
+                    tab.encoding = decoded.encoding.label();
+                    tab.encoding_choice = decoded.encoding;
+                    tab.line_ending = decoded.line_ending.label();
+                    tab.line_ending_kind = decoded.line_ending;
+                    tab.has_bom = decoded.has_bom;
+                    tab.guard = decoded.guard;
+                    changed = true;
+                }
+                None => {
+                    // 惰性 Tab：草稿已清，脏标记同步清掉，激活
+                    // materialize 时读到的就是回滚后的磁盘内容。
+                    if let Some(meta) = &mut self.tabs.tabs[idx].lazy {
+                        meta.snapshot.is_dirty = false;
+                    }
+                    self.tabs.tabs[idx].dirty = false;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.emit_active_tab(cx);
+            self.sync_blame_for_active(cx);
+            cx.notify();
+        }
+    }
+
+    /// 回滚删掉的文件：关闭其 Tab 并清会话草稿。与普通关 Tab
+    /// 不同，这里不落盘草稿——文件已按用户确认删除，草稿留着
+    /// 会在同名文件重建时把已丢弃内容复活。
+    pub fn discard_tabs(&mut self, paths: &[String], cx: &mut Context<Self>) {
+        let Some(root) = self.repo_root.clone() else {
+            return;
+        };
+        let root_str = root.to_string_lossy().into_owned();
+        for path in paths {
+            if let Some(store) = &self.session_store {
+                let _ = store.remove_draft(&root_str, path);
+            }
+            if let Some(idx) = self.tabs.find(path) {
+                let tab = &mut self.tabs.tabs[idx];
+                tab.dirty = false;
+                if let Some(meta) = &mut tab.lazy {
+                    meta.snapshot.is_dirty = false;
+                }
+            }
+        }
+        let indices: Vec<usize> = self
+            .tabs
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| paths.iter().any(|p| p == &t.path))
+            .map(|(i, _)| i)
+            .collect();
+        for index in indices.into_iter().rev() {
+            self.close(index, cx);
+        }
+    }
+
     /// 保存当前激活 Tab（按原始编码、BOM 与 EOL 无损写回）。
     pub fn save_active(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.repo_root.clone() else {

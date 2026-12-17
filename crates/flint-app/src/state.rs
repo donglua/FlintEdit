@@ -28,6 +28,7 @@ use flint_core::git::patch::{
     PatchDirection,
 };
 use flint_core::git::push::PullStrategy;
+use flint_core::git::repo::{RollbackOutcome, RollbackScope, RollbackTarget};
 use flint_core::literal_pathspec;
 
 /// 单文件 Diff 的三种视图口径。
@@ -129,6 +130,13 @@ pub enum RepoEvent {
     /// 操作反馈提示：文案 + 语义类别（状态栏据此上色）。
     Toast(String, crate::workbench::status_bar::ToastKind),
     MergeFailed(String),
+    /// 整文件回滚已落地：工作台据此重载已打开文件 / 关闭已删
+    /// 文件的 Tab 并清 Diff 草稿，避免旧 buffer 保存时把回滚
+    /// 结果覆盖回去。`restored` 重载，`deleted` 关 Tab。
+    FilesRolledBack {
+        restored: Vec<String>,
+        deleted: Vec<String>,
+    },
 }
 
 impl RepoEvent {
@@ -937,94 +945,135 @@ impl StoreHandle {
         );
     }
 
-    /// 整文件丢弃工作区改动（已跟踪文件记录到 `UndoRing`；未跟踪文件直接删除）。
-    pub fn discard_file(&self, path: String, is_untracked: bool, cx: &mut Context<RepoStore>) {
-        enum DiscardOutcome {
-            Patched(UndoEntry),
-            RestoredWithoutUndo,
-            DeletedUntracked,
+    /// 整文件回滚（Changes 面板右键 / 行内按钮，目录批量已展开）。
+    ///
+    /// 执行语义在内核 [`GitRepo::rollback_paths`]：已暂存侧恢复
+    /// 到 HEAD、未暂存侧只丢工作区、未跟踪删除文件，目标在排他
+    /// 区内以最新状态复核。本层只补两件事：未暂存已跟踪文件的
+    /// 前向补丁存入 `UndoRing`（撤销回滚的安全网；已暂存侧恢复
+    /// 到 HEAD 后补丁只能还原工作区、还原不了 Index，不存假撤销），
+    /// 以及成功后广播 [`RepoEvent::FilesRolledBack`] 让工作台重载
+    /// 已打开 Tab。状态与 Diff 刷新由 `after_write` 统一完成。
+    pub fn rollback_files(&self, targets: Vec<RollbackTarget>, cx: &mut Context<RepoStore>) {
+        if targets.is_empty() {
+            return;
         }
-
-        let cmd = if is_untracked {
-            format!("rm -- {path}")
+        let desc = if targets.len() == 1 {
+            let target = &targets[0];
+            match target.scope {
+                RollbackScope::Staged => {
+                    format!("git restore --staged --worktree -- {}", target.path)
+                }
+                RollbackScope::Unstaged => {
+                    format!("git restore --worktree -- {}", target.path)
+                }
+            }
         } else {
-            format!("git restore --worktree -- {path}")
+            format!("git restore (rollback {} files)", targets.len())
         };
-        let path_for_undo = path.clone();
+        let single_path = (targets.len() == 1).then(|| targets[0].path.clone());
         self.spawn_write_with_result(
-            cmd,
+            desc,
             cx,
-            move |repo| -> flint_core::Result<DiscardOutcome> {
+            move |repo| -> flint_core::Result<(RollbackOutcome, Vec<UndoEntry>)> {
                 repo.run_exclusive(|| {
-                    // 调用方传入的 is_untracked 是渲染快照，可能滞后；
-                    // 以排他区内最新状态复核：intent-to-add 占位文件
-                    // 语义上仍是未跟踪，走补丁回滚会把内容清成 0 字节。
-                    let untracked_like = is_untracked
-                        || repo
-                            .status()
-                            .map(|st| {
-                                st.entries
-                                    .iter()
-                                    .any(|e| e.path == path && e.is_untracked_like())
-                            })
-                            .unwrap_or(false);
-                    if untracked_like {
-                        repo.clear_intent_to_add(&path)?;
-                        let full = repo.root().join(&path);
-                        if full.is_dir() {
-                            std::fs::remove_dir_all(&full)?;
-                        } else if full.is_file() {
-                            std::fs::remove_file(&full)?;
+                    // 回滚前捕获未暂存侧前向补丁。未跟踪 / 二进制 /
+                    // 空 diff 没有文本补丁，跳过即可，不阻断回滚。
+                    let mut undo_entries = Vec::new();
+                    for target in targets
+                        .iter()
+                        .filter(|t| t.scope == RollbackScope::Unstaged)
+                    {
+                        if let Ok(Some(diff)) = repo.diff_file(&target.path, false, 3) {
+                            let sel = select_entire_file(&diff);
+                            if let Ok(patch) =
+                                build_partial_patch(&diff, &sel, PatchDirection::Forward)
+                            {
+                                undo_entries.push(UndoEntry {
+                                    path: target.path.clone(),
+                                    patch,
+                                    label: format!("回滚 {} 全部未暂存改动", target.path),
+                                });
+                            }
                         }
-                        return Ok(DiscardOutcome::DeletedUntracked);
                     }
-                    let undo = repo.diff_file(&path, false, 3)?.and_then(|diff| {
-                        let sel = select_entire_file(&diff);
-                        build_partial_patch(&diff, &sel, PatchDirection::Forward)
-                            .ok()
-                            .map(|patch| UndoEntry {
-                                path: path.clone(),
-                                patch,
-                                label: format!("丢弃 {path} 全部改动"),
-                            })
-                    });
-                    if let Some(entry) = undo {
-                        repo.apply_patch(&entry.patch, false, true)?;
-                        Ok(DiscardOutcome::Patched(entry))
-                    } else {
-                        // 二进制文件、仅权限变更或空 diff 无法生成文本补丁时，回退到 git checkout。
-                        let spec = literal_pathspec(&path);
-                        let out = repo.run_logged(&["checkout", "--", &spec])?;
-                        if !out.success {
-                            return Err(GitError::CommandFailed {
-                                code: out.exit_code,
-                                stderr: out.stderr,
-                            });
-                        }
-                        Ok(DiscardOutcome::RestoredWithoutUndo)
-                    }
+                    let outcome = repo.rollback_paths(&targets)?;
+                    // 只保留真正回滚掉的补丁：被跳过（已干净）的
+                    // 目标没有可撤销之物，存进去只会误恢复。
+                    undo_entries.retain(|entry| outcome.restored_paths.contains(&entry.path));
+                    Ok((outcome, undo_entries))
                 })
             },
-            move |outcome, store, cx| match outcome {
-                DiscardOutcome::Patched(entry) => {
-                    let msg = format!(
-                        "已{}（{} 可撤销）",
-                        entry.label,
-                        crate::platform::undo_discard_shortcut_hint()
-                    );
+            move |(outcome, undo_entries), store, cx| {
+                let rolled = outcome.rolled_back_count();
+                if rolled == 0 {
+                    cx.emit(RepoEvent::toast_warning(
+                        crate::i18n::tr(
+                            "Nothing to roll back (already clean)",
+                            "没有可回滚的改动（已是干净状态）",
+                        )
+                        .to_string(),
+                    ));
+                    return;
+                }
+                let has_undo = !undo_entries.is_empty();
+                for entry in undo_entries {
                     store.undo_ring.push(entry);
-                    cx.emit(RepoEvent::toast_success(msg));
                 }
-                DiscardOutcome::RestoredWithoutUndo => {
-                    cx.emit(RepoEvent::toast_success(format!(
-                        "已丢弃 {path_for_undo} 全部改动"
-                    )));
+                cx.emit(RepoEvent::FilesRolledBack {
+                    restored: outcome.restored_paths.clone(),
+                    deleted: outcome.deleted_paths.clone(),
+                });
+                let mut msg = match &single_path {
+                    Some(path) if outcome.deleted_paths.contains(path) => {
+                        if crate::i18n::is_zh() {
+                            format!("已回滚 {path}（文件已删除）")
+                        } else {
+                            format!("Rolled back {path} (file deleted)")
+                        }
+                    }
+                    Some(path) => {
+                        if crate::i18n::is_zh() {
+                            format!("已回滚 {path}")
+                        } else {
+                            format!("Rolled back {path}")
+                        }
+                    }
+                    None => {
+                        if crate::i18n::is_zh() {
+                            format!("已回滚 {rolled} 个文件")
+                        } else {
+                            format!("Rolled back {rolled} files")
+                        }
+                    }
+                };
+                if !outcome.skipped_paths.is_empty() {
+                    if crate::i18n::is_zh() {
+                        msg.push_str(&format!(
+                            "，跳过 {} 个已干净文件",
+                            outcome.skipped_paths.len()
+                        ));
+                    } else {
+                        msg.push_str(&format!(
+                            ", skipped {} already clean",
+                            outcome.skipped_paths.len()
+                        ));
+                    }
                 }
-                DiscardOutcome::DeletedUntracked => {
-                    cx.emit(RepoEvent::toast_success(format!(
-                        "已删除未跟踪文件 {path_for_undo}"
-                    )));
+                if has_undo {
+                    if crate::i18n::is_zh() {
+                        msg.push_str(&format!(
+                            "（{} 可撤销）",
+                            crate::platform::undo_discard_shortcut_hint()
+                        ));
+                    } else {
+                        msg.push_str(&format!(
+                            " ({} to undo)",
+                            crate::platform::undo_discard_shortcut_hint()
+                        ));
+                    }
                 }
+                cx.emit(RepoEvent::toast_success(msg));
             },
         );
     }

@@ -81,6 +81,11 @@ impl TempRepo {
         std::fs::read_to_string(self.dir.join(rel)).ok()
     }
 
+    /// 删除工作区文件（制造未暂存删除等场景）。
+    pub fn remove(&self, rel: &str) {
+        std::fs::remove_file(self.dir.join(rel)).expect("remove file");
+    }
+
     /// 以默认 git 打开成 [`GitRepo`]。
     pub fn open(&self) -> GitRepo {
         GitRepo::open(&self.dir).expect("open repo")

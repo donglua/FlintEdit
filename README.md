@@ -7,7 +7,7 @@ macOS 优先、Linux 一等兼容的纯 Rust（GPUI）极速轻量文本 / 代�
 - **全局搜索与替换**：`Cmd/Ctrl+Shift+F` 居中模态框（分组结果、匹配高亮、上下文预览、正则 / 全词 / glob、查询历史），替换页签逐条勾选预览后写回；文件内查找 `Cmd/Ctrl+F`、替换 `Cmd/Ctrl+Alt+F`。
 - **内置终端**：`Ctrl+\`` 底部抽屉单会话终端，登录 shell、10000 行 scrollback、终端内搜索（Cmd/Ctrl+F）、URL 识别（Cmd/Ctrl+点击打开）、双击选词/三击选行/全选与右键复制粘贴、主题跟随；多页签与 IME 组合输入为后续里程碑。
 - **事件通知**：操作结果以右下角浮层卡片呈现（最多 3 张堆叠、合并计数、悬停暂停、Error 不自动消失），状态栏只保留常驻状态。
-- **内置 Git 工作台**：Changes / Commit、Stash、Git Log（底部抽屉）、WorkingDiff / CommitDiff / Merge 与编辑器 Tab 共处同一条 TabBar；Blame 行侧注释可点击跳转到对应提交。Commit 面板文件勾选即提交范围、Diff 跟随选中文件，Amend / 全部（-a）与 Commit / Commit & Push 同处底行，带提交前检查行。
+- **内置 Git 工作台**：Changes / Commit、Stash、Git Log（底部抽屉）、WorkingDiff / CommitDiff / Merge 与编辑器 Tab 共处同一条 TabBar；Blame 行侧注释可点击跳转到对应提交。Commit 面板文件勾选即提交范围、Diff 跟随选中文件，Amend / 全部（-a）与 Commit / Commit & Push 同处底行，带提交前检查行；文件 / 目录右键 `Rollback…`（或行内回滚按钮）经确认框回滚改动，已暂存恢复到 HEAD、未暂存只丢工作区、未跟踪删除文件。
 - **界面语言**：English（默认）/ 简体中文，在设置中切换、即时生效并持久化到 `settings.json` 的 `language` 字段（`en` / `zh-CN`）；覆盖原生菜单、NavRail、面板标题、主要弹窗、状态栏与空状态。
 - **多窗口与会话恢复**：`Ctrl+N`（macOS `Cmd+N`，代码分支已实现、待 Mac 实机验证）或文件菜单新建空窗口；同一仓库重复打开只激活已有窗口。退出时保存全部仓库窗口，单独关窗则把该仓库移出恢复列表；无参数启动恢复上次的仓库窗口（几何、Tab、文件树展开目录与左栏面板），无可恢复窗口时回退到当前目录。
 - **CLI**：`flint` —— `flint <file>` 打开单个文件，`flint <dir>` 按目录打开工作区，`flint`（无参数）恢复上次仓库窗口，无可恢复窗口时在当前目录打开（非仓库则带空草稿）。
