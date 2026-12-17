@@ -1,5 +1,7 @@
 # FlintEdit 功能对齐审计
 
+> **状态：历史审计（2026-12-12）。** 本文为 v0.1.0 发布前的对齐审计记录，结论已被 v0.1.0–v0.3.0 的实际发布取代，保留原文作历史记录，不再更新；现行功能与验证状态见 README 与 CHANGELOG。
+
 - 日期：2026-12-12（初审）；修复批次 1–4 后更新至 head `df2b88d5795ea30abeefd7c724050e7a577550d6c886d2857f4e6d3fe03a8aa9`
 - 初审 head：`caac02cb401e80d17f03064b52b849f1085bd2ddfdc1968ec8de214c31a0144b`
 - 结论先行：**功能仍未完全对齐，v0.1.0 发布标准未达成，v0.1.0 未发布。** 初审的「第一天就会撞上」五项（Pull 分叉、合并解决器入口、行级暂存配对、文件管理基本操作、文档过期）已在批次 1–4 修复；核心编辑与 Git 工作流（编辑保存、Diff、行级暂存、提交流、分支含远程、标签、Stash、Git Log 抽屉、Blame、多窗口与重启恢复、单文件/非 Git 目录/Untitled）在 Linux 可用。仍阻塞发布的是 macOS 整体未验证与内存门禁未通过；另有 2 项功能缺失、25 项部分实现（见逐项判定）。
@@ -11,11 +13,11 @@
 1. JetGit README 功能宣称（本地 clone 只读，未运行其代码）。
 2. RFC-001 正文承诺（附录 A–H 为后续决策，冲突时以附录为准并注明）。
 
-每项先查代码入口（action/快捷键/UI/core 逻辑），再在 instabox Linux 机器（Xfce + Xvfb、Mesa 软件渲染、深色主题）上用演示仓库真操作验证：改文件保存、Quick Open、全局搜索、行级暂存、提交、Fetch/Pull/Push、分支切换与合并冲突、Stash Pop、拓扑图与右键菜单、Blame、文件历史、单文件/非 Git 目录/Untitled 启动。截图存证在本机 `~/workspace/flintedit-audit-*.png`（未入仓）。
+每项先查代码入口（action/快捷键/UI/core 逻辑），再在 云端 Linux 机器（Xfce + Xvfb、Mesa 软件渲染、深色主题）上用演示仓库真操作验证：改文件保存、Quick Open、全局搜索、行级暂存、提交、Fetch/Pull/Push、分支切换与合并冲突、Stash Pop、拓扑图与右键菜单、Blame、文件历史、单文件/非 Git 目录/Untitled 启动。截图存证未入仓。
 
 判定四档：✅ 实机验证能用 / ⚠️ 有但有问题或未真执行 / ❌ 缺失或不能用 / ❓ 没验到（注明原因）。
 
-说明：本地 staging 缺图标二进制（仓库里已入仓，staging 未同步），不影响功能判定。批次 1–4 的实机验证在 Linux（instabox Xfce + Xvfb 与本机 Xvfb + Mesa lavapipe）完成，截图存证在 `~/workspace/flintedit-audit-*.png` 与 `~/workspace/flintedit-audit4-*.png`（未入仓）。
+说明：本地 staging 缺图标二进制（仓库里已入仓，staging 未同步），不影响功能判定。批次 1–4 的实机验证在 Linux（云端 Linux Xfce + Xvfb 与本机 Xvfb + Mesa lavapipe）完成，截图存证未入仓。
 
 ## 汇总
 

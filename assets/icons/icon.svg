@@ -7,7 +7,7 @@
       <stop offset="100%" stop-color="#252933"/>
     </linearGradient>
 
-    <!-- Signature JetGit -> FlintEdit amber -> coral -> electric-violet gradient -->
+    <!-- Signature amber -> coral -> electric-violet gradient -->
     <linearGradient id="flint-grad" x1="276" y1="804" x2="654" y2="224" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#6866ff"/>
       <stop offset="32%" stop-color="#c645c8"/>

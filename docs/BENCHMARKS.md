@@ -1,4 +1,4 @@
-> **来源说明：** 本文件全文迁自 `donglua/JetGit` 的 `docs/BENCHMARKS.md`（JetGit 实测基线，测量日期 2026-12-09 / 2026-12-10），仅做 `jetgit` → `flint` / `JetGit` → `FlintEdit` 的机械改名，数据与口径原样保留。**FlintEdit 的实测数据尚未在 Mac 上跑出**，待 Phase 0 实机探针后以实测值回填，届时再更新本文件。
+> **口径说明：** 第一至十节为早期历史基线（测量日期 2026-12-09 / 2026-12-10 等），保留作对照；第十一节起为 FlintEdit 自己的 Linux 与 macOS 实测，现行门禁判定以第十一节之后及 README 汇总为准。
 
 # FlintEdit 性能基准与门禁实测
 
@@ -556,9 +556,9 @@ P0 的 `.dmg ≤ 15 MB` 门禁以 `gpui-pre` 的 7.9 MB 为基线。本轮新增
 
 ---
 
-## 十一、FlintEdit Linux 实测（instabox，2026-12-11）
+## 十一、FlintEdit Linux 实测（云端 Linux VM，2026-12-11）
 
-这是 FlintEdit 自己的第一组实测数字（此前各节为 JetGit 基线）。
+这是 FlintEdit 自己的第一组实测数字（此前各节为早期历史基线）。
 复现：`DISPLAY=:99 ./scripts/bench_gpui.sh --linux`
 （默认后端 `gpui-pre`，3 轮启动 + 10 Tab 夹具 + `package_linux.sh` 真实打包）。
 
@@ -566,7 +566,7 @@ P0 的 `.dmg ≤ 15 MB` 门禁以 `gpui-pre` 的 7.9 MB 为基线。本轮新增
 
 | 项 | 值 |
 | :--- | :--- |
-| 机器 | instabox 免费套餐 VM，4 vCPU / 8 GB，**无 GPU** |
+| 机器 | 云端 Linux VM，4 vCPU / 8 GB，**无 GPU** |
 | 系统 | Debian 13（glibc 2.41），Xfce + Xvfb 虚拟显示 1600×1000 |
 | 渲染 | Mesa **lavapipe 软件 Vulkan**（真 GPU 机器上不存在这条路径）|
 | 代码 | 应用代码 head `658ed19b`；bench 脚本 head `180a1ad6` |
@@ -628,11 +628,11 @@ Linux 侧多出 wgpu + Vulkan + Wayland/X11 双会话栈，且 tree-sitter
 **定稿（2026-12-12，RFC-001 附录 H）**：包体门禁按平台重定——
 macOS `.dmg` ≤ 11 MiB，Linux 改 `.tar.xz`（xz -6）且 ≤ 11 MiB；
 双平台 < 8.5 MB 门禁 superseded。本文件第一至十节的旧
-`.dmg ≤ 15 MB` 是 JetGit 时代门禁（历史记录，保留不删），
+`.dmg ≤ 15 MB` 是早期门禁（历史记录，保留不删），
 与现行门禁的关系是：15 MB 旧门禁 → 8.5 MB 收紧（语法包前基线）
 → 11 MiB 按平台重定（现行）。上表 `.tar.gz` 一行保留当时格式与
 当时门禁的实测记录，不回填改写。改 xz 后实机打包验证
-（2026-12-12，instabox）：`FlintEdit-0.1.0-linux-x86_64.tar.xz`
+（2026-12-12，云端 Linux VM）：`FlintEdit-0.1.0-linux-x86_64.tar.xz`
 10,763,612 B（约 10.27 MiB）≤ 11 MiB ✅，包内含 `flint`、
 desktop、`flint.png`、`install.sh`。
 
@@ -652,7 +652,7 @@ Linux 会话播种路径与 `app_data_dir()` 的 XDG 口径对齐；
 FlintEdit 自己的第一组 macOS 实测数字，`scripts/bench_gpui.sh`
 在 Apple Silicon 真机运行（`gpui-fast` 后端口径，release 构建
 5m27s，裸二进制 30,121,328 bytes）。此前各节 macOS 数字为
-JetGit 基线，本节起以本节为准。
+早期历史基线，本节起以本节为准。
 
 ### 三个门禁数字
 
@@ -709,7 +709,7 @@ startup trace 新增 `prefetch_done`、`prefetch_joined`、
 `attach_repo_done`、`restore_tabs_done` 阶段点，平台初始化、
 预取、建窗、构造四条线可分别读数。
 
-Linux 对照（instabox 无 GPU VM、Xvfb + lavapipe，release，
+Linux 对照（无 GPU Linux VM、Xvfb + lavapipe，release，
 打开 FlintEdit 仓库本身、无恢复 Tab、默认惰性恢复，warm
 各 4 轮；优化前 head `446abc7`）：
 
@@ -803,7 +803,7 @@ Tab 恢复）合计约 32 ms。窗口选项已核对：无毛玻璃
 平台层（GPUI 后端）优化；门禁调整需单独决策，
 不在此自行变更。
 
-Linux 对照（instabox 无 GPU VM、Xvfb + lavapipe，release，
+Linux 对照（无 GPU Linux VM、Xvfb + lavapipe，release，
 打开 FlintEdit 仓库本身、无恢复 Tab，warm 4 轮）：壳首帧
 `first_render_done` 61–63 ms（上一轮 63–64 ms），
 `content_ready` 81–86 ms，`initial_status_ready`
@@ -833,7 +833,7 @@ Linux 二进制 `.rodata` 约 18.6 MB（语法表为主）、
 | `.dmg` 压缩级别 | UDZO 加 `-imagekey zlib-level=9` | 待真机实测，只增打包耗时 |
 | Linux 压缩级别 | xz `-6` → `-9e`，脚本增加 ≤ 11 MiB 门禁判定 | 二进制 xz 11,092,880 → 10,696,828 B |
 
-Linux 实测（instabox，release 二进制 51,810,704 B）：
+Linux 实测（云端 Linux VM，release 二进制 51,810,704 B）：
 `FlintEdit-0.1.0-linux-x86_64.tar.xz` 10,710,120 B
 （10.21 MiB）≤ 11 MiB ✅。macOS `.dmg` 按图标收益
 估算约 10.6 MiB 以下（zlib-level=9 收益未计），

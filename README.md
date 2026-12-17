@@ -13,15 +13,13 @@ macOS 优先、Linux 一等兼容的纯 Rust（GPUI）极速轻量文本 / 代�
 - **CLI**：`flint` —— `flint <file>` 打开单个文件，`flint <dir>` 按目录打开工作区，`flint`（无参数）恢复上次仓库窗口，无可恢复窗口时在当前目录打开（非仓库则带空草稿）。
 - **语法高亮**（Tree-sitter）：Rust、TypeScript/TSX、JavaScript/JSX、Python、Java、Kotlin、Swift、Go、C/C++、HTML、CSS、JSON、TOML、YAML、Shell（bash/zsh）、Markdown、Proto、CMake、Make、Lua、GraphQL、Astro、Svelte、EJS、ERB、Zig、Diff/Patch；ArkTS/ETS（`.ets` / `.arkts`）按 TypeScript、JSONC 按 JavaScript 上色。无专用 grammar 的语言降级映射：XML/SVG/PHP/Vue 按 HTML、Groovy/Gradle/Dart/C#/Scala 按 Java、Ruby 按 Python、INI/Conf/Properties 按 TOML 上色。SQL、Elixir 等 grammar 表过大的语言为纯文本。
 
-## 来源
-
-FlintEdit 源自 [`donglua/JetGit`](https://github.com/donglua/JetGit) 深化而来：从 JetGit 迁移纯 Rust 底座（`crates/jetgit-core`、`crates/jetgit-app`、`scripts/bench_gpui.sh`），改名为 `flint-core` / `flint-app`；旧 Tauri 壳（`src/`、`src-tauri/`）留在 JetGit 归档，不迁入本仓。
+## 规划与架构
 
 规划与架构见 [docs/rfcs/001-bootstrap-and-ui-architecture.md](docs/rfcs/001-bootstrap-and-ui-architecture.md)（RFC-001，Accepted）；版本路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
 ## 性能门禁
 
-门禁与实测（明细见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)；JetGit 基线为迁移来的历史数据，FlintEdit 自己的实测含 Linux 无 GPU VM 一组与 2026-12-15 macOS 真机一组）：
+门禁与实测（明细见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)；含 Linux 无 GPU VM 一组与 2026-12-15 macOS 真机一组）：
 
 | 指标 | 门禁 | FlintEdit 实测 |
 | :--- | :--- | :--- |
@@ -48,7 +46,7 @@ FlintEdit/
 │   └── linux.md                   # Linux 兼容规划（Phase 1）
 ├── scripts/
 │   ├── bench_gpui.sh              # 启动耗时、10 Tab 内存与 .dmg 包体门禁（--linux 改测 .tar.xz）
-│   ├── package_linux.sh           # Linux .tar.xz 打包（Phase 1 从 JetGit 适配，2026-12-12 改 xz）
+│   ├── package_linux.sh           # Linux .tar.xz 打包（xz 压缩）
 │   └── package_macos.sh           # macOS .app 组装 + .dmg 打包（bash 运行，见下）
 ├── assets/
 │   └── icons/                     # 应用图标 SVG 与 PNG（128 / 1024）
@@ -58,8 +56,8 @@ FlintEdit/
 │       ├── io.github.donglua.flintedit.desktop
 │       └── hicolor/               # Linux 各尺寸图标
 └── crates/
-    ├── flint-core/                # 迁自 jetgit-core：文本/编码/搜索/文件树 + Git 内核
-    └── flint-app/                 # 迁自 jetgit-app：GPUI 壳（含 flint CLI 入口）
+    ├── flint-core/                # 文本/编码/搜索/文件树 + Git 内核
+    └── flint-app/                 # GPUI 壳（含 flint CLI 入口）
 ```
 
 ## 验证状态（Linux 与 macOS 分开）
@@ -104,38 +102,6 @@ macOS 沉浸头部、菜单、动效与整体观感待人工实机验收。
 - [ ] 实机探针：Overlay Titlebar（`appears_transparent` + 红绿灯定位）与毛玻璃（`Blurred`）稳定性；毛玻璃默认不开
 - [ ] 中英文 IME 人工验收
 - [ ] 5 张视觉对照基线（`docs/screenshots/` 尚未入仓，待在 Mac 上处理）
-
-## 后续清理：FlintEdit 独立化（现在不删，只记清单）
-
-FlintEdit 独立维护：带日期的文档与 JetGit 来源说明在触发条件满足后
-删除；`donglua/JetGit` 仓库的删除不在本仓范围内；本仓文档自包含，
-不依赖其他仓库。
-
-**触发条件（两个都满足才动手）：** FlintEdit 有了自己的实测基准数据
-并回填 `docs/BENCHMARKS.md`；且 JetGit 仓库已删除。
-
-**到时可删除 / 改写的项（只动文档与链接，不动代码逻辑与测试）：**
-
-- `docs/BENCHMARKS.md` 开头的 JetGit 来源说明与旧测量日期
-  （2026-12-09 / 2026-12-10 的 JetGit 实测基线数据）；
-- `README.md`、`NOTICE`、`rust-toolchain.toml` 里的 JetGit 链接与
-  溯源表述；
-- FlintEdit 空间（web artifact）里链向 JetGit 的链接。
-
-**不在清理范围：** `docs/rfcs/001-bootstrap-and-ui-architecture.md`。
-RFC 是决策记录，留作历史，只改状态（Accepted / Superseded / Obsolete），
-不改写原文、不删除文件；其中的创建日期与 JetGit 溯源表述是决策上下文，
-随 RFC 一起保留。
-
-**现状（2026-12-12 核查）：** 提及 JetGit 的文件仍为上述范围
-（RFC、`docs/BENCHMARKS.md`、`NOTICE`、`rust-toolchain.toml`、
-`README.md`，另有 `docs/FEATURE_AUDIT.md` 以 JetGit 功能宣称为
-审计基准）。`BENCHMARKS` 已写入 FlintEdit 自己的 Linux 实测
-（第十一节），但前十节仍是 JetGit 基线数据与日期。
-
-**现在不删的理由：** 触发条件只满足一半——FlintEdit 已有 Linux
-实测，但 Mac 实测未跑出、JetGit 仓库未删除；此时删来源说明会让
-基线数据来源不明。
 
 ## 许可证
 

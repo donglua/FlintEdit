@@ -9,9 +9,7 @@ set -euo pipefail
 # 产出: release-assets/FlintEdit-<ver>-linux-<arch>.tar.xz（xz -9e 压缩）
 #   内容: flint / io.github.donglua.flintedit.desktop / flint.png / install.sh
 #
-# 从 JetGit scripts/package_linux.sh 适配而来（Phase 1，见 docs/linux.md）：
-# 二进制 jetgit → flint、包名 JetGit → FlintEdit、
-# app_id com.donglua.jetgit → io.github.donglua.flintedit。
+# app_id 为 io.github.donglua.flintedit（见 docs/linux.md）。
 # 版本缺省从根 Cargo.toml 的 workspace.package.version 提取。
 #
 # 前置要求：assets/icons/128x128.png 须存在（已随图标二进制入仓），

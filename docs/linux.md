@@ -203,7 +203,7 @@ ubuntu-22.04 镜像，但该镜像将于 **2027-04-17 完全停止支持**。
 | Overlay 顶栏 / 红绿灯 / 毛玻璃探针 | —（macOS 专属） | 未验证，待实机；毛玻璃默认不开 |
 
 **记录（2026-12-13）：** Linux 构建、测试、GUI 与打包已在
-instabox 机器与本机 Linux（Xvfb + Mesa lavapipe）实测，数字
+云端 Linux 机器与本机 Linux（Xvfb + Mesa lavapipe）实测，数字
 见 §3、§5、§6。仍未验证的是 Wayland / X11 真实桌面会话
 验收、`install.sh` 真实安装、真 GPU 内存复测，以及 macOS
 整体。v0.1.0 未发布、未打标签。
