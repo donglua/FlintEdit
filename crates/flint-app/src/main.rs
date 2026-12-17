@@ -52,8 +52,8 @@ const APP_ID: &str = "io.github.donglua.flintedit";
 ///
 /// macOS 走 Overlay Titlebar：系统标题栏透明，红绿灯融入应用自绘的
 /// 40px 顶部栏（`workbench::dock`），标题栏与工具栏合一。红绿灯
-/// 位置按顶部栏高度对齐：按钮直径约 14px，纵向居中于 40px 栏
-/// （y = (40 - 14) / 2 = 13），左侧留白 12px 与栏内边距一致；
+/// 位置按顶部栏高度对齐：macOS Big Sur+ 按钮直径为 12px，纵向居中于
+/// 40px 栏（y = (40 - 12) / 2 = 14），左侧留白 12px 与栏内边距一致；
 /// 顶部栏左侧为红绿灯预留 78px（12 + 3*14 + 2*8 间距 + 8 间隔），
 /// 全屏时红绿灯隐藏、预留收回。拖拽由顶部栏自绘区承担
 /// （`app_owns_titlebar_drag`），双击走系统标题栏双击语义
@@ -66,7 +66,7 @@ fn window_options(title: Option<SharedString>) -> WindowOptions {
     let titlebar = Some(TitlebarOptions {
         title,
         appears_transparent: true,
-        traffic_light_position: Some(point(px(12.), px(13.))),
+        traffic_light_position: Some(point(px(12.), px(14.))),
     });
     #[cfg(not(target_os = "macos"))]
     let titlebar = Some(TitlebarOptions {
@@ -79,6 +79,10 @@ fn window_options(title: Option<SharedString>) -> WindowOptions {
         // 只显示占位图标。必须与 `packaging/linux/io.github.donglua.flintedit.desktop`
         // 的文件名严格一致，否则匹配不上。macOS 忽略该字段。
         app_id: Some(APP_ID.to_string()),
+        window_min_size: Some(size(
+            px(flint_app::window_manager::MIN_WINDOW_WIDTH),
+            px(flint_app::window_manager::MIN_WINDOW_HEIGHT),
+        )),
         #[cfg(target_os = "macos")]
         app_owns_titlebar_drag: true,
         ..Default::default()
@@ -155,6 +159,8 @@ fn main() {
     // 可能在首帧之前就投递打开事件，晚注册会丢。
     let open_queue: Rc<RefCell<Vec<PathBuf>>> = Rc::new(RefCell::new(Vec::new()));
     let queue_for_cb = open_queue.clone();
+    let runtime_slot: Rc<RefCell<Option<Rc<AppRuntime>>>> = Rc::new(RefCell::new(None));
+    let runtime_for_reopen = runtime_slot.clone();
     let app = gpui_kit::application().with_assets(AppAssets);
     app.on_open_urls(move |urls| {
         let mut queue = queue_for_cb.borrow_mut();
@@ -162,6 +168,15 @@ fn main() {
             if let Some(path) = path_from_open_url(url) {
                 queue.push(path);
             }
+        }
+    });
+    // macOS：关闭最后一个窗口后点击 Dock 图标重新打开空工作台窗口。
+    app.on_reopen(move |cx| {
+        if !cx.windows().is_empty() {
+            return;
+        }
+        if let Some(rt) = runtime_for_reopen.borrow().clone() {
+            open_empty_window_for(None, rt, cx);
         }
     });
     startup_trace::mark(stage::APP_CONSTRUCTED);
@@ -187,6 +202,7 @@ fn main() {
             extra_workbenches: RefCell::new(Vec::new()),
             flushed_on_quit: std::cell::Cell::new(false),
         });
+        *runtime_slot.borrow_mut() = Some(runtime.clone());
 
         // macOS Dock / 系统 Quit 路径兜底：退出前同步刷盘全部窗口。
         let rt_quit = runtime.clone();
@@ -914,6 +930,7 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(k(M, "o"), OpenRepo, None),
         KeyBinding::new(k(M, "s"), SaveFile, None),
         KeyBinding::new(k(M, "w"), CloseTab, None),
+        KeyBinding::new(k(MS, "w"), CloseWindow, None),
         // Git
         KeyBinding::new(k(M, "r"), RefreshStatus, None),
         // 同一动作多条绑定时，首条决定 macOS 菜单显示的等价键

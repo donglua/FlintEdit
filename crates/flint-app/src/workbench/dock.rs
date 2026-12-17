@@ -5631,6 +5631,9 @@ impl Render for Workbench {
                     });
                 }
             }))
+            .on_action(cx.listener(|_, _: &CloseWindow, window, _cx| {
+                window.remove_window();
+            }))
             .on_action(cx.listener(|_, _: &NewWindow, _window, cx| {
                 cx.emit(WorkbenchEvent::NewWindow);
             }))
@@ -5655,6 +5658,11 @@ impl Render for Workbench {
                         .unwrap_or(0);
                     let next = windows[(idx + 1) % windows.len()];
                     let _ = next.update(cx, |_, window, _| window.activate_window());
+                }
+            }))
+            .on_action(cx.listener(|_, _: &BringAllToFront, _window, cx| {
+                for handle in cx.windows() {
+                    let _ = handle.update(cx, |_, window, _| window.activate_window());
                 }
             }))
             .on_action(cx.listener(|_, _: &HideApp, _window, cx| {

@@ -1194,6 +1194,7 @@ impl Render for FileTreePanel {
         let header_action =
             |id: &'static str,
              icon_name: FlintIconName,
+             tooltip: &'static str,
              disabled: bool,
              cx: &mut Context<Self>,
              on_click: fn(&mut Self, &mut Context<Self>)| {
@@ -1201,6 +1202,7 @@ impl Render for FileTreePanel {
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)
                     .muted(true)
+                    .tooltip(tooltip)
                     .disabled(disabled)
                     .render(&colors)
                     .id(id)
@@ -1215,6 +1217,7 @@ impl Render for FileTreePanel {
             header_action(
                 "tree-new-file",
                 FlintIconName::FilePlus,
+                tr("New File", "新建文件"),
                 !has_root,
                 cx,
                 |this, cx| {
@@ -1228,6 +1231,7 @@ impl Render for FileTreePanel {
             header_action(
                 "tree-new-folder",
                 FlintIconName::FolderPlus,
+                tr("New Folder", "新建目录"),
                 !has_root,
                 cx,
                 |this, cx| {
@@ -1241,6 +1245,7 @@ impl Render for FileTreePanel {
             header_action(
                 "tree-collapse-all",
                 FlintIconName::ChevronsUpDown,
+                tr("Collapse All", "折叠全部"),
                 false,
                 cx,
                 |this, cx| {
@@ -1251,6 +1256,7 @@ impl Render for FileTreePanel {
             header_action(
                 "tree-refresh",
                 FlintIconName::RefreshCw,
+                tr("Refresh", "刷新"),
                 !has_root,
                 cx,
                 |this, cx| {

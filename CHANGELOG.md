@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **macOS 窗口与菜单细节**：窗口最小尺寸
+  880×560，红绿灯纵向居中修正；关闭最后一个窗口后
+  点击 Dock 图标可重开空工作台。File 菜单新增
+  Close Window（`Cmd+Shift+W`），Window 菜单新增
+  Bring All to Front；文件树头部按钮补 Tooltip；
+  macOS 打包脚本改用 `plutil` 写入版本号。
+
 ### Added
 
 - **终端搜索 / 链接 / 复制**：`Cmd/Ctrl+F`（终端焦点内）

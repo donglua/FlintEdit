@@ -289,6 +289,16 @@ pub mod app_actions {
             ZoomOutFont,
         ]
     );
+
+    gpui_kit::actions!(
+        flint,
+        [
+            /// 关闭当前窗口（Cmd+Shift+W）。
+            CloseWindow,
+            /// 前置全部窗口（Window -> Bring All to Front）。
+            BringAllToFront,
+        ]
+    );
 }
 
 pub use app_actions::*;
@@ -327,6 +337,7 @@ pub fn install(cx: &mut App) {
         MenuItem::action(tr("Save", "保存"), SaveFile),
         MenuItem::separator(),
         MenuItem::action(tr("Close Tab", "关闭 Tab"), CloseTab),
+        MenuItem::action(tr("Close Window", "关闭窗口"), CloseWindow),
     ]);
 
     // 编辑菜单使用输入组件的标准编辑动作：菜单快捷键等价键由键位表
@@ -459,6 +470,8 @@ pub fn install(cx: &mut App) {
         MenuItem::separator(),
         MenuItem::action(tr("Next Tab", "下一个 Tab"), NextTab),
         MenuItem::action(tr("Previous Tab", "上一个 Tab"), PrevTab),
+        MenuItem::separator(),
+        MenuItem::action(tr("Bring All to Front", "前置全部窗口"), BringAllToFront),
     ]);
 
     cx.set_menus([

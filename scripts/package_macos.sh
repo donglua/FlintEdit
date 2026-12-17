@@ -138,13 +138,14 @@ chmod +x "$APP_DIR/Contents/MacOS/flint"
 cp "$ICON_SRC" "$APP_DIR/Contents/Resources/FlintEdit.icns"
 
 # 版本写入组装后的 Info.plist，源文件保持不变。
-sed -e "s|<string>0\.1\.0</string>|<string>${VERSION}</string>|g" \
-  "$PLIST_SRC" > "$APP_DIR/Contents/Info.plist"
-
-if command -v plutil >/dev/null 2>&1; then
-  plutil -lint "$APP_DIR/Contents/Info.plist" >/dev/null \
-    || die "Info.plist 校验失败"
-fi
+command -v plutil >/dev/null 2>&1 || die "未找到 plutil，无法写入 Info.plist 版本号"
+cp "$PLIST_SRC" "$APP_DIR/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP_DIR/Contents/Info.plist" \
+  || die "写入 CFBundleShortVersionString 失败"
+plutil -replace CFBundleVersion -string "$VERSION" "$APP_DIR/Contents/Info.plist" \
+  || die "写入 CFBundleVersion 失败"
+plutil -lint "$APP_DIR/Contents/Info.plist" >/dev/null \
+  || die "Info.plist 校验失败"
 
 # ad-hoc 签名封口整个 bundle（Info.plist 改写后必须最后签）。
 # 无签名封口的 .app 带隔离标记时 Gatekeeper 报「已损坏」；

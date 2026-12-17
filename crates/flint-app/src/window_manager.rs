@@ -246,14 +246,18 @@ impl WindowManager {
     }
 }
 
+/// 窗口最小逻辑尺寸（与 `main.rs::window_options` 保持一致，防止窄窗挤压顶栏）。
+pub const MIN_WINDOW_WIDTH: f32 = 880.0;
+pub const MIN_WINDOW_HEIGHT: f32 = 560.0;
+
 /// 校验并清理从会话快照恢复的窗口几何，过滤 NaN/无穷/过小尺寸。
 pub fn sanitize_bounds(b: &WindowBoundsSnapshot) -> Option<(f32, f32, f32, f32)> {
     if !b.x.is_finite()
         || !b.y.is_finite()
         || !b.width.is_finite()
         || !b.height.is_finite()
-        || b.width < 200.0
-        || b.height < 150.0
+        || b.width < MIN_WINDOW_WIDTH
+        || b.height < MIN_WINDOW_HEIGHT
         || b.width > 16384.0
         || b.height > 16384.0
     {
@@ -1095,5 +1099,29 @@ mod tests {
             height: 800.0,
         })
         .is_none());
+        assert!(sanitize_bounds(&WindowBoundsSnapshot {
+            repo_path: "a".into(),
+            x: 0.0,
+            y: 0.0,
+            width: 879.0,
+            height: 560.0,
+        })
+        .is_none());
+        assert!(sanitize_bounds(&WindowBoundsSnapshot {
+            repo_path: "a".into(),
+            x: 0.0,
+            y: 0.0,
+            width: 880.0,
+            height: 559.0,
+        })
+        .is_none());
+        assert!(sanitize_bounds(&WindowBoundsSnapshot {
+            repo_path: "a".into(),
+            x: 0.0,
+            y: 0.0,
+            width: MIN_WINDOW_WIDTH,
+            height: MIN_WINDOW_HEIGHT,
+        })
+        .is_some());
     }
 }
