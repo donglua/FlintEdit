@@ -1510,6 +1510,31 @@ impl Render for TerminalPanel {
                     this.clear_scrollback(cx);
                 },
             ))
+            .on_action(
+                cx.listener(|this, _: &crate::ui_kit::prelude::Copy, _window, cx| {
+                    this.copy_selection(cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::ui_kit::prelude::Paste, _window, cx| {
+                    if this.search_open {
+                        if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
+                            let first = text.lines().next().unwrap_or("").trim();
+                            this.search_query.push_str(first);
+                            this.search_current = 0;
+                            this.recompute_search(true);
+                            cx.notify();
+                        }
+                    } else {
+                        this.paste_clipboard(cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::ui_kit::prelude::SelectAll, _window, cx| {
+                    this.select_all(cx);
+                }),
+            )
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
                 this.handle_key(ev, cx);
             }))
