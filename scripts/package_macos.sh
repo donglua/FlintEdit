@@ -25,6 +25,10 @@ set -euo pipefail
 # - 版本缺省从根 Cargo.toml 的 workspace.package.version 提取，
 #   并写入组装后 Info.plist 的版本字段（源文件不改动）。
 # - 打包完成后按 .dmg <= 15 MiB 门禁判定，超限以非零状态退出。
+# - 可选环境变量（默认不启用，保持本地 ad-hoc 行为不变）：
+#     CODESIGN_IDENTITY     Developer ID Application 签名身份
+#     CODESIGN_ENTITLEMENTS 可选 entitlements plist 路径（需配合 CODESIGN_IDENTITY）
+#     NOTARY_PROFILE        xcrun notarytool 的 keychain profile（需配合 CODESIGN_IDENTITY）
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -150,10 +154,30 @@ plutil -lint "$APP_DIR/Contents/Info.plist" >/dev/null \
 # ad-hoc 签名封口整个 bundle（Info.plist 改写后必须最后签）。
 # 无签名封口的 .app 带隔离标记时 Gatekeeper 报「已损坏」；
 # ad-hoc 签名后改为「无法验证开发者」，可右键「打开」放行。
+CODESIGN_IDENTITY="${CODESIGN_IDENTITY:-}"
+CODESIGN_ENTITLEMENTS="${CODESIGN_ENTITLEMENTS:-}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-}"
+if [[ -n "$NOTARY_PROFILE" && -z "$CODESIGN_IDENTITY" ]]; then
+  die "NOTARY_PROFILE 需要同时设置 CODESIGN_IDENTITY"
+fi
+if [[ -n "$CODESIGN_ENTITLEMENTS" && ! -f "$CODESIGN_ENTITLEMENTS" ]]; then
+  die "CODESIGN_ENTITLEMENTS 文件不存在: $CODESIGN_ENTITLEMENTS"
+fi
+
 command -v codesign >/dev/null 2>&1 || die "未找到 codesign"
-printf '==> ad-hoc 签名 FlintEdit.app\n'
-codesign --force --deep --sign - "$APP_DIR" \
-  || die "ad-hoc 签名失败"
+if [[ -n "$CODESIGN_IDENTITY" ]]; then
+  printf '==> Developer ID 签名 FlintEdit.app\n'
+  SIGN_ARGS=(--force --options runtime --timestamp --sign "$CODESIGN_IDENTITY")
+  if [[ -n "$CODESIGN_ENTITLEMENTS" ]]; then
+    SIGN_ARGS+=(--entitlements "$CODESIGN_ENTITLEMENTS")
+  fi
+  codesign "${SIGN_ARGS[@]}" "$APP_DIR" \
+    || die "Developer ID 签名失败"
+else
+  printf '==> ad-hoc 签名 FlintEdit.app\n'
+  codesign --force --deep --sign - "$APP_DIR" \
+    || die "ad-hoc 签名失败"
+fi
 codesign --verify --deep --strict "$APP_DIR" \
   || die "签名校验失败"
 
@@ -215,6 +239,18 @@ fi
 detach_dmg
 printf '    .dmg 校验: FlintEdit.app 存在且签名有效\n'
 
+# 公证并装订票据后再测体积，门禁判定的是最终交付的 .dmg。
+if [[ -n "$NOTARY_PROFILE" ]]; then
+  command -v xcrun >/dev/null 2>&1 || die "未找到 xcrun，无法公证"
+  printf '==> 提交公证 %s\n' "$DMG_PATH"
+  xcrun notarytool submit "$DMG_PATH" --keychain-profile "$NOTARY_PROFILE" --wait \
+    || die "notarytool 公证失败"
+  xcrun stapler staple "$DMG_PATH" \
+    || die "stapler 装订公证票据失败"
+  xcrun stapler validate "$DMG_PATH" \
+    || die "stapler 校验失败"
+fi
+
 DMG_BYTES="$(stat -f %z "$DMG_PATH")"
 DMG_MIB="$(awk -v b="$DMG_BYTES" 'BEGIN { printf "%.2f", b / 1048576 }')"
 printf '    .dmg: %s bytes（%s MiB）\n' "$DMG_BYTES" "$DMG_MIB"
@@ -229,4 +265,10 @@ else
   exit 1
 fi
 
-printf '完成: %s（ad-hoc 签名、未公证）\n' "$DMG_PATH"
+if [[ -n "$NOTARY_PROFILE" ]]; then
+  printf '完成: %s（已签名并公证）\n' "$DMG_PATH"
+elif [[ -n "$CODESIGN_IDENTITY" ]]; then
+  printf '完成: %s（Developer ID 签名、未公证）\n' "$DMG_PATH"
+else
+  printf '完成: %s（ad-hoc 签名、未公证）\n' "$DMG_PATH"
+fi

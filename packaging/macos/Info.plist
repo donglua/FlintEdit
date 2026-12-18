@@ -28,6 +28,8 @@
 	<string>11.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © 2026 Donglu Huang. Licensed under MIT OR Apache-2.0.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
