@@ -1912,7 +1912,7 @@ impl Render for SettingsModal {
             .justify_between()
             .child(
                 div()
-                    .text_size(px(crate::ui_kit::theme::TEXT_MD))
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_md()))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colors.text)
                     .child(i18n::tr("Settings", "设置")),

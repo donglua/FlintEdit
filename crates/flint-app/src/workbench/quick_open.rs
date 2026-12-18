@@ -283,7 +283,7 @@ impl Render for QuickOpen {
                     .py_1()
                     .child(
                         div()
-                            .text_size(px(crate::ui_kit::theme::TEXT_MD))
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_md()))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(colors.text)
                             .child(SharedString::from(if crate::i18n::is_zh() {

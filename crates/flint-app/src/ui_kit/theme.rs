@@ -672,6 +672,12 @@ pub fn ui_font_size_xs() -> f32 {
     (font_sizes().0 - 2.).max(9.)
 }
 
+/// 界面标题字号（界面字号 +1，默认 14px，上限 22px）：弹窗标题、空状态标题。
+/// 随界面字号等比偏移，避免用户在设置中放大界面字号后标题反比正文小。
+pub fn ui_font_size_md() -> f32 {
+    (font_sizes().0 + 1.).min(22.)
+}
+
 /// 编辑器代码字号（设置值，默认 13px）：编辑器正文、Diff/合并代码行、
 /// Markdown 源码与预览正文、代码片段。代码区域一律走此值，不用界面字号。
 pub fn editor_font_size() -> f32 {
@@ -1829,12 +1835,14 @@ mod tests {
         set_font_sizes(15.0, 16.0);
         assert_eq!(ui_font_size(), 15.0);
         assert_eq!(ui_font_size_xs(), 13.0);
+        assert_eq!(ui_font_size_md(), 16.0);
         assert_eq!(editor_font_size(), 16.0);
         assert_eq!(editor_font_size_sm(), 15.0);
         assert_eq!(editor_line_height(), 24.0);
         set_font_sizes(13.0, 13.0);
         assert_eq!(font_sizes(), (13.0, 13.0));
         assert_eq!(ui_font_size_xs(), 11.0);
+        assert_eq!(ui_font_size_md(), 14.0);
         assert_eq!(editor_font_size_sm(), 12.0);
         assert_eq!(editor_line_height(), 20.0);
     }

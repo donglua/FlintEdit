@@ -42,7 +42,7 @@ pub fn empty_state(
         )
         .child(
             div()
-                .text_size(px(crate::ui_kit::theme::TEXT_MD))
+                .text_size(px(crate::ui_kit::theme::ui_font_size_md()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(palette.text)
                 .text_center()

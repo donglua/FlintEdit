@@ -540,7 +540,7 @@ fn kbd_chip(label: &str, colors: &theme::FlintEditColors) -> Div {
         .border_1()
         .border_color(colors.border_strong)
         .border_b_2()
-        .text_size(px(theme::TEXT_XS))
+        .text_size(px(theme::ui_font_size_xs()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.text_secondary)
         .child(SharedString::from(label.to_string()))
@@ -3270,7 +3270,7 @@ impl TabHost {
         let section_title = |label: &'static str| {
             div()
                 .px_1()
-                .text_size(px(theme::TEXT_XS))
+                .text_size(px(theme::ui_font_size_xs()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(colors.text_muted)
                 .child(label)
