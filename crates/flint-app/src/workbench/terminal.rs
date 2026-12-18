@@ -1261,6 +1261,7 @@ impl Render for TerminalPanel {
             .flex_row()
             .items_center()
             .justify_between()
+            .gap_2()
             .h(px(HEADER_HEIGHT))
             .px_2()
             .bg(colors.chrome_bg)
@@ -1268,6 +1269,10 @@ impl Render for TerminalPanel {
             .border_color(colors.border)
             .child(
                 div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
                     .text_size(px(theme::ui_font_size_xs()))
                     .text_color(colors.text_secondary)
                     .child(SharedString::from(title)),
@@ -1277,21 +1282,16 @@ impl Render for TerminalPanel {
                     .flex()
                     .flex_row()
                     .items_center()
+                    .flex_shrink_0()
                     .gap_1()
                     .child(
-                        div()
+                        FlintButton::new(tr("Search", "搜索"))
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .muted(true)
+                            .active(self.search_open)
+                            .render(&colors)
                             .id("terminal-search")
-                            .px_2()
-                            .rounded(px(theme::RADIUS_SM))
-                            .cursor_pointer()
-                            .text_size(px(theme::ui_font_size_xs()))
-                            .text_color(if self.search_open {
-                                colors.accent_text
-                            } else {
-                                colors.text_muted
-                            })
-                            .hover(|s| s.bg(colors.surface_hover))
-                            .child(tr("Search", "搜索"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.toggle_search(cx);
                                 this.focus.focus(window, cx);
@@ -1299,30 +1299,24 @@ impl Render for TerminalPanel {
                     )
                     .when(has_selection, |row| {
                         row.child(
-                            div()
+                            FlintButton::new(tr("Copy", "复制"))
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Xs)
+                                .muted(true)
+                                .render(&colors)
                                 .id("terminal-copy")
-                                .px_2()
-                                .rounded(px(theme::RADIUS_SM))
-                                .cursor_pointer()
-                                .text_size(px(theme::ui_font_size_xs()))
-                                .text_color(colors.text_muted)
-                                .hover(|s| s.bg(colors.surface_hover))
-                                .child(tr("Copy", "复制"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.copy_selection(cx);
                                 })),
                         )
                     })
                     .child(
-                        div()
+                        FlintButton::new(tr("Restart", "重启"))
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Xs)
+                            .muted(true)
+                            .render(&colors)
                             .id("terminal-restart")
-                            .px_2()
-                            .rounded(px(theme::RADIUS_SM))
-                            .cursor_pointer()
-                            .text_size(px(theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .hover(|s| s.bg(colors.surface_hover))
-                            .child(tr("Restart", "重启"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.restart(None, cx);
                             })),
@@ -1384,43 +1378,34 @@ impl Render for TerminalPanel {
                         .child(SharedString::from(count)),
                 )
                 .child(
-                    div()
+                    FlintButton::new(tr("Prev", "上一个"))
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .muted(true)
+                        .render(&colors)
                         .id("terminal-search-prev")
-                        .px_2()
-                        .rounded(px(theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .text_size(px(theme::ui_font_size_xs()))
-                        .text_color(colors.text_muted)
-                        .hover(|s| s.bg(colors.surface_hover))
-                        .child(tr("Prev", "上一个"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.goto_match(-1, cx);
                         })),
                 )
                 .child(
-                    div()
+                    FlintButton::new(tr("Next", "下一个"))
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .muted(true)
+                        .render(&colors)
                         .id("terminal-search-next")
-                        .px_2()
-                        .rounded(px(theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .text_size(px(theme::ui_font_size_xs()))
-                        .text_color(colors.text_muted)
-                        .hover(|s| s.bg(colors.surface_hover))
-                        .child(tr("Next", "下一个"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.goto_match(1, cx);
                         })),
                 )
                 .child(
-                    div()
+                    FlintButton::new(tr("Close", "关闭"))
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .muted(true)
+                        .render(&colors)
                         .id("terminal-search-close")
-                        .px_2()
-                        .rounded(px(theme::RADIUS_SM))
-                        .cursor_pointer()
-                        .text_size(px(theme::ui_font_size_xs()))
-                        .text_color(colors.text_muted)
-                        .hover(|s| s.bg(colors.surface_hover))
-                        .child(tr("Close", "关闭"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.search_open = false;
                             cx.notify();

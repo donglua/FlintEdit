@@ -1933,15 +1933,13 @@ impl Render for SettingsModal {
                             )),
                     )
                     .child(
-                        div()
+                        FlintButton::icon_only(FlintIconName::X)
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .muted(true)
+                            .tooltip(i18n::tr("Close", "关闭"))
+                            .render(&colors)
                             .id("settings-modal-close")
-                            .px_1()
-                            .py_0p5()
-                            .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                            .cursor_pointer()
-                            .text_color(colors.text_muted)
-                            .hover(|s| s.bg(colors.surface_hover))
-                            .child(icon(FlintIconName::X))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.hide_and_restore(window, cx);
                                 cx.notify();
