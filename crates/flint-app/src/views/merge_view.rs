@@ -422,19 +422,15 @@ impl Render for MergeView {
                 .flex_col()
                 .size_full()
                 .bg(colors.editor_bg)
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                        .text_color(colors.text_muted)
-                        .child(tr(
-                            "Open a conflicted file from the changes list to resolve it",
-                            "从变更列表打开一个冲突文件以解决冲突",
-                        )),
-                );
+                .child(empty_state(
+                    FlintIconName::GitMerge,
+                    tr("No conflicted file selected", "未选择冲突文件"),
+                    tr(
+                        "Open a conflicted file from the changes list to resolve it.",
+                        "从变更列表打开一个冲突文件以解决冲突。",
+                    ),
+                    &colors,
+                ));
         };
 
         let path = file.path.clone();

@@ -3223,7 +3223,9 @@ impl TabHost {
                     d.bg(colors.accent).hover(|s| s.bg(colors.accent_hover))
                 })
                 .when(!primary, |d| d.hover(|s| s.bg(colors.surface_hover)))
-                .child(
+                .child({
+                    let mut primary_icon_bg = colors.accent_fg;
+                    primary_icon_bg.a = 0.16;
                     div()
                         .w(px(28.))
                         .h(px(28.))
@@ -3232,15 +3234,17 @@ impl TabHost {
                         .items_center()
                         .justify_center()
                         .rounded(px(theme::RADIUS_MD))
-                        .when(primary, |d| d.bg(colors.surface_hover))
+                        .when(primary, |d| {
+                            d.bg(primary_icon_bg).text_color(colors.accent_fg)
+                        })
                         .when(!primary, |d| {
                             d.bg(colors.surface_card)
                                 .border_1()
                                 .border_color(colors.border_subtle)
                                 .text_color(colors.text_secondary)
                         })
-                        .child(icon(icon_name)),
-                )
+                        .child(icon(icon_name))
+                })
                 .child(
                     div()
                         .flex_1()
