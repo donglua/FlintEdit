@@ -210,6 +210,52 @@ fn main() {
         })
         .detach();
 
+        // macOS 无窗口态兜底：关闭最后一个窗口后应用仍驻留菜单栏与 Dock，
+        // 仅挂在 Workbench 上的 action 无法送达；在 App 级登记应用级动作，
+        // 保证 0 窗口时 Cmd+Q / Cmd+N / Cmd+O / Cmd+H / 隐藏其他 / 显示全部仍可用。
+        // 有焦点窗口时 Workbench 优先消费，不重复触发。
+        let rt_quit_action = runtime.clone();
+        cx.on_action(move |_: &QuitApp, cx| {
+            rt_quit_action.flush_all(cx);
+            cx.quit();
+        });
+        let rt_new_window = runtime.clone();
+        cx.on_action(move |_: &NewWindow, cx| {
+            open_empty_window_for(None, rt_new_window.clone(), cx);
+        });
+        let rt_open_repo = runtime.clone();
+        cx.on_action(move |_: &OpenRepo, cx| {
+            let rx = cx.prompt_for_paths(PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some(SharedString::from(flint_app::i18n::tr(
+                    "Choose a Git repository directory",
+                    "选择 Git 仓库目录",
+                ))),
+            });
+            let rt = rt_open_repo.clone();
+            cx.spawn(async move |cx| {
+                if let Ok(Ok(Some(paths))) = rx.await {
+                    if let Some(dir) = paths.into_iter().next() {
+                        cx.update(|cx| {
+                            open_repo_window(dir, rt, cx, false, None);
+                        });
+                    }
+                }
+            })
+            .detach();
+        });
+        cx.on_action(|_: &HideApp, cx| {
+            cx.hide();
+        });
+        cx.on_action(|_: &HideOtherApps, cx| {
+            cx.hide_other_apps();
+        });
+        cx.on_action(|_: &ShowAllApps, cx| {
+            cx.unhide_other_apps();
+        });
+
         // join 预取线程。平台初始化通常比 git 子进程 + 文件读取慢，
         // 这里一般直接拿到结果；`prefetch_done → prefetch_joined`
         // 的差值即预取未被遮住的等待，bench 日志可直接读出。
