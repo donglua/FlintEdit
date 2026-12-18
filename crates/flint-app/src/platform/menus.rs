@@ -108,6 +108,8 @@ pub mod app_actions {
             ToggleStashPanel,
             /// 切换终端内搜索栏（终端焦点内 Cmd/Ctrl+F）。
             ToggleTerminalSearch,
+            /// 清空终端 scrollback 历史（macOS 终端焦点内 Cmd+K）。
+            ClearTerminal,
         ]
     );
 

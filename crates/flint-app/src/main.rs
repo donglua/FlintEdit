@@ -1065,7 +1065,11 @@ fn build_key_bindings() -> Vec<KeyBinding> {
     // 循环切换窗口：macOS Cmd+`（与终端 Ctrl+` 不冲突）；
     // Linux 无此绑定，Ctrl+` 归终端。
     #[cfg(target_os = "macos")]
-    bindings.push(KeyBinding::new("cmd-`", CycleWindows, None));
+    {
+        bindings.push(KeyBinding::new("cmd-`", CycleWindows, None));
+        // 终端焦点内 Cmd+K 清空 scrollback，覆盖全局 Commit；终端外不变。
+        bindings.push(KeyBinding::new("cmd-k", ClearTerminal, Some("Terminal")));
+    }
     bindings
 }
 

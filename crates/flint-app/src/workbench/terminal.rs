@@ -464,6 +464,17 @@ impl TerminalPanel {
         }
     }
 
+    fn clear_scrollback(&mut self, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session {
+            let mut term = session.term.lock();
+            Handler::clear_screen(&mut *term, ClearMode::Saved);
+            term.scroll_display(Scroll::Bottom);
+        }
+        self.search_matches.clear();
+        self.search_current = 0;
+        cx.notify();
+    }
+
     fn toggle_search(&mut self, cx: &mut Context<Self>) {
         self.search_open = !self.search_open;
         if self.search_open {
@@ -655,14 +666,7 @@ impl TerminalPanel {
             && !ks.modifiers.alt
             && ks.key == "k"
         {
-            if let Some(session) = &self.session {
-                let mut term = session.term.lock();
-                Handler::clear_screen(&mut *term, ClearMode::Saved);
-                term.scroll_display(Scroll::Bottom);
-            }
-            self.search_matches.clear();
-            self.search_current = 0;
-            cx.notify();
+            self.clear_scrollback(cx);
             cx.stop_propagation();
             return;
         }
@@ -1499,6 +1503,11 @@ impl Render for TerminalPanel {
                  _window,
                  cx| {
                     this.toggle_search(cx);
+                },
+            ))
+            .on_action(cx.listener(
+                |this, _: &crate::platform::menus::app_actions::ClearTerminal, _window, cx| {
+                    this.clear_scrollback(cx);
                 },
             ))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
