@@ -23,7 +23,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Mutex};
 
 use flint_app::platform::menus::{self, app_actions::*};
 use flint_app::startup_trace::{self, stage};
@@ -153,20 +153,18 @@ fn main() {
     let prefetch = spawn_startup_prefetch(args, session_store.clone(), write_queue.clone());
     let mut prefetch = Some(prefetch);
 
-    // 系统打开事件队列（macOS 拖目录/文件到 Dock 图标、Finder「打开方式」）：
-    // 平台回调没有 App 上下文，只能先入队；run 闭包里排空首批，
-    // 之后由轮询任务持续排空。必须在 run 之前注册，冷启动时系统
-    // 可能在首帧之前就投递打开事件，晚注册会丢。
-    let open_queue: Rc<RefCell<Vec<PathBuf>>> = Rc::new(RefCell::new(Vec::new()));
-    let queue_for_cb = open_queue.clone();
+    // 系统打开事件通道（macOS 拖目录/文件到 Dock 图标、Finder「打开方式」）：
+    // 平台回调没有 App 上下文，只能先写入无界 channel；run 闭包里排空首批，
+    // 之后由后台阻塞 recv() 事件驱动唤醒。必须在 run 之前注册，冷启动时
+    // 系统可能在首帧之前就投递打开事件，晚注册会丢。
+    let (open_tx, open_rx) = mpsc::channel::<PathBuf>();
     let runtime_slot: Rc<RefCell<Option<Rc<AppRuntime>>>> = Rc::new(RefCell::new(None));
     let runtime_for_reopen = runtime_slot.clone();
     let app = gpui_kit::application().with_assets(AppAssets);
     app.on_open_urls(move |urls| {
-        let mut queue = queue_for_cb.borrow_mut();
         for url in &urls {
             if let Some(path) = path_from_open_url(url) {
-                queue.push(path);
+                let _ = open_tx.send(path);
             }
         }
     });
@@ -227,7 +225,10 @@ fn main() {
 
         // 冷启动经系统打开事件进入（拖到 Dock 图标启动）时，
         // 打开目标以事件队列为准，不再叠加会话恢复窗口。
-        let queued: Vec<PathBuf> = open_queue.borrow_mut().drain(..).collect();
+        let mut queued = Vec::new();
+        while let Ok(path) = open_rx.try_recv() {
+            queued.push(path);
+        }
         if !queued.is_empty() {
             for path in queued {
                 open_system_path(path, runtime.clone(), cx);
@@ -259,19 +260,28 @@ fn main() {
         .detach();
 
         // 运行期系统打开事件（应用已运行时拖到 Dock 图标）：
-        // 平台回调只入队，这里周期排空并打开。250 ms 轮询对
-        // 拖放体感无感知，空队列时只是一次 RefCell 检查。
-        let rt_poll = runtime.clone();
-        let queue_poll = open_queue.clone();
+        // 与 dock.rs 文件监听同一套 mpsc + background_executor 模式，
+        // 无事件时彻底挂起零唤醒，有事件时立即批量排空并打开。
+        let rt_open = runtime.clone();
+        let open_rx = Arc::new(Mutex::new(open_rx));
         cx.spawn(async move |cx| loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(250))
+            let rx = open_rx.clone();
+            let paths = cx
+                .background_executor()
+                .spawn(async move {
+                    let rx = rx.lock().unwrap_or_else(|e| e.into_inner());
+                    let first = rx.recv().ok()?;
+                    let mut batch = vec![first];
+                    while let Ok(path) = rx.try_recv() {
+                        batch.push(path);
+                    }
+                    Some(batch)
+                })
                 .await;
-            let paths: Vec<PathBuf> = queue_poll.borrow_mut().drain(..).collect();
-            if paths.is_empty() {
-                continue;
-            }
-            let rt = rt_poll.clone();
+            let Some(paths) = paths else {
+                break;
+            };
+            let rt = rt_open.clone();
             cx.update(|cx| {
                 for path in paths {
                     open_system_path(path, rt.clone(), cx);
