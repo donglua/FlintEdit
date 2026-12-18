@@ -513,9 +513,9 @@ pub fn unified_prefix(kind: AlignedRowKind) -> Option<&'static str> {
 ///
 /// 抽成函数是为了单测字节边界安全性：`InlineSpan` 存的是**字节**偏移，
 /// 中文行上直接用错会 panic。
-pub fn highlight_slices(content: &str, spans: &[InlineSpan]) -> Vec<(String, bool)> {
+pub fn highlight_slices<'a>(content: &'a str, spans: &[InlineSpan]) -> Vec<(&'a str, bool)> {
     if spans.is_empty() {
-        return vec![(content.to_string(), false)];
+        return vec![(content, false)];
     }
 
     let mut out = Vec::new();
@@ -531,16 +531,16 @@ pub fn highlight_slices(content: &str, spans: &[InlineSpan]) -> Vec<(String, boo
             continue;
         }
         if span.byte_start > cursor {
-            out.push((content[cursor..span.byte_start].to_string(), false));
+            out.push((&content[cursor..span.byte_start], false));
         }
-        out.push((content[span.byte_start..span.byte_end].to_string(), true));
+        out.push((&content[span.byte_start..span.byte_end], true));
         cursor = span.byte_end;
     }
     if cursor < content.len() {
-        out.push((content[cursor..].to_string(), false));
+        out.push((&content[cursor..], false));
     }
     if out.is_empty() {
-        out.push((content.to_string(), false));
+        out.push((content, false));
     }
     out
 }
@@ -1515,6 +1515,7 @@ impl Render for EditableDiff {
                     items,
                     cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
                         let colors = theme::colors(cx);
+                        let mono = theme::mono_font_family(cx);
                         let mut out = Vec::with_capacity(range.len());
                         match this.mode {
                             DiffMode::SideBySide => {
@@ -1522,7 +1523,9 @@ impl Render for EditableDiff {
                                     let Some(row) = this.rows.get(idx) else {
                                         continue;
                                     };
-                                    out.push(render_side_by_side_row(this, row, idx, &colors, cx));
+                                    out.push(render_side_by_side_row(
+                                        this, row, idx, &colors, mono, cx,
+                                    ));
                                 }
                             }
                             DiffMode::Unified => {
@@ -1530,7 +1533,9 @@ impl Render for EditableDiff {
                                     let Some(urow) = this.unified_rows.get(idx) else {
                                         continue;
                                     };
-                                    out.push(render_unified_row(this, urow, idx, &colors, cx));
+                                    out.push(render_unified_row(
+                                        this, urow, idx, &colors, mono, cx,
+                                    ));
                                 }
                             }
                         }
@@ -2082,6 +2087,7 @@ fn render_diff_toolbar(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_hunk_header(
     this: &EditableDiff,
     hunk_index: usize,
@@ -2089,9 +2095,9 @@ fn render_hunk_header(
     row_id: usize,
     is_current: bool,
     colors: &theme::FlintEditColors,
+    mono: &'static str,
     cx: &mut Context<EditableDiff>,
 ) -> AnyElement {
-    let mono = theme::mono_font_family(cx);
     // Phase 3：直接读 `DiffHunk` 的真实起止行（`@@ -a,b +c,d @@`）；
     // `file_diff` 为空时（单测 / 历史预览）退回序号版，不丢信息。
     let label = match this
@@ -2279,6 +2285,7 @@ fn render_side_by_side_row(
     row: &AlignedDiffRow,
     idx: usize,
     colors: &theme::FlintEditColors,
+    mono: &'static str,
     cx: &mut Context<EditableDiff>,
 ) -> AnyElement {
     if row.kind == AlignedRowKind::HunkHeader {
@@ -2289,11 +2296,10 @@ fn render_side_by_side_row(
             idx,
             idx == this.current_row,
             colors,
+            mono,
             cx,
         );
     }
-
-    let mono = theme::mono_font_family(cx);
     let selectable = row.is_selectable()
         && !this.read_only
         && this.scope != crate::state::DiffScope::Uncommitted;
@@ -2447,9 +2453,9 @@ fn render_unified_row(
     urow: &UnifiedRow,
     idx: usize,
     colors: &theme::FlintEditColors,
+    mono: &'static str,
     cx: &mut Context<EditableDiff>,
 ) -> AnyElement {
-    let mono = theme::mono_font_family(cx);
     let source_row = urow.source_row;
     match &urow.kind {
         UnifiedRowKind::HunkHeader { header_context } => render_hunk_header(
@@ -2459,6 +2465,7 @@ fn render_unified_row(
             idx,
             source_row == this.current_row,
             colors,
+            mono,
             cx,
         ),
         UnifiedRowKind::Context {
@@ -3219,7 +3226,7 @@ diff --git a/a.rs b/a.rs
     #[test]
     fn highlight_slices_no_spans_returns_whole_line() {
         let out = highlight_slices("plain", &[]);
-        assert_eq!(out, vec![("plain".to_string(), false)]);
+        assert_eq!(out, vec![("plain", false)]);
     }
 
     #[test]
@@ -3229,14 +3236,7 @@ diff --git a/a.rs b/a.rs
             byte_end: 7,
         }];
         let out = highlight_slices("let a = 1;", &spans);
-        assert_eq!(
-            out,
-            vec![
-                ("let ".to_string(), false),
-                ("a =".to_string(), true),
-                (" 1;".to_string(), false),
-            ]
-        );
+        assert_eq!(out, vec![("let ", false), ("a =", true), (" 1;", false)]);
     }
 
     /// 中文多字节：字节区间必须落在字符边界，越界时跳过而不是 panic。
@@ -3249,7 +3249,7 @@ diff --git a/a.rs b/a.rs
             byte_end: 9,
         }];
         let out = highlight_slices(content, &bad);
-        assert_eq!(out, vec![(content.to_string(), false)], "非法区间应被忽略");
+        assert_eq!(out, vec![(content, false)], "非法区间应被忽略");
     }
 
     #[test]
@@ -3259,10 +3259,7 @@ diff --git a/a.rs b/a.rs
             byte_end: 6,
         }];
         let out = highlight_slices("abcxyz", &spans);
-        assert_eq!(
-            out,
-            vec![("abc".to_string(), false), ("xyz".to_string(), true),]
-        );
+        assert_eq!(out, vec![("abc", false), ("xyz", true)]);
     }
 
     // ---- Unified 前缀 ----
