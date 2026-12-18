@@ -6137,13 +6137,11 @@ impl Render for Workbench {
                         .justify_center()
                         .pt(px(64.))
                         .child(
-                            div()
+                            overlay_backdrop(&colors)
                                 .id("quick-open-backdrop")
                                 .absolute()
                                 .top_0()
                                 .left_0()
-                                .size_full()
-                                .bg(colors.backdrop)
                                 .on_click(cx.listener(move |_, _, window, cx| {
                                     qo_for_backdrop.update(cx, |qo, cx| {
                                         qo.hide_and_restore(window, cx);
@@ -6230,13 +6228,11 @@ impl Render for Workbench {
             let panel = self.changes_panel.clone();
             let panel_backdrop = panel.clone();
             let panel_backdrop_right = panel.clone();
-            let backdrop = div()
+            let backdrop = overlay_backdrop(&colors)
                 .id("rollback-backdrop")
                 .absolute()
                 .top_0()
                 .left_0()
-                .size_full()
-                .bg(colors.backdrop)
                 .on_click(cx.listener(move |_, _, _, cx| {
                     panel_backdrop.update(cx, |panel, cx| panel.cancel_rollback(cx));
                     cx.notify();
@@ -6360,12 +6356,12 @@ impl Modal {
         // 遮罩是卡片的兄弟节点而非父节点：卡片 `occlude` 后点击卡片
         // 不会命中遮罩，点击卡片之外才关闭。遮罩盖满窗口也阻断了
         // 点击穿透到编辑器（此前点遮罩会把焦点抢到编辑器，Esc 随之失效）。
-        let backdrop = div()
+        let colors = theme::colors(cx);
+        let backdrop = overlay_backdrop(&colors)
             .id(id)
             .absolute()
             .top_0()
             .left_0()
-            .size_full()
             .on_click(cx.listener(move |_, _, window, cx| {
                 self.dismiss(window, cx);
                 cx.notify();
