@@ -31,7 +31,7 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::tty;
-use alacritty_terminal::vte::ansi::{Color, NamedColor};
+use alacritty_terminal::vte::ansi::{ClearMode, Color, Handler, NamedColor};
 
 use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
@@ -649,6 +649,38 @@ impl TerminalPanel {
             cx.stop_propagation();
             return;
         }
+        if cfg!(target_os = "macos")
+            && ks.modifiers.platform
+            && !ks.modifiers.control
+            && !ks.modifiers.alt
+            && ks.key == "k"
+        {
+            if let Some(session) = &self.session {
+                let mut term = session.term.lock();
+                Handler::clear_screen(&mut *term, ClearMode::Saved);
+                term.scroll_display(Scroll::Bottom);
+            }
+            self.search_matches.clear();
+            self.search_current = 0;
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if cfg!(target_os = "macos") {
+            if let Some(bytes) = encode_macos_shortcut(
+                &ks.key,
+                ks.modifiers.control,
+                ks.modifiers.alt,
+                ks.modifiers.platform,
+            ) {
+                if let Some(session) = &self.session {
+                    session.term.lock().scroll_display(Scroll::Bottom);
+                }
+                self.write_input(bytes);
+                cx.stop_propagation();
+                return;
+            }
+        }
         // 进程已退出时回车重启，与面板头重启按钮同一入口。
         if self.exited && ks.key == "enter" {
             self.restart(None, cx);
@@ -740,6 +772,21 @@ pub fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
     }
 }
 
+/// macOS 终端专用快捷键到 PTY 字节的映射。
+///
+/// - `Cmd+Backspace` → `Ctrl+U`（`0x15`），删除到行首（zsh / bash / readline 惯例）。
+pub fn encode_macos_shortcut(
+    key: &str,
+    control: bool,
+    alt: bool,
+    platform: bool,
+) -> Option<Vec<u8>> {
+    if platform && !control && !alt && key == "backspace" {
+        return Some(vec![0x15]);
+    }
+    None
+}
+
 /// 键盘编码：GPUI keystroke → PTY 字节。返回 `None` 表示不进
 /// PTY（纯修饰键、平台组合键留给全局快捷键）。
 ///
@@ -763,6 +810,8 @@ pub fn encode_key(
         "tab" => vec![b'\t'],
         "escape" => vec![0x1b],
         "space" if control => vec![0],
+        "left" if alt && !control => return Some(b"\x1bb".to_vec()),
+        "right" if alt && !control => return Some(b"\x1bf".to_vec()),
         "up" | "down" | "right" | "left" => {
             let final_byte = match key {
                 "up" => b'A',
@@ -1586,6 +1635,24 @@ mod tests {
         assert_eq!(
             encode_key("x", Some("x"), false, true, false, false),
             Some(b"\x1bx".to_vec())
+        );
+        // Opt+Left / Opt+Right 按词移动（ESC b / ESC f）。
+        assert_eq!(
+            encode_key("left", None, false, true, false, false),
+            Some(b"\x1bb".to_vec())
+        );
+        assert_eq!(
+            encode_key("right", None, false, true, false, false),
+            Some(b"\x1bf".to_vec())
+        );
+        // Cmd+Backspace 删除到行首（Ctrl+U / 0x15）。
+        assert_eq!(
+            encode_macos_shortcut("backspace", false, false, true),
+            Some(vec![0x15])
+        );
+        assert_eq!(
+            encode_macos_shortcut("backspace", false, false, false),
+            None
         );
         // Cmd 组合不进 PTY。
         assert_eq!(encode_key("c", Some("c"), false, false, true, false), None);
