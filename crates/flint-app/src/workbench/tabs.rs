@@ -2145,6 +2145,12 @@ impl TabHost {
         cx.notify();
     }
 
+    /// 当前是否存在可关闭的 Tab 或 Diff 页。
+    pub fn has_closable_tab(&self) -> bool {
+        close_active_target(self.showing_diff, self.tabs.active, self.tabs.tabs.len())
+            != CloseActiveTarget::None
+    }
+
     /// 关闭当前激活 Tab。正在显示 Diff 页时关 Diff 本身，
     /// 不误关其后的文件 Tab；图片 / 二进制 / Markdown 都是
     /// 普通文件 Tab，走同一条关闭路径。

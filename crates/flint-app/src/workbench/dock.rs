@@ -5682,13 +5682,21 @@ impl Render for Workbench {
                     window.focus(&this.focus, cx);
                     cx.notify();
                 } else {
-                    this.tab_host.update(cx, |host, cx| {
-                        host.close_active(cx);
-                        // 立即恢复焦点到新激活内容：落到 Markdown
-                        // Preview 等无编辑器页面时，旧编辑器卸载会让
-                        // 焦点路径变空，下一次 Cmd/Ctrl+W 无人接收。
-                        host.focus_active_content(window, cx);
+                    let had_tab = this.tab_host.update(cx, |host, cx| {
+                        let had_tab = host.has_closable_tab();
+                        if had_tab {
+                            host.close_active(cx);
+                            // 立即恢复焦点到新激活内容：落到 Markdown
+                            // Preview 等无编辑器页面时，旧编辑器卸载会让
+                            // 焦点路径变空，下一次 Cmd/Ctrl+W 无人接收。
+                            host.focus_active_content(window, cx);
+                        }
+                        had_tab
                     });
+                    // macOS HIG：无标签页且无 Diff 页时 Cmd+W 回退到关闭当前窗口。
+                    if !had_tab && cfg!(target_os = "macos") {
+                        window.remove_window();
+                    }
                 }
             }))
             .on_action(cx.listener(|_, _: &CloseWindow, window, _cx| {
