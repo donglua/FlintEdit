@@ -509,6 +509,65 @@ pub fn unified_prefix(kind: AlignedRowKind) -> Option<&'static str> {
     }
 }
 
+/// 估算一行文本在等宽字体下的显示列宽（ASCII 计 1 列，非 ASCII 计 2 列，制表符按 4 列展开）。
+fn display_columns(s: &str) -> usize {
+    let mut cols = 0usize;
+    for ch in s.chars() {
+        cols += match ch {
+            '\t' => 4,
+            c if c.is_ascii() => 1,
+            _ => 2,
+        };
+    }
+    cols
+}
+
+/// 统计对齐行中左/右两侧的最大显示列宽（在 `load` 时计算一次，渲染帧零遍历）。
+pub fn max_diff_columns(rows: &[AlignedDiffRow]) -> (usize, usize) {
+    let mut left_max = 0usize;
+    let mut right_max = 0usize;
+    for row in rows {
+        if row.kind == AlignedRowKind::HunkHeader {
+            continue;
+        }
+        if let Some(c) = row.left.as_ref() {
+            left_max = left_max.max(display_columns(&c.content));
+        }
+        if let Some(c) = row.right.as_ref() {
+            right_max = right_max.max(display_columns(&c.content));
+        }
+    }
+    (left_max, right_max)
+}
+
+/// 计算 Diff 列表水平滚动所需的最小内容宽度（像素）。
+///
+/// - Unified：单列，装具开销 = 勾选框 18 + 旧行号 40 + 新行号 40 + 符号 16 + 右余量 24 = 138px。
+/// - Side-by-Side：双列，每列装具开销 = 勾选框 18 + 行号 40 + 右余量 24 = 82px；
+///   按 `split_ratio` 反推总宽 `max(left_need / ratio, right_need / (1 - ratio))`，
+///   确保任意分隔比下左右两侧最长行都不会被截断。
+pub fn diff_content_min_width(
+    left_cols: usize,
+    right_cols: usize,
+    font_size: f32,
+    mode: DiffMode,
+    split_ratio: f32,
+) -> f32 {
+    let char_w = (font_size * 0.62).max(1.0);
+    match mode {
+        DiffMode::Unified => {
+            let max_cols = left_cols.max(right_cols);
+            138.0 + max_cols as f32 * char_w
+        }
+        DiffMode::SideBySide => {
+            let ratio = split_ratio.clamp(0.15, 0.85);
+            let left_need = 82.0 + left_cols as f32 * char_w;
+            let right_need = 82.0 + right_cols as f32 * char_w;
+            (left_need / ratio).max(right_need / (1.0 - ratio))
+        }
+    }
+}
+
 /// 行内高亮区间切片。
 ///
 /// 抽成函数是为了单测字节边界安全性：`InlineSpan` 存的是**字节**偏移，
@@ -868,6 +927,12 @@ pub struct EditableDiff {
     edit_has_bom: bool,
     /// 虚拟列表滚动句柄，供 F7 / Shift+F7 精确跳转。
     pub scroll_handle: UniformListScrollHandle,
+    /// 水平滚动句柄（长行超出视口时支持原生横向滚动）。
+    pub hscroll_handle: ScrollHandle,
+    /// 左侧最长行显示列宽（仅在 `load` 时计算）。
+    max_left_cols: usize,
+    /// 右侧最长行显示列宽（仅在 `load` 时计算）。
+    max_right_cols: usize,
     /// 并排模式左列占比（拖拽分隔条调整，视图状态不持久化；
     /// 二进制对比左右栏共用同一比例）。
     split_ratio: f32,
@@ -911,6 +976,9 @@ impl EditableDiff {
             edit_line_ending: LineEnding::Lf,
             edit_has_bom: false,
             scroll_handle: UniformListScrollHandle::new(),
+            hscroll_handle: ScrollHandle::new(),
+            max_left_cols: 0,
+            max_right_cols: 0,
             split_ratio: 0.5,
             split_dragging: false,
             split_geometry: SplitGeometry::new(),
@@ -949,6 +1017,9 @@ impl EditableDiff {
             }
         }
         self.path = path;
+        let (left_cols, right_cols) = max_diff_columns(&rows);
+        self.max_left_cols = left_cols;
+        self.max_right_cols = right_cols;
         self.unified_rows = flatten_unified(&rows);
         self.rows = rows;
         self.file_diff = file_diff;
@@ -1508,60 +1579,59 @@ impl Render for EditableDiff {
                     "Matches the index (no unstaged changes)",
                     "与暂存区内容一致（无未暂存差异）",
                 ))
+                .into_any_element()
         } else {
-            div().flex_1().min_w_0().min_h_0().child(
-                uniform_list(
-                    "diff-rows",
-                    items,
-                    cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
-                        let colors = theme::colors(cx);
-                        let mono = theme::mono_font_family(cx);
-                        let mut out = Vec::with_capacity(range.len());
-                        match this.mode {
-                            DiffMode::SideBySide => {
-                                for idx in range {
-                                    let Some(row) = this.rows.get(idx) else {
-                                        continue;
-                                    };
-                                    out.push(render_side_by_side_row(
-                                        this, row, idx, &colors, mono, cx,
-                                    ));
-                                }
-                            }
-                            DiffMode::Unified => {
-                                for idx in range {
-                                    let Some(urow) = this.unified_rows.get(idx) else {
-                                        continue;
-                                    };
-                                    out.push(render_unified_row(
-                                        this, urow, idx, &colors, mono, cx,
-                                    ));
-                                }
+            let min_content_w = diff_content_min_width(
+                self.max_left_cols,
+                self.max_right_cols,
+                crate::ui_kit::theme::editor_font_size(),
+                self.mode,
+                self.split_ratio,
+            );
+            let list_el = uniform_list(
+                "diff-rows",
+                items,
+                cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
+                    let colors = theme::colors(cx);
+                    let mono = theme::mono_font_family(cx);
+                    let mut out = Vec::with_capacity(range.len());
+                    match this.mode {
+                        DiffMode::SideBySide => {
+                            for idx in range {
+                                let Some(row) = this.rows.get(idx) else {
+                                    continue;
+                                };
+                                out.push(render_side_by_side_row(
+                                    this, row, idx, &colors, mono, cx,
+                                ));
                             }
                         }
-                        out
-                    }),
-                )
-                .track_scroll(&self.scroll_handle)
-                .size_full(),
+                        DiffMode::Unified => {
+                            for idx in range {
+                                let Some(urow) = this.unified_rows.get(idx) else {
+                                    continue;
+                                };
+                                out.push(render_unified_row(this, urow, idx, &colors, mono, cx));
+                            }
+                        }
+                    }
+                    out
+                }),
             )
-        };
+            .track_scroll(&self.scroll_handle)
+            .size_full();
 
-        // 并排模式的列分隔条：行是虚拟列表逐行画的左右两半，
-        // 没有真实的列容器可插分隔条，因此以绝对定位覆盖在列表上
-        // （左边缘 = 左列占比），拖拽改 `split_ratio` 后每行按新
-        // 比例重排。Unified 模式无左右列，不画。
-        let diff_list = if self.mode == DiffMode::SideBySide && !self.rows.is_empty() {
-            let wrapper = div()
+            let mut inner = div()
                 .relative()
-                .flex()
-                .flex_row()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .when(self.split_dragging, |d| d.cursor_ew_resize())
-                .child(diff_list)
-                .child(
+                .h_full()
+                .w_full()
+                .min_w(px(min_content_w))
+                .child(list_el);
+
+            // 并排模式的列分隔条挂在水平滚动内层上，确保横向滚动时
+            // 分隔条始终贴合左右列的 `split_ratio` 接缝。
+            if self.mode == DiffMode::SideBySide {
+                inner = inner.child(
                     split_divider("diff-split-divider", &colors, self.split_dragging)
                         .absolute()
                         .left(relative(self.split_ratio))
@@ -1576,9 +1646,31 @@ impl Render for EditableDiff {
                             }),
                         ),
                 );
-            split_container_handlers(wrapper, self.split_geometry.clone(), true, cx)
-        } else {
-            diff_list
+            }
+
+            // 拖拽几何取内层列表的实际 bounds（含横向滚动偏移与
+            // min_content_w 宽度），指针换算的 ratio 与行内列宽、
+            // 分隔条位置同坐标系；挂外层视口会在横滚后错位。
+            let inner = if self.mode == DiffMode::SideBySide {
+                split_container_handlers(
+                    inner.when(self.split_dragging, |d| d.cursor_ew_resize()),
+                    self.split_geometry.clone(),
+                    true,
+                    cx,
+                )
+            } else {
+                inner
+            };
+
+            div()
+                .id("diff-hscroll")
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .overflow_x_scroll()
+                .track_scroll(&self.hscroll_handle)
+                .child(inner)
+                .into_any_element()
         };
 
         // 概览标尺（决策 #17/#43）：自建 8px Canvas，不动 `gpui-base` 的
@@ -2199,6 +2291,7 @@ fn render_hunk_header(
                 .font_family(mono)
                 .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                 .text_color(colors.text_muted)
+                .whitespace_nowrap()
                 .child(SharedString::from(label)),
         );
     if let Some(range) = range_text {
@@ -2207,6 +2300,7 @@ fn render_hunk_header(
                 .font_family(mono)
                 .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
                 .text_color(colors.text_muted)
+                .whitespace_nowrap()
                 .child(SharedString::from(range)),
         );
     }
@@ -2221,6 +2315,7 @@ fn render_diff_lineno(
 ) -> Div {
     div()
         .w(px(40.))
+        .flex_shrink_0()
         .when(full_height, |d| d.h_full())
         .px_1()
         .bg(colors.gutter_bg)
@@ -2238,12 +2333,18 @@ fn render_inline_text(
     text_color: Hsla,
     mono: &'static str,
 ) -> Div {
-    let mut row = div().flex().flex_row().flex_1().overflow_hidden();
+    let mut row = div()
+        .flex()
+        .flex_row()
+        .flex_1()
+        .min_w_0()
+        .whitespace_nowrap();
     for (slice, highlighted) in highlight_slices(content, spans) {
         let mut seg = div()
             .font_family(mono)
             .text_size(px(crate::ui_kit::theme::editor_font_size()))
             .text_color(text_color)
+            .whitespace_nowrap()
             .child(SharedString::from(slice));
         if highlighted {
             seg = seg.bg(inline_bg);
@@ -2263,13 +2364,14 @@ fn render_checkbox(
     cx: &mut Context<EditableDiff>,
 ) -> AnyElement {
     if !selectable {
-        return div().w(px(18.)).h_full().into_any_element();
+        return div().w(px(18.)).flex_shrink_0().h_full().into_any_element();
     }
     // Phase 3：用 `ui_kit` 的 `checkbox_box` 圆角方框，勾选态是
     // `FlintIcons::Check` 图标，**不用 Unicode「☑ / ☐」替身**。
     div()
         .id(ElementId::Name(SharedString::from(id)))
         .w(px(18.))
+        .flex_shrink_0()
         .h_full()
         .flex()
         .items_center()
@@ -2424,6 +2526,7 @@ fn render_side_by_side_row(
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .h_full()
                 .flex()
                 .flex_row()
@@ -2479,12 +2582,13 @@ fn render_unified_row(
             .flex_row()
             .items_center()
             .bg(colors.editor_bg)
-            .child(div().w(px(18.)))
+            .child(div().w(px(18.)).flex_shrink_0())
             .child(render_diff_lineno(old_no.to_string(), false, colors, mono))
             .child(render_diff_lineno(new_no.to_string(), false, colors, mono))
             .child(
                 div()
                     .w(px(16.))
+                    .flex_shrink_0()
                     .font_family(mono)
                     .text_size(px(crate::ui_kit::theme::editor_font_size()))
                     .text_color(colors.text_muted)
@@ -2493,7 +2597,8 @@ fn render_unified_row(
             .child(
                 div()
                     .flex_1()
-                    .overflow_hidden()
+                    .min_w_0()
+                    .whitespace_nowrap()
                     .font_family(mono)
                     .text_size(px(crate::ui_kit::theme::editor_font_size()))
                     .text_color(colors.text)
@@ -2531,10 +2636,11 @@ fn render_unified_row(
                     cx,
                 ))
                 .child(render_diff_lineno(old_no.to_string(), false, colors, mono))
-                .child(div().w(px(40.)).bg(colors.gutter_bg))
+                .child(div().w(px(40.)).flex_shrink_0().bg(colors.gutter_bg))
                 .child(
                     div()
                         .w(px(16.))
+                        .flex_shrink_0()
                         .font_family(mono)
                         .text_size(px(crate::ui_kit::theme::editor_font_size()))
                         .text_color(colors.status_deleted)
@@ -2579,11 +2685,12 @@ fn render_unified_row(
                     },
                     cx,
                 ))
-                .child(div().w(px(40.)).bg(colors.gutter_bg))
+                .child(div().w(px(40.)).flex_shrink_0().bg(colors.gutter_bg))
                 .child(render_diff_lineno(new_no.to_string(), false, colors, mono))
                 .child(
                     div()
                         .w(px(16.))
+                        .flex_shrink_0()
                         .font_family(mono)
                         .text_size(px(crate::ui_kit::theme::editor_font_size()))
                         .text_color(colors.status_added)
@@ -3222,6 +3329,22 @@ diff --git a/a.rs b/a.rs
     }
 
     // ---- 行内高亮 ----
+
+    #[test]
+    fn diff_content_min_width_scales_for_unified_and_side_by_side() {
+        let unified = diff_content_min_width(40, 100, 13.0, DiffMode::Unified, 0.5);
+        assert!(unified > 138.0 + 100.0 * 13.0 * 0.61);
+        let sbs_even = diff_content_min_width(100, 50, 13.0, DiffMode::SideBySide, 0.5);
+        let sbs_narrow_left = diff_content_min_width(100, 50, 13.0, DiffMode::SideBySide, 0.25);
+        assert!(sbs_narrow_left > sbs_even);
+    }
+
+    #[test]
+    fn max_diff_columns_counts_wide_chars_and_tabs() {
+        let (rows, _) =
+            rows_from("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n-\tabc\n+中文\n");
+        assert_eq!(max_diff_columns(&rows), (7, 4));
+    }
 
     #[test]
     fn highlight_slices_no_spans_returns_whole_line() {
