@@ -1269,35 +1269,6 @@ pub fn rollback_confirm_text(request: &RollbackRequest) -> String {
     text
 }
 
-/// 勾选框视觉：勾选即提交范围。已暂存 = 勾选，未暂存 = 未勾选；
-/// 点击切换暂存状态（调用方绑定）。
-fn commit_checkbox(checked: bool, colors: &theme::FlintEditColors) -> Div {
-    let mut box_ = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .w(px(14.))
-        .h(px(14.))
-        .rounded(px(3.))
-        .border_1()
-        .border_color(if checked {
-            colors.accent
-        } else {
-            colors.border_strong
-        })
-        .bg(if checked {
-            colors.accent
-        } else {
-            colors.surface_input
-        })
-        .text_color(colors.accent_fg)
-        .text_size(px(10.));
-    if checked {
-        box_ = box_.child(icon(FlintIconName::Check));
-    }
-    box_
-}
-
 /// 构造变更行右键菜单（文件行与目录行共用，Android Studio
 /// Commit 工具窗形态）：查看 Diff、暂存切换、加入 .gitignore
 /// 与危险项 `Rollback…`。回滚只发确认请求，真正执行要过
@@ -1767,7 +1738,7 @@ impl Render for ChangesPanel {
                                 row_idx
                             ))))
                             .cursor_pointer()
-                            .child(commit_checkbox(side == ChangeSide::Staged, &colors))
+                            .child(checkbox_box(side == ChangeSide::Staged, &colors))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.stop_propagation();
                                 match side {
@@ -1783,7 +1754,10 @@ impl Render for ChangesPanel {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
                             .text_size(px(crate::ui_kit::theme::ui_font_size()))
                             .text_color(text_color)
                             .child(SharedString::from(label)),
@@ -2300,7 +2274,7 @@ impl Render for ChangesPanel {
                         .items_center()
                         .gap_1()
                         .cursor_pointer()
-                        .child(commit_checkbox(self.amend, &colors))
+                        .child(checkbox_box(self.amend, &colors))
                         .child(
                             div()
                                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
@@ -2317,7 +2291,7 @@ impl Render for ChangesPanel {
                         .items_center()
                         .gap_1()
                         .cursor_pointer()
-                        .child(commit_checkbox(self.commit_all, &colors))
+                        .child(checkbox_box(self.commit_all, &colors))
                         .child(
                             div()
                                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
