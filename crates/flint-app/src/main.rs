@@ -102,7 +102,7 @@ struct AppRuntime {
 }
 
 impl AppRuntime {
-    fn flush_all(&self, cx: &App) {
+    fn flush_all(&self, cx: &mut App) {
         if self.flushed_on_quit.replace(true) {
             return;
         }
@@ -110,6 +110,32 @@ impl AppRuntime {
         // `flush_all` 只在退出路径调用（`QuitApp` / `on_app_quit`），
         // 在这里标记能覆盖全部退出入口，不依赖各入口记得先标记。
         self.wm.borrow_mut().mark_quitting();
+        // 退出前从仍存活的非全屏窗口采样最新几何：此前只在
+        // `on_window_should_close` 更新 bounds，Cmd+Q / Dock 退出时
+        // 不会逐窗触发该回调，导致拖拽/缩放后的窗口尺寸与位置丢失。
+        let live_handles: Vec<(PathBuf, AnyWindowHandle)> = self
+            .wm
+            .borrow()
+            .entries()
+            .filter_map(|e| e.handle.map(|h| (e.repo_root.clone(), h)))
+            .collect();
+        for (repo_root, handle) in live_handles {
+            if let Ok(Some(b)) = handle.update(cx, |_, window, _| {
+                (!window.is_fullscreen()).then(|| window.bounds())
+            }) {
+                let key = WindowManager::key_for(&repo_root);
+                self.wm.borrow_mut().update_bounds(
+                    &repo_root,
+                    WindowBoundsSnapshot {
+                        repo_path: key,
+                        x: f32::from(b.origin.x),
+                        y: f32::from(b.origin.y),
+                        width: f32::from(b.size.width),
+                        height: f32::from(b.size.height),
+                    },
+                );
+            }
+        }
         for wb in self.workbenches.borrow().values() {
             let failures = wb.read(cx).flush_session(&self.session_store, cx);
             for f in failures {
@@ -604,13 +630,33 @@ fn open_repo_window(
         let key_close = key_for_win.clone();
         let view_close = view.clone();
         window.on_window_should_close(cx, move |window, cx| {
-            let b = window.bounds();
-            let wb_bounds = WindowBoundsSnapshot {
-                repo_path: key_close.clone(),
-                x: f32::from(b.origin.x),
-                y: f32::from(b.origin.y),
-                width: f32::from(b.size.width),
-                height: f32::from(b.size.height),
+            // 全屏下关闭窗口不覆盖普通窗口几何，避免下次以全屏尺寸的
+            // 非全屏窗打开；保留上次已知的普通窗口 bounds。
+            let wb_bounds = if window.is_fullscreen() {
+                rt_close
+                    .wm
+                    .borrow()
+                    .existing(&root_close)
+                    .map(|e| e.bounds.clone())
+                    .unwrap_or_else(|| {
+                        let b = window.bounds();
+                        WindowBoundsSnapshot {
+                            repo_path: key_close.clone(),
+                            x: f32::from(b.origin.x),
+                            y: f32::from(b.origin.y),
+                            width: f32::from(b.size.width),
+                            height: f32::from(b.size.height),
+                        }
+                    })
+            } else {
+                let b = window.bounds();
+                WindowBoundsSnapshot {
+                    repo_path: key_close.clone(),
+                    x: f32::from(b.origin.x),
+                    y: f32::from(b.origin.y),
+                    width: f32::from(b.size.width),
+                    height: f32::from(b.size.height),
+                }
             };
             let failures = view_close
                 .read(cx)
