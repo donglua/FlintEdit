@@ -4625,6 +4625,25 @@ fn project_switcher_label(project_name: &str) -> String {
     }
 }
 
+/// 顶栏左侧内边距（`px_3` = 12px）。
+const TOP_BAR_PADDING_LEFT_PX: f32 = 12.;
+/// macOS 非全屏时为红绿灯预留的左内边距（12 + 3*14 + 2*8 + 8 = 78px）。
+const MACOS_TRAFFIC_LIGHT_RESERVE_PX: f32 = 78.;
+/// 顶栏最左侧 `top-panel-toggle` 图标按钮宽度（`ButtonSize::Md` icon-only）。
+const TOP_BAR_TOGGLE_WIDTH_PX: f32 = 28.;
+/// 顶栏子项间距（`gap_2` = 8px）。
+const TOP_BAR_GAP_PX: f32 = 8.;
+
+/// 计算 `#project-menu-anchor` 的左偏移，使其左边缘精确对齐 `#project-switcher`。
+fn project_menu_left(is_macos: bool, is_fullscreen: bool) -> f32 {
+    let base = if is_macos && !is_fullscreen {
+        MACOS_TRAFFIC_LIGHT_RESERVE_PX
+    } else {
+        TOP_BAR_PADDING_LEFT_PX
+    };
+    base + TOP_BAR_TOGGLE_WIDTH_PX + TOP_BAR_GAP_PX
+}
+
 /// 项目下拉菜单的「最近项目」条目：`(路径, 是否当前项目)`。
 ///
 /// 当前项目始终在列并打勾——它可能不在最近列表里（普通目录、
@@ -5521,13 +5540,10 @@ impl Render for Workbench {
                 .id("project-menu-anchor")
                 .absolute()
                 .top(px(44.))
-                .left(px(
-                    if cfg!(target_os = "macos") && !window.is_fullscreen() {
-                        78.
-                    } else {
-                        12.
-                    },
-                ))
+                .left(px(project_menu_left(
+                    cfg!(target_os = "macos"),
+                    window.is_fullscreen(),
+                )))
                 .child(motion::pop_in("project-menu-pop", card))
         });
 
@@ -6525,6 +6541,13 @@ mod tests {
     fn project_switcher_label_cases() {
         assert_eq!(project_switcher_label("FlintEdit"), "FlintEdit");
         assert_eq!(project_switcher_label(""), "Open Project…");
+    }
+
+    #[test]
+    fn project_menu_left_aligns_with_project_switcher() {
+        assert_eq!(project_menu_left(true, false), 114.0);
+        assert_eq!(project_menu_left(true, true), 48.0);
+        assert_eq!(project_menu_left(false, false), 48.0);
     }
 
     #[test]
