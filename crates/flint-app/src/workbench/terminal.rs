@@ -779,14 +779,21 @@ pub fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
 /// macOS 终端专用快捷键到 PTY 字节的映射。
 ///
 /// - `Cmd+Backspace` → `Ctrl+U`（`0x15`），删除到行首（zsh / bash / readline 惯例）。
+/// - `Cmd+Left` → `Ctrl+A`（`0x01`），跳到行首。
+/// - `Cmd+Right` → `Ctrl+E`（`0x05`），跳到行尾。
 pub fn encode_macos_shortcut(
     key: &str,
     control: bool,
     alt: bool,
     platform: bool,
 ) -> Option<Vec<u8>> {
-    if platform && !control && !alt && key == "backspace" {
-        return Some(vec![0x15]);
+    if platform && !control && !alt {
+        match key {
+            "backspace" => return Some(vec![0x15]),
+            "left" => return Some(vec![0x01]),
+            "right" => return Some(vec![0x05]),
+            _ => {}
+        }
     }
     None
 }
@@ -1688,6 +1695,16 @@ mod tests {
             encode_macos_shortcut("backspace", false, false, false),
             None
         );
+        // Cmd+Left / Cmd+Right 跳到行首 / 行尾（Ctrl+A / Ctrl+E）。
+        assert_eq!(
+            encode_macos_shortcut("left", false, false, true),
+            Some(vec![0x01])
+        );
+        assert_eq!(
+            encode_macos_shortcut("right", false, false, true),
+            Some(vec![0x05])
+        );
+        assert_eq!(encode_macos_shortcut("left", false, false, false), None);
         // Cmd 组合不进 PTY。
         assert_eq!(encode_key("c", Some("c"), false, false, true, false), None);
         assert_eq!(
