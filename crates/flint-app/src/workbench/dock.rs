@@ -5729,8 +5729,15 @@ impl Render for Workbench {
                 }
             }))
             .on_action(cx.listener(|_, _: &BringAllToFront, _window, cx| {
+                // 先前置非当前窗口，最后再激活当前焦点窗口，避免被列表末尾窗口抢走焦点。
+                let active = cx.active_window();
                 for handle in cx.windows() {
-                    let _ = handle.update(cx, |_, window, _| window.activate_window());
+                    if Some(handle) != active {
+                        let _ = handle.update(cx, |_, window, _| window.activate_window());
+                    }
+                }
+                if let Some(active) = active {
+                    let _ = active.update(cx, |_, window, _| window.activate_window());
                 }
             }))
             .on_action(cx.listener(|_, _: &HideApp, _window, cx| {
