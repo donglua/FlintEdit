@@ -272,7 +272,13 @@ impl Render for StatusBar {
         self.sync_from(cx);
         let colors = theme::colors(cx);
 
-        let mut left = div().flex().flex_row().items_center().gap_3();
+        let mut left = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .min_w_0()
+            .overflow_hidden()
+            .gap_3();
 
         left = left.child(
             div()
@@ -317,9 +323,14 @@ impl Render for StatusBar {
                 div()
                     .id("statusbar-failure")
                     .px_2()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.log_error)
+                    .hover(|s| s.bg(colors.surface_hover))
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.danger)
                     .child(SharedString::from(failure))
@@ -334,9 +345,12 @@ impl Render for StatusBar {
                 div()
                     .id("statusbar-undo-discard")
                     .px_2()
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
                     .bg(colors.diff_hunk_bg)
+                    .hover(|s| s.bg(colors.surface_hover))
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.accent_text)
                     .child(format!(
@@ -350,7 +364,12 @@ impl Render for StatusBar {
             );
         }
 
-        let mut right = div().flex().flex_row().items_center().gap_3();
+        let mut right = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_shrink_0()
+            .gap_3();
 
         // 终端入口：图标+文字胶囊按钮开关底部终端抽屉，与 View
         // 菜单项、Ctrl+` 共用同一动作。纯图标太容易被漏看，故常显
@@ -429,11 +448,13 @@ impl Render for StatusBar {
                     .px_2()
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
+                    .whitespace_nowrap()
                     .bg(if self.encoding_menu_open {
                         colors.selection_bg
                     } else {
                         colors.chrome_bg
                     })
+                    .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
                     .child(SharedString::from(enc))
@@ -594,7 +615,9 @@ impl Render for StatusBar {
                     .px_2()
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .cursor_pointer()
+                    .whitespace_nowrap()
                     .bg(colors.chrome_bg)
+                    .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(eol_color)
                     .child(SharedString::from(eol))
