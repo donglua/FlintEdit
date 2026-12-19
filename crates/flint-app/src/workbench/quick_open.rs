@@ -229,7 +229,14 @@ impl Render for QuickOpen {
                 } else {
                     colors.text_secondary
                 })
-                .child(SharedString::from(path.clone()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(SharedString::from(path.clone())),
+                )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.hide();
                     cx.emit(QuickOpenEvent::OpenFile(path_for_click.clone()));
