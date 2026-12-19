@@ -1461,7 +1461,7 @@ impl SettingsModal {
                     .flex_shrink_0()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
-                    .child("Provider"),
+                    .child(i18n::tr("Provider", "服务商")),
             );
             for kind in ProviderKind::ALL {
                 let selected = self.ai_draft.provider == kind;
@@ -1473,12 +1473,16 @@ impl SettingsModal {
                         ))))
                         .px_2()
                         .py_0p5()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                         .cursor_pointer()
                         .bg(if selected {
                             colors.accent
                         } else {
                             colors.surface_hover
+                        })
+                        .when(!selected, |d| {
+                            d.hover(|s| s.bg(colors.surface_active))
+                                .active(|s| s.bg(colors.surface_active))
                         })
                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(if selected {
