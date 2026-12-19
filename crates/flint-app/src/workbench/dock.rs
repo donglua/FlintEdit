@@ -5166,7 +5166,15 @@ impl Render for Workbench {
                     } else {
                         FlintIconName::FolderGit2
                     }))
-                    .child(SharedString::from(project_switcher_label(&project_name)))
+                    .child(
+                        div()
+                            .max_w(px(220.))
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(SharedString::from(project_switcher_label(&project_name))),
+                    )
                     .child(icon(FlintIconName::ChevronDown))
                     // 拦 mouse_down 冒泡：根节点的点外关闭不能在
                     // click 切换之前先把菜单关掉。
@@ -5199,7 +5207,15 @@ impl Render for Workbench {
                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text)
                         .child(icon(FlintIconName::GitBranch))
-                        .child(SharedString::from(label))
+                        .child(
+                            div()
+                                .max_w(px(200.))
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(SharedString::from(label)),
+                        )
                         .child(icon(FlintIconName::ChevronDown))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_branch_popover(window, cx);
