@@ -444,18 +444,22 @@ impl Render for PushDialog {
                     ))))
                     .px_2()
                     .py_0p5()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                     .cursor_pointer()
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .bg(if selected {
                         colors.selection_bg
                     } else {
-                        colors.editor_bg
+                        colors.surface_card
+                    })
+                    .when(!selected, |d| {
+                        d.hover(|s| s.bg(colors.surface_hover))
+                            .active(|s| s.bg(colors.surface_active))
                     })
                     .text_color(if selected {
                         colors.text
                     } else {
-                        colors.text_muted
+                        colors.text_secondary
                     })
                     .child(SharedString::from(r.name.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -577,18 +581,18 @@ impl Render for PushDialog {
                 .gap_2()
                 .px_2()
                 .py_1()
+                .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                 .cursor_pointer()
+                .hover(|s| s.bg(colors.surface_hover))
+                .active(|s| s.bg(colors.surface_active))
                 .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                 .text_color(if self.force_with_lease {
                     colors.danger
                 } else {
-                    colors.text_muted
+                    colors.text_secondary
                 })
-                .child(if self.force_with_lease {
-                    "[x] --force-with-lease"
-                } else {
-                    "[ ] --force-with-lease"
-                })
+                .child(checkbox_box(self.force_with_lease, &colors))
+                .child("--force-with-lease")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.toggle_force();
                     cx.notify();
