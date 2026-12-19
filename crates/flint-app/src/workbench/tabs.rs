@@ -3435,7 +3435,10 @@ impl TabHost {
                             .flex_col()
                             .child(
                                 div()
+                                    .min_w_0()
                                     .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
                                     .text_size(px(crate::ui_kit::theme::ui_font_size()))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(colors.text)
@@ -3443,7 +3446,10 @@ impl TabHost {
                             )
                             .child(
                                 div()
+                                    .min_w_0()
                                     .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
                                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                     .text_color(colors.text_muted)
                                     .child(SharedString::from(project.clone())),
@@ -3515,7 +3521,10 @@ impl TabHost {
                             .gap_2()
                             .child(
                                 div()
+                                    .min_w_0()
                                     .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
                                     .text_size(px(crate::ui_kit::theme::ui_font_size()))
                                     .text_color(colors.text)
                                     .child(SharedString::from(name)),
@@ -3523,7 +3532,11 @@ impl TabHost {
                             .when(!dir.is_empty(), |d| {
                                 d.child(
                                     div()
+                                        .flex_1()
+                                        .min_w_0()
                                         .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
                                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                                         .text_color(colors.text_muted)
                                         .child(SharedString::from(dir)),
