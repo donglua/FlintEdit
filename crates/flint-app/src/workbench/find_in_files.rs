@@ -1044,13 +1044,18 @@ impl Render for FindInFilesPanel {
                 list = list.child(
                     div()
                         .id(ElementId::Name(SharedString::from(format!("fif-hist-{i}"))))
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
                         .px_2()
                         .py_1()
-                        .rounded(px(theme::RADIUS_SM))
+                        .rounded(px(theme::RADIUS_MD))
                         .cursor_pointer()
                         .text_size(px(theme::ui_font_size()))
                         .text_color(colors.text)
                         .hover(|s| s.bg(colors.surface_hover))
+                        .active(|s| s.bg(colors.surface_active))
                         .child(SharedString::from(entry))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.history_open = false;
@@ -1239,11 +1244,13 @@ impl Render for FindInFilesPanel {
                         }
                     } else {
                         div()
+                            .min_w_0()
                             .font_family(mono)
                             .text_size(px(theme::editor_font_size_sm()))
                             .text_color(colors.text_secondary)
                             .whitespace_nowrap()
                             .overflow_hidden()
+                            .text_ellipsis()
                             .child(SharedString::from(text.clone()))
                             .into_any_element()
                     };
@@ -1290,11 +1297,13 @@ impl Render for FindInFilesPanel {
                                 )
                                 .child(
                                     div()
+                                        .min_w_0()
                                         .font_family(mono)
                                         .text_size(px(theme::editor_font_size_sm()))
                                         .text_color(colors.text)
                                         .whitespace_nowrap()
                                         .overflow_hidden()
+                                        .text_ellipsis()
                                         .child(SharedString::from(after)),
                                 ),
                         );
@@ -1627,6 +1636,10 @@ impl Render for FindResultsPanel {
                                 .rounded(px(theme::RADIUS_MD))
                                 .cursor_pointer()
                                 .when(is_active, |d| d.bg(colors.selection_bg))
+                                .when(!is_active, |d| {
+                                    d.hover(|s| s.bg(colors.surface_hover))
+                                        .active(|s| s.bg(colors.surface_active))
+                                })
                                 .child(
                                     div()
                                         .w(px(44.))
