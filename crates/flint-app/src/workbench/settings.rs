@@ -1879,19 +1879,7 @@ impl SettingsModal {
     }
 
     fn group_card(children: Vec<AnyElement>, colors: &theme::FlintEditColors) -> Div {
-        let mut card = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_2()
-            .rounded(px(crate::ui_kit::theme::RADIUS_LG))
-            .border_1()
-            .border_color(colors.border_subtle)
-            .bg(colors.surface_overlay);
-        for child in children {
-            card = card.child(child);
-        }
-        card
+        group_card(children, colors)
     }
 }
 
