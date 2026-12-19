@@ -2118,14 +2118,14 @@ impl StoreHandle {
                 .await;
 
             if let Some(decoded) = decoded {
-                *buf_bg.lock().unwrap() = Some(decoded);
+                *buf_bg.lock().unwrap_or_else(|e| e.into_inner()) = Some(decoded);
             }
 
             this.update(cx, |store, cx| {
                 if !Arc::ptr_eq(&store.ids, &ids) || !store.ids.is_current_file(id) {
                     return;
                 }
-                let guard = buf.lock().unwrap();
+                let guard = buf.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(decoded) = guard.as_ref() {
                     store.active_encoding = Some(decoded.encoding.label());
                     store.active_line_ending = Some(decoded.line_ending.label());
