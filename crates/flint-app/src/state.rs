@@ -31,6 +31,56 @@ use flint_core::git::push::PullStrategy;
 use flint_core::git::repo::{RollbackOutcome, RollbackScope, RollbackTarget};
 use flint_core::literal_pathspec;
 
+/// 原子写用户文件：同目录唯一临时文件写满并 sync 后 rename 覆盖。
+///
+/// 直接 `fs::write` 在崩溃/磁盘满/断电时会留下空文件或半截文件；
+/// rename 是原子替换，失败时原文件保持完整。保留原文件权限
+/// （如可执行脚本的 +x）；目标是符号链接时退回原地写入，
+/// 避免把链接替换成普通文件。
+pub(crate) fn write_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return std::fs::write(path, bytes);
+        }
+    }
+    let permissions = std::fs::metadata(path).ok().map(|m| m.permissions());
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => std::path::PathBuf::from("."),
+    };
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+    let write_tmp = || -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        file.write_all(bytes)?;
+        if let Some(perms) = permissions {
+            file.set_permissions(perms)?;
+        }
+        file.sync_all()
+    };
+    if let Err(e) = write_tmp() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
 /// 单文件 Diff 的三种视图口径。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DiffScope {
@@ -2181,7 +2231,7 @@ impl StoreHandle {
                     if let Some(parent) = full.parent() {
                         std::fs::create_dir_all(parent)?;
                     }
-                    std::fs::write(&full, &bytes)?;
+                    write_file_atomic(&full, &bytes)?;
                     Ok(())
                 })
             },
@@ -3333,6 +3383,66 @@ impl Default for Debounce {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    // ---- 原子写 ----
+
+    fn atomic_test_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("flint-atomic-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn write_file_atomic_writes_content_without_tmp_leftovers() {
+        let dir = atomic_test_dir("basic");
+        let path = dir.join("a.txt");
+        write_file_atomic(&path, b"hello").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"hello");
+        write_file_atomic(&path, b"world!").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"world!");
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "临时文件不得残留: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_file_atomic_preserves_executable_permission() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = atomic_test_dir("exec");
+        let path = dir.join("run.sh");
+        std::fs::write(&path, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_file_atomic(&path, b"#!/bin/sh\necho hi\n").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755, "保存后可执行权限必须保留");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_file_atomic_keeps_symlink_and_writes_target() {
+        let dir = atomic_test_dir("link");
+        let target = dir.join("real.txt");
+        let link = dir.join("link.txt");
+        std::fs::write(&target, "old").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        write_file_atomic(&link, b"new").unwrap();
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "符号链接不得被替换成普通文件"
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     // ---- 提交守卫 ----
 

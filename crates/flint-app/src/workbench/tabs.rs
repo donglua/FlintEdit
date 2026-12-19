@@ -19,7 +19,9 @@ use crate::ui_kit::prelude::*;
 use flint_core::session::{SessionStore, TabSnapshot};
 use flint_core::text::encoding::{DecodedText, EncodingChoice, LineEnding};
 
-use crate::state::{Debounce, LazyTabMeta, RepoStore, TabStore, TextFingerprint};
+use crate::state::{
+    write_file_atomic, Debounce, LazyTabMeta, RepoStore, TabStore, TextFingerprint,
+};
 use crate::ui_kit::motion;
 use crate::ui_kit::theme;
 
@@ -2473,7 +2475,7 @@ impl TabHost {
                 .background_executor()
                 .spawn(async move {
                     let full = root.join(&path_for_bg);
-                    std::fs::write(&full, &bytes)?;
+                    write_file_atomic(&full, &bytes)?;
                     if let Some(store) = session_store {
                         let _ = store.remove_draft(&root_str, &path_for_bg);
                     }
@@ -2744,7 +2746,7 @@ impl TabHost {
                 .background_executor()
                 .spawn(async move {
                     let full = root.join(&path_for_bg);
-                    std::fs::write(&full, &bytes)?;
+                    write_file_atomic(&full, &bytes)?;
                     if let Some(store) = session_store {
                         let _ = store.remove_draft(&root_str, &path_for_bg);
                     }
