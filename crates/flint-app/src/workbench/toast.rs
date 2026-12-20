@@ -30,8 +30,7 @@ pub const MAX_VISIBLE: usize = 3;
 pub const TOAST_WIDTH: f32 = 380.0;
 /// 距窗口右边缘与状态栏顶部的间距（收敛到 `theme::SPACE_4`）。
 pub const TOAST_MARGIN: f32 = theme::SPACE_4;
-/// 状态栏高度（与 `StatusBar` / `docs/DESIGN.md` §5 一致），浮层底边 = 状态栏高 + 间距。
-const STATUS_BAR_HEIGHT: f32 = 24.0;
+use crate::workbench::status_bar::STATUS_BAR_HEIGHT;
 /// 左侧语义图标徽标外框尺寸（`ICON_SM` 14px 图标居中留 4px 内距）。
 const ICON_BADGE_SIZE: f32 = 22.0;
 

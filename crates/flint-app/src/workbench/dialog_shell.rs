@@ -69,25 +69,7 @@ pub fn card(id: &'static str, width: f32, cx: &App) -> Stateful<Div> {
 /// 弹窗顶部标题栏：左侧标题，右侧提示（通常是「Esc 关闭」）。
 /// 无横向内边距，与卡片内边距对齐（同 `dialog_header`）。
 pub fn header(title: impl Into<SharedString>, hint: impl Into<SharedString>, cx: &App) -> Div {
-    let colors = theme::colors(cx);
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .child(
-            div()
-                .text_size(px(crate::ui_kit::theme::ui_font_size_md()))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(colors.text)
-                .child(title.into()),
-        )
-        .child(
-            div()
-                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                .text_color(colors.text_muted)
-                .child(hint.into()),
-        )
+    dialog_header(title, hint, cx)
 }
 
 /// 一行可点击的列表项。

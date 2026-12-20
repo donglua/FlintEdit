@@ -110,6 +110,9 @@ impl ToastKind {
     }
 }
 
+/// 状态栏固定高度（逻辑像素，与 `docs/DESIGN.md` §5 一致）。
+pub const STATUS_BAR_HEIGHT: f32 = 24.;
+
 /// 状态栏根视图。
 pub struct StatusBar {
     repo_store: Entity<RepoStore>,
@@ -630,6 +633,10 @@ impl Render for StatusBar {
         if !self.branch.is_empty() {
             right = right.child(
                 div()
+                    .max_w(px(160.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
                     .px_2()
                     .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
@@ -645,7 +652,7 @@ impl Render for StatusBar {
             .items_center()
             .justify_between()
             .w_full()
-            .h(px(24.))
+            .h(px(STATUS_BAR_HEIGHT))
             .px_2()
             .bg(colors.chrome_bg)
             .border_t_1()
