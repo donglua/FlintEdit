@@ -1609,6 +1609,9 @@ impl Render for TerminalPanel {
                             this.scroll_remainder -= lines as f32 * cell_h;
                             lines
                         }
+                        // gpui-fast 独有：整页滚动按当前可见行数换算。
+                        #[cfg(feature = "gpui-fast")]
+                        ScrollDelta::Pages(pages) => (pages.y * this.rows.max(1) as f32) as i32,
                     };
                     if delta != 0 {
                         // 滚轮向上（delta 为正）看历史，与 GPUI
