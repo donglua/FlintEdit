@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icons/icon.svg" alt="FlintEdit icon" width="128" height="128">
+</p>
+
 # FlintEdit
 
 macOS 优先、Linux 一等兼容的纯 Rust（GPUI）极速轻量文本 / 代码编辑器，内置一流 Git 工作台。Linux 兼容规划见 [docs/linux.md](docs/linux.md)。
