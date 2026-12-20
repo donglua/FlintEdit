@@ -4504,11 +4504,10 @@ impl Workbench {
         colors: &theme::FlintEditColors,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        // 轨底在深浅两套下都是深色（浅色为深炭灰锚点），前景与
-        // hover / active 底一律走 rail_* token，不复用正文色阶。
+        // 前景与 hover / active 底一律走 rail_* token；
+        // 激活态用柔和选中底搭配左侧 3px accent 竖条。
         let is_active = item == active;
-        // 激活蓝胶囊不随窗口焦点退平：轨是主导航锚点，
-        // 当前面板位置在失焦时也要一眼可辨。
+        let accent = colors.accent;
         let bg = if is_active {
             colors.rail_active_bg
         } else {
@@ -4537,12 +4536,24 @@ impl Workbench {
         .w(px(40.))
         .h(px(34.))
         .my_1()
-        .rounded_full()
+        .rounded(px(theme::RADIUS_MD))
         .cursor_pointer()
         .bg(bg)
         .hover(move |style| style.bg(hover_bg))
         .active(move |style| style.bg(hover_bg))
         .text_color(fg)
+        .when(is_active, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(-6.))
+                    .top(px(6.))
+                    .bottom(px(6.))
+                    .w(px(3.))
+                    .rounded_full()
+                    .bg(accent),
+            )
+        })
         .child(
             div()
                 .w(px(20.))
@@ -5151,13 +5162,22 @@ impl Render for Workbench {
                     .h(px(26.))
                     .px_2p5()
                     .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                    .border_1()
+                    .border_color(if self.project_menu_open {
+                        colors.border_strong
+                    } else {
+                        colors.border_subtle
+                    })
                     .cursor_pointer()
                     .bg(if self.project_menu_open {
                         colors.surface_active
                     } else {
-                        colors.surface_hover
+                        colors.surface_input
                     })
-                    .hover(|s| s.bg(colors.surface_active))
+                    .hover(|s| {
+                        s.bg(colors.surface_hover)
+                            .border_color(colors.border_strong)
+                    })
                     .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colors.text)
@@ -5201,9 +5221,14 @@ impl Render for Workbench {
                         .h(px(26.))
                         .px_3()
                         .rounded_full()
+                        .border_1()
+                        .border_color(colors.border_subtle)
                         .cursor_pointer()
                         .bg(colors.selection_bg)
-                        .hover(|s| s.bg(colors.surface_active))
+                        .hover(|s| {
+                            s.bg(colors.surface_active)
+                                .border_color(colors.border_strong)
+                        })
                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text)
                         .child(icon(FlintIconName::GitBranch))
@@ -5274,7 +5299,7 @@ impl Render for Workbench {
                     .w(px(420.))
                     .min_w(px(180.))
                     .flex_shrink_1()
-                    .h(px(28.))
+                    .h(px(26.))
                     .px_3()
                     .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                     .cursor_pointer()
