@@ -247,9 +247,9 @@ impl FlintEditColors {
     /// `no_old_inverted_surface_values`）。
     pub const fn darcula() -> Self {
         Self {
-            editor_bg: c(0x0f1319),
-            sidebar_bg: c(0x131922),
-            chrome_bg: c(0x171d27),
+            editor_bg: c(0x0f141b),
+            sidebar_bg: c(0x151b24),
+            chrome_bg: c(0x151b24),
             border: c_a(0xffffff, 0.07),
             text: c(0xe6eaf0),
             // Phase 1 修复：旧 `#8a8f98` 在 chrome（4.42）与 overlay（4.08）
@@ -258,11 +258,11 @@ impl FlintEditColors {
             text_muted: c(0xa7b0bd),
             text_secondary: c(0xcbd3de),
             selection_bg: c(0x1e3852),
-            surface_rail: c(0x0b0f15),
+            surface_rail: c(0x151b24),
             rail_fg: c(0xffffff),
             rail_fg_muted: c(0xcbd5e1),
-            rail_hover_bg: c(0x171e28),
-            rail_active_bg: c(0x2563eb),
+            rail_hover_bg: c(0x232b36),
+            rail_active_bg: c(0x1e3852),
             surface_overlay: c(0x1c232e),
             surface_card: c(0x212a36),
             surface_input: c(0x1a212c),
@@ -286,7 +286,7 @@ impl FlintEditColors {
             diff_filler_bg: c(0x151b24),
             diff_hunk_bg: c(0x232b36),
             editor_active_line: c(0x161c26),
-            gutter_bg: c(0x0f1319),
+            gutter_bg: c(0x0f141b),
             // 行号色与 `text_muted` 同值：旧 `#6b6f78` 在编辑器上仅 3.23，
             // 远低于 AA；行号是小字号文本，同样按 4.5:1 要求。
             gutter_text: c(0xa7b0bd),
@@ -348,27 +348,27 @@ impl FlintEditColors {
     pub const fn light() -> Self {
         Self {
             editor_bg: c(0xffffff),
-            sidebar_bg: c(0xf4f6f8),
-            chrome_bg: c(0xeef1f5),
-            border: c_a(0x000000, 0.08),
-            text: c(0x1e2430),
-            text_muted: c(0x59636f),
-            text_secondary: c(0x3a424e),
+            sidebar_bg: c(0xf4f6f9),
+            chrome_bg: c(0xf4f6f9),
+            border: c(0xe2e6ec),
+            text: c(0x1f2328),
+            text_muted: c(0x5e6774),
+            text_secondary: c(0x5e6774),
             selection_bg: c(0xd8e6f8),
-            // 浅色 NavRail 是高对比深炭灰锚点轨：收束左边界，
-            // 前景走 rail_* 浅色 token（见字段注释）。
-            surface_rail: c(0x1e2430),
-            rail_fg: c(0xffffff),
-            rail_fg_muted: c(0xcbd5e1),
-            rail_hover_bg: c(0x2a3342),
-            rail_active_bg: c(0x2563eb),
+            // 浅色 NavRail 与 chrome/sidebar 统一为 #f4f6f9 浅灰，
+            // 使用深色前景与左侧 #2f66d0 激活指示条保证高可读性。
+            surface_rail: c(0xf4f6f9),
+            rail_fg: c(0x1f2328),
+            rail_fg_muted: c(0x5e6774),
+            rail_hover_bg: c(0xe7ebf0),
+            rail_active_bg: c(0xd8e6f8),
             surface_overlay: c(0xffffff),
             surface_card: c(0xeef1f5),
             surface_input: c(0xffffff),
             surface_hover: c(0xe7ebf0),
             surface_active: c(0xdbe1e9),
-            border_subtle: c_a(0x000000, 0.08),
-            border_hairline: c_a(0x000000, 0.055),
+            border_subtle: c(0xe2e6ec),
+            border_hairline: c(0xe2e6ec),
             border_strong: c_a(0x000000, 0.20),
             backdrop: c_a(0x0f172a, 0.28),
             shadow: c_a(0x232a34, 0.16),
@@ -1140,14 +1140,14 @@ pub fn status_glyph(kind: UiFileStatus) -> &'static str {
 /// `#575e68` 在 RFC 与源仓中均未定义，是 Phase 4 的定稿选择（见
 /// [`FlintEditColors::light`] 的注释与下方 `wcag_aa_light_*` 测试），
 /// 不再是占位值。
-pub const SURFACE_EDITOR_DARK: &str = "#0f1319";
+pub const SURFACE_EDITOR_DARK: &str = "#0f141b";
 pub const SURFACE_EDITOR_LIGHT: &str = "#ffffff";
-pub const SURFACE_RAIL_DARK: &str = "#0b0f15";
-pub const SURFACE_RAIL_LIGHT: &str = "#1e2430";
-pub const SURFACE_PANEL_DARK: &str = "#131922";
-pub const SURFACE_PANEL_LIGHT: &str = "#f4f6f8";
-pub const SURFACE_CHROME_DARK: &str = "#171d27";
-pub const SURFACE_CHROME_LIGHT: &str = "#eef1f5";
+pub const SURFACE_RAIL_DARK: &str = "#151b24";
+pub const SURFACE_RAIL_LIGHT: &str = "#f4f6f9";
+pub const SURFACE_PANEL_DARK: &str = "#151b24";
+pub const SURFACE_PANEL_LIGHT: &str = "#f4f6f9";
+pub const SURFACE_CHROME_DARK: &str = "#151b24";
+pub const SURFACE_CHROME_LIGHT: &str = "#f4f6f9";
 pub const SURFACE_OVERLAY_DARK: &str = "#1c232e";
 pub const SURFACE_OVERLAY_LIGHT: &str = "#ffffff";
 pub const SURFACE_CARD_DARK: &str = "#212a36";
@@ -1290,11 +1290,11 @@ mod tests {
     fn darcula_matches_expected_backgrounds() {
         let palette = FlintEditColors::darcula();
         // RFC §4.2：编辑器最暗、顶栏最亮（Phase 0 是倒置的）。
-        assert_eq!(palette.editor_bg, c(0x0f1319));
-        assert_eq!(palette.sidebar_bg, c(0x131922));
-        assert_eq!(palette.chrome_bg, c(0x171d27));
+        assert_eq!(palette.editor_bg, c(0x0f141b));
+        assert_eq!(palette.sidebar_bg, c(0x151b24));
+        assert_eq!(palette.chrome_bg, c(0x151b24));
         assert_eq!(palette.selection_bg, c(0x1e3852));
-        assert_eq!(palette.surface_rail, c(0x0b0f15));
+        assert_eq!(palette.surface_rail, c(0x151b24));
         assert_eq!(palette.surface_overlay, c(0x1c232e));
         assert_eq!(palette.surface_input, c(0x1a212c));
         assert_eq!(palette.surface_hover, c(0x232b36));
@@ -1438,6 +1438,7 @@ mod tests {
     fn rfc_surfaces_light() -> Vec<(&'static str, &'static str)> {
         vec![
             ("surface_editor", SURFACE_EDITOR_LIGHT),
+            ("surface_rail", SURFACE_RAIL_LIGHT),
             ("surface_panel", SURFACE_PANEL_LIGHT),
             ("surface_chrome", SURFACE_CHROME_LIGHT),
             ("surface_overlay", SURFACE_OVERLAY_LIGHT),
@@ -1493,9 +1494,9 @@ mod tests {
         assert!(failures.is_empty(), "WCAG AA 未达标的组合：{failures:?}");
 
         // 具体数值断言（迁移时用同一算法实算，容差 ±0.05）：
-        assert!((contrast_ratio(VCS_MODIFIED_DARK, SURFACE_EDITOR_DARK) - 9.19).abs() < 0.05);
-        assert!((contrast_ratio(VCS_ADDED_DARK, SURFACE_EDITOR_DARK) - 9.54).abs() < 0.05);
-        assert!((contrast_ratio(VCS_CONFLICT_DARK, SURFACE_EDITOR_DARK) - 8.46).abs() < 0.05);
+        assert!((contrast_ratio(VCS_MODIFIED_DARK, SURFACE_EDITOR_DARK) - 9.12).abs() < 0.05);
+        assert!((contrast_ratio(VCS_ADDED_DARK, SURFACE_EDITOR_DARK) - 9.47).abs() < 0.05);
+        assert!((contrast_ratio(VCS_CONFLICT_DARK, SURFACE_EDITOR_DARK) - 8.40).abs() < 0.05);
         assert!((contrast_ratio(VCS_DELETED_DARK, SURFACE_OVERLAY_DARK) - 7.08).abs() < 0.05);
         assert!((contrast_ratio(VCS_MODIFIED_LIGHT, SURFACE_EDITOR_LIGHT) - 6.75).abs() < 0.05);
         assert!((contrast_ratio(VCS_CONFLICT_LIGHT, SURFACE_EDITOR_LIGHT) - 6.56).abs() < 0.05);
@@ -1521,7 +1522,7 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "WCAG AA 未达标的组合：{failures:?}");
-        assert!((contrast_ratio("#e6eaf0", SURFACE_EDITOR_DARK) - 15.43).abs() < 0.05);
+        assert!((contrast_ratio("#e6eaf0", SURFACE_EDITOR_DARK) - 15.31).abs() < 0.05);
         assert!((contrast_ratio("#e6eaf0", SURFACE_OVERLAY_DARK) - 13.08).abs() < 0.05);
         assert!((contrast_ratio("#ffffff", SURFACE_OVERLAY_DARK) - 15.80).abs() < 0.05);
     }
@@ -1546,7 +1547,7 @@ mod tests {
         assert!((contrast_ratio("#a7b0bd", SURFACE_OVERLAY_DARK) - 7.21).abs() < 0.05);
         // 分组卡片底次要文字 6.62。
         assert!((contrast_ratio("#a7b0bd", SURFACE_CARD_DARK) - 6.62).abs() < 0.05);
-        assert!((contrast_ratio("#a7b0bd", SURFACE_EDITOR_DARK) - 8.50).abs() < 0.05);
+        assert!((contrast_ratio("#a7b0bd", SURFACE_EDITOR_DARK) - 8.44).abs() < 0.05);
     }
 
     /// text_secondary（非激活 Tab、状态栏面包屑）在深浅全部表面
@@ -1562,13 +1563,13 @@ mod tests {
         }
         for surface in rfc_surfaces_light() {
             assert!(
-                contrast_ratio("#3a424e", surface.1) >= 4.5,
+                contrast_ratio("#5e6774", surface.1) >= 4.5,
                 "light text_secondary 在 {} 上低于 AA",
                 surface.0
             );
         }
         assert_eq!(FlintEditColors::darcula().text_secondary, c(0xcbd3de));
-        assert_eq!(FlintEditColors::light().text_secondary, c(0x3a424e));
+        assert_eq!(FlintEditColors::light().text_secondary, c(0x5e6774));
     }
 
     /// Phase 1 退出标准：全仓零旧倒置色值。
@@ -1605,7 +1606,10 @@ mod tests {
     #[test]
     fn palette_fields_match_rfc_token_constants() {
         let dark = FlintEditColors::darcula();
-        assert_eq!(dark.surface_rail, c(0x0b0f15));
+        assert_eq!(dark.editor_bg, c(0x0f141b));
+        assert_eq!(dark.sidebar_bg, c(0x151b24));
+        assert_eq!(dark.chrome_bg, c(0x151b24));
+        assert_eq!(dark.surface_rail, c(0x151b24));
         assert_eq!(dark.surface_overlay, c(0x1c232e));
         assert_eq!(dark.surface_card, c(0x212a36));
         assert_eq!(dark.surface_input, c(0x1a212c));
@@ -1619,9 +1623,12 @@ mod tests {
 
         let light = FlintEditColors::light();
         assert_eq!(light.editor_bg, c(0xffffff));
-        assert_eq!(light.sidebar_bg, c(0xf4f6f8));
-        assert_eq!(light.chrome_bg, c(0xeef1f5));
-        assert_eq!(light.surface_rail, c(0x1e2430));
+        assert_eq!(light.sidebar_bg, c(0xf4f6f9));
+        assert_eq!(light.chrome_bg, c(0xf4f6f9));
+        assert_eq!(light.surface_rail, c(0xf4f6f9));
+        assert_eq!(light.border, c(0xe2e6ec));
+        assert_eq!(light.text, c(0x1f2328));
+        assert_eq!(light.text_muted, c(0x5e6774));
         assert_eq!(light.surface_overlay, c(0xffffff));
         assert_eq!(light.surface_card, c(0xeef1f5));
         assert_eq!(light.surface_input, c(0xffffff));
@@ -1643,28 +1650,28 @@ mod tests {
     fn wcag_aa_light_text_on_all_light_surfaces() {
         for surface in rfc_surfaces_light() {
             assert!(
-                contrast_ratio("#1e2430", surface.1) >= 4.5,
-                "Light 正文 #1e2430 在 {}（{}）上低于 AA",
+                contrast_ratio("#1f2328", surface.1) >= 4.5,
+                "Light 正文 #1f2328 在 {}（{}）上低于 AA",
                 surface.0,
                 surface.1
             );
             assert!(
-                contrast_ratio("#59636f", surface.1) >= 4.5,
-                "Light 次要文字 #59636f 在 {}（{}）上低于 AA",
+                contrast_ratio("#5e6774", surface.1) >= 4.5,
+                "Light 次要文字 #5e6774 在 {}（{}）上低于 AA",
                 surface.0,
                 surface.1
             );
         }
-        assert!((contrast_ratio("#1e2430", SURFACE_CARD_LIGHT) - 13.73).abs() < 0.05);
-        assert!((contrast_ratio("#59636f", SURFACE_CARD_LIGHT) - 5.39).abs() < 0.05);
-        // 分组卡片浅灰底上次要文字 5.39、正文 13.73。
-        assert!((contrast_ratio("#59636f", SURFACE_SELECTED_LIGHT) - 4.83).abs() < 0.05);
-        assert!((contrast_ratio("#1e2430", SURFACE_SELECTED_LIGHT) - 12.29).abs() < 0.05);
-        // 正文在 Diff / Merge 底色上同样 ≥ 4.5:1（最小为合并对方底色上的 13.34）。
+        assert!((contrast_ratio("#1f2328", SURFACE_CARD_LIGHT) - 13.94).abs() < 0.05);
+        assert!((contrast_ratio("#5e6774", SURFACE_CARD_LIGHT) - 5.05).abs() < 0.05);
+        // 分组卡片浅灰底上次要文字 5.05、正文 13.94。
+        assert!((contrast_ratio("#5e6774", SURFACE_SELECTED_LIGHT) - 4.52).abs() < 0.05);
+        assert!((contrast_ratio("#1f2328", SURFACE_SELECTED_LIGHT) - 12.48).abs() < 0.05);
+        // 正文在 Diff / Merge 底色上同样 ≥ 4.5:1。
         for bg in ["#e2f0e4", "#fbe4e1", "#e7ebf0", "#dbeafe"] {
             assert!(
-                contrast_ratio("#1e2430", bg) >= 4.5,
-                "Light 正文 #1e2430 在 Diff/Merge 底色 {bg} 上低于 AA"
+                contrast_ratio("#1f2328", bg) >= 4.5,
+                "Light 正文 #1f2328 在 Diff/Merge 底色 {bg} 上低于 AA"
             );
         }
     }
@@ -1674,35 +1681,42 @@ mod tests {
     /// 不得回落正文色。
     #[test]
     fn wcag_aa_rail_foreground_and_selection() {
-        for (theme, rail_bgs) in [
-            ("dark", ["#0b0f15", "#171e28"]),
-            ("light", ["#1e2430", "#2a3342"]),
-        ] {
-            for bg in rail_bgs {
-                assert!(
-                    contrast_ratio("#ffffff", bg) >= 4.5,
-                    "{theme} rail_fg 在 {bg} 上低于 AA"
-                );
-                assert!(
-                    contrast_ratio("#cbd5e1", bg) >= 4.5,
-                    "{theme} rail_fg_muted 在 {bg} 上低于 AA"
-                );
-            }
+        for bg in ["#151b24", "#232b36", "#1e3852"] {
+            assert!(
+                contrast_ratio("#ffffff", bg) >= 4.5,
+                "dark rail_fg 在 {bg} 上低于 AA"
+            );
         }
-        // 激活蓝胶囊上白图标过 AA。
-        assert!(contrast_ratio("#ffffff", "#2563eb") >= 4.5);
+        for bg in ["#151b24", "#232b36"] {
+            assert!(
+                contrast_ratio("#cbd5e1", bg) >= 4.5,
+                "dark rail_fg_muted 在 {bg} 上低于 AA"
+            );
+        }
+        for bg in ["#f4f6f9", "#e7ebf0", "#d8e6f8"] {
+            assert!(
+                contrast_ratio("#1f2328", bg) >= 4.5,
+                "light rail_fg 在 {bg} 上低于 AA"
+            );
+        }
+        for bg in ["#f4f6f9", "#e7ebf0"] {
+            assert!(
+                contrast_ratio("#5e6774", bg) >= 4.5,
+                "light rail_fg_muted 在 {bg} 上低于 AA"
+            );
+        }
         assert!(contrast_ratio("#e6eaf0", SURFACE_SELECTED_DARK) >= 4.5);
         assert!(contrast_ratio("#a7b0bd", SURFACE_SELECTED_DARK) >= 4.5);
-        assert!(contrast_ratio("#1e2430", SURFACE_SELECTED_LIGHT) >= 4.5);
-        assert!(contrast_ratio("#59636f", SURFACE_SELECTED_LIGHT) >= 4.5);
-        // 深色轨为最暗基准层；浅色轨远暗于侧栏（锚点语义）。
+        assert!(contrast_ratio("#1f2328", SURFACE_SELECTED_LIGHT) >= 4.5);
+        assert!(contrast_ratio("#5e6774", SURFACE_SELECTED_LIGHT) >= 4.5);
+        // 深色编辑器最暗，统一 chrome / panel / rail 较亮；浅色编辑器最亮，chrome / panel / rail 略暗。
         assert!(
-            relative_luminance(SURFACE_RAIL_DARK) < relative_luminance(SURFACE_EDITOR_DARK),
-            "Dark NavRail 应为最暗基准层"
+            relative_luminance(SURFACE_EDITOR_DARK) < relative_luminance(SURFACE_RAIL_DARK),
+            "Dark editor 应暗于 NavRail"
         );
         assert!(
-            relative_luminance(SURFACE_RAIL_LIGHT) < relative_luminance(SURFACE_PANEL_LIGHT) / 4.0,
-            "Light NavRail 应为高对比深炭灰锚点"
+            relative_luminance(SURFACE_RAIL_LIGHT) < relative_luminance(SURFACE_EDITOR_LIGHT),
+            "Light NavRail 应暗于白色编辑器"
         );
     }
 
@@ -1755,7 +1769,7 @@ mod tests {
                 "light danger #a93140 在 {bg} 上低于 AA"
             );
         }
-        assert!(contrast_ratio("#1e2430", "#fde8ea") >= 4.5);
+        assert!(contrast_ratio("#1f2328", "#fde8ea") >= 4.5);
     }
 
     #[test]
@@ -1858,24 +1872,34 @@ mod tests {
         let chrome_dark = relative_luminance(SURFACE_CHROME_DARK);
         let rail_dark = relative_luminance(SURFACE_RAIL_DARK);
         assert!(editor_dark < panel_dark, "Dark 下 editor 应比 panel 更暗");
-        assert!(panel_dark < chrome_dark, "Dark 下 panel 应比 chrome 更暗");
-        let dark_set = [editor_dark, panel_dark, chrome_dark, rail_dark];
-        for i in 0..dark_set.len() {
-            for j in (i + 1)..dark_set.len() {
-                assert_ne!(dark_set[i], dark_set[j], "Dark 表面亮度不应重合");
-            }
-        }
+        assert_eq!(
+            panel_dark, chrome_dark,
+            "Dark 下 panel 与 chrome 统一为 #151b24"
+        );
+        assert_eq!(
+            panel_dark, rail_dark,
+            "Dark 下 panel 与 rail 统一为 #151b24"
+        );
+        assert!(
+            chrome_dark < relative_luminance(SURFACE_OVERLAY_DARK),
+            "Dark 下 overlay 应比 chrome 更亮"
+        );
 
         let editor_light = relative_luminance(SURFACE_EDITOR_LIGHT);
         let panel_light = relative_luminance(SURFACE_PANEL_LIGHT);
         let chrome_light = relative_luminance(SURFACE_CHROME_LIGHT);
+        let rail_light = relative_luminance(SURFACE_RAIL_LIGHT);
         assert!(
             editor_light > panel_light,
             "Light 下 editor 应比 panel 更亮"
         );
-        assert!(
-            panel_light > chrome_light,
-            "Light 下 panel 应比 chrome 更亮"
+        assert_eq!(
+            panel_light, chrome_light,
+            "Light 下 panel 与 chrome 统一为 #f4f6f9"
+        );
+        assert_eq!(
+            panel_light, rail_light,
+            "Light 下 panel 与 rail 统一为 #f4f6f9"
         );
 
         // 分组卡片档位：Dark 比浮层亮一档、仍暗于悬停底；Light 为
