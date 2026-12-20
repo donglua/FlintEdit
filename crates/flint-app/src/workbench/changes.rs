@@ -1684,6 +1684,7 @@ impl Render for ChangesPanel {
                     .items_center()
                     .mx_1()
                     .h(px(26.))
+                    .overflow_hidden()
                     .pl(indent)
                     .pr_2()
                     .gap_1()
@@ -1737,6 +1738,7 @@ impl Render for ChangesPanel {
                                 side.label(),
                                 row_idx
                             ))))
+                            .flex_shrink_0()
                             .cursor_pointer()
                             .child(checkbox_box(side == ChangeSide::Staged, &colors))
                             .on_click(cx.listener(move |_, _, _, cx| {
@@ -1831,6 +1833,7 @@ impl Render for ChangesPanel {
                 line = line.child(
                     div()
                         .w(px(10.))
+                        .flex_shrink_0()
                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(status_color)
                         .child(SharedString::from(glyph)),
