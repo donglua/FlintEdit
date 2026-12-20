@@ -3,6 +3,7 @@
 pub mod actions;
 pub mod align;
 pub mod blame;
+pub mod compare;
 pub mod diff;
 pub mod history;
 pub mod merge;
@@ -22,6 +23,10 @@ pub use align::{
     align_file_diff, inline_spans, AlignedDiffRow, AlignedRowKind, AlignedSideCell, InlineSpan,
 };
 pub use blame::{parse_blame_porcelain, BlameLine};
+pub use compare::{
+    classify_file_diff, parse_ahead_behind, summarize_compare_diffs, validate_ref_name,
+    BranchCompareFile, BranchCompareSummary, CompareFileStatus,
+};
 pub use diff::{parse_unified_diff, DiffHunk, DiffLine, DiffLineKind, FileDiff};
 pub use history::{assign_lanes, parse_log_output, GraphEdge, GraphRow, HistoryPage, RawCommit};
 pub use merge::{build_merge_regions, ConflictResolution, MergeFile, MergeRegion, MergeRegionKind};
