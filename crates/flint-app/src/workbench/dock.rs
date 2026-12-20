@@ -4646,6 +4646,19 @@ const TOP_BAR_TOGGLE_WIDTH_PX: f32 = 28.;
 const TOP_BAR_GAP_PX: f32 = 8.;
 
 /// 计算 `#project-menu-anchor` 的左偏移，使其左边缘精确对齐 `#project-switcher`。
+/// 顶栏 pill 单行文本容器：显式锁定 `line_height` 并保留省略截断块级语义，
+/// 避免中英混排时回退字体默认行高撑偏行盒。
+fn top_bar_pill_label(label: impl Into<SharedString>, font_size: f32) -> Div {
+    div()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_size(px(font_size))
+        .line_height(px(theme::ui_single_line_height(font_size)))
+        .child(label.into())
+}
+
 fn project_menu_left(is_macos: bool, is_fullscreen: bool) -> f32 {
     let base = if is_macos && !is_fullscreen {
         MACOS_TRAFFIC_LIGHT_RESERVE_PX
@@ -5159,7 +5172,7 @@ impl Render for Workbench {
                     .flex_row()
                     .items_center()
                     .gap_1()
-                    .h(px(26.))
+                    .h(px(theme::TOP_BAR_PILL_HEIGHT))
                     .px_2p5()
                     .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                     .border_1()
@@ -5178,7 +5191,6 @@ impl Render for Workbench {
                         s.bg(colors.surface_hover)
                             .border_color(colors.border_strong)
                     })
-                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colors.text)
                     .child(icon(if project_name.is_empty() {
@@ -5187,13 +5199,11 @@ impl Render for Workbench {
                         FlintIconName::FolderGit2
                     }))
                     .child(
-                        div()
-                            .max_w(px(220.))
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(SharedString::from(project_switcher_label(&project_name))),
+                        top_bar_pill_label(
+                            project_switcher_label(&project_name),
+                            theme::ui_font_size(),
+                        )
+                        .max_w(px(220.)),
                     )
                     .child(icon(FlintIconName::ChevronDown))
                     // 拦 mouse_down 冒泡：根节点的点外关闭不能在
@@ -5218,7 +5228,7 @@ impl Render for Workbench {
                         .flex_row()
                         .items_center()
                         .gap_1()
-                        .h(px(26.))
+                        .h(px(theme::TOP_BAR_PILL_HEIGHT))
                         .px_3()
                         .rounded_full()
                         .border_1()
@@ -5229,18 +5239,9 @@ impl Render for Workbench {
                             s.bg(colors.surface_active)
                                 .border_color(colors.border_strong)
                         })
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                         .text_color(colors.text)
                         .child(icon(FlintIconName::GitBranch))
-                        .child(
-                            div()
-                                .max_w(px(200.))
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(SharedString::from(label)),
-                        )
+                        .child(top_bar_pill_label(label, theme::ui_font_size_xs()).max_w(px(200.)))
                         .child(icon(FlintIconName::ChevronDown))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.open_branch_popover(window, cx);
@@ -5299,7 +5300,7 @@ impl Render for Workbench {
                     .w(px(420.))
                     .min_w(px(180.))
                     .flex_shrink_1()
-                    .h(px(26.))
+                    .h(px(theme::TOP_BAR_PILL_HEIGHT))
                     .px_3()
                     .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                     .cursor_pointer()
@@ -5307,21 +5308,18 @@ impl Render for Workbench {
                     .border_1()
                     .border_color(colors.border_subtle)
                     .hover(|style| style.border_color(colors.border_strong))
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(colors.text_muted)
                     .child(icon(FlintIconName::Search))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .overflow_hidden()
-                            .child(SharedString::from(format!(
+                        top_bar_pill_label(
+                            format!(
                                 "{} ({})",
                                 i18n::tr("Search files...", "搜索文件...",),
                                 crate::platform::shortcut_label(false, false, "P"),
-                            ))),
+                            ),
+                            theme::ui_font_size_xs(),
+                        )
+                        .flex_1(),
                     )
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_quick_open(window, cx);
