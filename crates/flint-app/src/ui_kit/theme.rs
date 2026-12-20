@@ -695,6 +695,16 @@ pub fn editor_line_height() -> f32 {
     (font_sizes().1 * 1.5).round().max(20.)
 }
 
+/// 顶栏胶囊（`#project-switcher` / `#branch-pill` / `#top-command-box`）统一外高度（逻辑像素，含上下各 1px 边框）。
+pub const TOP_BAR_PILL_HEIGHT: f32 = 26.;
+
+/// 单行 UI 控件文字行高：字号 ×1.25 四舍五入（下限为字号本身）。
+/// 显式锁定行盒高度，减少中文系统回退字体（如 PingFang / Noto Sans CJK）
+/// 与拉丁字体默认行高比例不一致造成的垂直偏移。
+pub fn ui_single_line_height(font_size: f32) -> f32 {
+    (font_size * 1.25).round().max(font_size)
+}
+
 /// 写字号（调用方负责夹取到合法范围，见 `workbench::settings` 的常量）。
 pub fn set_font_sizes(ui_px: f32, mono_px: f32) {
     UI_FONT_SIZE_BITS.store(ui_px.to_bits(), std::sync::atomic::Ordering::Relaxed);
@@ -1859,6 +1869,23 @@ mod tests {
         assert_eq!(ui_font_size_md(), 14.0);
         assert_eq!(editor_font_size_sm(), 12.0);
         assert_eq!(editor_line_height(), 20.0);
+    }
+
+    #[test]
+    fn single_line_height_scales_cleanly_for_pills() {
+        let inner_pill_h = TOP_BAR_PILL_HEIGHT - 2.0; // 上下各 1px 边框
+        assert_eq!(TOP_BAR_PILL_HEIGHT, 26.0);
+        assert_eq!(ui_single_line_height(11.0), 14.0);
+        assert_eq!(ui_single_line_height(13.0), 16.0);
+        assert_eq!(ui_single_line_height(18.0), 23.0);
+        for size in [9.0_f32, 11.0, 13.0, 16.0, 18.0] {
+            let lh = ui_single_line_height(size);
+            assert!(lh >= size, "line_height {lh} should be >= font_size {size}");
+            assert!(
+                lh <= inner_pill_h,
+                "line_height {lh} for {size}px should fit inside {inner_pill_h}px inner pill box"
+            );
+        }
     }
 
     /// 移植自 TS `orders surfaces by depth so panels separate without borders`。
