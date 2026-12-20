@@ -7,6 +7,7 @@
 //! - 只做数据与算法，不做调度。所有 Git 调用默认阻塞，上层必须放到后台线程池。
 
 pub mod ai;
+pub mod ai_review;
 pub mod archive;
 pub mod binary;
 pub mod error;
