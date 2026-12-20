@@ -7,11 +7,11 @@
 - **Diff 横向滚动**：Unified 与 Side-by-Side 视图支持横向滚动
   查看长行，行号 / 复选框 / 前缀列固定，Side-by-Side 两侧
   同步横滚，分隔比例可拖拽。
-- **分支对比核心 API**：只读三点（merge-base）分支对比，
-  返回 ahead / behind 计数与文件状态分类；UI 入口后续接入。
-- **AI Review 核心**：Diff 降噪过滤（跳过二进制、lockfile 与
+- **分支对比**：只读三点（merge-base）分支对比，
+  返回 ahead / behind 计数与文件状态分类；顶栏入口打开只读对比弹窗，点击文件只读查看 Diff。
+- **AI Review**：Diff 降噪过滤（跳过二进制、lockfile 与
   生成产物）、确定性体积上限、结构化 Prompt 与容错解析；
-  分阶段设计计划见 `docs/ai-review-plan.md`，UI 后续接入。
+  Changes 面板 Review 按钮优先审查已暂存变更、无暂存时回退未暂存，异步可取消，结构化发现弹窗点击跳转 Diff，不阻断 Commit。
 - **同步计数样式可配置**：Settings → Git 新增同步计数样式
   （箭头 ↑↓ / 数字 / 不显示），顶栏分支胶囊与 Pull / Push
   按钮计数共用，变更即时生效。
