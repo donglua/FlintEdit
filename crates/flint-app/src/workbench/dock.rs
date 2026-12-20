@@ -23,6 +23,9 @@ use crate::views::{
     DiffEvent, EditableDiff, GitGraphEvent, GitGraphView, MergeView, MergeViewEvent,
 };
 use crate::window_manager::ExitFlush;
+use crate::workbench::ai_review_modal::{
+    choose_review_scope, AiReviewModal, AiReviewModalEvent, ReviewScope,
+};
 use crate::workbench::bottom_bar::BottomBar;
 use crate::workbench::branch_compare::{BranchCompareDialog, BranchCompareEvent};
 use crate::workbench::branch_popover::{BranchPopover as BranchPopoverDialog, BranchPopoverEvent};
@@ -104,6 +107,7 @@ enum OverlayKind {
     QuickOpen,
     CommandPalette,
     Branch,
+    AiReview,
     BranchCompare,
     Tag,
     Push,
@@ -166,6 +170,9 @@ pub struct Workbench {
     pub branch_popover: Option<Entity<BranchPopoverDialog>>,
     /// 文件操作弹窗（文件树右键新建 / 重命名）。惰性构造，同上。
     pub file_ops_dialog: Option<Entity<FileOpsDialog>>,
+    pub ai_review_modal: Option<Entity<AiReviewModal>>,
+    ai_review_generation: u64,
+    ai_review_cancel: Option<Arc<AtomicBool>>,
     pub branch_compare: Option<Entity<BranchCompareDialog>>,
     pub tag_dialog: Option<Entity<TagDialogModal>>,
     pub push_dialog: Option<Entity<PushDialogModal>>,
@@ -385,6 +392,9 @@ impl Workbench {
             // eager 模式下也没有理由为它们付首帧代价。
             branch_popover: None,
             file_ops_dialog: None,
+            ai_review_modal: None,
+            ai_review_generation: 0,
+            ai_review_cancel: None,
             branch_compare: None,
             tag_dialog: None,
             push_dialog: None,
@@ -935,6 +945,9 @@ impl Workbench {
                     }
                     ChangesEvent::OpenAiSettings => {
                         this.open_ai_settings(window, cx);
+                    }
+                    ChangesEvent::StartAiReview => {
+                        this.start_ai_review(window, cx);
                     }
                 }
             },
@@ -2252,6 +2265,9 @@ impl Workbench {
         if let Some(entity) = &self.file_ops_dialog {
             notify(entity, cx);
         }
+        if let Some(entity) = &self.ai_review_modal {
+            notify(entity, cx);
+        }
         if let Some(entity) = &self.branch_compare {
             notify(entity, cx);
         }
@@ -2487,6 +2503,7 @@ impl Workbench {
         close!(OverlayKind::QuickOpen, quick_open);
         close!(OverlayKind::CommandPalette, command_palette);
         close!(OverlayKind::Branch, branch_popover);
+        close!(OverlayKind::AiReview, ai_review_modal);
         close!(OverlayKind::BranchCompare, branch_compare);
         close!(OverlayKind::Tag, tag_dialog);
         close!(OverlayKind::Push, push_dialog);
@@ -2531,6 +2548,7 @@ impl Workbench {
             return true;
         }
         dismiss!(find_in_files);
+        dismiss!(ai_review_modal);
         dismiss!(branch_compare);
         dismiss!(file_ops_dialog);
         dismiss!(settings_modal);
@@ -3485,14 +3503,261 @@ impl Workbench {
     }
 
     /// 打开标签弹窗。与分支弹窗同构：先显缓存再异步刷新。
+    fn ensure_ai_review_modal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<AiReviewModal> {
+        if let Some(existing) = &self.ai_review_modal {
+            return existing.clone();
+        }
+        let modal = cx.new(|cx| AiReviewModal::with_window(window, cx));
+        cx.subscribe_in(
+            &modal,
+            window,
+            |this, _, event: &AiReviewModalEvent, window, cx| {
+                match event {
+                    AiReviewModalEvent::Cancel => {
+                        if let Some(cancel) = &this.ai_review_cancel {
+                            cancel.store(true, Ordering::SeqCst);
+                        }
+                    }
+                    AiReviewModalEvent::OpenFinding {
+                        file,
+                        line: _,
+                        staged,
+                    } => {
+                        let store_entity = this.repo_store.clone();
+                        let path = file.clone();
+                        let handle = store_entity.update(cx, |s, _| {
+                            s.diff_scope = if *staged {
+                                crate::state::DiffScope::Staged
+                            } else {
+                                crate::state::DiffScope::Unstaged
+                            };
+                            StoreHandle::from_store(s)
+                        });
+                        store_entity.update(cx, |_, cx| {
+                            handle.refresh_diff(path, cx);
+                        });
+                        this.tab_host.update(cx, |host, cx| {
+                            host.show_diff(cx);
+                        });
+                        this.show_editor(window, cx);
+                    }
+                    AiReviewModalEvent::Dismiss => {}
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+        self.ai_review_modal = Some(modal.clone());
+        modal
+    }
+
+    fn start_ai_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = AppSettings::load();
+        let active_id = self.changes_panel.read(cx).ai_active_profile_id();
+        let profile = active_id
+            .and_then(|id| settings.ai.profiles.iter().find(|p| p.id == id).cloned())
+            .or_else(|| settings.ai.default_profile().cloned());
+        let Some(profile) = profile else {
+            self.open_ai_settings(window, cx);
+            return;
+        };
+
+        let (scope, repo, recent_titles) = {
+            let store = self.repo_store.read(cx);
+            let (staged, unstaged) = store.grouped();
+            let scope = choose_review_scope(!staged.is_empty(), !unstaged.is_empty());
+            let titles = store
+                .commit_message_history
+                .iter()
+                .filter_map(|m| m.lines().next().map(str::to_string))
+                .collect::<Vec<_>>();
+            (scope, store.repo().cloned(), titles)
+        };
+
+        self.close_overlays_except(OverlayKind::AiReview, window, cx);
+        let modal = self.ensure_ai_review_modal(window, cx);
+        let Some(repo) = repo else {
+            modal.update(cx, |m, cx| {
+                m.show_error(
+                    None,
+                    i18n::tr("No repository is open", "未打开仓库").to_string(),
+                    window,
+                    cx,
+                );
+            });
+            return;
+        };
+        let Some(scope) = scope else {
+            modal.update(cx, |m, cx| {
+                m.show_error(
+                    None,
+                    i18n::tr(
+                        "No staged or unstaged changes to review",
+                        "没有可审查的已暂存或未暂存改动",
+                    )
+                    .to_string(),
+                    window,
+                    cx,
+                );
+            });
+            return;
+        };
+
+        if let Some(old_cancel) = &self.ai_review_cancel {
+            old_cancel.store(true, Ordering::SeqCst);
+        }
+        self.ai_review_generation += 1;
+        let gen = self.ai_review_generation;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.ai_review_cancel = Some(cancel.clone());
+        let profile_name = profile.name.clone();
+        modal.update(cx, |m, cx| {
+            m.show_loading(scope.clone(), profile_name, window, cx);
+        });
+
+        enum ReviewOutcome {
+            Done {
+                prepared: flint_core::ai_review::PreparedReviewDiff,
+                result: flint_core::ai_review::ReviewResult,
+            },
+            Cancelled,
+            Failed(String),
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel::<ReviewOutcome>();
+        let ai_settings = settings.ai.clone();
+        let scope_bg = scope.clone();
+        std::thread::spawn(move || {
+            let diff_res = match &scope_bg {
+                ReviewScope::Staged => repo.staged_diff(),
+                ReviewScope::Unstaged => repo.unstaged_diff(),
+                ReviewScope::BranchCompare { base, head } => {
+                    repo.compare_branches(base, head)
+                        .map(|s| flint_core::git::repo::StagedDiff {
+                            raw: String::new(),
+                            files: s.files.into_iter().map(|f| f.diff).collect(),
+                        })
+                }
+            };
+            let raw_diff = match diff_res {
+                Ok(d) => d.raw,
+                Err(e) => {
+                    let _ = tx.send(ReviewOutcome::Failed(if i18n::is_zh() {
+                        format!("读取 diff 失败：{e}")
+                    } else {
+                        format!("Failed to read diff: {e}")
+                    }));
+                    return;
+                }
+            };
+            let prepared = flint_core::ai_review::prepare_review_diff(
+                &raw_diff,
+                flint_core::ai_review::DEFAULT_REVIEW_MAX_CHARS,
+            );
+            if prepared.is_empty() {
+                let _ = tx.send(ReviewOutcome::Failed(
+                    i18n::tr(
+                        "No reviewable code changes (only binary/noise files)",
+                        "没有可审查的代码改动（均为二进制或噪声文件）",
+                    )
+                    .to_string(),
+                ));
+                return;
+            }
+            if cancel.load(Ordering::SeqCst) {
+                let _ = tx.send(ReviewOutcome::Cancelled);
+                return;
+            }
+            let (system, user) =
+                flint_core::ai_review::build_review_prompt(&ai_settings, &prepared, &recent_titles);
+            let api_key = profile
+                .key_ref
+                .as_deref()
+                .and_then(|r| crate::ai::KeyVault::new().get(r));
+            match crate::ai::chat_once(&profile, api_key.as_deref(), &system, &user) {
+                Ok(raw_reply) => {
+                    if cancel.load(Ordering::SeqCst) {
+                        let _ = tx.send(ReviewOutcome::Cancelled);
+                        return;
+                    }
+                    let result = flint_core::ai_review::parse_review_response(&raw_reply);
+                    let _ = tx.send(ReviewOutcome::Done { prepared, result });
+                }
+                Err(e) => {
+                    if cancel.load(Ordering::SeqCst) {
+                        let _ = tx.send(ReviewOutcome::Cancelled);
+                    } else {
+                        let _ = tx.send(ReviewOutcome::Failed(e.message));
+                    }
+                }
+            }
+        });
+
+        let modal_weak = modal.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = loop {
+                match rx.try_recv() {
+                    Ok(res) => break Some(res),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(32))
+                            .await;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break None,
+                }
+            };
+            let _ = this.update(cx, |wb, cx| {
+                if wb.ai_review_generation != gen {
+                    return;
+                }
+                match outcome {
+                    Some(ReviewOutcome::Done { prepared, result }) => {
+                        modal_weak.update(cx, |m, cx| {
+                            m.show_result(scope.clone(), &prepared, result, cx);
+                        });
+                    }
+                    Some(ReviewOutcome::Cancelled) => {}
+                    Some(ReviewOutcome::Failed(msg)) => {
+                        modal_weak.update(cx, |m, cx| {
+                            m.state =
+                                crate::workbench::ai_review_modal::AiReviewModalState::Error {
+                                    scope: Some(scope.clone()),
+                                    message: msg,
+                                };
+                            cx.notify();
+                        });
+                    }
+                    None => {
+                        modal_weak.update(cx, |m, cx| {
+                            m.state =
+                                crate::workbench::ai_review_modal::AiReviewModalState::Error {
+                                    scope: Some(scope.clone()),
+                                    message: i18n::tr(
+                                        "AI review task interrupted",
+                                        "AI 审查任务意外中断",
+                                    )
+                                    .to_string(),
+                                };
+                            cx.notify();
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn open_branch_compare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_overlays_except(OverlayKind::BranchCompare, window, cx);
         let (repo, head, upstream, branches) = {
             let store = self.repo_store.read(cx);
             let branch_info = store.status.as_ref().map(|s| &s.branch);
-            let head = branch_info
-                .map(|b| b.head.clone())
-                .unwrap_or_default();
+            let head = branch_info.map(|b| b.head.clone()).unwrap_or_default();
             let upstream = branch_info.and_then(|b| b.upstream.clone());
             let branches = store
                 .branches
@@ -6326,6 +6591,10 @@ impl Render for Workbench {
                 .clone()
                 .filter(|m| m.read(cx).open)
                 .map(Modal::Branch),
+            self.ai_review_modal
+                .clone()
+                .filter(|m| m.read(cx).open)
+                .map(Modal::AiReview),
             self.branch_compare
                 .clone()
                 .filter(|m| m.read(cx).open)
@@ -6443,6 +6712,7 @@ impl Render for Workbench {
 /// 确认式模态窗，内容高度固定，改为窗口内垂直居中，避免显得悬在上方。
 enum Modal {
     Branch(Entity<BranchPopoverDialog>),
+    AiReview(Entity<AiReviewModal>),
     BranchCompare(Entity<BranchCompareDialog>),
     Tag(Entity<TagDialogModal>),
     Push(Entity<PushDialogModal>),
@@ -6472,6 +6742,7 @@ impl Modal {
         }
         match self {
             Modal::Branch(e) => dismiss!(e),
+            Modal::AiReview(e) => dismiss!(e),
             Modal::BranchCompare(e) => dismiss!(e),
             Modal::Tag(e) => dismiss!(e),
             Modal::Push(e) => dismiss!(e),
@@ -6491,6 +6762,7 @@ impl Modal {
                 e.clone().into_any_element(),
                 false,
             ),
+            Modal::AiReview(e) => ("ai-review-backdrop", e.clone().into_any_element(), false),
             Modal::BranchCompare(e) => (
                 "branch-compare-backdrop",
                 e.clone().into_any_element(),

@@ -566,6 +566,8 @@ pub enum ChangesEvent {
     MessageDraftChanged(String),
     /// 未配置 AI 档案时点击生成：引导到 Settings 的 AI 区。
     OpenAiSettings,
+    /// 启动 AI 代码审查（优先暂存变更，无暂存时回退未暂存变更）。
+    StartAiReview,
 }
 
 impl EventEmitter<ChangesEvent> for ChangesPanel {}
@@ -820,7 +822,7 @@ impl ChangesPanel {
         }
     }
 
-    fn ai_active_profile_id(&self) -> Option<String> {
+    pub fn ai_active_profile_id(&self) -> Option<String> {
         self.ai_profile_override
             .clone()
             .filter(|id| self.ai_profiles.iter().any(|(pid, _)| pid == id))
@@ -2080,6 +2082,31 @@ impl Render for ChangesPanel {
                 })),
             );
         }
+        // AI 代码审查按钮：优先审查已暂存变更，无暂存时回退未暂存变更；
+        // 永不硬阻断 Commit。无档案时引导 Settings AI 区。
+        ai_bar = ai_bar.child(
+            FlintButton::new(tr("Review", "审查"))
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .tooltip(if ai_has_profile {
+                    tr(
+                        "Run AI code review (staged, falls back to unstaged)",
+                        "运行 AI 代码审查（优先已暂存，无暂存时回退未暂存）",
+                    )
+                    .to_string()
+                } else {
+                    tr(
+                        "Configure an AI profile in Settings to run code review",
+                        "请先在设置中配置 AI 档案以运行代码审查",
+                    )
+                    .to_string()
+                })
+                .render(&colors)
+                .id("ai-review-button")
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.emit(ChangesEvent::StartAiReview);
+                })),
+        );
         if ai_has_profile {
             let profile_label = self
                 .ai_active_profile_name()

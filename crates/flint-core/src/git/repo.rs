@@ -823,6 +823,22 @@ impl GitRepo {
         Ok(StagedDiff { raw, files })
     }
 
+    /// 读取工作区相对 Index 的未暂存 unified diff（只读）。
+    ///
+    /// 用于 AI 代码审查在无已暂存改动时的回退输入；不读取未跟踪文件，
+    /// 不修改工作区或 Index。
+    pub fn unstaged_diff(&self) -> Result<StagedDiff> {
+        let raw = self.run_string(&[
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--find-renames",
+            "--unified=3",
+        ])?;
+        let files = parse_unified_diff(&raw);
+        Ok(StagedDiff { raw, files })
+    }
+
     /// 读取 Index（`:0:<path>`）中的原始内容。未进入 Index 时返回 `Ok(None)`。
     ///
     /// 与 [`crate::git::merge::GitRepo::merge_file`] 的 `read_stage` 是同一类
