@@ -4278,6 +4278,7 @@ impl Render for TabHost {
                             .min_h_0()
                             .w_full()
                             .overflow_scroll()
+                            .restrict_scroll_to_axis()
                             .track_scroll(&state.scroll)
                             .child(super::image_view::checkerboard(&colors))
                             .child(

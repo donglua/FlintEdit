@@ -551,6 +551,7 @@ pub fn render_archive(
         .min_w_0()
         .min_h_0()
         .overflow_scroll()
+        .restrict_scroll_to_axis()
         .track_scroll(&state.preview_scroll)
         .child(group_card(preview_children, colors).flex_1());
 
