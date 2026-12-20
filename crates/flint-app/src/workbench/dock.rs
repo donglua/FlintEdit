@@ -40,7 +40,7 @@ use crate::workbench::nav_rail::{NavRailItem, WorkspaceMode, NAV_RAIL_WIDTH_PX};
 use crate::workbench::push_dialog::{PushDialog as PushDialogModal, PushDialogEvent};
 use crate::workbench::quick_open::{QuickOpen as QuickOpenModal, QuickOpenEvent};
 use crate::workbench::recent_files::{RecentFiles as RecentFilesModal, RecentFilesEvent};
-use crate::workbench::settings::{AppSettings, SettingsEvent, SettingsModal};
+use crate::workbench::settings::{AppSettings, SettingsEvent, SettingsModal, SyncArrowStyle};
 use crate::workbench::stash::{StashEvent, StashPanel};
 use crate::workbench::status_bar::{StatusBar, StatusBarEvent, ToastKind};
 use crate::workbench::tabs::{TabHost, TabHostEvent, WelcomeAction};
@@ -356,6 +356,7 @@ impl Workbench {
             .detach();
         }
         theme::set_font_sizes(settings.font_size_px, settings.mono_font_size_px);
+        crate::workbench::settings::set_sync_arrow_style(settings.sync_arrow_style);
         // 界面语言同理：首帧渲染前把持久化语言装进全局，
         // 面板与菜单文案从第一帧起就是该语言。
         i18n::set_current(settings.language);
@@ -2310,6 +2311,11 @@ impl Workbench {
                             this.theme_preference,
                             theme::system_dark(window),
                         );
+                    }
+                    SettingsEvent::SyncArrowStyleChanged(style) => {
+                        crate::workbench::settings::set_sync_arrow_style(style);
+                        this.notify_all_panels(cx);
+                        cx.refresh_windows();
                     }
                     SettingsEvent::LanguageChanged(language) => {
                         // 全局语言已由设置模态窗更新；这里重建原生
@@ -4614,13 +4620,15 @@ fn branch_pill_label(
     upstream: Option<&str>,
     ahead: usize,
     behind: usize,
+    style: SyncArrowStyle,
 ) -> Option<String> {
     if branch.is_empty() {
         return None;
     }
-    match upstream {
-        Some(_) => Some(format!("{branch} ↑{ahead} ↓{behind}")),
-        None => Some(branch.to_string()),
+    match (upstream, style) {
+        (Some(_), SyncArrowStyle::Arrows) => Some(format!("{branch} ↑{ahead} ↓{behind}")),
+        (Some(_), SyncArrowStyle::Plain) => Some(format!("{branch} +{ahead} -{behind}")),
+        _ => Some(branch.to_string()),
     }
 }
 
@@ -5053,6 +5061,7 @@ impl Render for Workbench {
                             .or(status.branch.remote_ref.as_deref()),
                         status.branch.ahead,
                         status.branch.behind,
+                        crate::workbench::settings::sync_arrow_style(),
                     ),
                     status.branch.ahead,
                     status.branch.behind,
@@ -5354,7 +5363,12 @@ impl Render for Workbench {
                     .child(sync_button(
                         "top-pull",
                         FlintIconName::ArrowDownToLine,
-                        crate::workbench::sync_count_label("Pull", '↓', sync_behind),
+                        crate::workbench::sync_count_label(
+                            "Pull",
+                            '↓',
+                            sync_behind,
+                            crate::workbench::settings::sync_arrow_style(),
+                        ),
                         SyncAction::Pull,
                         window,
                         cx,
@@ -5362,7 +5376,12 @@ impl Render for Workbench {
                     .child(sync_button(
                         "top-push",
                         FlintIconName::ArrowUpFromLine,
-                        crate::workbench::sync_count_label("Push", '↑', sync_ahead),
+                        crate::workbench::sync_count_label(
+                            "Push",
+                            '↑',
+                            sync_ahead,
+                            crate::workbench::settings::sync_arrow_style(),
+                        ),
                         SyncAction::Push,
                         window,
                         cx,
@@ -6558,21 +6577,24 @@ mod tests {
     #[test]
     fn branch_pill_label_cases() {
         assert_eq!(
-            branch_pill_label("main", Some("origin/main"), 2, 0).as_deref(),
+            branch_pill_label("main", Some("origin/main"), 2, 0, SyncArrowStyle::Arrows).as_deref(),
             Some("main ↑2 ↓0")
         );
         assert_eq!(
-            branch_pill_label("main", Some("origin/main"), 0, 0).as_deref(),
+            branch_pill_label("main", Some("origin/main"), 0, 0, SyncArrowStyle::Arrows).as_deref(),
             Some("main ↑0 ↓0")
         );
         assert_eq!(
-            branch_pill_label("feature/x", None, 0, 0).as_deref(),
+            branch_pill_label("feature/x", None, 0, 0, SyncArrowStyle::Arrows).as_deref(),
             Some("feature/x")
         );
-        assert_eq!(branch_pill_label("", Some("origin/main"), 1, 1), None);
+        assert_eq!(
+            branch_pill_label("", Some("origin/main"), 1, 1, SyncArrowStyle::Arrows),
+            None
+        );
         // 无上游但有同名远程跟踪分支时同样显示双计数。
         assert_eq!(
-            branch_pill_label("main", Some("origin/main"), 0, 2).as_deref(),
+            branch_pill_label("main", Some("origin/main"), 0, 2, SyncArrowStyle::Arrows).as_deref(),
             Some("main ↑0 ↓2")
         );
     }
@@ -6580,9 +6602,34 @@ mod tests {
     #[test]
     fn sync_count_label_only_shows_nonzero() {
         use crate::workbench::sync_count_label;
-        assert_eq!(sync_count_label("Pull", '↓', 0), "Pull");
-        assert_eq!(sync_count_label("Pull", '↓', 2), "Pull ↓2");
-        assert_eq!(sync_count_label("Push", '↑', 3), "Push ↑3");
+        assert_eq!(
+            sync_count_label("Pull", '↓', 0, SyncArrowStyle::Arrows),
+            "Pull"
+        );
+        assert_eq!(
+            sync_count_label("Pull", '↓', 2, SyncArrowStyle::Arrows),
+            "Pull ↓2"
+        );
+        assert_eq!(
+            sync_count_label("Push", '↑', 3, SyncArrowStyle::Arrows),
+            "Push ↑3"
+        );
+        assert_eq!(
+            sync_count_label("Pull", '↓', 2, SyncArrowStyle::Plain),
+            "Pull 2"
+        );
+        assert_eq!(
+            sync_count_label("Push", '↑', 3, SyncArrowStyle::Hidden),
+            "Push"
+        );
+        assert_eq!(
+            branch_pill_label("main", Some("origin/main"), 2, 1, SyncArrowStyle::Plain).as_deref(),
+            Some("main +2 -1")
+        );
+        assert_eq!(
+            branch_pill_label("main", Some("origin/main"), 2, 1, SyncArrowStyle::Hidden).as_deref(),
+            Some("main")
+        );
     }
 
     /// 项目切换器文案：有项目显示项目名，空状态显示打开动作，

@@ -7,7 +7,8 @@
 //! - 界面语言（`Language`，默认 English，见 `crate::i18n`）；
 //! - 界面字号（`font_size_px`，默认 13px）；
 //! - 编辑器等宽字号（`mono_font_size_px`，默认 13px）；
-//! - Pull 策略（`PullStrategy`，默认 Merge，2026-12-12 定稿）。
+//! - Pull 策略（`PullStrategy`，默认 Merge，2026-12-12 定稿）；
+//! - 同步计数箭头样式（`SyncArrowStyle`，默认箭头式 `↑` / `↓`）。
 //!
 //! 持久化：`app_data_dir()/settings.json`（与会话存储同一目录，
 //! macOS `~/Library/Application Support/FlintEdit`，Linux
@@ -56,6 +57,46 @@ pub const MONO_FONT_SIZE_MAX: f32 = 20.0;
 /// 字号默认值（px）：界面与编辑器同为 13，步进器「恢复默认」回到这里。
 pub const DEFAULT_FONT_SIZE_PX: f32 = 13.0;
 
+/// 同步计数（ahead / behind）的显示样式：顶栏分支胶囊与
+/// Pull / Push 按钮计数共用。设置文件里按小写字面量存
+/// （`"arrows"` / `"plain"` / `"hidden"`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SyncArrowStyle {
+    /// 箭头式：`main ↑2 ↓0`、`Pull ↓2`（默认）。
+    #[default]
+    Arrows,
+    /// 纯数字：`main +2 -0`、`Pull 2`，不用箭头字形。
+    Plain,
+    /// 不显示计数：只显示分支名与动作名。
+    Hidden,
+}
+
+/// 当前生效的同步箭头样式（全局，与 `i18n::set_current` /
+/// `theme::set_font_sizes` 同一模式）：启动时由 `Workbench`
+/// 按设置文件注入，设置模态窗变更时即时更新，各面板渲染
+/// 时直接读，不必逐层传参。
+static SYNC_ARROW_STYLE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn sync_arrow_style() -> SyncArrowStyle {
+    match SYNC_ARROW_STYLE.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => SyncArrowStyle::Plain,
+        2 => SyncArrowStyle::Hidden,
+        _ => SyncArrowStyle::Arrows,
+    }
+}
+
+pub fn set_sync_arrow_style(style: SyncArrowStyle) {
+    SYNC_ARROW_STYLE.store(
+        match style {
+            SyncArrowStyle::Arrows => 0,
+            SyncArrowStyle::Plain => 1,
+            SyncArrowStyle::Hidden => 2,
+        },
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
 fn default_font_size() -> f32 {
     DEFAULT_FONT_SIZE_PX
 }
@@ -79,6 +120,9 @@ pub struct AppSettings {
     /// Pull 分叉时的整合策略；缺失时默认 Merge。
     #[serde(default)]
     pub pull_strategy: PullStrategy,
+    /// 同步计数箭头样式；缺失时默认箭头式。
+    #[serde(default)]
+    pub sync_arrow_style: SyncArrowStyle,
     /// AI 档案与 Commit 生成选项；只存元数据与 key 引用，不落明文 key。
     #[serde(default)]
     pub ai: AiSettings,
@@ -94,6 +138,7 @@ impl Default for AppSettings {
             font_size_px: 13.0,
             mono_font_size_px: 13.0,
             pull_strategy: PullStrategy::Merge,
+            sync_arrow_style: SyncArrowStyle::Arrows,
             ai: AiSettings::default(),
             language: Language::English,
         }
@@ -149,6 +194,11 @@ impl AppSettings {
             font_size_px: field!("font_size_px", f32, defaults.font_size_px),
             mono_font_size_px: field!("mono_font_size_px", f32, defaults.mono_font_size_px),
             pull_strategy: field!("pull_strategy", PullStrategy, defaults.pull_strategy),
+            sync_arrow_style: field!(
+                "sync_arrow_style",
+                SyncArrowStyle,
+                defaults.sync_arrow_style
+            ),
             ai: field!("ai", AiSettings, defaults.ai.clone()).sanitized(),
             language: field!("language", Language, defaults.language),
         };
@@ -250,6 +300,8 @@ pub enum SettingsEvent {
     FontSizeChanged { ui: f32, mono: f32 },
     /// 界面语言变更。
     LanguageChanged(Language),
+    /// 同步计数箭头样式变更。
+    SyncArrowStyleChanged(SyncArrowStyle),
 }
 
 // Phase 4 漏掉了这个实现（全仓其它发事件的实体都有）：`cx.emit` 与
@@ -327,12 +379,12 @@ pub fn font_stepper_state(value: f32, min: f32, max: f32, default: f32) -> (bool
 }
 
 /// 每个分类可键盘聚焦的控件数（外观：主题/语言/界面字号/
-/// 编辑器字号；Git：Pull 策略；AI 区是表单，
+/// 编辑器字号；Git：Pull 策略 / 同步箭头样式；AI 区是表单，
 /// 焦点归输入框，不参与这套区位导航）。
 pub fn settings_zone_count(category: SettingsCategory) -> usize {
     match category {
         SettingsCategory::Appearance => 4,
-        SettingsCategory::Git => 1,
+        SettingsCategory::Git => 2,
         SettingsCategory::Ai => 0,
     }
 }
@@ -627,6 +679,19 @@ impl SettingsModal {
         }
         self.settings.pull_strategy = strategy;
         let _ = self.settings.save();
+        cx.notify();
+    }
+
+    /// 应用同步箭头样式：更新全局样式并发事件，顶栏胶囊与
+    /// Pull / Push 按钮计数随即按新样式重渲染。
+    fn apply_sync_arrow_style(&mut self, style: SyncArrowStyle, cx: &mut Context<Self>) {
+        if self.settings.sync_arrow_style == style {
+            return;
+        }
+        self.settings.sync_arrow_style = style;
+        let _ = self.settings.save();
+        set_sync_arrow_style(style);
+        cx.emit(SettingsEvent::SyncArrowStyleChanged(style));
         cx.notify();
     }
 
@@ -931,6 +996,19 @@ impl SettingsModal {
                     .unwrap_or(0);
                 let next = options[segmented_next(current, options.len(), delta)];
                 self.apply_pull_strategy(next, cx);
+            }
+            (SettingsCategory::Git, 1) => {
+                let options = [
+                    SyncArrowStyle::Arrows,
+                    SyncArrowStyle::Plain,
+                    SyncArrowStyle::Hidden,
+                ];
+                let current = options
+                    .iter()
+                    .position(|style| *style == self.settings.sync_arrow_style)
+                    .unwrap_or(0);
+                let next = options[segmented_next(current, options.len(), delta)];
+                self.apply_sync_arrow_style(next, cx);
             }
             _ => {}
         }
@@ -2065,6 +2143,32 @@ impl Render for SettingsModal {
                     ],
                     &colors,
                 ))
+                .child(Self::group_card(
+                    vec![
+                        Self::section_title(i18n::tr("Sync Count Style", "同步计数样式"), &colors).into_any_element(),
+                        self.segmented(
+                            "settings-sync-arrow",
+                            &[
+                                (SyncArrowStyle::Arrows, i18n::tr("Arrows ↑↓", "箭头 ↑↓")),
+                                (SyncArrowStyle::Plain, i18n::tr("Plain +2 -0", "数字 +2 -0")),
+                                (SyncArrowStyle::Hidden, i18n::tr("Hidden", "不显示")),
+                            ],
+                            settings.sync_arrow_style,
+                            self.kbd_zone == 1,
+                            &colors,
+                            cx,
+                            Self::apply_sync_arrow_style,
+                        )
+                        .into_any_element(),
+                        div()
+                            .px_2()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .child(i18n::tr("How ahead/behind counts appear in the branch pill and Pull/Push buttons.", "顶栏分支胶囊与 Pull / Push 按钮上 ahead / behind 计数的显示方式。"))
+                            .into_any_element(),
+                    ],
+                    &colors,
+                ))
                 .into_any_element(),
             SettingsCategory::Ai => {
                 let mut column = div().flex().flex_col().w_full().gap_1();
@@ -2211,6 +2315,7 @@ mod tests {
             font_size_px: 15.0,
             mono_font_size_px: 13.0,
             pull_strategy: PullStrategy::Rebase,
+            sync_arrow_style: SyncArrowStyle::Plain,
             ai: AiSettings::default(),
             language: Language::SimplifiedChinese,
         };
@@ -2261,6 +2366,23 @@ mod tests {
         assert_eq!(back.pull_strategy, PullStrategy::Merge);
         assert_eq!(back.font_size_px, 15.0);
         assert_eq!(dropped, vec!["pull_strategy"]);
+    }
+
+    #[test]
+    fn settings_sync_arrow_style_defaults_to_arrows() {
+        assert_eq!(
+            AppSettings::default().sync_arrow_style,
+            SyncArrowStyle::Arrows
+        );
+        let back = AppSettings::from_json(r#"{"sync_arrow_style": "plain"}"#);
+        assert_eq!(back.sync_arrow_style, SyncArrowStyle::Plain);
+        let back = AppSettings::from_json(r#"{"sync_arrow_style": "hidden"}"#);
+        assert_eq!(back.sync_arrow_style, SyncArrowStyle::Hidden);
+        let (back, dropped) =
+            AppSettings::from_json_report(r#"{"sync_arrow_style": "emoji", "font_size_px": 15.0}"#);
+        assert_eq!(back.sync_arrow_style, SyncArrowStyle::Arrows);
+        assert_eq!(back.font_size_px, 15.0);
+        assert_eq!(dropped, vec!["sync_arrow_style"]);
     }
 
     #[test]
@@ -2461,7 +2583,7 @@ mod tests {
     #[test]
     fn settings_zones_per_category_and_wrap() {
         assert_eq!(settings_zone_count(SettingsCategory::Appearance), 4);
-        assert_eq!(settings_zone_count(SettingsCategory::Git), 1);
+        assert_eq!(settings_zone_count(SettingsCategory::Git), 2);
         assert_eq!(settings_zone_count(SettingsCategory::Ai), 0);
         assert_eq!(next_settings_zone(3, 4, 1), 0);
         assert_eq!(next_settings_zone(0, 4, -1), 3);

@@ -1456,24 +1456,34 @@ impl Render for ChangesPanel {
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Fetch))),
                     )
                     .child(
-                        FlintButton::new(crate::workbench::sync_count_label("Pull", '↓', behind))
-                            .icon(FlintIconName::ArrowDownToLine)
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Xs)
-                            .muted(true)
-                            .render(&colors)
-                            .id("changes-pull")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Pull))),
+                        FlintButton::new(crate::workbench::sync_count_label(
+                            "Pull",
+                            '↓',
+                            behind,
+                            crate::workbench::settings::sync_arrow_style(),
+                        ))
+                        .icon(FlintIconName::ArrowDownToLine)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .muted(true)
+                        .render(&colors)
+                        .id("changes-pull")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Pull))),
                     )
                     .child(
-                        FlintButton::new(crate::workbench::sync_count_label("Push", '↑', ahead))
-                            .icon(FlintIconName::ArrowUpFromLine)
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Xs)
-                            .muted(true)
-                            .render(&colors)
-                            .id("changes-push")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Push))),
+                        FlintButton::new(crate::workbench::sync_count_label(
+                            "Push",
+                            '↑',
+                            ahead,
+                            crate::workbench::settings::sync_arrow_style(),
+                        ))
+                        .icon(FlintIconName::ArrowUpFromLine)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .muted(true)
+                        .render(&colors)
+                        .id("changes-push")
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Push))),
                     ),
             );
 

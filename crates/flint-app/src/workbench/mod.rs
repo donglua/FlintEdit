@@ -27,13 +27,21 @@ pub mod terminal;
 pub mod toast;
 
 /// 同步按钮文案：有可 Pull / Push 的提交数时把计数带在按钮上
-/// （`Pull ↓2` / `Push ↑3`），为 0 只显示动作名，避免常驻
-/// `↓0` 噪音。分支胶囊的 `↑a ↓b` 是总览，按钮计数是动作提示。
-pub fn sync_count_label(base: &str, arrow: char, count: usize) -> String {
-    if count == 0 {
-        base.to_string()
-    } else {
-        format!("{base} {arrow}{count}")
+/// （箭头式 `Pull ↓2` / `Push ↑3`，纯数字 `Pull 2`），为 0 或
+/// 样式为不显示时只显示动作名，避免常驻 `↓0` 噪音。分支胶囊
+/// 的计数是总览，按钮计数是动作提示。
+pub fn sync_count_label(
+    base: &str,
+    arrow: char,
+    count: usize,
+    style: settings::SyncArrowStyle,
+) -> String {
+    use settings::SyncArrowStyle;
+    match style {
+        SyncArrowStyle::Hidden => base.to_string(),
+        _ if count == 0 => base.to_string(),
+        SyncArrowStyle::Arrows => format!("{base} {arrow}{count}"),
+        SyncArrowStyle::Plain => format!("{base} {count}"),
     }
 }
 
