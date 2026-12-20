@@ -240,6 +240,19 @@ Markdown 标题按编辑器字号等比偏移；Diff/合并行高为编辑器
   `theme::overlay_shadow`）；遮罩
   `backdrop`。BranchPopover、Settings 模态与各类弹窗共用
   `overlay_card` 原语，不自建卡片样式。
+- **Toast 通知**：锚定右下角、距右边缘与状态栏顶部各 `SPACE_4`
+  （16px），宽 380px 并带 `max_w_full` 保护；`surface_overlay` 底 +
+  `RADIUS_XL` + `overlay_shadow` + `border_strong` 描边（Error
+  卡片用 `danger` 45% 透明度描边）；内边距上/下/左 `SPACE_3`、右
+  `SPACE_2`（配合右侧幽灵关闭按钮视觉平衡），元素间距 `SPACE_3`。
+  左侧为单一 22×22px 语义图标徽标（`RADIUS_SM`、语义色 14% 透明
+  底 + `ICON_SM` 图标：`Info` / `Check` / `TriangleAlert` /
+  `CircleDot`），不再同时叠加圆点与左边条。标题为界面字号半粗
+  （1.35× 行高），合并计数 `×N` 独立为 `surface_card` + `border_subtle`
+  胶囊；详情为 `TEXT_XS` + `text_secondary`（1.45× 行高）。排队提示
+  收进右下角轻量 `surface_overlay` 胶囊，避免裸字浮在代码上对比度
+  不足。行为维持最多 3 张可见、同文案+语义合并计数、Info/Success
+  5s、Warning 8s、悬停暂停、Error 常驻。
 - **列表行**（文件树、变更、搜索、快速打开、分支列表）：
   选中 `selection_bg` + `RADIUS_MD` 整行内缩底（左右统一内缩
   4px、与缩进深度无关，不另画左缘强调条；文件树点击文件即
@@ -309,7 +322,7 @@ Diff 比例条、指示线、圆点）≥3:1。
 | --- | --- | --- |
 | 弹层 / 下拉 / 模态入场 | 160ms | 淡入 + 自上方 8px 落定，ease-out cubic |
 | 列表选中背景 | 120ms | 背景色渐变，ease-in-out cubic |
-| Toast 入场 | 180ms | 淡入 + 自左侧 6px 滑入 |
+| Toast 入场 | 180ms | 淡入 + 自下方 6px 上浮 |
 | Tab 芯片入场 | 140ms | 淡入 |
 
 只动画透明度、边距位移与背景色，不动画布局尺寸，避免重排与
