@@ -1579,6 +1579,7 @@ impl Render for ChangesPanel {
             let mut group_hdr = div()
                 .flex()
                 .flex_row()
+                .flex_shrink_0()
                 .items_center()
                 .justify_between()
                 .mx_1()
@@ -1647,6 +1648,7 @@ impl Render for ChangesPanel {
             if rows.is_empty() {
                 lists_area = lists_area.child(
                     div()
+                        .flex_shrink_0()
                         .px_2()
                         .py_1()
                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
@@ -1690,6 +1692,7 @@ impl Render for ChangesPanel {
                     })
                     .flex()
                     .flex_row()
+                    .flex_shrink_0()
                     .items_center()
                     .mx_1()
                     .h(px(26.))
@@ -1766,6 +1769,7 @@ impl Render for ChangesPanel {
                         div()
                             .flex_1()
                             .min_w_0()
+                            .pr_1()
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
@@ -1783,6 +1787,7 @@ impl Render for ChangesPanel {
                             .id(ElementId::Name(SharedString::from(format!(
                                 "chg-ignore-{row_idx}"
                             ))))
+                            .flex_shrink_0()
                             .px_1()
                             .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
@@ -1818,6 +1823,7 @@ impl Render for ChangesPanel {
                                 side.label(),
                                 row_idx
                             ))))
+                            .flex_shrink_0()
                             .px_1()
                             .rounded(px(crate::ui_kit::theme::RADIUS_SM))
                             .cursor_pointer()
