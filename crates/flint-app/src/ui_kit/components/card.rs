@@ -103,23 +103,32 @@ pub fn nav_item_style(selected: bool, palette: &FlintEditColors) -> NavItemStyle
     }
 }
 
-/// 分类导航项：`nav_item("外观", selected, &palette)`，调用方
+/// 分类导航项：`nav_item(id, "外观", selected, &palette)`，调用方
 /// 链式挂 `.id(...)` 与 `.on_click(...)`。
-pub fn nav_item(label: impl Into<SharedString>, selected: bool, palette: &FlintEditColors) -> Div {
+pub fn nav_item(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    palette: &FlintEditColors,
+) -> Stateful<Div> {
     let style = nav_item_style(selected, palette);
     div()
+        .id(id)
         .flex()
         .flex_row()
         .items_center()
-        .px_3()
-        .py_2()
+        .px(px(theme::SPACE_3))
+        .py(px(theme::SPACE_2))
         .rounded(px(style.radius))
         .cursor_pointer()
         .text_size(px(theme::ui_font_size()))
         .font_weight(style.weight)
         .text_color(style.text)
         .when_some(style.bg, |d, bg| d.bg(bg))
-        .when(!selected, |d| d.hover(|s| s.bg(palette.surface_hover)))
+        .when(!selected, |d| {
+            d.hover(|s| s.bg(palette.surface_hover))
+                .active(|s| s.bg(palette.surface_active))
+        })
         .child(label.into())
 }
 
@@ -162,7 +171,7 @@ mod tests {
             vec![card_section_title("主题", &palette).into_any_element()],
             &palette,
         );
-        let _ = nav_item("外观", true, &palette);
-        let _ = nav_item("Git", false, &palette);
+        let _ = nav_item("nav-appearance", "外观", true, &palette);
+        let _ = nav_item("nav-git", "Git", false, &palette);
     }
 }

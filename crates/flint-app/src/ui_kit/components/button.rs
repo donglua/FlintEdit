@@ -78,7 +78,9 @@ pub fn style_for(variant: ButtonVariant, palette: &FlintEditColors) -> ButtonSty
             text: palette.text,
             border: Some(palette.border_strong),
             hover_bg: Some(palette.surface_active),
-            pressed_bg: Some(palette.surface_active),
+            // 与 Primary / Danger 同理：悬停提亮至 surface_active，
+            // 按下回落至 surface_hover，使「悬停」与「按下」可区分。
+            pressed_bg: Some(palette.surface_hover),
         },
         ButtonVariant::Ghost => ButtonStyle {
             bg: None,
@@ -344,6 +346,7 @@ mod tests {
         assert_eq!(secondary.bg, Some(palette.surface_hover));
         assert_eq!(secondary.border, Some(palette.border_strong));
         assert_eq!(secondary.hover_bg, Some(palette.surface_active));
+        assert_eq!(secondary.pressed_bg, Some(palette.surface_hover));
 
         let ghost = style_for(ButtonVariant::Ghost, &palette);
         assert_eq!(ghost.bg, None);
@@ -355,6 +358,7 @@ mod tests {
         assert_eq!(danger.bg, Some(palette.danger_bg));
         assert_eq!(danger.text, palette.accent_fg);
         assert_eq!(danger.hover_bg, Some(palette.danger_bg_hover));
+        assert_eq!(danger.pressed_bg, Some(palette.danger_bg));
     }
 
     #[test]
