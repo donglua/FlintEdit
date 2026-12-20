@@ -24,6 +24,7 @@ use crate::views::{
 };
 use crate::window_manager::ExitFlush;
 use crate::workbench::bottom_bar::BottomBar;
+use crate::workbench::branch_compare::{BranchCompareDialog, BranchCompareEvent};
 use crate::workbench::branch_popover::{BranchPopover as BranchPopoverDialog, BranchPopoverEvent};
 use crate::workbench::changes::{render_rollback_dialog, ChangesEvent, ChangesPanel};
 use crate::workbench::command_palette::{
@@ -103,6 +104,7 @@ enum OverlayKind {
     QuickOpen,
     CommandPalette,
     Branch,
+    BranchCompare,
     Tag,
     Push,
     RecentFiles,
@@ -164,6 +166,7 @@ pub struct Workbench {
     pub branch_popover: Option<Entity<BranchPopoverDialog>>,
     /// 文件操作弹窗（文件树右键新建 / 重命名）。惰性构造，同上。
     pub file_ops_dialog: Option<Entity<FileOpsDialog>>,
+    pub branch_compare: Option<Entity<BranchCompareDialog>>,
     pub tag_dialog: Option<Entity<TagDialogModal>>,
     pub push_dialog: Option<Entity<PushDialogModal>>,
     /// 最近文件弹窗（Cmd+E），与 QuickOpen 同构的顶层 overlay。
@@ -382,6 +385,7 @@ impl Workbench {
             // eager 模式下也没有理由为它们付首帧代价。
             branch_popover: None,
             file_ops_dialog: None,
+            branch_compare: None,
             tag_dialog: None,
             push_dialog: None,
             recent_files: None,
@@ -2248,6 +2252,9 @@ impl Workbench {
         if let Some(entity) = &self.file_ops_dialog {
             notify(entity, cx);
         }
+        if let Some(entity) = &self.branch_compare {
+            notify(entity, cx);
+        }
         if let Some(entity) = &self.tag_dialog {
             notify(entity, cx);
         }
@@ -2480,6 +2487,7 @@ impl Workbench {
         close!(OverlayKind::QuickOpen, quick_open);
         close!(OverlayKind::CommandPalette, command_palette);
         close!(OverlayKind::Branch, branch_popover);
+        close!(OverlayKind::BranchCompare, branch_compare);
         close!(OverlayKind::Tag, tag_dialog);
         close!(OverlayKind::Push, push_dialog);
         close!(OverlayKind::RecentFiles, recent_files);
@@ -2523,6 +2531,7 @@ impl Workbench {
             return true;
         }
         dismiss!(find_in_files);
+        dismiss!(branch_compare);
         dismiss!(file_ops_dialog);
         dismiss!(settings_modal);
         dismiss!(definition_picker);
@@ -3476,6 +3485,74 @@ impl Workbench {
     }
 
     /// 打开标签弹窗。与分支弹窗同构：先显缓存再异步刷新。
+    fn open_branch_compare(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlays_except(OverlayKind::BranchCompare, window, cx);
+        let (repo, head, upstream, branches) = {
+            let store = self.repo_store.read(cx);
+            let branch_info = store.status.as_ref().map(|s| &s.branch);
+            let head = branch_info
+                .map(|b| b.head.clone())
+                .unwrap_or_default();
+            let upstream = branch_info.and_then(|b| b.upstream.clone());
+            let branches = store
+                .branches
+                .iter()
+                .map(|b| b.name.clone())
+                .collect::<Vec<_>>();
+            (store.repo().cloned(), head, upstream, branches)
+        };
+        let modal = self.ensure_branch_compare(window, cx);
+        modal.update(cx, |d, cx| {
+            d.show_and_load(repo, &head, upstream.as_deref(), branches, window, cx);
+        });
+        cx.notify();
+    }
+
+    fn ensure_branch_compare(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<BranchCompareDialog> {
+        if let Some(existing) = &self.branch_compare {
+            return existing.clone();
+        }
+        let modal = cx.new(|cx| BranchCompareDialog::with_window(window, cx));
+        cx.subscribe_in(
+            &modal,
+            window,
+            |this, _, event: &BranchCompareEvent, window, cx| {
+                match event {
+                    BranchCompareEvent::OpenDiff { base, head, file } => {
+                        let path = if !file.new_path.is_empty() && file.new_path != "/dev/null" {
+                            file.new_path.clone()
+                        } else {
+                            file.old_path.clone()
+                        };
+                        let title = format!("{base}...{head}: {path}");
+                        let rows = flint_core::git::align::align_file_diff(&file.diff);
+                        let fd = Arc::new(file.diff.clone());
+                        this.diff_view.update(cx, |diff, cx| {
+                            diff.read_only = true;
+                            diff.scope = crate::state::DiffScope::Unstaged;
+                            diff.viewing_staged = false;
+                            diff.load(title, Arc::new(rows), Some(fd));
+                            cx.notify();
+                        });
+                        this.tab_host.update(cx, |host, cx| {
+                            host.show_diff(cx);
+                        });
+                        this.show_editor(window, cx);
+                    }
+                    BranchCompareEvent::Dismiss => {}
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+        self.branch_compare = Some(modal.clone());
+        modal
+    }
+
     fn open_tag_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_overlays_except(OverlayKind::Tag, window, cx);
         let tags = self.repo_store.read(cx).tags.clone();
@@ -5270,6 +5347,20 @@ impl Render for Workbench {
                                 this.open_tag_dialog(window, cx);
                             })),
                     )
+                    .child(
+                        FlintButton::new(i18n::tr("Compare", "对比"))
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .muted(true)
+                            .tooltip(i18n::tr(
+                                "Compare branches (read-only merge-base)",
+                                "分支对比（只读 merge-base）",
+                            ))
+                            .render_stateful("compare-entry", &colors, window, cx)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_branch_compare(window, cx);
+                            })),
+                    )
                 })
                 // 空白拖拽区：macOS Overlay Titlebar 下拖拽移窗与
                 // 双击缩放/最小化（系统设置语义）；Linux 原生标题栏
@@ -6235,6 +6326,10 @@ impl Render for Workbench {
                 .clone()
                 .filter(|m| m.read(cx).open)
                 .map(Modal::Branch),
+            self.branch_compare
+                .clone()
+                .filter(|m| m.read(cx).open)
+                .map(Modal::BranchCompare),
             self.tag_dialog
                 .clone()
                 .filter(|m| m.read(cx).open)
@@ -6348,6 +6443,7 @@ impl Render for Workbench {
 /// 确认式模态窗，内容高度固定，改为窗口内垂直居中，避免显得悬在上方。
 enum Modal {
     Branch(Entity<BranchPopoverDialog>),
+    BranchCompare(Entity<BranchCompareDialog>),
     Tag(Entity<TagDialogModal>),
     Push(Entity<PushDialogModal>),
     RecentFiles(Entity<RecentFilesModal>),
@@ -6376,6 +6472,7 @@ impl Modal {
         }
         match self {
             Modal::Branch(e) => dismiss!(e),
+            Modal::BranchCompare(e) => dismiss!(e),
             Modal::Tag(e) => dismiss!(e),
             Modal::Push(e) => dismiss!(e),
             Modal::RecentFiles(e) => dismiss!(e),
@@ -6391,6 +6488,11 @@ impl Modal {
         let (id, entity, centered): (&'static str, AnyElement, bool) = match &self {
             Modal::Branch(e) => (
                 "branch-popover-backdrop",
+                e.clone().into_any_element(),
+                false,
+            ),
+            Modal::BranchCompare(e) => (
+                "branch-compare-backdrop",
                 e.clone().into_any_element(),
                 false,
             ),

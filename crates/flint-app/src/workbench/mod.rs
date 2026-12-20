@@ -2,6 +2,7 @@
 
 pub mod archive_view;
 pub mod bottom_bar;
+pub mod branch_compare;
 pub mod branch_popover;
 pub mod changes;
 pub mod command_palette;
