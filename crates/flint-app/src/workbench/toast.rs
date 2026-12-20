@@ -10,7 +10,10 @@
 //! - 同文案 + 同语义合并为一张并累计计数，计时重新开始；
 //! - Info / Success 5 秒、Warning 8 秒自动消失，Error 不自动消失；
 //! - 悬停暂停计时，移开后按剩余时长继续；可手动关闭；
-//! - 入场复用 `motion::toast_in` 滑入动效。首版无动作按钮。
+//! - 卡片遵循 `docs/DESIGN.md` 浮层规范：`surface_overlay` 底、
+//!   `RADIUS_XL` 圆角、`theme::overlay_shadow` 双层投影、左侧语义图标
+//!   徽标（不再同时叠加圆点与左边条）；Error 卡片增加弱化危险色描边；
+//! - 入场复用 `motion::toast_in` 上浮淡入动效。首版无动作按钮。
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -25,10 +28,12 @@ use crate::workbench::status_bar::ToastKind;
 pub const MAX_VISIBLE: usize = 3;
 /// 卡片宽度（逻辑像素）。
 pub const TOAST_WIDTH: f32 = 380.0;
-/// 距窗口右边缘与状态栏顶部的间距。
-pub const TOAST_MARGIN: f32 = 16.0;
-/// 状态栏高度，浮层底边 = 状态栏高 + 间距。
+/// 距窗口右边缘与状态栏顶部的间距（收敛到 `theme::SPACE_4`）。
+pub const TOAST_MARGIN: f32 = theme::SPACE_4;
+/// 状态栏高度（与 `StatusBar` / `docs/DESIGN.md` §5 一致），浮层底边 = 状态栏高 + 间距。
 const STATUS_BAR_HEIGHT: f32 = 24.0;
+/// 左侧语义图标徽标外框尺寸（`ICON_SM` 14px 图标居中留 4px 内距）。
+const ICON_BADGE_SIZE: f32 = 22.0;
 
 /// 各语义类别的自动消失时长；`None` 表示不自动消失。
 pub fn auto_dismiss_after(kind: ToastKind) -> Option<Duration> {
@@ -74,6 +79,15 @@ fn kind_label(kind: ToastKind) -> &'static str {
         ToastKind::Success => tr("Done", "完成"),
         ToastKind::Warning => tr("Warning", "警告"),
         ToastKind::Error => tr("Error", "错误"),
+    }
+}
+
+fn kind_icon(kind: ToastKind) -> FlintIconName {
+    match kind {
+        ToastKind::Info => FlintIconName::Info,
+        ToastKind::Success => FlintIconName::Check,
+        ToastKind::Warning => FlintIconName::TriangleAlert,
+        ToastKind::Error => FlintIconName::CircleDot,
     }
 }
 
@@ -277,58 +291,108 @@ impl Render for ToastStack {
             .right(px(TOAST_MARGIN))
             .bottom(px(STATUS_BAR_HEIGHT + TOAST_MARGIN))
             .w(px(TOAST_WIDTH))
+            .max_w_full()
             .flex()
             .flex_col()
-            .gap_2();
+            .gap(px(theme::SPACE_2));
 
         for card in self.queue.visible() {
-            let (_, dot) = card.kind.style(&colors);
+            let (_, accent) = card.kind.style(&colors);
             let id = card.id;
-            let title = if card.count > 1 {
-                format!("{} ×{}", card.title, card.count)
-            } else {
-                card.title.clone()
+            let border_color = match card.kind {
+                ToastKind::Error => colors.danger.opacity(0.45),
+                _ => colors.border_strong,
             };
-            let mut body = div().flex().flex_col().gap_0p5().flex_1().min_w_0().child(
-                div()
-                    .text_size(px(theme::ui_font_size()))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(colors.text)
-                    .child(SharedString::from(title)),
-            );
+            let mut title_row = div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(theme::SPACE_2))
+                .min_w_0()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_size(px(theme::ui_font_size()))
+                        .line_height(px(theme::ui_font_size() * 1.35))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.text)
+                        .child(SharedString::from(card.title.clone())),
+                );
+            if card.count > 1 {
+                title_row = title_row.child(
+                    div()
+                        .flex_shrink_0()
+                        .mt(px(1.))
+                        .px(px(theme::SPACE_2))
+                        .py(px(1.))
+                        .rounded_full()
+                        .bg(colors.surface_card)
+                        .border_1()
+                        .border_color(colors.border_subtle)
+                        .text_size(px(theme::ui_font_size_xs()))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(colors.text_secondary)
+                        .child(SharedString::from(format!("×{}", card.count))),
+                );
+            }
+            let mut body = div()
+                .flex()
+                .flex_col()
+                .gap(px(theme::SPACE_1))
+                .flex_1()
+                .min_w_0()
+                .child(title_row);
             if let Some(detail) = &card.detail {
                 body = body.child(
                     div()
+                        .min_w_0()
+                        .overflow_hidden()
                         .text_size(px(theme::ui_font_size_xs()))
+                        .line_height(px(theme::ui_font_size_xs() * 1.45))
                         .text_color(colors.text_secondary)
                         .child(SharedString::from(detail.clone())),
                 );
             }
+            let icon_badge = div()
+                .w(px(ICON_BADGE_SIZE))
+                .h(px(ICON_BADGE_SIZE))
+                .flex_shrink_0()
+                .rounded(px(theme::RADIUS_SM))
+                .bg(accent.opacity(0.14))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(accent)
+                .child(
+                    div()
+                        .w(px(theme::ICON_SM))
+                        .h(px(theme::ICON_SM))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(kind_icon(card.kind))),
+                );
             let card_el = div()
                 .id(ElementId::NamedInteger("toast-card".into(), id))
                 .flex()
                 .flex_row()
                 .items_start()
-                .gap_2()
-                .p_3()
-                .rounded(px(theme::RADIUS_LG))
+                .gap(px(theme::SPACE_3))
+                .pl(px(theme::SPACE_3))
+                .pr(px(theme::SPACE_2))
+                .py(px(theme::SPACE_3))
+                .rounded(px(theme::RADIUS_XL))
                 .border_1()
-                .border_color(colors.border_strong)
+                .border_color(border_color)
                 .bg(colors.surface_overlay)
                 .shadow(theme::overlay_shadow(&colors))
                 .occlude()
                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                     this.set_hovered(id, *hovered, cx);
                 }))
-                .child(
-                    div()
-                        .mt(px(5.))
-                        .w(px(8.))
-                        .h(px(8.))
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .bg(dot),
-                )
+                .child(icon_badge)
                 .child(body)
                 .child(
                     FlintButton::icon_only(FlintIconName::X)
@@ -342,18 +406,6 @@ impl Render for ToastStack {
                             this.dismiss(id, cx);
                         })),
                 );
-            // 左边条单独上语义色：border_color 是四边同色，
-            // 这里用左内嵌色条叠加实现，避免整框染语义色。
-            let card_el = div().relative().child(card_el).child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px(6.))
-                    .bottom(px(6.))
-                    .w(px(3.))
-                    .rounded_full()
-                    .bg(dot),
-            );
             stack = stack.child(motion::toast_in(
                 ElementId::NamedInteger("toast-in".into(), id),
                 card_el,
@@ -362,14 +414,23 @@ impl Render for ToastStack {
 
         if self.queue.queued_len() > 0 {
             stack = stack.child(
-                div()
-                    .text_size(px(theme::ui_font_size_xs()))
-                    .text_color(colors.text_muted)
-                    .child(SharedString::from(if crate::i18n::is_zh() {
-                        format!("还有 {} 条通知排队", self.queue.queued_len())
-                    } else {
-                        format!("{} more notifications queued", self.queue.queued_len())
-                    })),
+                div().flex().justify_end().child(
+                    div()
+                        .px(px(theme::SPACE_2))
+                        .py(px(theme::SPACE_1))
+                        .rounded(px(theme::RADIUS_SM))
+                        .border_1()
+                        .border_color(colors.border_subtle)
+                        .bg(colors.surface_overlay)
+                        .shadow(theme::overlay_shadow(&colors))
+                        .text_size(px(theme::ui_font_size_xs()))
+                        .text_color(colors.text_secondary)
+                        .child(SharedString::from(if crate::i18n::is_zh() {
+                            format!("还有 {} 条通知排队", self.queue.queued_len())
+                        } else {
+                            format!("{} more notifications queued", self.queue.queued_len())
+                        })),
+                ),
             );
         }
 
@@ -449,5 +510,18 @@ mod tests {
         assert_eq!(q.dismiss(ids[3]), None);
         assert_eq!(q.visible().len(), MAX_VISIBLE);
         assert_eq!(q.queued_len(), 0);
+    }
+
+    #[test]
+    fn kind_icon_maps_all_toast_variants() {
+        assert_eq!(kind_icon(ToastKind::Info), FlintIconName::Info);
+        assert_eq!(kind_icon(ToastKind::Success), FlintIconName::Check);
+        assert_eq!(kind_icon(ToastKind::Warning), FlintIconName::TriangleAlert);
+        assert_eq!(kind_icon(ToastKind::Error), FlintIconName::CircleDot);
+    }
+
+    #[test]
+    fn toast_margin_uses_space_4_token() {
+        assert_eq!(TOAST_MARGIN, theme::SPACE_4);
     }
 }

@@ -73,15 +73,15 @@ pub fn panel_in(id: impl Into<ElementId>, content: impl IntoElement) -> AnyEleme
         .into_any_element()
 }
 
-/// Toast 入场：淡入 + 自左侧 6px 滑入。调用方以代次作 `id`，
-/// 连续 Toast 每条都重播。
+/// Toast 入场：淡入 + 自下方 6px 上浮。锚定窗口右下角时纵向
+/// 上浮不会带动卡片左右宽幅抖动。调用方以代次作 `id`，连续 Toast 每条都重播。
 pub fn toast_in(id: impl Into<ElementId>, content: impl IntoElement) -> AnyElement {
     div()
         .child(content)
         .with_animation(
             id,
             Animation::new(TOAST_IN).with_easing(ease_out_cubic),
-            |el, t| el.opacity(t).ml(px(-6.0 * (1.0 - t))),
+            |el, t| el.opacity(t).mt(px(6.0 * (1.0 - t))),
         )
         .into_any_element()
 }
