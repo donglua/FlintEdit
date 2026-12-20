@@ -1285,11 +1285,12 @@ impl Render for TerminalPanel {
                     .flex_shrink_0()
                     .gap_1()
                     .child(
-                        FlintButton::new(tr("Search", "搜索"))
+                        FlintButton::icon_only(FlintIconName::Search)
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
                             .muted(true)
                             .active(self.search_open)
+                            .tooltip(tr("Search", "搜索"))
                             .render(&colors)
                             .id("terminal-search")
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1299,10 +1300,11 @@ impl Render for TerminalPanel {
                     )
                     .when(has_selection, |row| {
                         row.child(
-                            FlintButton::new(tr("Copy", "复制"))
+                            FlintButton::icon_only(FlintIconName::Copy)
                                 .variant(ButtonVariant::Ghost)
                                 .size(ButtonSize::Xs)
                                 .muted(true)
+                                .tooltip(tr("Copy", "复制"))
                                 .render(&colors)
                                 .id("terminal-copy")
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1311,10 +1313,11 @@ impl Render for TerminalPanel {
                         )
                     })
                     .child(
-                        FlintButton::new(tr("Restart", "重启"))
+                        FlintButton::icon_only(FlintIconName::RefreshCw)
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
                             .muted(true)
+                            .tooltip(tr("Restart", "重启"))
                             .render(&colors)
                             .id("terminal-restart")
                             .on_click(cx.listener(|this, _, _, cx| {
