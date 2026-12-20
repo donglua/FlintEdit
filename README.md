@@ -2,6 +2,12 @@
 
 macOS 优先、Linux 一等兼容的纯 Rust（GPUI）极速轻量文本 / 代码编辑器，内置一流 Git 工作台。Linux 兼容规划见 [docs/linux.md](docs/linux.md)。
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/main-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/main-light.png">
+  <img alt="FlintEdit 主界面" src="docs/screenshots/main-dark.png">
+</picture>
+
 - **编辑器优先**：EditPlus 级秒开体验，支持单文件、无标题草稿（Untitled Scratchpad）与普通非 Git 目录；无 Git 仓库时 Git 控件自动收起，不阻断编辑。
 - **命令面板与多光标**：`Cmd/Ctrl+Shift+P` 模糊检索 64 条命令（拼音首字母、最近使用置顶、无仓库时 Git 命令置灰）；`Cmd/Ctrl+D` 逐个添加相同词选区，另支持 `Alt+Click` 添加光标与列选区。
 - **全局搜索与替换**：`Cmd/Ctrl+Shift+F` 居中模态框（分组结果、匹配高亮、上下文预览、正则 / 全词 / glob、查询历史），替换页签逐条勾选预览后写回；文件内查找 `Cmd/Ctrl+F`、替换 `Cmd/Ctrl+Alt+F`。
