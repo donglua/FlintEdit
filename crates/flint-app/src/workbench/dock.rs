@@ -3749,7 +3749,16 @@ impl Workbench {
                 .key_ref
                 .as_deref()
                 .and_then(|r| crate::ai::KeyVault::new().get(r));
-            match crate::ai::chat_once(&profile, api_key.as_deref(), &system, &user) {
+            // 复用已有的流式取消通道：cancel 置位后在下一 SSE 分块边界
+            // 立即中止读取，避免长响应期间继续等待/消耗 token。
+            match crate::ai::chat_stream(
+                &profile,
+                api_key.as_deref(),
+                &system,
+                &user,
+                cancel.as_ref(),
+                |_| {},
+            ) {
                 Ok(raw_reply) => {
                     if cancel.load(Ordering::SeqCst) {
                         let _ = tx.send(ReviewOutcome::Cancelled);
@@ -3759,7 +3768,9 @@ impl Workbench {
                     let _ = tx.send(ReviewOutcome::Done { prepared, result });
                 }
                 Err(e) => {
-                    if cancel.load(Ordering::SeqCst) {
+                    if e.kind == flint_core::ai::AiErrorKind::Cancelled
+                        || cancel.load(Ordering::SeqCst)
+                    {
                         let _ = tx.send(ReviewOutcome::Cancelled);
                     } else {
                         let _ = tx.send(ReviewOutcome::Failed(e.message));
