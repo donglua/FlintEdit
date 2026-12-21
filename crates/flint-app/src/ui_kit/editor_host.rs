@@ -76,7 +76,7 @@ pub fn language_for_path(path: &str) -> Option<&'static str> {
         "json" => "json",
         "jsonc" | "json5" => "javascript",
         "toml" => "toml",
-        // ---- RFC-004 P1 语言扩展（决策 #7 第一批）----
+        // ---- P1 语言扩展（决策 #7 第一批）----
         //
         // python 带 `tags.scm`，高亮 + 符号两者都有。
         "py" | "pyi" => "python",

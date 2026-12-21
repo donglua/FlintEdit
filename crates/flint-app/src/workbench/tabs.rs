@@ -581,7 +581,7 @@ impl TabHostEvent {
 /// `tabs` 存的是**完整 [`TabSnapshot`]** 而不是 `(path, is_dirty)`：
 /// 惰性 Tab 从未建过编辑器，它的光标行、列与滚动位置只存在于会话恢复时
 /// 拿到的那份快照里。若退出时按「从编辑器现读」的方式重算，这些字段会退化成
-/// `1,1,0.0`——即 RFC-003 Open Question 3 明确要求验证的「未激活 Tab 位置丢失」。
+/// `1,1,0.0`——即启动惰性化必须验证的「未激活 Tab 位置丢失」风险。
 pub struct TabExitData {
     pub tabs: Vec<TabSnapshot>,
     pub active: Option<usize>,
@@ -1325,7 +1325,7 @@ impl TabHost {
 
     /// 从会话快照恢复全部 Tab，但**只为激活的那一个建编辑器**。
     ///
-    /// 这是 RFC-003 §3.2「Tab 会话恢复惰性化」的实现点：
+    /// 这是「Tab 会话恢复惰性化」的实现点：
     ///
     /// - 非激活 Tab 只落一个 [`LazyTabMeta`] 占位，不读盘、不建 `EditorState`、
     ///   不加载 Tree-sitter 语法。恢复 10 个 Tab 的成本从「10 份 rope + 10 套
@@ -1705,7 +1705,7 @@ impl TabHost {
     ///
     /// 若目标 Tab 仍是惰性占位（`editor == None`），先把它materialize：
     /// 读盘 + 建 `EditorState` + 恢复光标与滚动。这是「用户点进来才付代价」
-    /// 的唯一入口，也是 RFC-003 §3.2 要求的触发点。
+    /// 的唯一入口，也是 Tab 惰性恢复的 materialize 触发点。
     ///
     /// 注意本函数**拿不到 `&mut Window`**（它是 Dock 面板的 `set_active` /
     /// 点击回调路径）。因此 materialize 走「先异步读盘，回到主线程时用
@@ -2554,7 +2554,7 @@ impl TabHost {
     ///
     /// **惰性 Tab 原样写回**：从未被激活的 Tab 直接把恢复时拿到的那份
     /// `TabSnapshot` 交回去，光标与滚动位置逐字节不变。这是
-    /// RFC-003 Open Question 3 的落点——惰性化不得以丢位置为代价。
+    /// 这是惰性恢复的位置保真落点——惰性化不得以丢位置为代价。
     ///
     /// 已 materialize 的 Tab 从编辑器现读光标与滚动：那才是用户最后一次
     /// 操作留下的真实位置，比恢复时的快照新。
@@ -5053,7 +5053,7 @@ mod tests {
         assert_eq!(blame_tooltip(&local, now), "Uncommitted changes");
     }
 
-    // ---- 惰性 Tab（RFC-003 §3.2 / Open Question 3）----
+    // ---- 惰性 Tab（会话恢复惰性化与位置保真）----
     //
     // 这一组测的是「惰性化不掉功能、不掉位置」这条契约。
     // 需要构造 `Tab` 的用例都不碰 `EditorState`（那要 GPUI 窗口上下文），
@@ -5127,7 +5127,7 @@ mod tests {
         assert_eq!(meta.snapshot.path, "src/a.rs");
     }
 
-    /// Open Question 3 的核心断言：未激活 Tab 的光标与滚动位置
+    /// 惰性恢复位置保真的核心断言：未激活 Tab 的光标与滚动位置
     /// 在「恢复 → 从不点开 → 退出」这个往返里必须逐字节不变。
     #[test]
     fn lazy_snapshot_preserves_cursor_and_scroll_verbatim() {

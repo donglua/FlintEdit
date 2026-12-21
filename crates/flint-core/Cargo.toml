@@ -20,7 +20,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 # 这里声明为直接依赖不新增包；关默认 perf 特性只留 unicode 语义。
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }
 
-# 符号索引（RFC-004 P1 Step 4）：可选 feature，默认关闭。
+# 符号索引（P1 语言扩展）：可选 feature，默认关闭。
 #
 # 默认关闭不是懒惰而是门禁：`cargo test -p flint-core` 必须保持 < 15s，
 # 而拉进 tree-sitter runtime + grammar 的编译时间是秒到分钟级。纯内核

@@ -145,7 +145,7 @@ pub struct Workbench {
     pub terminal_panel: Option<Entity<TerminalPanel>>,
     pub tab_host: Entity<TabHost>,
     pub diff_view: Entity<EditableDiff>,
-    // ---- 非首屏面板：按需构造（RFC-003 §3.2）----
+    // ---- 非首屏面板：按需构造（启动惰性化）----
     //
     // 首屏一定可见的六个面板（上面前六个 + 状态栏）保持 `Entity` 直接持有；
     // 下面四个只在用户触发对应动作时才建实体。理由不是省内存，而是省**首帧
@@ -346,7 +346,7 @@ impl Workbench {
         let status_bar = cx.new(|_cx| StatusBar::new(repo_store.clone()));
         let toast_stack = cx.new(|_| ToastStack::new());
 
-        // 非首屏的四个面板默认不构造（RFC-003 §3.2）。
+        // 非首屏的四个面板默认不构造（启动惰性化）。
         //
         // `FLINT_EAGER_RESTORE=1` 退回老行为：四个面板在首帧前通过 `ensure_*`
         // 建好并完成事件订阅（避免旧行为直接 `Some(cx.new(...))` 漏掉订阅）。
@@ -2010,7 +2010,7 @@ impl Workbench {
     // 非首屏面板的惰性构造入口
     // -----------------------------------------------------------------------
     //
-    // 四个 `ensure_*` 共享同一套契约（RFC-003 §3.2「激活与焦点移交不变量」）：
+    // 四个 `ensure_*` 共享同一套「激活与焦点移交不变量」契约：
     //
     // - **防实体重入**：`cx.new` 的闭包内只建视图与订阅，不碰 `repo_store`。
     //   数据拉取（`history_page` / `stash_list` / `merge_file`）由调用方在

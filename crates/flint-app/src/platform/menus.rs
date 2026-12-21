@@ -113,7 +113,7 @@ pub mod app_actions {
         ]
     );
 
-    // RFC-004 (P1) 进阶 Git 操作。批次 B：分支 / 标签 / 推送。
+    // P1 进阶 Git 操作。批次 B：分支 / 标签 / 推送。
     //
     // 仍然是每批 5 个的上限（见本模块末尾关于 SIGBUS 的说明）。
     gpui_kit::actions!(

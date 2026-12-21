@@ -6,7 +6,7 @@
 | **状态** | **Proposed / 草案** |
 | **创建日期** | 2026-12-21 |
 | **基线提交** | `ed10b762bdda94ab30e6b8f98f2cf5041e4ea04cf8f22a7cf0059e039c7cfcac`（`origin/main`） |
-| **相关文档** | `docs/rfcs/001-bootstrap-and-ui-architecture.md`（架构与 crate 边界、附录 H 包体门禁）；注：`docs/BENCHMARKS.md` 中既有 `RFC-003`（启动埋点与双后端 A/B）与 `RFC-004`（语法扩展包体账本）引用指向未入仓的历史草案编号，本文使用 `docs/rfcs/` 实际下一个空闲编号 `002` |
+| **相关文档** | `docs/rfcs/001-bootstrap-and-ui-architecture.md`（架构与 crate 边界、附录 H 包体门禁）；本文使用 `docs/rfcs/` 下一个空闲编号 `002` |
 | **目标平台** | macOS 与 Linux（与 `RFC-001` 附录 A 保持一致） |
 | **性能与包体预算** | 对齐现行包体门禁（`docs/BENCHMARKS.md` 与 `README.md`）：macOS `.dmg` `≤ 15 MiB`、Linux `.tar.xz` `≤ 15 MiB`（`RFC-001` 附录 H 的 `≤ 11 MiB` 为旧口径，已调整）；热启动 `≤ 220 ms`、10 Tab 内存 `≤ 50 MB` 不变；未启动调试会话时必须**零启动开销** |
 

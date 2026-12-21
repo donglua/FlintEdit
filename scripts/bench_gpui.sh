@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# gpui-pre vs gpui-fast 四维 A/B 压测（RFC-003 §3.3 增强版）。
+# gpui-pre vs gpui-fast 四维 A/B 压测（启动性能与双后端选型）。
 #
 # 四个维度（与 docs/BENCHMARKS.md 的门禁表一一对应）：
 #   1. 包体     —— 裸二进制与 .dmg 体积（Linux 变体：.tar.xz 体积，见 --linux）
@@ -187,7 +187,7 @@ df_free_kb() {
 }
 
 # 可用空间低于阈值就退出码 1，并给出清理建议。
-# 宁可开跑前失败，也不要编到链接阶段才撞 `os error 28`（RFC-003 §5 失败模式表）。
+# 宁可开跑前失败，也不要编到链接阶段才撞 `os error 28`（启动压测的失败模式防护）。
 #
 # 参数：阈值(KB)、模式名、受检目录。
 disk_guard() {
@@ -1238,7 +1238,7 @@ NOTE
   脚本只负责在采样窗口内抓取；不滚动时采到的是空闲值。
 - 10 Tab 稳态内存的 eager/lazy 两个口径分别报，不取平均、不互相回填。
 - 中文 IME 无法自动化，必须人工在 Input / Textarea / Editor 三处各打一遍
-  （RFC-003 §3.4 的 IME-1..4）。
+  （IME 门禁 IME-1..4）。
 NOTE
 }
 

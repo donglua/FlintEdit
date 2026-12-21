@@ -35,7 +35,7 @@ alacritty_terminal = "~0.26.0"
 # 只启用实际用到的树语法：`.json` 走 `tree-sitter` 自带的 `tree-sitter-json`，
 # `.jsonc` / `.ets` 在 `ui_kit/editor_host.rs` 显式映射至 js/ts。
 #
-# RFC-004 P1 的两批语言扩展（决策 #7 / #8 / #9）。这里有一个**必须分清**的
+# P1 的两批语言扩展（决策 #7 / #8 / #9）。这里有一个**必须分清**的
 # 区别：gpui-kit 的 feature 只负责**高亮**，`flint-core` 的 `symbols` feature
 # 才负责**符号索引**，两者是独立的账：
 #
@@ -132,7 +132,7 @@ kotlin-highlight = []
 
 # 默认后端是官方 `gpui 0.3.0`（无 `default` 特性 = 不启用 `gpui-fast`）。
 #
-# RFC-003 要求「根据实测决定是否设 default = ["gpui-fast"]」。2026-12-10
+# 双后端选型原则是「根据实测决定是否设 default = ["gpui-fast"]」。2026-12-10
 # 双后端 A/B 实测（见 `docs/BENCHMARKS.md` 第七节）后结论是**不切换**：
 # 1. 冷启动无优势（热启动均值 `206 ms` vs `203 ms`，落在轮间抖动内）；
 # 2. 10 Tab 内存与包体无优势（`41–45 MB` vs `41 MB`；`.dmg` `7.9 MB` vs `8.7 MB`，

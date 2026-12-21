@@ -2873,7 +2873,7 @@ impl TextFingerprint {
 ///
 /// `editor` 是 `Option`：会话恢复时**只有 `active_index` 指向的那一个 Tab**
 /// 会立刻建 `EditorState` 并加载 Tree-sitter 语法，其余 Tab 只留
-/// [`LazyTabMeta`] 占位（RFC-003 §3.2「Tab 会话恢复惰性化」）。
+/// [`LazyTabMeta`] 占位（「Tab 会话恢复惰性化」）。
 ///
 /// 为什么惰性化值得把 `editor` 变成 `Option`：一个 `EditorState` 会持有一份
 /// `ropey::Rope`、一套高亮器与折叠状态。恢复 10 个 Tab 就是 10 份，其中 9 份
@@ -2912,7 +2912,7 @@ pub struct Tab {
 ///
 /// 保存**原始会话快照**而不是「重新推导」的等价物，是为了让退出时能原样写回：
 /// 用户上次在这个 Tab 里的光标行、列与滚动位置，在它从未被点开过的前提下
-/// 必须逐字节保持不变。这正是 RFC-003 Open Question 3 要求的验证点。
+/// 必须逐字节保持不变。这是惰性恢复必须验证的位置保真点。
 #[derive(Debug, Clone, PartialEq)]
 pub struct LazyTabMeta {
     /// 会话恢复时的原始快照。退出时若仍未激活，整份写回。
