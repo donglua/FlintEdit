@@ -246,6 +246,7 @@ pub fn build_rows(
             #[allow(clippy::too_many_arguments)]
             fn emit_dir(
                 dir_path: &str,
+                parent_path: &str,
                 depth: usize,
                 dir_map: &std::collections::HashMap<&str, &crate::state::DirNode>,
                 paths: &[String],
@@ -254,10 +255,28 @@ pub fn build_rows(
                 side: ChangeSide,
                 rows: &mut Vec<ChangeRow>,
             ) {
-                let Some(dir) = dir_map.get(dir_path).copied() else {
+                let Some(mut dir) = dir_map.get(dir_path).copied() else {
                     return;
                 };
-                let label = dir.path.rsplit('/').next().unwrap_or(&dir.path).to_string();
+                // 单链目录合并：目录下只有一个子目录且无直接文件时，
+                // 不逐层展开，合并成一行相对路径（如 crates/flint-core/src），
+                // 文件直接挂在合并行下。合并行的 path 取最深目录，
+                // 勾选/右键回滚等目录级操作按 path 前缀作用于整条链。
+                while dir.files.is_empty() && dir.children.len() == 1 {
+                    let Some(child) = dir_map.get(dir.children[0].as_str()).copied() else {
+                        break;
+                    };
+                    dir = child;
+                }
+                let label = if parent_path.is_empty() {
+                    dir.path.clone()
+                } else {
+                    dir.path
+                        .strip_prefix(parent_path)
+                        .and_then(|rest| rest.strip_prefix('/'))
+                        .unwrap_or(&dir.path)
+                        .to_string()
+                };
                 let prefix = format!("{}/", dir.path);
                 let under: Vec<&String> = paths.iter().filter(|p| p.starts_with(&prefix)).collect();
                 let status = under
@@ -284,6 +303,7 @@ pub fn build_rows(
                 for child in &dir.children {
                     emit_dir(
                         child,
+                        &dir.path,
                         depth + 1,
                         dir_map,
                         paths,
@@ -317,6 +337,7 @@ pub fn build_rows(
                 if !dir.path.contains('/') {
                     emit_dir(
                         &dir.path,
+                        "",
                         0,
                         &dir_map,
                         &paths,
@@ -2614,6 +2635,91 @@ mod tests {
         let refs: Vec<&FileStatusEntry> = entries.iter().collect();
         let rows = build_rows(&refs, ChangeSide::Unstaged, ChangesViewMode::Tree);
         assert!(rows[0].is_dir, "目录应排在最前");
+    }
+
+    #[test]
+    fn tree_mode_merges_single_chain_directories() {
+        let entries = [entry(
+            "crates/flint-core/src/lib.rs",
+            FileStatusKind::Unmodified,
+            FileStatusKind::Modified,
+        )];
+        let refs: Vec<&FileStatusEntry> = entries.iter().collect();
+        let rows = build_rows(&refs, ChangeSide::Unstaged, ChangesViewMode::Tree);
+
+        assert_eq!(rows.len(), 2, "单链应合并为一行目录 + 一行文件");
+        assert!(rows[0].is_dir);
+        assert_eq!(rows[0].label, "crates/flint-core/src");
+        assert_eq!(rows[0].path, "crates/flint-core/src");
+        assert_eq!(rows[0].depth, 0);
+        assert_eq!(rows[0].count, 1);
+        assert_eq!(rows[1].label, "lib.rs");
+        assert_eq!(rows[1].depth, 1);
+        // 合并行目录级操作按 path 前缀覆盖整条链。
+        assert_eq!(rows_to_paths(&rows, &rows[0]).len(), 1);
+    }
+
+    #[test]
+    fn tree_mode_stops_merging_at_branch() {
+        let entries = [
+            entry(
+                "a/b/c/x.rs",
+                FileStatusKind::Unmodified,
+                FileStatusKind::Modified,
+            ),
+            entry(
+                "a/b/d/y.rs",
+                FileStatusKind::Unmodified,
+                FileStatusKind::Modified,
+            ),
+            entry(
+                "a/top.rs",
+                FileStatusKind::Unmodified,
+                FileStatusKind::Modified,
+            ),
+        ];
+        let refs: Vec<&FileStatusEntry> = entries.iter().collect();
+        let rows = build_rows(&refs, ChangeSide::Unstaged, ChangesViewMode::Tree);
+
+        let dirs: Vec<(&str, &str, usize)> = rows
+            .iter()
+            .filter(|r| r.is_dir)
+            .map(|r| (r.label.as_str(), r.path.as_str(), r.depth))
+            .collect();
+        // a 有直接文件不合并；b 分支不合并；c/d 各自单段。
+        assert_eq!(
+            dirs,
+            vec![
+                ("a", "a", 0),
+                ("b", "a/b", 1),
+                ("c", "a/b/c", 2),
+                ("d", "a/b/d", 2)
+            ]
+        );
+    }
+
+    #[test]
+    fn tree_mode_merges_chain_below_branch_with_relative_label() {
+        let entries = [
+            entry(
+                "a/b/c/x.rs",
+                FileStatusKind::Unmodified,
+                FileStatusKind::Modified,
+            ),
+            entry(
+                "a/other.rs",
+                FileStatusKind::Unmodified,
+                FileStatusKind::Modified,
+            ),
+        ];
+        let refs: Vec<&FileStatusEntry> = entries.iter().collect();
+        let rows = build_rows(&refs, ChangeSide::Unstaged, ChangesViewMode::Tree);
+
+        let merged = rows.iter().find(|r| r.path == "a/b/c").unwrap();
+        assert_eq!(merged.label, "b/c", "合并标签应相对父目录");
+        assert_eq!(merged.depth, 1);
+        let file = rows.iter().find(|r| r.label == "x.rs").unwrap();
+        assert_eq!(file.depth, 2);
     }
 
     #[test]
