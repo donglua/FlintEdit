@@ -7,46 +7,49 @@
 `TEXT_*` 常量）。组件代码只引用 token，不写十六进制色值与魔法
 尺寸。
 
-设计取向：克制的中性灰阶打底，层次靠表面明度阶梯与发丝边框，
-不靠高饱和色块；强调色只作小面积指示（激活线、主按钮、计数、
-当前焦点），选中态用低饱和冷灰/淡蓝灰底保证快速扫视且不抢正文。
-深色为带微冷调的近黑灰阶，浅色为清爽中性纸面灰阶，两套共用同一状态语义与几何阶梯，默认
-跟随系统。语法色为低饱和档，色相可辨但不抢正文。
+设计取向：Material Design 3（种子色 `#1B6EF3`）。表面走
+surface / container 五级 tonal 层级，层次靠明度阶梯与
+outlineVariant 描边；primary 只作小面积指示（激活线、主按钮、
+计数、当前焦点），深色 primary 浅蓝底深字、浅色深蓝底白字；
+导航选中用 secondaryContainer pill，内容选中用
+primaryContainer。默认跟随系统。语法色保持高分离可读档。
+毛玻璃开启时侧栏/顶底栏/NavRail 降 alpha 透出窗口模糊，
+编辑区与浮层保持不透明，MD3 表面层级不被模糊破坏。
 
 ## 1. 表面层级
 
-深色为「编辑器画布最暗、外壳统一略亮、浮层再亮一档」，浅色为「白色画布最亮、外壳统一浅灰、描边用 `#E2E6EC` 发丝线」。层级顺序固定：
+MD3 tonal 层级：深色 surface 画布、containerLow 外壳、container 卡片、containerHigh 浮层；浅色编辑器 containerLowest 白底、containerLow 外壳、container 卡片。层级顺序固定：
 
 | 层级 | Token | Dark | Light | 用途 |
 |---|---|---|---|---|
-| 编辑器 | `editor_bg` | `#0F141B` | `#FFFFFF` | 主内容区、激活 Tab 底色 |
-| 侧栏 | `sidebar_bg` | `#151B24` | `#F4F6F9` | 文件树、变更列表、提交详情等面板 |
-| NavRail | `surface_rail` | `#151B24` | `#F4F6F9` | 左侧导航轨（激活项配左侧 `#2F66D0` 竖条） |
-| Chrome | `chrome_bg` | `#151B24` | `#F4F6F9` | 顶栏、TabBar、面板头、状态栏 |
-| 浮层 | `surface_overlay` | `#1C232E` | `#FFFFFF` | 弹窗、Popover、菜单、Toast、Tooltip |
-| 分组卡片 | `surface_card` | `#212A36` | `#EEF1F5` | 浮层 / 面板之上的分组卡片（`group_card` 原语）、空状态图标圈 |
-| 输入 | `surface_input` | `#1A212C` | `#FFFFFF` | 顶栏命令框、搜索框、提交信息输入框 |
+| 编辑器 | `editor_bg` | `#101318` | `#FFFFFF` | 主内容区、激活 Tab 底色 |
+| 侧栏 | `sidebar_bg` | `#181C23` | `#F2F4F9` | 文件树、变更列表、提交详情等面板 |
+| NavRail | `surface_rail` | `#181C23` | `#F2F4F9` | 左侧导航轨（激活项 secondaryContainer pill） |
+| Chrome | `chrome_bg` | `#181C23` | `#F2F4F9` | 顶栏、TabBar、面板头、状态栏 |
+| 浮层 | `surface_overlay` | `#262B35` | `#FFFFFF` | 弹窗、Popover、菜单、Toast、Tooltip |
+| 分组卡片 | `surface_card` | `#1C2028` | `#ECEFF6` | 浮层 / 面板之上的分组卡片（`group_card` 原语）、空状态图标圈 |
+| 输入 | `surface_input` | `#0B0E13` | `#FFFFFF` | 顶栏命令框、搜索框、提交信息输入框 |
 
-强调色 `accent` 在双轨下统一为 `#2F66D0`；浅色主文字 `#1F2328`、次要/辅助文字 `#5E6774`、发丝边框 `#E2E6EC`。
+强调色 `accent` 深色 `#ADC6FF`（onPrimary `#002E6B`）、浅色 `#1B5FD1`（白字）；浅色主文字 `#191C22`、次要/辅助文字 `#434854`、发丝边框 `#C3C7D5`。
 
-`surface_card` 是浮层之上的再一档：深色比 `surface_overlay`
-略亮（介于浮层与 `surface_hover` 之间），浅色为浅灰（浮层
-为白、面板为更浅的灰）；卡片压在浮层或面板上靠这一档加
-`border_subtle` 描边与下层分开，不靠投影。
+`surface_card` 是 MD3 Filled Card 的 container 档：深色暗于
+浮层 containerHigh、亮于外壳 containerLow，浅色为 container
+浅灰；靠明度阶梯加 `border_subtle`（outlineVariant）描边分层，
+不靠投影。
 
 ## 2. 圆角阶梯
 
 | Token | 值 | 用途 |
 |---|---|---|
-| `RADIUS_SM` | 5px | 行内小元素：引用徽标、文件状态框、关闭按钮、复选框、Diff 行内标记 |
-| `RADIUS_MD` | 7px | 控件：按钮、输入框、顶栏命令框、列表行选中底、NavRail 项、分段控件 |
-| `RADIUS_LG` | 10px | 激活 Tab 顶部圆角 |
-| `RADIUS_XL` | 14px | 浮层卡片与分组卡片：模态窗、Popover、命令面板、`group_card` |
-| 全圆 | — | 胶囊（分支胶囊、计数角标、Diff 比例条）、脏标记圆点、拓扑节点圆点 |
+| `RADIUS_SM` | 4px（MD3 xs） | 行内小元素：引用徽标、文件状态框、关闭按钮、复选框、Diff 行内标记 |
+| `RADIUS_MD` | 8px（MD3 s） | 输入框、顶栏命令框、列表行选中底、芯片 |
+| `RADIUS_LG` | 12px（MD3 m） | 卡片、激活 Tab 顶部圆角 |
+| `RADIUS_XL` | 16px（MD3 l） | 模态窗、Popover、命令面板 |
+| 全圆 | — | 按钮、NavRail/导航 pill、分段控件、分支胶囊、计数角标、脏标记圆点 |
 
 同一组件内外层圆角遵循「外层 ≥ 内层」：浮层卡片 `RADIUS_XL` 内的
 按钮与输入框用 `RADIUS_MD`，行选中底用 `RADIUS_MD`；分组卡片
-同为 `RADIUS_XL`，其内选项行选中底与步进器按钮用 `RADIUS_MD`。
+为 `RADIUS_LG`，其内选项行选中底与步进器按钮用 `RADIUS_MD`。
 
 ## 3. 边框与分隔线
 
@@ -70,7 +73,7 @@
 | 悬停 | `surface_hover` | `text` | 指针悬停即时反馈 |
 | 按下 | `surface_active` | `text` | 点击瞬间 |
 | 选中 | `selection_bg` | `text` | 文件树当前项、Git 日志选中行、菜单项、当前分支（低饱和冷蓝灰底，保证高可读性与明确焦点感） |
-| 激活 | `editor_bg` + 顶部 2px `accent` 线 | `text`，加粗 | 激活 Tab；NavRail 激活项用轨内高亮圆角底（`surface_active` / 轨内微亮层）+ 高对比图标 |
+| 激活 | `editor_bg` + 顶部 2px `accent` 线 | `text`，加粗 | 激活 Tab；NavRail 激活项用 secondaryContainer pill + onSecondaryContainer 图标 |
 | 禁用 | 所在表面色 | `text_muted` | 无悬停、无指针手型 |
 | 焦点 | — | — | 输入框焦点边框用 `accent` |
 
@@ -78,9 +81,8 @@
 拖拽悬停边框环、链接与焦点边框。不用高饱和 `accent` 作大面积实底，
 不用 `accent` 色文字压在 `selection_bg` 上（对比度不足）。
 
-危险操作：确认对话框的危险按钮用实底 `danger_bg` + 白字
-（悬停 `danger_bg_hover`，配白字过 AA；`danger` 文字色本身
-不作实底）；行内危险入口用 `danger` 色文字 + `diff_del_bg`
+危险操作：确认对话框的危险按钮用实底 `danger_bg`（MD3 error）+ `accent_fg`
+（深色浅红底深字、浅色深红底白字，均过 AA）；行内危险入口用 `danger` 色文字 + `diff_del_bg`
 悬停底。成功/警告分别用 `success` / `warning`，只作状态提示。
 
 ## 5. 间距
@@ -199,7 +201,7 @@ Markdown 标题按编辑器字号等比偏移；Diff/合并行高为编辑器
   `TEXT_XS` 次要文字。左侧只显示就绪 / 后台任务状态，右侧统一
   收口编辑器与仓库元信息（`Ln / Col · UTF-8 · LF · Git: <branch>`）；
   状态片段用 `RADIUS_SM` 小块，语义色只作文字色或浅底。
-- **按钮**：`RADIUS_MD`，统一走 `FlintButton` 原语。Primary 为
+- **按钮**：全圆角（MD3），统一走 `FlintButton` 原语。Primary 为
   `accent` 实底白字（悬停 `accent_hover`）；Secondary 为
   `surface_hover` 灰底 + `border_strong` 描边（悬停
   `surface_active`）；Ghost 无边框悬停现 `surface_hover`，

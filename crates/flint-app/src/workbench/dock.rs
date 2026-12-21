@@ -4906,7 +4906,6 @@ impl Workbench {
         // 前景与 hover / active 底一律走 rail_* token；
         // 激活态用柔和选中底搭配左侧 3px accent 竖条。
         let is_active = item == active;
-        let accent = colors.accent;
         let bg = if is_active {
             colors.rail_active_bg
         } else {
@@ -4935,24 +4934,12 @@ impl Workbench {
         .w(px(40.))
         .h(px(34.))
         .my_1()
-        .rounded(px(theme::RADIUS_MD))
+        .rounded_full()
         .cursor_pointer()
         .bg(bg)
         .hover(move |style| style.bg(hover_bg))
         .active(move |style| style.bg(hover_bg))
         .text_color(fg)
-        .when(is_active, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .left(px(-6.))
-                    .top(px(6.))
-                    .bottom(px(6.))
-                    .w(px(3.))
-                    .rounded_full()
-                    .bg(accent),
-            )
-        })
         .child(
             div()
                 .w(px(20.))

@@ -745,7 +745,7 @@ impl SettingsModal {
             .mx_2()
             .mb_1()
             .p_1()
-            .rounded(px(crate::ui_kit::theme::RADIUS_LG))
+            .rounded_full()
             .bg(colors.surface_input)
             .border_1()
             .border_color(if focused {
@@ -767,15 +767,14 @@ impl SettingsModal {
                     .justify_center()
                     .px_2()
                     .py_1p5()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                    .rounded_full()
                     .cursor_pointer()
                     .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .when(selected, |d| {
-                        d.bg(colors.surface_overlay)
-                            .border_1()
-                            .border_color(colors.border)
+                        // MD3 Segmented Button 选中段：secondaryContainer。
+                        d.bg(colors.rail_active_bg)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(colors.text)
+                            .text_color(colors.rail_fg)
                     })
                     .when(!selected, |d| {
                         d.text_color(colors.text_muted)

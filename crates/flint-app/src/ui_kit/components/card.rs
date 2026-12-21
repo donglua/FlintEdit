@@ -1,9 +1,9 @@
 //! 分组卡片与分类导航原语（`docs/DESIGN.md` §1/§8）。
 //!
 //! 「左分类导航 + 右卡片分组」是设置类界面的统一形态：右栏每个
-//! 小节是一张 [`group_card`]（`surface_card` 底 + `RADIUS_XL`
+//! 小节是一张 [`group_card`]（`surface_card` 底 + `RADIUS_LG`（MD3 卡片 12px）
 //! 大圆角 + `border_subtle` 描边 + `SPACE_4` 内边距），左栏分类
-//! 用 [`nav_item`]（选中 `surface_active` 底 + `RADIUS_MD` +
+//! 用 [`nav_item`]（选中 secondaryContainer pill 全圆角 +
 //! 半粗）。卡片与导航的样式只在这里定义，业务界面只组装内容、
 //! 挂点击行为，不自写卡片底色与圆角。
 //!
@@ -31,7 +31,7 @@ pub fn group_card_style(palette: &FlintEditColors) -> GroupCardStyle {
     GroupCardStyle {
         bg: palette.surface_card,
         border: palette.border_subtle,
-        radius: theme::RADIUS_XL,
+        radius: theme::RADIUS_LG,
         padding: theme::SPACE_4,
     }
 }
@@ -83,22 +83,24 @@ pub struct NavItemStyle {
     pub radius: f32,
 }
 
-/// 导航项样式：选中用 `surface_active` 底（与 NavRail 激活项
-/// 同一语义，不用选中蓝灰 `selection_bg`，避免导航抢内容焦点）。
+/// 导航项样式：MD3 选中 pill（secondaryContainer 底 + 全圆角，
+/// 与 NavRail 激活项同一语义，不用 primaryContainer 内容选中色）。
 pub fn nav_item_style(selected: bool, palette: &FlintEditColors) -> NavItemStyle {
     if selected {
+        // MD3 Navigation Drawer 选中 pill：secondaryContainer 底
+        // （复用 rail_active_bg token）+ 全圆角。
         NavItemStyle {
-            bg: Some(palette.surface_active),
-            text: palette.text,
+            bg: Some(palette.rail_active_bg),
+            text: palette.rail_fg,
             weight: FontWeight::SEMIBOLD,
-            radius: theme::RADIUS_MD,
+            radius: 999.,
         }
     } else {
         NavItemStyle {
             bg: None,
             text: palette.text_secondary,
             weight: FontWeight::NORMAL,
-            radius: theme::RADIUS_MD,
+            radius: 999.,
         }
     }
 }
@@ -142,7 +144,7 @@ mod tests {
             let style = group_card_style(&palette);
             assert_eq!(style.bg, palette.surface_card);
             assert_eq!(style.border, palette.border_subtle);
-            assert_eq!(style.radius, theme::RADIUS_XL);
+            assert_eq!(style.radius, theme::RADIUS_LG);
             assert_eq!(style.padding, theme::SPACE_4);
             // 卡片底必须与浮层底可辨（压在浮层上不融成一片）。
             assert_ne!(style.bg, palette.surface_overlay);
@@ -153,10 +155,10 @@ mod tests {
     fn nav_item_style_selected_vs_idle() {
         let palette = FlintEditColors::darcula();
         let selected = nav_item_style(true, &palette);
-        assert_eq!(selected.bg, Some(palette.surface_active));
-        assert_eq!(selected.text, palette.text);
+        assert_eq!(selected.bg, Some(palette.rail_active_bg));
+        assert_eq!(selected.text, palette.rail_fg);
         assert_eq!(selected.weight, FontWeight::SEMIBOLD);
-        assert_eq!(selected.radius, theme::RADIUS_MD);
+        assert_eq!(selected.radius, 999.);
 
         let idle = nav_item_style(false, &palette);
         assert_eq!(idle.bg, None);

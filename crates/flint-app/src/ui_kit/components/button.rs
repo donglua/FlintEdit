@@ -6,13 +6,13 @@
 //!
 //! 四种变体：
 //!
-//! - `Primary`：主操作（对话框默认按钮），实底 `accent` + 白字，
+//! - `Primary`：主操作（对话框默认按钮），实底 `accent`（MD3 primary）+ `accent_fg`（onPrimary），
 //!   悬停加深一阶；
 //! - `Secondary`：次要操作（取消等），`surface_hover` 灰底 +
 //!   `border_strong` 描边，悬停 `surface_active`；
 //! - `Ghost`：工具栏/标题栏里的无边框按钮，悬停才现底色；
-//! - `Danger`：危险操作（删除 / 丢弃），实底 `danger_bg` + 白字
-//!   （专用实底色配白字过 AA；`danger` 文字色本身不作实底）。
+//! - `Danger`：危险操作（删除 / 丢弃），实底 `danger_bg`（MD3 error）+ `accent_fg`
+//!   （深色浅红底深字、浅色深红底白字，均过 AA）。
 
 use crate::ui_kit::components::tooltip::attach_tooltip;
 use crate::ui_kit::icons::{icon, FlintIconName};
@@ -29,7 +29,7 @@ pub enum ButtonVariant {
     Secondary,
     /// 无边框（工具栏/标题栏）。
     Ghost,
-    /// 危险操作（实底 `danger_bg` + 白字）。
+    /// 危险操作（实底 `danger_bg` + `accent_fg`）。
     Danger,
 }
 
@@ -188,7 +188,7 @@ impl FlintButton {
             .justify_center()
             .gap_1()
             .flex_shrink_0()
-            .rounded(px(crate::ui_kit::theme::RADIUS_MD));
+            .rounded_full();
         // 禁用态统一灰底，不保留主/危险实底，避免「看起来能点」。
         if self.disabled {
             button = button.bg(palette.surface_hover);
