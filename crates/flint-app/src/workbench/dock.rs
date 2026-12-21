@@ -3706,12 +3706,15 @@ impl Workbench {
             let diff_res = match &scope_bg {
                 ReviewScope::Staged => repo.staged_diff(),
                 ReviewScope::Unstaged => repo.unstaged_diff(),
-                ReviewScope::BranchCompare { base, head } => {
-                    repo.compare_branches(base, head)
-                        .map(|s| flint_core::git::repo::StagedDiff {
-                            raw: String::new(),
-                            files: s.files.into_iter().map(|f| f.diff).collect(),
-                        })
+                ReviewScope::BranchCompare { .. } => {
+                    let _ = tx.send(ReviewOutcome::Failed(
+                        i18n::tr(
+                            "Branch compare AI review is not wired yet",
+                            "分支对比 AI 审查尚未接入",
+                        )
+                        .to_string(),
+                    ));
+                    return;
                 }
             };
             let raw_diff = match diff_res {
