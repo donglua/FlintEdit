@@ -420,6 +420,10 @@ impl SearchEngine {
             let Ok(text) = std::str::from_utf8(chunk) else {
                 continue;
             };
+            // 系统垃圾（.DS_Store 等）不进搜索索引，与文件树同口径。
+            if crate::os_junk::is_os_junk_path(text) {
+                continue;
+            }
             set.insert(text.to_string());
             if set.len() >= MAX_INDEXED_FILES {
                 break;
@@ -883,7 +887,7 @@ fn walk_directory(root: &Path) -> Vec<String> {
         };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if SKIP_DIRS.contains(&name.as_str()) {
+            if SKIP_DIRS.contains(&name.as_str()) || crate::os_junk::is_os_junk_name(&name) {
                 continue;
             }
             let Ok(ft) = entry.file_type() else { continue };

@@ -14,6 +14,7 @@ pub mod error;
 pub mod git;
 pub mod image;
 pub mod markdown;
+pub mod os_junk;
 pub mod search;
 pub mod session;
 #[cfg(feature = "symbols")]
@@ -85,6 +86,7 @@ pub use git::{
 };
 pub use image::{is_image_path, probe_image, ImageFormat, ImageInfo};
 pub use markdown::{is_markdown_path, parse_markdown, MdAlign, MdBlock, MdListItem, MdSpan};
+pub use os_junk::{is_os_junk_name, is_os_junk_path};
 pub use search::{
     apply_replacements, expand_replacement, CancelToken, ReplaceItem, ReplaceOutcome, SearchEngine,
     SearchMatch, SearchQuery, SearchResponse, DEFAULT_MAX_MATCHES,

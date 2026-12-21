@@ -4853,14 +4853,7 @@ impl Workbench {
         // 角标计数：Changes 显示变更文件数，Stash 显示 stash 数；为 0 不画。
         let (change_count, stash_count) = {
             let store = self.repo_store.read(cx);
-            (
-                store
-                    .status
-                    .as_ref()
-                    .map(|status| status.entries.len())
-                    .unwrap_or(0),
-                store.stashes.len(),
-            )
+            (store.visible_change_count(), store.stashes.len())
         };
         let badge_for = |item: NavRailItem| match item {
             NavRailItem::Changes => badge_label(change_count),

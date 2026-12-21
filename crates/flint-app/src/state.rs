@@ -668,10 +668,24 @@ impl RepoStore {
     ///
     /// 一个文件可能同时出现在两组里（既暂存了一部分又有未暂存改动），
     /// 这是 git 的正常状态，UI 必须允许同一文件同时出现在两侧。
+    /// 变更角标计数：与 `grouped` 同口径，未跟踪系统垃圾不计，
+    /// 否则角标数字与 Changes 列表行数对不上。
+    pub fn visible_change_count(&self) -> usize {
+        self.entries()
+            .iter()
+            .filter(|e| !(e.is_untracked_like() && flint_core::is_os_junk_path(&e.path)))
+            .count()
+    }
+
     pub fn grouped(&self) -> (Vec<&FileStatusEntry>, Vec<&FileStatusEntry>) {
         let mut staged = Vec::new();
         let mut unstaged = Vec::new();
         for e in self.entries() {
+            // 未跟踪的系统垃圾（.DS_Store 等）不进变更列表，防误暂存；
+            // 已跟踪 / 已暂存的同名文件是真实改动，必须照常显示。
+            if e.is_untracked_like() && flint_core::is_os_junk_path(&e.path) {
+                continue;
+            }
             if e.has_staged_changes() {
                 staged.push(e);
             }
@@ -3178,7 +3192,9 @@ pub fn list_tracked_files(root: &Path, limit: usize) -> Vec<String> {
         };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if SKIP_DIRS.contains(&name.as_str()) {
+            // 系统垃圾（.DS_Store / Thumbs.db 等）与噪声目录同口径跳过，
+            // 文件树与 Quick Open 共用此扫描，不会出现一边有一边无。
+            if SKIP_DIRS.contains(&name.as_str()) || flint_core::is_os_junk_name(&name) {
                 continue;
             }
             let path = entry.path();
@@ -3219,7 +3235,9 @@ pub fn list_repo_dirs(root: &Path, limit: usize) -> Vec<String> {
         };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if SKIP_DIRS.contains(&name.as_str()) {
+            // 系统垃圾（.DS_Store / Thumbs.db 等）与噪声目录同口径跳过，
+            // 文件树与 Quick Open 共用此扫描，不会出现一边有一边无。
+            if SKIP_DIRS.contains(&name.as_str()) || flint_core::is_os_junk_name(&name) {
                 continue;
             }
             let path = entry.path();
@@ -3890,6 +3908,10 @@ mod tests {
         std::fs::write(dir.join("src/main.rs"), "x").unwrap();
         std::fs::write(dir.join("README.md"), "x").unwrap();
         std::fs::write(dir.join("target/debug/flint"), "x").unwrap();
+        std::fs::write(dir.join(".DS_Store"), "x").unwrap();
+        std::fs::write(dir.join("src/._main.rs"), "x").unwrap();
+        std::fs::write(dir.join("Thumbs.db"), "x").unwrap();
+        std::fs::write(dir.join(".gitignore"), "x").unwrap();
 
         let files = list_tracked_files(&dir, 100);
         assert!(files.contains(&"src/main.rs".to_string()));
@@ -3897,6 +3919,16 @@ mod tests {
         assert!(
             !files.iter().any(|f| f.starts_with("target/")),
             "构建产物不应进入 Quick Open: {files:?}"
+        );
+        assert!(
+            !files
+                .iter()
+                .any(|f| f.contains("DS_Store") || f.contains("._main") || f.contains("Thumbs")),
+            "系统垃圾不应进入文件树 / Quick Open: {files:?}"
+        );
+        assert!(
+            files.contains(&".gitignore".to_string()),
+            "正常点文件必须显示: {files:?}"
         );
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -3910,6 +3942,8 @@ mod tests {
         std::fs::create_dir_all(dir.join("src/git")).unwrap();
         std::fs::create_dir_all(dir.join("target/debug")).unwrap();
         std::fs::create_dir_all(dir.join(".git/objects")).unwrap();
+        std::fs::create_dir_all(dir.join(".Trashes/501")).unwrap();
+        std::fs::create_dir_all(dir.join(".github/workflows")).unwrap();
 
         let dirs = list_repo_dirs(&dir, 100);
         assert!(
@@ -3919,13 +3953,52 @@ mod tests {
         assert!(dirs.contains(&"src".to_string()));
         assert!(dirs.contains(&"src/git".to_string()));
         assert!(
-            !dirs
-                .iter()
-                .any(|d| d.starts_with("target") || d.starts_with(".git")),
+            !dirs.iter().any(|d| d == "target"
+                || d.starts_with("target/")
+                || d == ".git"
+                || d.starts_with(".git/")),
             "噪声目录不应进入文件树: {dirs:?}"
+        );
+        assert!(
+            !dirs.iter().any(|d| d.starts_with(".Trashes")),
+            "系统垃圾目录不应进入文件树: {dirs:?}"
+        );
+        assert!(
+            dirs.contains(&".github/workflows".to_string()),
+            "正常点目录必须显示: {dirs:?}"
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn grouped_hides_untracked_os_junk_but_keeps_tracked() {
+        use flint_core::FileStatusKind as K;
+        let entry = |path: &str, staged: K, unstaged: K| flint_core::FileStatusEntry {
+            path: path.to_string(),
+            orig_path: None,
+            staged,
+            unstaged,
+            is_conflicted: false,
+            intent_to_add: false,
+        };
+        let mut store = RepoStore::placeholder();
+        store.status = Some(Arc::new(flint_core::RepoStatus {
+            entries: vec![
+                entry(".DS_Store", K::Unmodified, K::Untracked),
+                entry("src/Thumbs.db", K::Unmodified, K::Untracked),
+                entry("src/main.rs", K::Unmodified, K::Untracked),
+                // 已跟踪的同名文件是真实改动，不能藏。
+                entry("tracked/.DS_Store", K::Unmodified, K::Modified),
+                entry("staged/desktop.ini", K::Added, K::Unmodified),
+            ],
+            ..Default::default()
+        }));
+        let (staged, unstaged) = store.grouped();
+        let unstaged_paths: Vec<&str> = unstaged.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(unstaged_paths, ["src/main.rs", "tracked/.DS_Store"]);
+        assert_eq!(staged.len(), 1);
+        assert_eq!(staged[0].path, "staged/desktop.ini");
     }
 
     #[test]
