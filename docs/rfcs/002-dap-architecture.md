@@ -8,7 +8,7 @@
 | **基线提交** | `ed10b762bdda94ab30e6b8f98f2cf5041e4ea04cf8f22a7cf0059e039c7cfcac`（`origin/main`） |
 | **相关文档** | `docs/rfcs/001-bootstrap-and-ui-architecture.md`（架构与 crate 边界、附录 H 包体门禁）；注：`docs/BENCHMARKS.md` 中既有 `RFC-003`（启动埋点与双后端 A/B）与 `RFC-004`（语法扩展包体账本）引用指向未入仓的历史草案编号，本文使用 `docs/rfcs/` 实际下一个空闲编号 `002` |
 | **目标平台** | macOS 与 Linux（与 `RFC-001` 附录 A 保持一致） |
-| **性能与包体预算** | 对齐 `RFC-001` 附录 H：macOS `.dmg` `≤ 11 MiB`、Linux `.tar.xz` `≤ 11 MiB`（旧 `BENCHMARKS.md` 第一至十节的 `≤ 15 MB` 仅作历史记录）；热启动 `≤ 220 ms`、10 Tab 内存 `≤ 50 MB` 不变；未启动调试会话时必须**零启动开销** |
+| **性能与包体预算** | 对齐现行包体门禁（`docs/BENCHMARKS.md` 与 `README.md`）：macOS `.dmg` `≤ 15 MiB`、Linux `.tar.xz` `≤ 15 MiB`（`RFC-001` 附录 H 的 `≤ 11 MiB` 为旧口径，已调整）；热启动 `≤ 220 ms`、10 Tab 内存 `≤ 50 MB` 不变；未启动调试会话时必须**零启动开销** |
 
 ## 1. 目标与非目标
 
@@ -64,10 +64,10 @@ crates/
 
 ### 3.1 包体增量预算
 
-| 指标 | 基线门禁（`RFC-001` 附录 H） | `flint-dap` 允许增量 | 说明 |
+| 指标 | 现行基线门禁 | `flint-dap` 允许增量 | 说明 |
 | :--- | :--- | :--- | :--- |
-| macOS `.dmg` | `≤ 11 MiB` | 净增目标 `≤ 300 KiB` | 仅包含纯协议、传输与轻量状态机代码，不打包适配器二进制 |
-| Linux `.tar.xz`（`xz -6`） | `≤ 11 MiB` | 净增目标 `≤ 300 KiB` | 同上；总包体仍须通过 `scripts/bench_gpui.sh --linux` 门禁 |
+| macOS `.dmg` | `≤ 15 MiB` | 净增目标 `≤ 300 KiB` | 仅包含纯协议、传输与轻量状态机代码，不打包适配器二进制 |
+| Linux `.tar.xz`（`xz -6`） | `≤ 15 MiB` | 净增目标 `≤ 300 KiB` | 同上；总包体仍须通过 `scripts/bench_gpui.sh --linux` 门禁 |
 | 热启动耗时 | `≤ 220 ms` | `0 ms`（回归容忍在测量噪声内） | 启动阶段不初始化 `flint-dap` 运行时、不读取清单文件 |
 | 10 Tab 内存 | `≤ 50 MB` | `0 MB`（无活跃会话时） | 仅在用户显式打开调试面板或发起会话时分配状态 |
 
@@ -75,7 +75,7 @@ crates/
 
 1. 应用冷/热启动期间不执行任何外部进程探测（如 `which`、版本号查询或端口扫描）。
 2. `DebugController` 采用惰性初始化：无活跃调试会话且未打开调试视图时，不注册后台轮询任务、不持有文件监听句柄、不驻留大块缓存。
-3. 若最终在 `flint-app` 启用 `dap` 导致任意平台逼近 `11 MiB` 门禁，须参照 `Cargo.toml` 现有 `[profile.release.package.*]` 策略对非热路径 crate 配置 `opt-level = "z"`，或在默认发行配置外评估按需启用。
+3. 若最终在 `flint-app` 启用 `dap` 导致任意平台逼近 `15 MiB` 门禁，须参照 `Cargo.toml` 现有 `[profile.release.package.*]` 策略对非热路径 crate 配置 `opt-level = "z"`，或在默认发行配置外评估按需启用。
 
 ## 4. Transport 与 DAP 帧协议
 
@@ -263,7 +263,7 @@ post_terminate = { command = "", args = [], timeout_ms = 5000 }
 | :--- | :--- | :--- |
 | 适配器不严格遵守 DAP 顺序或延迟返回响应 | 状态机卡死、旧结果覆盖新界面 | 严格执行 `pending_requests` 超时、`session_id`/`generation` 与 `pause_seq` 双重校验，拒绝非法帧与异常长度 |
 | `stderr` 管道未及时消费导致子进程阻塞 | 调试会话假死 | 独立读线程持续排空 `stderr` 并写入有界环形缓冲 |
-| `flint-dap` 与依赖推高 `.dmg` / `.tar.xz` 逼近 `11 MiB` | 破坏 `RFC-001` 附录 H 门禁 | 零重型运行时依赖；通过 `opt-level = "z"` 局部优化与 CI 包体检查守门 |
+| `flint-dap` 与依赖推高 `.dmg` / `.tar.xz` 逼近 `15 MiB` | 破坏现行包体门禁 | 零重型运行时依赖；通过 `opt-level = "z"` 局部优化与 CI 包体检查守门 |
 | 不可信仓库的 `.flint/debug.toml` 携带恶意 hook | 本地任意代码执行风险 | 首次运行项目级命令/hook 前强制弹窗确认并展示完整命令与参数 |
 | 路径规范化差异（符号链接/大小写） | 断点命中失败或 UI 状态错位 | 统一经 `breakpoints.rs` 规范化路径；同时保留适配器返回的原始位置映射 |
 
@@ -276,7 +276,7 @@ post_terminate = { command = "", args = [], timeout_ms = 5000 }
    - 断点与懒加载：路径规范化、`verified` 回写、`pause_seq` 变更后旧变量响应丢弃。
    - 清单解析：合法/缺失字段/非法 `transport` / 未知 `schema_version` 校验。
 2. **Mock DAP 回环集成测试**：在测试进程内启动基于 `stdio` 或本地回环 `TCP` 的轻量 mock DAP 服务端，完整跑通 `initialize → attach → setBreakpoints → configurationDone → stopped → stackTrace → scopes → variables → stepOver → disconnect`。
-3. **壳层门禁验证（`flint-app`）**：合入前后执行 `scripts/bench_gpui.sh`（macOS / `--linux`），确认包体 `≤ 11 MiB`、热启动 `≤ 220 ms`、10 Tab 内存 `≤ 50 MB` 未回归，并在 UI 层覆盖关窗/切会话触发取消的逻辑测试。
+3. **壳层门禁验证（`flint-app`）**：合入前后执行 `scripts/bench_gpui.sh`（macOS / `--linux`），确认包体 `≤ 15 MiB`、热启动 `≤ 220 ms`、10 Tab 内存 `≤ 50 MB` 未回归，并在 UI 层覆盖关窗/切会话触发取消的逻辑测试。
 
 ## 附录 A：非规范性外部适配器接入参考示例
 
