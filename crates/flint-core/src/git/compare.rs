@@ -173,12 +173,7 @@ pub fn summarize_compare_diffs(
 }
 
 impl GitRepo {
-    /// 只读三点分支对比（`merge-base` 语义）：返回 `head` 相对与 `base`
-    /// 共同祖先的提交差异计数与文件级 unified diff。
-    pub fn compare_branches(&self, base: &str, head: &str) -> Result<BranchCompareSummary> {
-        let base = validate_ref_name(base)?;
-        let head = validate_ref_name(head)?;
-
+    fn resolve_compare_merge_base(&self, base: &str, head: &str) -> Result<(String, String)> {
         let merge_base_out = self.run_logged(&["merge-base", base, head])?;
         if !merge_base_out.success {
             let stderr = if merge_base_out.stderr.trim().is_empty() {
@@ -198,8 +193,32 @@ impl GitRepo {
                 stderr: format!("no merge base found between '{base}' and '{head}'"),
             });
         }
+        Ok((merge_base, format!("{base}...{head}")))
+    }
 
-        let range = format!("{base}...{head}");
+    /// 只读三点分支对比原始 unified diff（`merge-base` 语义），
+    /// 供 AI 审查等需要完整原文 diff 的场景直接复用。
+    pub fn compare_branches_raw(&self, base: &str, head: &str) -> Result<String> {
+        let base = validate_ref_name(base)?;
+        let head = validate_ref_name(head)?;
+        let (_merge_base, range) = self.resolve_compare_merge_base(base, head)?;
+        let diff_out = self.run_logged(&["diff", "--find-renames", "--no-color", &range])?;
+        if !diff_out.success {
+            return Err(GitError::CommandFailed {
+                code: diff_out.exit_code,
+                stderr: diff_out.stderr.trim().to_string(),
+            });
+        }
+        Ok(diff_out.stdout)
+    }
+
+    /// 只读三点分支对比（`merge-base` 语义）：返回 `head` 相对与 `base`
+    /// 共同祖先的提交差异计数与文件级 unified diff。
+    pub fn compare_branches(&self, base: &str, head: &str) -> Result<BranchCompareSummary> {
+        let base = validate_ref_name(base)?;
+        let head = validate_ref_name(head)?;
+        let (merge_base, range) = self.resolve_compare_merge_base(base, head)?;
+
         let count_out = self.run_logged(&["rev-list", "--left-right", "--count", &range])?;
         if !count_out.success {
             return Err(GitError::CommandFailed {

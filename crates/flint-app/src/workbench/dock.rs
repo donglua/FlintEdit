@@ -3710,21 +3710,12 @@ impl Workbench {
         let scope_bg = scope.clone();
         std::thread::spawn(move || {
             let diff_res = match &scope_bg {
-                ReviewScope::Staged => repo.staged_diff(),
-                ReviewScope::Unstaged => repo.unstaged_diff(),
-                ReviewScope::BranchCompare { .. } => {
-                    let _ = tx.send(ReviewOutcome::Failed(
-                        i18n::tr(
-                            "Branch compare AI review is not wired yet",
-                            "分支对比 AI 审查尚未接入",
-                        )
-                        .to_string(),
-                    ));
-                    return;
-                }
+                ReviewScope::Staged => repo.staged_diff().map(|d| d.raw),
+                ReviewScope::Unstaged => repo.unstaged_diff().map(|d| d.raw),
+                ReviewScope::BranchCompare { base, head } => repo.compare_branches_raw(base, head),
             };
             let raw_diff = match diff_res {
-                Ok(d) => d.raw,
+                Ok(d) => d,
                 Err(e) => {
                     let _ = tx.send(ReviewOutcome::Failed(if i18n::is_zh() {
                         format!("读取 diff 失败：{e}")
