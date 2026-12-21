@@ -2522,7 +2522,15 @@ impl Workbench {
         close!(OverlayKind::QuickOpen, quick_open);
         close!(OverlayKind::CommandPalette, command_palette);
         close!(OverlayKind::Branch, branch_popover);
-        close!(OverlayKind::AiReview, ai_review_modal);
+        if keep != OverlayKind::AiReview {
+            if let Some(modal) = self.ai_review_modal.clone().filter(|m| m.read(cx).open) {
+                self.cancel_ai_review();
+                modal.update(cx, |m, cx| {
+                    m.hide_and_restore(window, cx);
+                    cx.notify();
+                });
+            }
+        }
         close!(OverlayKind::BranchCompare, branch_compare);
         close!(OverlayKind::Tag, tag_dialog);
         close!(OverlayKind::Push, push_dialog);
@@ -2567,7 +2575,15 @@ impl Workbench {
             return true;
         }
         dismiss!(find_in_files);
-        dismiss!(ai_review_modal);
+        if let Some(modal) = self.ai_review_modal.clone().filter(|m| m.read(cx).open) {
+            self.cancel_ai_review();
+            modal.update(cx, |m, cx| {
+                m.hide_and_restore(window, cx);
+                cx.notify();
+            });
+            cx.notify();
+            return true;
+        }
         dismiss!(branch_compare);
         dismiss!(file_ops_dialog);
         dismiss!(settings_modal);
@@ -3554,6 +3570,13 @@ impl Workbench {
     }
 
     /// 打开标签弹窗。与分支弹窗同构：先显缓存再异步刷新。
+    fn cancel_ai_review(&mut self) {
+        if let Some(cancel) = self.ai_review_cancel.take() {
+            cancel.store(true, Ordering::SeqCst);
+        }
+        self.ai_review_generation += 1;
+    }
+
     fn ensure_ai_review_modal(
         &mut self,
         window: &mut Window,
@@ -3569,9 +3592,7 @@ impl Workbench {
             |this, _, event: &AiReviewModalEvent, window, cx| {
                 match event {
                     AiReviewModalEvent::Cancel => {
-                        if let Some(cancel) = &this.ai_review_cancel {
-                            cancel.store(true, Ordering::SeqCst);
-                        }
+                        this.cancel_ai_review();
                     }
                     AiReviewModalEvent::OpenFinding {
                         file,
@@ -3596,7 +3617,9 @@ impl Workbench {
                         });
                         this.show_editor(window, cx);
                     }
-                    AiReviewModalEvent::Dismiss => {}
+                    AiReviewModalEvent::Dismiss => {
+                        this.cancel_ai_review();
+                    }
                 }
                 cx.notify();
             },
@@ -3658,10 +3681,7 @@ impl Workbench {
             return;
         };
 
-        if let Some(old_cancel) = &self.ai_review_cancel {
-            old_cancel.store(true, Ordering::SeqCst);
-        }
-        self.ai_review_generation += 1;
+        self.cancel_ai_review();
         let gen = self.ai_review_generation;
         let cancel = Arc::new(AtomicBool::new(false));
         self.ai_review_cancel = Some(cancel.clone());
@@ -6834,7 +6854,10 @@ impl Modal {
             .absolute()
             .top_0()
             .left_0()
-            .on_click(cx.listener(move |_, _, window, cx| {
+            .on_click(cx.listener(move |wb, _, window, cx| {
+                if matches!(&self, Modal::AiReview(_)) {
+                    wb.cancel_ai_review();
+                }
                 self.dismiss(window, cx);
                 cx.notify();
             }));
