@@ -873,6 +873,22 @@ pub fn ruler_offset_to_row(offset_frac: f32, total_rows: usize) -> Option<usize>
     Some(idx.min(total_rows - 1))
 }
 
+/// 在对齐行中查找最匹配目标文件行号（1-based）的行下标。
+///
+/// 优先匹配右侧（新文件/当前工作区）行号，因为 AI 审查等入口报告的是
+/// 改动后的行号；若右侧无对应行（例如纯删除行），再回退匹配左侧行号。
+pub fn find_row_for_line(rows: &[AlignedDiffRow], target_line: usize) -> Option<usize> {
+    if target_line == 0 {
+        return None;
+    }
+    rows.iter()
+        .position(|r| r.right.as_ref().is_some_and(|c| c.lineno == target_line))
+        .or_else(|| {
+            rows.iter()
+                .position(|r| r.left.as_ref().is_some_and(|c| c.lineno == target_line))
+        })
+}
+
 /// Diff 视图。
 pub struct EditableDiff {
     /// 停靠面板必需的焦点句柄。
@@ -946,6 +962,8 @@ pub struct EditableDiff {
     /// 那个闭包不能持有 `&mut self`；而点击处理器需要读它们。两处分属不同
     /// 回调，只有共享原子量能在其间传值。
     pub ruler_geometry: Option<Arc<RulerGeometry>>,
+    /// 待消费的跨文件行号跳转 `(path, 1-based line)`，在对应 `load()` 后执行一次。
+    pending_line_jump: Option<(String, usize)>,
 }
 
 impl EditableDiff {
@@ -983,6 +1001,7 @@ impl EditableDiff {
             split_dragging: false,
             split_geometry: SplitGeometry::new(),
             ruler_geometry: None,
+            pending_line_jump: None,
         }
     }
 
@@ -1045,6 +1064,41 @@ impl EditableDiff {
                 self.edit_draft.clear();
             }
         }
+        if let Some((target_path, target_line)) = self.pending_line_jump.as_ref() {
+            if target_path == &self.path {
+                let line = *target_line;
+                self.pending_line_jump = None;
+                self.jump_to_line(line);
+            }
+        }
+    }
+
+    /// 登记一次待执行的跨文件行号跳转（如从 AI 审查结果打开某文件的 diff）。
+    pub fn request_line_jump(&mut self, path: impl Into<String>, line: usize) {
+        if line == 0 {
+            self.pending_line_jump = None;
+        } else {
+            self.pending_line_jump = Some((path.into(), line));
+        }
+    }
+
+    /// 在当前已加载的 diff 中滚动定位到指定文件行号（1-based）。
+    pub fn jump_to_line(&mut self, target_line: usize) -> bool {
+        let Some(idx) = find_row_for_line(&self.rows, target_line) else {
+            return false;
+        };
+        self.current_row = idx;
+        let scroll_idx = match self.mode {
+            DiffMode::SideBySide => idx,
+            DiffMode::Unified => self
+                .unified_rows
+                .iter()
+                .position(|u| u.source_row == idx)
+                .unwrap_or(idx),
+        };
+        self.scroll_handle
+            .scroll_to_item(scroll_idx, ScrollStrategy::Top);
+        true
     }
 
     /// 设置二进制对比数据（由工作台随 Diff 同步注入）。
@@ -3653,5 +3707,81 @@ diff --git a/a.rs b/a.rs
         let view = EditableDiff::new();
         // 刚构造时没有计时点，不可能立即到期。
         assert!(!view.edit_debounce.is_due());
+    }
+
+    #[test]
+    fn find_row_for_line_prefers_right_then_left() {
+        let cell = |lineno: usize| flint_core::git::align::AlignedSideCell {
+            index_in_hunk: 0,
+            lineno,
+            content: String::new(),
+            highlights: Vec::new(),
+            no_newline: false,
+        };
+        let rows = vec![
+            AlignedDiffRow {
+                hunk_index: 0,
+                kind: AlignedRowKind::Deleted,
+                left: Some(cell(10)),
+                right: None,
+                header_context: String::new(),
+            },
+            AlignedDiffRow {
+                hunk_index: 0,
+                kind: AlignedRowKind::Added,
+                left: None,
+                right: Some(cell(10)),
+                header_context: String::new(),
+            },
+            AlignedDiffRow {
+                hunk_index: 0,
+                kind: AlignedRowKind::Deleted,
+                left: Some(cell(22)),
+                right: None,
+                header_context: String::new(),
+            },
+        ];
+        assert_eq!(find_row_for_line(&rows, 0), None);
+        assert_eq!(find_row_for_line(&rows, 10), Some(1));
+        assert_eq!(find_row_for_line(&rows, 22), Some(2));
+        assert_eq!(find_row_for_line(&rows, 99), None);
+    }
+
+    #[test]
+    fn pending_line_jump_consumes_on_matching_path() {
+        let cell = |lineno: usize| flint_core::git::align::AlignedSideCell {
+            index_in_hunk: 0,
+            lineno,
+            content: String::new(),
+            highlights: Vec::new(),
+            no_newline: false,
+        };
+        let rows = vec![
+            AlignedDiffRow {
+                hunk_index: 0,
+                kind: AlignedRowKind::Context,
+                left: Some(cell(1)),
+                right: Some(cell(1)),
+                header_context: String::new(),
+            },
+            AlignedDiffRow {
+                hunk_index: 0,
+                kind: AlignedRowKind::Added,
+                left: None,
+                right: Some(cell(42)),
+                header_context: String::new(),
+            },
+        ];
+        let mut view = EditableDiff::new();
+        view.request_line_jump("src/lib.rs", 42);
+        view.load("src/other.rs".to_string(), rows.clone(), None);
+        assert_eq!(view.current_row, 0);
+        assert_eq!(
+            view.pending_line_jump,
+            Some(("src/lib.rs".to_string(), 42))
+        );
+        view.load("src/lib.rs".to_string(), rows, None);
+        assert_eq!(view.current_row, 1);
+        assert_eq!(view.pending_line_jump, None);
     }
 }

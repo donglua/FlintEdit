@@ -3596,11 +3596,17 @@ impl Workbench {
                     }
                     AiReviewModalEvent::OpenFinding {
                         file,
-                        line: _,
+                        line,
                         staged,
                     } => {
                         let store_entity = this.repo_store.clone();
                         let path = file.clone();
+                        if let Some(target_line) = *line {
+                            let target_path = path.clone();
+                            this.diff_view.update(cx, |diff, _| {
+                                diff.request_line_jump(target_path, target_line);
+                            });
+                        }
                         let handle = store_entity.update(cx, |s, _| {
                             s.diff_scope = if *staged {
                                 crate::state::DiffScope::Staged
