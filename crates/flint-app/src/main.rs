@@ -59,8 +59,10 @@ const APP_ID: &str = "io.github.donglua.flintedit";
 /// （`app_owns_titlebar_drag`），双击走系统标题栏双击语义
 /// （缩放/最小化跟随系统设置）。
 ///
-/// Linux 保持原生标题栏与现有顶部栏形态，不做透明化。
-/// 毛玻璃/半透明背景默认不开：无实机性能数据前不引入。
+/// Linux 保持原生标题栏与现有顶部栏形态。
+/// 毛玻璃默认开（设置可关）：窗口背景 Blurred，chrome 区域
+/// 半透明透出模糊，编辑区保持不透明；平台不支持模糊时
+/// GPUI 回退不透明，不崩溃、不黑边。
 fn window_options(title: Option<SharedString>) -> WindowOptions {
     #[cfg(target_os = "macos")]
     let titlebar = Some(TitlebarOptions {
@@ -75,6 +77,11 @@ fn window_options(title: Option<SharedString>) -> WindowOptions {
     });
     WindowOptions {
         titlebar,
+        window_background: if flint_app::ui_kit::theme::glass_enabled() {
+            WindowBackgroundAppearance::Blurred
+        } else {
+            WindowBackgroundAppearance::Opaque
+        },
         // Wayland 合成器靠 `app_id` 关联应用图标与任务栏分组；缺失时任务栏
         // 只显示占位图标。必须与 `packaging/linux/io.github.donglua.flintedit.desktop`
         // 的文件名严格一致，否则匹配不上。macOS 忽略该字段。
@@ -212,7 +219,9 @@ fn main() {
 
         // 界面语言在开窗与装菜单前装入全局（缺失默认 English）：
         // 首帧面板文案与原生菜单都按持久化语言渲染。
-        flint_app::i18n::set_current(AppSettings::load().language);
+        let startup_settings = AppSettings::load();
+        flint_app::i18n::set_current(startup_settings.language);
+        flint_app::ui_kit::theme::set_glass(startup_settings.glass);
 
         bind_keys(cx);
         startup_trace::mark(stage::KEYS_DONE);

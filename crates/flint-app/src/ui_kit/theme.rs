@@ -426,11 +426,23 @@ impl FlintEditColors {
     }
 
     /// 按当前主题变体取色板（读 `AtomicU8`，无锁）。
+    /// 毛玻璃开时 chrome 表面（侧栏/顶底栏/NavRail）降 alpha，
+    /// 让窗口模糊背景透出；编辑区与浮层保持不透明保可读性。
     pub fn current() -> Self {
-        match current_variant() {
+        let mut colors = match current_variant() {
             ThemeVariant::Dark => Self::darcula(),
             ThemeVariant::Light => Self::light(),
+        };
+        if glass_enabled() {
+            let alpha = match current_variant() {
+                ThemeVariant::Dark => 0.78,
+                ThemeVariant::Light => 0.82,
+            };
+            colors.sidebar_bg.a = alpha;
+            colors.chrome_bg.a = alpha;
+            colors.surface_rail.a = alpha;
         }
+        colors
     }
 
     /// 按 `color_id` 取泳道色，模 8 循环。
@@ -627,6 +639,18 @@ impl ThemeVariant {
 /// 读路径（每帧渲染的 `colors()`）只做一次原子读，不进锁、不读全局
 /// 主题；写路径只在偏好变更与系统外观变更时发生。
 static CURRENT_VARIANT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// 毛玻璃开关的进程级存储（默认开，与设置文件缺失时一致）。
+/// 读路径在每帧 `colors()`，只做一次原子读。
+static GLASS_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn glass_enabled() -> bool {
+    GLASS_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_glass(enabled: bool) {
+    GLASS_ENABLED.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// 读当前变体（0 = Dark，1 = Light；其它值按 Dark 处理）。
 pub fn current_variant() -> ThemeVariant {

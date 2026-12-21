@@ -367,6 +367,7 @@ impl Workbench {
         }
         theme::set_font_sizes(settings.font_size_px, settings.mono_font_size_px);
         crate::workbench::settings::set_sync_arrow_style(settings.sync_arrow_style);
+        theme::set_glass(settings.glass);
         // 界面语言同理：首帧渲染前把持久化语言装进全局，
         // 面板与菜单文案从第一帧起就是该语言。
         i18n::set_current(settings.language);
@@ -2337,6 +2338,21 @@ impl Workbench {
                     }
                     SettingsEvent::SyncArrowStyleChanged(style) => {
                         crate::workbench::settings::set_sync_arrow_style(style);
+                        this.notify_all_panels(cx);
+                        cx.refresh_windows();
+                    }
+                    SettingsEvent::GlassChanged(glass) => {
+                        theme::set_glass(glass);
+                        let appearance = if glass {
+                            WindowBackgroundAppearance::Blurred
+                        } else {
+                            WindowBackgroundAppearance::Opaque
+                        };
+                        for handle in cx.windows() {
+                            let _ = handle.update(cx, |_, window, _| {
+                                window.set_background_appearance(appearance);
+                            });
+                        }
                         this.notify_all_panels(cx);
                         cx.refresh_windows();
                     }
@@ -5967,7 +5983,13 @@ impl Render for Workbench {
             .flex_col()
             .size_full()
             .relative()
-            .bg(colors.editor_bg)
+            // 毛玻璃开时根容器透明，chrome 半透明层后透出窗口
+            // 模糊；编辑区各表面自带不透明 editor_bg，不受影响。
+            .bg(if theme::glass_enabled() {
+                transparent_black()
+            } else {
+                colors.editor_bg
+            })
             // 拖拽悬停高亮：根容器底色会被子面板完全遮住，只改底色
             // 不可见；改用强调色粗边框环，悬停时窗口四周明确可见。
             .drag_over::<ExternalPaths>(move |style, _, _, _| {

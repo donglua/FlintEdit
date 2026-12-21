@@ -34,7 +34,7 @@ pub mod prelude {
         MouseUpEvent, ParentElement as _, PathPromptOptions, Pixels, Point, Render, RenderOnce,
         ScrollDelta, ScrollEvent, SharedString, SpringAnimation, SpringConfig, Stateful,
         StatefulInteractiveElement as _, Styled as _, Subscription, SystemMenuType, Task,
-        WeakEntity, Window, WindowAppearance, WindowOptions,
+        WeakEntity, Window, WindowAppearance, WindowBackgroundAppearance, WindowOptions,
     };
 
     // Canvas 与路径绘制。目前只有 Commit 拓扑图（`views/git_graph.rs`）用到，

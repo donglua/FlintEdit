@@ -8,7 +8,8 @@
 //! - 界面字号（`font_size_px`，默认 13px）；
 //! - 编辑器等宽字号（`mono_font_size_px`，默认 13px）；
 //! - Pull 策略（`PullStrategy`，默认 Merge，2026-12-12 定稿）；
-//! - 同步计数箭头样式（`SyncArrowStyle`，默认箭头式 `↑` / `↓`）。
+//! - 同步计数箭头样式（`SyncArrowStyle`，默认箭头式 `↑` / `↓`）；
+//! - 毛玻璃窗口背景（`glass`，默认开；平台不支持模糊时回退不透明）。
 //!
 //! 持久化：`app_data_dir()/settings.json`（与会话存储同一目录，
 //! macOS `~/Library/Application Support/FlintEdit`，Linux
@@ -129,6 +130,14 @@ pub struct AppSettings {
     /// 界面语言；缺失时默认 English（旧版设置文件无此字段）。
     #[serde(default)]
     pub language: Language,
+    /// 毛玻璃窗口背景；缺失时默认开。仅 chrome 区域半透明，
+    /// 编辑区保持不透明底色；平台不支持模糊时优雅回退。
+    #[serde(default = "default_glass")]
+    pub glass: bool,
+}
+
+fn default_glass() -> bool {
+    true
 }
 
 impl Default for AppSettings {
@@ -141,6 +150,7 @@ impl Default for AppSettings {
             sync_arrow_style: SyncArrowStyle::Arrows,
             ai: AiSettings::default(),
             language: Language::English,
+            glass: true,
         }
     }
 }
@@ -201,6 +211,7 @@ impl AppSettings {
             ),
             ai: field!("ai", AiSettings, defaults.ai.clone()).sanitized(),
             language: field!("language", Language, defaults.language),
+            glass: field!("glass", bool, defaults.glass),
         };
         settings.clamp_font_sizes();
         (settings, dropped)
@@ -302,6 +313,8 @@ pub enum SettingsEvent {
     LanguageChanged(Language),
     /// 同步计数箭头样式变更。
     SyncArrowStyleChanged(SyncArrowStyle),
+    /// 毛玻璃开关变更。
+    GlassChanged(bool),
 }
 
 // Phase 4 漏掉了这个实现（全仓其它发事件的实体都有）：`cx.emit` 与
@@ -379,11 +392,11 @@ pub fn font_stepper_state(value: f32, min: f32, max: f32, default: f32) -> (bool
 }
 
 /// 每个分类可键盘聚焦的控件数（外观：主题/语言/界面字号/
-/// 编辑器字号；Git：Pull 策略 / 同步箭头样式；AI 区是表单，
+/// 编辑器字号/毛玻璃；Git：Pull 策略 / 同步箭头样式；AI 区是表单，
 /// 焦点归输入框，不参与这套区位导航）。
 pub fn settings_zone_count(category: SettingsCategory) -> usize {
     match category {
-        SettingsCategory::Appearance => 4,
+        SettingsCategory::Appearance => 5,
         SettingsCategory::Git => 2,
         SettingsCategory::Ai => 0,
     }
@@ -695,6 +708,19 @@ impl SettingsModal {
         cx.notify();
     }
 
+    /// 应用毛玻璃开关：更新全局标志并发事件，Workbench
+    /// 随即切换全部窗口的背景外观并重渲染 chrome 半透明层。
+    fn apply_glass(&mut self, glass: bool, cx: &mut Context<Self>) {
+        if self.settings.glass == glass {
+            return;
+        }
+        self.settings.glass = glass;
+        let _ = self.settings.save();
+        theme::set_glass(glass);
+        cx.emit(SettingsEvent::GlassChanged(glass));
+        cx.notify();
+    }
+
     /// 分段控件：一行等宽分段，选中段浮起（浮层底 + 描边 +
     /// 半粗），未选中段弱化文字、悬停现底。键盘区位落在
     /// 本控件时整组描边换强调色，提示左右键作用于此。
@@ -987,6 +1013,10 @@ impl SettingsModal {
             }
             (SettingsCategory::Appearance, 3) => {
                 self.step_font_size(true, delta as f32, cx);
+            }
+            (SettingsCategory::Appearance, 4) => {
+                let next = delta >= 0;
+                self.apply_glass(next, cx);
             }
             (SettingsCategory::Git, 0) => {
                 let options = [PullStrategy::Merge, PullStrategy::Rebase];
@@ -2109,6 +2139,32 @@ impl Render for SettingsModal {
                     ],
                     &colors,
                 ))
+                .child(Self::group_card(
+                    vec![
+                        Self::section_title(i18n::tr("Glass", "毛玻璃"), &colors)
+                            .into_any_element(),
+                        self.segmented(
+                            "settings-glass",
+                            &[
+                                (true, i18n::tr("On", "开")),
+                                (false, i18n::tr("Off", "关")),
+                            ],
+                            settings.glass,
+                            self.kbd_zone == 4,
+                            &colors,
+                            cx,
+                            Self::apply_glass,
+                        )
+                        .into_any_element(),
+                        div()
+                            .px_2()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .child(i18n::tr("Blurred window background behind the sidebar and toolbars; the editor stays opaque. Falls back where the platform has no blur.", "侧栏与工具栏后透出模糊的窗口背景；编辑区保持不透明。平台不支持模糊时自动回退。"))
+                            .into_any_element(),
+                    ],
+                    &colors,
+                ))
                 .into_any_element(),
             SettingsCategory::Git => div()
                 .flex()
@@ -2318,6 +2374,7 @@ mod tests {
             sync_arrow_style: SyncArrowStyle::Plain,
             ai: AiSettings::default(),
             language: Language::SimplifiedChinese,
+            glass: false,
         };
         let text = serde_json::to_string(&settings).expect("设置应可序列化");
         let back = AppSettings::from_json(&text);
@@ -2582,7 +2639,7 @@ mod tests {
 
     #[test]
     fn settings_zones_per_category_and_wrap() {
-        assert_eq!(settings_zone_count(SettingsCategory::Appearance), 4);
+        assert_eq!(settings_zone_count(SettingsCategory::Appearance), 5);
         assert_eq!(settings_zone_count(SettingsCategory::Git), 2);
         assert_eq!(settings_zone_count(SettingsCategory::Ai), 0);
         assert_eq!(next_settings_zone(3, 4, 1), 0);
