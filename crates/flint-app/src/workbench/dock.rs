@@ -3594,11 +3594,7 @@ impl Workbench {
                     AiReviewModalEvent::Cancel => {
                         this.cancel_ai_review();
                     }
-                    AiReviewModalEvent::OpenFinding {
-                        file,
-                        line,
-                        staged,
-                    } => {
+                    AiReviewModalEvent::OpenFinding { file, line, staged } => {
                         let store_entity = this.repo_store.clone();
                         let path = file.clone();
                         if let Some(target_line) = *line {

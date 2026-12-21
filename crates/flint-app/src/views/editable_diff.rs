@@ -3776,10 +3776,7 @@ diff --git a/a.rs b/a.rs
         view.request_line_jump("src/lib.rs", 42);
         view.load("src/other.rs".to_string(), rows.clone(), None);
         assert_eq!(view.current_row, 0);
-        assert_eq!(
-            view.pending_line_jump,
-            Some(("src/lib.rs".to_string(), 42))
-        );
+        assert_eq!(view.pending_line_jump, Some(("src/lib.rs".to_string(), 42)));
         view.load("src/lib.rs".to_string(), rows, None);
         assert_eq!(view.current_row, 1);
         assert_eq!(view.pending_line_jump, None);
