@@ -2641,6 +2641,9 @@ mod tests {
         assert_eq!(settings_zone_count(SettingsCategory::Appearance), 5);
         assert_eq!(settings_zone_count(SettingsCategory::Git), 2);
         assert_eq!(settings_zone_count(SettingsCategory::Ai), 0);
+        // Appearance has 5 zones (including glass at index 4).
+        assert_eq!(next_settings_zone(4, 5, 1), 0);
+        assert_eq!(next_settings_zone(0, 5, -1), 4);
         assert_eq!(next_settings_zone(3, 4, 1), 0);
         assert_eq!(next_settings_zone(0, 4, -1), 3);
         assert_eq!(next_settings_zone(0, 0, 1), 0);
