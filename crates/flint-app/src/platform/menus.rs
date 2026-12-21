@@ -162,6 +162,8 @@ pub mod app_actions {
             RecentFiles,
             /// 跳转到光标处符号的定义（F12 / Cmd+Click）。
             GotoDefinition,
+            /// 在文件树中定位编辑器当前文件（Alt+F1 后按 1）。
+            SelectOpenedFile,
             /// 跳到钉住的搜索结果的下一个匹配（F3）。
             NextFindMatch,
             /// 跳到钉住的搜索结果的上一个匹配（Shift+F3）。
@@ -365,6 +367,7 @@ pub fn install(cx: &mut App) {
         MenuItem::action(tr("Recent Files…", "最近打开的文件…"), RecentFiles),
         MenuItem::separator(),
         MenuItem::action(tr("Go to Definition", "跳转到定义"), GotoDefinition),
+        MenuItem::action(tr("Select Opened File", "定位当前文件"), SelectOpenedFile),
         MenuItem::action(
             tr("Select Next Occurrence", "选中下一个相同词"),
             SelectNextOccurrence,

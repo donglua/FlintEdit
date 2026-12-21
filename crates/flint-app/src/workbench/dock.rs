@@ -1112,6 +1112,9 @@ impl Workbench {
                 FileTreeEvent::RequestDelete { path, is_dir } => {
                     this.open_file_ops_delete(path.clone(), *is_dir, window, cx);
                 }
+                FileTreeEvent::SelectOpenedFile => {
+                    this.select_opened_file(window, cx);
+                }
                 FileTreeEvent::RevealInFileManager { path, is_dir: _ } => {
                     this.reveal_in_file_manager(path, cx);
                 }
@@ -3210,6 +3213,7 @@ impl Workbench {
             CommandId::FindInFile => Box::new(FindInFile),
             CommandId::ReplaceInFile => Box::new(ReplaceInFile),
             CommandId::GotoDefinition => Box::new(GotoDefinition),
+            CommandId::SelectOpenedFile => Box::new(SelectOpenedFile),
             CommandId::SelectNextOccurrence => Box::new(SelectNextOccurrence),
             CommandId::NextTab => Box::new(NextTab),
             CommandId::PrevTab => Box::new(PrevTab),
@@ -3381,6 +3385,37 @@ impl Workbench {
                 cx,
             );
         }
+    }
+
+    /// Select Opened File（⌥F1, 1 / 面板头瞄准按钮 / 命令面板）：
+    /// 切到 Files 面板，展开当前文件的祖先目录、滚进可见区并高亮，
+    /// 焦点交给文件树方便接着用方向键浏览。无打开文件或文件不在
+    /// 项目内时 Toast 说明，不静默无反应。
+    fn select_opened_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let active = self.status_bar.read(cx).active_file.clone();
+        let Some(path) = active.filter(|p| !p.is_empty() && !p.starts_with("scratch:")) else {
+            self.toast(
+                i18n::tr("No file is open in the editor", "编辑器没有打开的文件").to_string(),
+                cx,
+            );
+            return;
+        };
+        self.select_nav_item(NavRailItem::Files, window, cx);
+        let found = self.left_panel.update(cx, |tree, cx| {
+            let found = tree.reveal_path(&path);
+            cx.notify();
+            found
+        });
+        if found {
+            let focus = self.left_panel.read(cx).focus.clone();
+            focus.focus(window, cx);
+        } else {
+            self.toast(
+                i18n::tr("Current file is not in this project", "当前文件不在项目内").to_string(),
+                cx,
+            );
+        }
+        cx.notify();
     }
 
     /// 阻断类提示（未打开仓库、无法显示等）：黄色语义。
@@ -6043,6 +6078,9 @@ impl Render for Workbench {
             }))
             .on_action(cx.listener(|this, _: &GotoDefinition, window, cx| {
                 this.goto_definition_at_cursor(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectOpenedFile, window, cx| {
+                this.select_opened_file(window, cx);
             }))
             .on_action(cx.listener(|this, _: &SelectNextOccurrence, _window, cx| {
                 this.tab_host

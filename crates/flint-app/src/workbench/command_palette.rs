@@ -39,6 +39,7 @@ pub enum CommandId {
     ReplaceInFile,
     ReplaceInFiles,
     GotoDefinition,
+    SelectOpenedFile,
     SelectNextOccurrence,
     NextTab,
     PrevTab,
@@ -366,6 +367,17 @@ pub const COMMANDS: &[CommandSpec] = &[
         "go to definition tzd dy tiaozhuan dingyi",
         Some(Shortcut::Literal("F12")),
         true
+    ),
+    cmd!(
+        SelectOpenedFile,
+        "view.select-opened-file",
+        "Select Opened File",
+        "定位当前文件",
+        "View",
+        "视图",
+        "select opened file locate reveal tree dwdqwj dingwei dangqian wenjian",
+        Some(Shortcut::Literal("⌥F1, 1")),
+        false
     ),
     // ---- 视图 ----
     cmd!(

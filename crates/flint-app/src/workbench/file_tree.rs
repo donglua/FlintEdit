@@ -64,6 +64,10 @@ pub enum FileTreeEvent {
         path: String,
         is_dir: bool,
     },
+    /// 面板头瞄准按钮「Select Opened File」：把编辑器当前文件
+    /// 在树中定位。面板不知道当前 Tab 是谁，只发意图，
+    /// 工作台拿激活文件路径回来调 `reveal_path`。
+    SelectOpenedFile,
     /// 右键菜单「在文件管理器中显示」；空串表示仓库根目录本身。
     RevealInFileManager {
         path: String,
@@ -787,14 +791,16 @@ impl FileTreePanel {
     /// 编辑器里打字时切换 Tab，文件树只是跟随指示位置。
     /// 路径不在树中（草稿、仓库外文件）时保持原选中不变，
     /// 避免高亮无故消失。
-    pub fn reveal_path(&mut self, path: &str) {
+    /// 返回是否定位成功；手动入口（Select Opened File）据此
+    /// 决定要不要提示「不在项目内」，Tab 自动同步忽略返回值。
+    pub fn reveal_path(&mut self, path: &str) -> bool {
         if path.is_empty() || path.starts_with("scratch:") {
-            return;
+            return false;
         }
         let known = self.all_files.iter().any(|file| file == path)
             || self.all_dirs.iter().any(|dir| dir == path);
         if !known && !self.all_files.is_empty() {
-            return;
+            return false;
         }
         self.expand_to(parent_rel(path));
         self.selected_path = Some(path.to_string());
@@ -810,6 +816,9 @@ impl FileTreePanel {
         if let Some(idx) = rows.iter().position(|row| row.path == path) {
             self.scroll_handle
                 .scroll_to_item(idx, ScrollStrategy::Nearest);
+            true
+        } else {
+            false
         }
     }
 
@@ -1240,6 +1249,20 @@ impl Render for FileTreePanel {
                         parent,
                         is_dir: true,
                     });
+                },
+            ),
+            header_action(
+                "tree-select-opened-file",
+                FlintIconName::Crosshair,
+                if cfg!(target_os = "macos") {
+                    tr("Select Opened File (⌥F1, 1)", "定位当前文件 (⌥F1, 1)")
+                } else {
+                    tr("Select Opened File (Alt+F1, 1)", "定位当前文件 (Alt+F1, 1)")
+                },
+                !has_root,
+                cx,
+                |_this, cx| {
+                    cx.emit(FileTreeEvent::SelectOpenedFile);
                 },
             ),
             header_action(

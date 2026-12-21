@@ -1156,6 +1156,9 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new(k(M, "e"), RecentFiles, None),
         // F12 无修饰键，两平台一致。
         KeyBinding::new("f12", GotoDefinition, None),
+        // Select Opened File：JetBrains 两段式 Alt+F1 后按 1
+        // （GPUI 多段 keystroke 以空格分隔）。
+        KeyBinding::new("alt-f1 1", SelectOpenedFile, None),
         // ---- Hunk 快捷（决策 §9）----
         //
         // `alt-enter` 与 `shift-alt-backspace` 都不含平台主修饰键，
@@ -1336,6 +1339,7 @@ mod key_binding_tests {
                     "Shift+F7" => "shift-f7".to_string(),
                     "F11" => "f11".to_string(),
                     "F12" => "f12".to_string(),
+                    "⌥F1, 1" => "alt-f1 1".to_string(),
                     "Alt+Enter" => "alt-enter".to_string(),
                     "Shift+Alt+Backspace" => "alt-shift-backspace".to_string(),
                     "Ctrl+`" => "ctrl-`".to_string(),
