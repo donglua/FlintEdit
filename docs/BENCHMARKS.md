@@ -972,3 +972,36 @@ Apple Silicon Mac，release 构建（裸二进制 40.08 MiB），
 此前 Linux 无 GPU VM 的 10 Tab 132 MB PSS 含约 40 MB
 软件渲染栈，与 macOS `phys_footprint` 不是同一口径，
 不可互比；真机 Linux 内存仍待复测。
+
+## 十九、macOS 真机双后端复测（2026-12-22）
+
+Apple Silicon Mac，v0.5.0 代码，`gpui-kit` 1.1.0，
+`scripts/bench_gpui.sh` 全量口径（双后端各 3 轮，
+round 1 为构建后首次启动的 cold 口径，不进 warm 均值；
+未做 `sudo purge`，不是纯冷启动。内存为
+`footprint -p` 的 `phys_footprint`，10 Tab 为 eager
+恢复口径，12s 后采样）。
+
+| 指标 | 门禁 | `gpui-pre` | `gpui-fast` | 判定 |
+| :--- | :--- | ---: | ---: | :--- |
+| 热启动 `first_render_done`（warm 均值，n=2）| ≤ 220 ms | **205 ms**（206 / 204）| **206 ms**（212 / 200）| ✅ 两者均通过 |
+| 冷轮 `first_render_done` | — | 807 ms | 629 ms | 参考 |
+| warm 外部窗口检出均值 | — | 392 ms | 399 ms | 保守上界 |
+| 10 Tab 稳态内存（eager，`phys_footprint`）| ≤ 50 MB | **44 MB** | **79 MB** | pre ✅ 通过；fast ❌ 未通过 |
+| `.dmg`（UDZO）| ≤ 15 MiB | **15,121,276 B**（约 14.42 MiB）| **16,096,988 B**（约 15.35 MiB）| pre ✅ 通过；fast ❌ 未通过 |
+
+口径说明：本轮两个后端的 release 构建均出现
+`rust-objcopy` strip 失败（工具链缺
+`@rpath/libLLVM.dylib`），裸二进制未 strip
+（pre 49,687,256 B、fast 51,770,440 B），
+`.dmg` 内含未 strip 二进制，绝对值高于正式发布包，
+不作发布包体积判读；同条件双后端相对对比仍成立。
+滚动采样窗口峰值 pre 80 MB / fast 56 MB，未做手动
+连续滚动大 Diff 时为空闲口径，不与稳态口径混用。
+
+**结论：默认后端继续用 `gpui-pre`。** 热启动两者
+无实质差异（205 vs 206 ms，差值远小于轮间抖动），
+10 Tab 内存 pre 44 MB 明显低于 fast 79 MB，
+`.dmg` pre 过门禁而 fast 超门禁。与第七节、
+第十二节的双后端结论一致：`gpui-fast` 不提供
+启动优势，内存与包体反而更差，不切换。
