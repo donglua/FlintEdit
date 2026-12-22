@@ -12,9 +12,10 @@
 //!    / `revert` / 打 tag 后界面不会刷新。完整名单见 [`is_git_state_path`]：
 //!    HEAD / index / MERGE_HEAD / CHERRY_PICK_HEAD / REVERT_HEAD / REBASE_HEAD
 //!    / ORIG_HEAD / FETCH_HEAD + `rebase-merge` / `rebase-apply` 两个后端目录
-//!    + `refs` 命名空间与 `packed-refs`。
+//!    + `refs` 命名空间、`packed-refs` 与 `reftable` 目录。
 //!
-//!    `refs` 是按**目录**放行而不是逐个 ref 文件：ref 名由用户决定，无法穷举。
+//!    `refs` 是按**目录**放行而不是逐个 ref 文件：ref 名由用户决定，无法穷举；
+//!    `reftable` 同理，表文件名不固定，只能整体放行该目录。
 //!
 //! 防抖采用「静默 250ms + 最长等待 1500ms」双窗口：
 //! 持续产生事件时最多等 1.5 秒就必须推一批，避免事件风暴把刷新无限推迟。
@@ -267,6 +268,11 @@ fn is_git_state_path(rel: &str) -> bool {
         // 放行目录（而非逐个 ref 文件）是因为 ref 名由用户决定，无法穷举。
         ".git/refs",
         ".git/packed-refs",
+        // reftable 后端把引用存放在该目录的表文件与 `tables.list` 中，
+        // 纯引用变更（建 / 删分支、打 tag、fetch 更新远端引用）只落在这里，
+        // 不触碰 HEAD / index。不放行的话，终端做完这些操作界面不会刷新。
+        // 目录前缀匹配覆盖内部文件；`*.lock` 已在上层先行过滤，不会误报。
+        ".git/reftable",
     ];
     WATCHED.iter().any(|p| {
         rel == *p
@@ -395,6 +401,49 @@ mod tests {
         for p in [".git/refs-backup", ".git/refstash"] {
             assert!(!is_git_state_path(p), "{p} 不应被识别为 refs 状态文件");
         }
+    }
+
+    /// reftable 目录（本身与内部表文件）必须被放行，相似名不能误放。
+    ///
+    /// reftable 后端下纯引用变更只改写该目录，不触碰 HEAD / index；
+    /// 缺了这条，终端建 / 删分支、打 tag、fetch 后界面不会自动刷新。
+    #[test]
+    fn reftable_directory_is_flagged_but_similar_names_are_not() {
+        for p in [
+            ".git/reftable",
+            ".git/reftable/tables.list",
+            ".git/reftable/0x0000000000000001-0x0000000000000002-12345678.ref",
+        ] {
+            assert!(is_git_state_path(p), "{p} 应被识别为 reftable 状态文件");
+        }
+        for p in [
+            ".git/reftable-backup",
+            ".git/reftables",
+            "reftable/tables.list",
+        ] {
+            assert!(!is_git_state_path(p), "{p} 不应被识别为 reftable 状态文件");
+        }
+
+        // 批次层面：表文件置位状态变更，同目录的锁文件仍被先行过滤，
+        // 不能因为目录放行就把 `tables.list.lock` 一并当成状态变更。
+        let mut acc = BatchAccumulator::default();
+        let ev = Event {
+            kind: EventKind::Modify(notify::event::ModifyKind::Any),
+            paths: vec![
+                PathBuf::from("/repo/.git/reftable/tables.list"),
+                PathBuf::from("/repo/.git/reftable/tables.list.lock"),
+            ],
+            ..Event::default()
+        };
+        acc.push(&ev, Path::new("/repo"));
+
+        let batch = acc.finish();
+        assert!(batch.git_state_changed, "reftable 表文件应置位状态变更");
+        assert!(
+            batch.paths.is_empty(),
+            "reftable 走状态通道，锁文件应被丢弃: {:?}",
+            batch
+        );
     }
 
     #[test]
