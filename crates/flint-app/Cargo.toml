@@ -29,8 +29,8 @@ lsp-types = "0.97"
 # 0.x minor 可能改 API，升级须逐个评估。
 alacritty_terminal = "~0.26.0"
 
-# gpui-kit 1.1 默认后端为官方 `gpui =0.3.0`（含 `gpui_platform` 平台层）；
-# `gpui-fast` 作为 A/B 压测选项保留，通过 `--features gpui-fast` 切换。
+# gpui-kit 1.1 后端为官方 `gpui =0.3.0`（含 `gpui_platform` 平台层），
+# 是唯一后端（选型结论见 docs/BENCHMARKS.md 第十九、二十节）。
 #
 # 只启用实际用到的树语法：`.json` 走 `tree-sitter` 自带的 `tree-sitter-json`，
 # `.jsonc` / `.ets` 在 `ui_kit/editor_host.rs` 显式映射至 js/ts。
@@ -123,25 +123,13 @@ version = "0.23"
 default-features = false
 features = ["ring", "std", "tls12"]
 
-# `gpui-fast` 是可选后端：`cargo build -p flint-app --features gpui-fast`。
-# 它替换整条 GPUI 实现，application imports 不变（见 gpui-kit README）。
+# 后端只有官方 `gpui 0.3.0` 一个：双后端 A/B 实测（BENCHMARKS
+# 第七、十二、十九节）显示替代后端无启动优势、内存与包体更差，
+# 已移除其 feature 与压测对比，不再保留切换入口。
+
 [features]
-gpui-fast = ["gpui-kit/gpui-fast"]
 # Kotlin 高亮已默认启用；保留此 feature 名作兼容别名（无实际开关作用）。
 kotlin-highlight = []
-
-# 默认后端是官方 `gpui 0.3.0`（无 `default` 特性 = 不启用 `gpui-fast`）。
-#
-# 双后端选型原则是「根据实测决定是否设 default = ["gpui-fast"]」。2026-12-10
-# 双后端 A/B 实测（见 `docs/BENCHMARKS.md` 第七节）后结论是**不切换**：
-# 1. 冷启动无优势（热启动均值 `206 ms` vs `203 ms`，落在轮间抖动内）；
-# 2. 10 Tab 内存与包体无优势（`41–45 MB` vs `41 MB`；`.dmg` `7.9 MB` vs `8.7 MB`，
-#    裸二进制 `18.55 MB` vs `20.09 MB`，`gpui-fast` 反而更大）；
-# 3. `gpui-fast` 为替代实现，且 `IME-1..4` 中文输入法一票否决项尚未实测。
-#
-# 后续若考虑切到 `gpui-fast`，须同时满足：
-# 1. 在 `gpui-fast` 上完成全部 `IME-1..4` 人工验收；
-# 2. 在关键指标上稳定优于官方 `gpui` 10% 以上。
 
 # 注意：`[profile.*]` 只能在 workspace 根 manifest 里声明，
 # 因此 opt-level 局部优化配置放在根 `Cargo.toml`，不在本文件。

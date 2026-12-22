@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# gpui-pre vs gpui-fast 四维 A/B 压测（启动性能与双后端选型）。
+# gpui-pre 四维压测（唯一后端：官方 gpui 0.3.0）。
 #
 # 四个维度（与 docs/BENCHMARKS.md 的门禁表一一对应）：
 #   1. 包体     —— 裸二进制与 .dmg 体积（Linux 变体：.tar.xz 体积，见 --linux）
@@ -14,8 +14,8 @@
 #   「推算，非实测」的部分，留着反而误导。
 # - **cold 与 warm 绝不混算。** 第 1 轮（构建后首次）标 `cold`，第 2/3 轮标
 #   `warm`；均值只对 warm 求，且明确打印分母轮数。cold 单列。
-# - 两个后端各用独立 `target-dir`，避免互相复用产物（feature 不同，
-#   共用目录会反复全量重编，且容易混入错误产物）。
+# - 只测 `gpui-pre` 一个后端，产物用默认 `target/`，与打包脚本共用
+#   同一份 release 产物。
 # - 内存一律用 `footprint -p <pid>` 的 `phys_footprint`，不用 `ps` 的 RSS。
 # - **只往 target/ 里写**（夹具、日志、采样、dmg）。唯一的例外是系统工具
 #   自己会碰的系统缓存 —— 本脚本不写 `/tmp`，也不写真实
@@ -33,12 +33,12 @@
 #                          `measure_steady_state_10tab`（RENDER_SETTLE_SECS 后采内存）
 #
 # 用法：
-#   ./scripts/bench_gpui.sh              # 全量：两个后端 + 3 轮启动 + 10 Tab + dmg
+#   ./scripts/bench_gpui.sh              # 全量：gpui-pre + 3 轮启动 + 10 Tab + dmg
 #   ./scripts/bench_gpui.sh --no-dmg     # 跳过 dmg（无 hdiutil 或只想看二进制）
 #   ./scripts/bench_gpui.sh --bin-only   # 只测二进制体积与冷/热启动（不测内存）
 #   ./scripts/bench_gpui.sh --fixture-only  # 只造夹具并打印路径（不需要 6GB 磁盘）
-#   ./scripts/bench_gpui.sh --linux        # Linux 变体：默认后端 gpui-pre + 3 轮启动 + 10 Tab
-#                                           # + .tar.xz 体积门禁（跳过 .dmg 与 gpui-fast A/B；
+#   ./scripts/bench_gpui.sh --linux        # Linux 变体：gpui-pre + 3 轮启动 + 10 Tab
+#                                           # + .tar.xz 体积门禁（跳过 .dmg；
 #                                           # 窗口出现用 xdotool 轮询，内存用 PSS 口径，
 #                                           # 见 phys_footprint_mb 的 Linux 分支）
 #
@@ -112,7 +112,7 @@ BENCH_ROUNDS="${BENCH_ROUNDS:-3}"
 # 真正上报的耗时是 t1-t0 实测差，超时上限的 1 秒粒度不会污染数字。
 APPEAR_TIMEOUT_SECS="${APPEAR_TIMEOUT_SECS:-20}"
 
-# 磁盘守卫阈值（KB）。6GB 是全量压测的底线：两个后端各一份 release 依赖树，
+# 磁盘守卫阈值（KB）。6GB 是全量压测的底线：一份 release 依赖树
 # 外加 dmg 暂存目录；不足就会在链接阶段撞 os error 28，白等半小时。
 BENCH_MIN_FREE_KB_FULL="${BENCH_MIN_FREE_KB:-$(( 6 * 1024 * 1024 ))}"
 # `--fixture-only` 只造几十 KB 的夹具、不跑 cargo，因此默认按夹具预算判。
@@ -876,7 +876,7 @@ launch_and_wait_window() {
   ROUND_TRACE_MS=$(trace_stage_ms "$logfile" first_render_done)
 }
 
-# 收掉一个后端进程：先礼后兵，避免 GPUI 进程对 SIGTERM 迟钝时脚本挂住。
+# 收掉应用进程：先礼后兵，避免 GPUI 进程对 SIGTERM 迟钝时脚本挂住。
 stop_app() {
   local pid="$1" i=0
   if [[ -z "$pid" ]]; then
@@ -1037,7 +1037,7 @@ measure_steady_state_10tab() {
   printf 'steady_10tab_tabs=%d\n' "${#FIXTURE_TAB_PATHS[@]}"
   cat <<'EOF'
   说明：这是 eager 恢复（全部 Tab 立即构造）口径，用来和旧基线比。
-        若该后端尚未实现 FLINT_EAGER_RESTORE，本数字实际等于默认惰性口径，
+        若当前构建尚未实现 FLINT_EAGER_RESTORE，本数字实际等于默认惰性口径，
         回填 docs/BENCHMARKS.md 时必须标注清楚，不可当成“旧行为”基线。
 EOF
 
@@ -1045,18 +1045,15 @@ EOF
 }
 
 # ---------------------------------------------------------------------------
-# 一个后端：构建 → 体积 → 冷/热 3 轮 → 10 Tab 稳态 → 滚动
+# gpui-pre：构建 → 体积 → 冷/热 3 轮 → 10 Tab 稳态 → 滚动
 # ---------------------------------------------------------------------------
 
-bench_backend() {
-  local name="$1"
-  shift
-  local target_dir="$1"
-  shift
-  # 其余参数是额外的 cargo 参数（例如 --features gpui-fast）。
+bench_pre() {
+  local name="gpui-pre"
+  local target_dir="$REPO_ROOT/target"
 
   log "构建 $name（target-dir=$target_dir）"
-  cargo build -p flint-app --release --target-dir "$target_dir" "$@"
+  cargo build -p flint-app --release --target-dir "$target_dir"
   local bin="$target_dir/release/flint"
   if [[ ! -x "$bin" ]]; then
     echo "构建产物缺失: $bin" >&2
@@ -1086,31 +1083,29 @@ bench_dmg() {
     echo "n/a（hdiutil 不可用，非 macOS 环境）"
     return 0
   fi
-  local backend local_bin stage dmg
-  for backend in "$@"; do
-    local_bin="$REPO_ROOT/target/$backend/release/flint"
-    if [[ ! -x "$local_bin" ]]; then
-      echo "$backend: 产物缺失，跳过"
-      continue
-    fi
-    stage="$REPO_ROOT/target/dmg-staging-$backend"
-    dmg="$REPO_ROOT/target/flint-$backend.dmg"
-    rm -rf "$stage"
-    mkdir -p "$stage"
-    cp "$local_bin" "$stage/"
-    rm -f "$dmg"
-    hdiutil create -volname "FlintEdit" -srcfolder "$stage" -ov -format UDZO "$dmg" >/dev/null
-    echo "$backend .dmg:"
-    ls -lh "$dmg"
-    local dmg_bytes
-    dmg_bytes="$(stat -f %z "$dmg" 2>/dev/null || stat -c %s "$dmg")"
-    printf '%s .dmg: %s bytes\n' "$backend" "$dmg_bytes"
-    if (( dmg_bytes <= DMG_MAX_BYTES )); then
-      printf '%s .dmg 门禁：通过（≤ 15 MiB）\n' "$backend"
-    else
-      printf '%s .dmg 门禁：未通过（> 15 MiB）\n' "$backend"
-    fi
-  done
+  local local_bin stage dmg
+  local_bin="$REPO_ROOT/target/release/flint"
+  if [[ ! -x "$local_bin" ]]; then
+    echo "gpui-pre: 产物缺失，跳过"
+    return 0
+  fi
+  stage="$REPO_ROOT/target/dmg-staging"
+  dmg="$REPO_ROOT/target/flint.dmg"
+  rm -rf "$stage"
+  mkdir -p "$stage"
+  cp "$local_bin" "$stage/"
+  rm -f "$dmg"
+  hdiutil create -volname "FlintEdit" -srcfolder "$stage" -ov -format UDZO "$dmg" >/dev/null
+  echo "gpui-pre .dmg:"
+  ls -lh "$dmg"
+  local dmg_bytes
+  dmg_bytes="$(stat -f %z "$dmg" 2>/dev/null || stat -c %s "$dmg")"
+  printf 'gpui-pre .dmg: %s bytes\n' \"$dmg_bytes\"
+  if (( dmg_bytes <= DMG_MAX_BYTES )); then
+    printf 'gpui-pre .dmg 门禁：通过（≤ 15 MiB）\n'
+  else
+    printf 'gpui-pre .dmg 门禁：未通过（> 15 MiB）\n'
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -1209,18 +1204,12 @@ NOTE
   uname -m
   df -h . 2>/dev/null || true
 
-  if (( DO_LINUX == 1 )); then
-    # Linux 门禁只测默认后端 gpui-pre（默认后端已锁定，见 BENCHMARKS 第七节；
-    # gpui-fast A/B 是 macOS 维度）。target-dir 用默认 target/，与
-    # package_linux.sh 共用同一份 release 产物，避免整棵依赖树重编两遍。
-    bench_backend "gpui-pre" "$REPO_ROOT/target"
-  else
-    bench_backend "gpui-pre" "$REPO_ROOT/target/pre"
-    bench_backend "gpui-fast" "$REPO_ROOT/target/fast" --features gpui-fast
-  fi
+  # 只测 gpui-pre（唯一后端，见 BENCHMARKS 第二十节）。target-dir 用
+  # 默认 target/，与打包脚本共用同一份 release 产物，避免依赖树重编两遍。
+  bench_pre
 
   if (( DO_DMG == 1 )); then
-    bench_dmg pre fast
+    bench_dmg
   fi
 
   if (( DO_LINUX == 1 )); then

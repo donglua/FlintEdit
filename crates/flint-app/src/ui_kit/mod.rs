@@ -38,8 +38,8 @@ pub mod prelude {
     };
 
     // Canvas 与路径绘制。目前只有 Commit 拓扑图（`views/git_graph.rs`）用到，
-    // 但必须走这里中转：`Canvas` / `PathBuilder` 的签名在官方 `gpui` 与
-    // `gpui-fast` 之间虽然一致，仍属于 0.x 会变的低层 API。
+    // 但必须走这里中转：`Canvas` / `PathBuilder` 的签名属于
+    // 官方 `gpui` 0.x 会变的低层 API。
     //
     // `fill` 是自由函数（画矩形 quad），`PathBuilder` 负责折线与曲线；
     // 两者配合即可画出泳道连线和提交节点，无需自建 Element。
@@ -125,7 +125,7 @@ pub(crate) use prelude::*;
 ///
 /// 为什么自己写一个：GPUI 里同名能力在 `gpui::util::FluentBuilder`，但那
 /// 个模块在上游是**私有**的（`mod util;`），只有 `FutureExt` / `Timeout`
-/// 被 re-export。官方 `gpui` 与 `gpui-fast` 都如此，因此业务代码根本
+/// 被 re-export。因此业务代码根本
 /// `use` 不到它。
 ///
 /// 与其在每个视图里写 `let mut d = div(); if cond { d = d.child(..) }`，
