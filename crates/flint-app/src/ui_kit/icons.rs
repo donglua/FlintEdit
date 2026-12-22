@@ -43,7 +43,7 @@ pub use gpui_kit::assets::IconName as FlintIconName;
 /// Phase 3 +3（`ArrowDownToLine` 拉取、`ArrowUpFromLine` 推送、
 /// `Ban` 加入 .gitignore），其后 +1（`Ellipsis` 更多菜单），
 /// 共 48 个；图标增量仍须在 Mac 上实测复核。
-pub const FLINT_ICON_COUNT: usize = 49;
+pub const FLINT_ICON_COUNT: usize = 53;
 
 // FlintEdit 额外图标源（48 个 Lucide 图标，编译期选取）。
 //
@@ -113,8 +113,52 @@ icon_assets!(
         PanelLeft,
         Ellipsis,
         Crosshair,
+        Archive,
+        GitCommitHorizontal,
+        Sparkles,
+        Command,
     ]
 );
+
+/// 左栏图标集：24 viewBox、stroke 2、圆角端点，造型高区分度。
+/// 覆写同名 Lucide 路径，其余图标仍走 FlintIcons / 组件默认源。
+fn custom_icon(path: &str) -> Option<&'static [u8]> {
+    macro_rules! svg {
+        ($body:literal) => {
+            concat!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" ",
+                "viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" ",
+                "stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">",
+                $body,
+                "</svg>"
+            )
+            .as_bytes()
+        };
+    }
+    Some(match path {
+        // file / folder
+        "icons/folder.svg" => svg!("<path d=\"M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z\"/>"),
+        // branch
+        "icons/git-branch.svg" => svg!("<circle cx=\"6\" cy=\"5\" r=\"2.5\"/><circle cx=\"18\" cy=\"5\" r=\"2.5\"/><circle cx=\"6\" cy=\"19\" r=\"2.5\"/><path d=\"M6 7.5v9\"/><path d=\"M18 7.5c0 4.5-3.5 5-7 5.8\"/>"),
+        // history
+        "icons/clock-arrow-up.svg" => svg!("<path d=\"M3.5 12a8.5 8.5 0 1 0 2.5-6\"/><path d=\"M3 4v5h5\"/><path d=\"M12 8v4.5l3 2\"/>"),
+        // search
+        "icons/search.svg" => svg!("<circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"m16.5 16.5 5 5\"/>"),
+        // settings
+        "icons/settings.svg" => svg!("<circle cx=\"12\" cy=\"12\" r=\"3.2\"/><path d=\"M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1\"/>"),
+        // terminal
+        "icons/terminal.svg" => svg!("<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2.5\"/><path d=\"m7 9.5 3 2.5-3 2.5\"/><path d=\"M13 15h4\"/>"),
+        // stash: tray with down arrow
+        "icons/archive.svg" => svg!("<path d=\"M12 3v9\"/><path d=\"m7.5 8 4.5 4.5L16.5 8\"/><path d=\"M4 13.5 5.8 8.8A2 2 0 0 1 7.7 7.5h.8M20 13.5l-1.8-4.7a2 2 0 0 0-1.9-1.3h-.8\"/><path d=\"M4 13.5h5a3 3 0 0 0 6 0h5v4A2.5 2.5 0 0 1 17.5 20h-11A2.5 2.5 0 0 1 4 17.5Z\"/>"),
+        // commit: horizontal line with filled node
+        "icons/git-commit-horizontal.svg" => svg!("<path d=\"M3 12h5M16 12h5\"/><circle cx=\"12\" cy=\"12\" r=\"3.5\" fill=\"currentColor\" stroke=\"none\"/>"),
+        // ai: four-point sparkle
+        "icons/sparkles.svg" => svg!("<path d=\"M12 3c.8 4.8 2.7 7.2 8 9-5.3 1.8-7.2 4.2-8 9-.8-4.8-2.7-7.2-8-9 5.3-1.8 7.2-4.2 8-9Z\"/>"),
+        // command palette
+        "icons/command.svg" => svg!("<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"2.5\"/><path d=\"m7 9.5 2.5 2L7 13.5\"/><path d=\"M12.5 9.5H17M12.5 13H17M7 16.5h7\"/>"),
+        _ => return None,
+    })
+}
 
 /// 应用唯一的资源源：先查 `FlintIcons`，再回落到默认组件图标。
 ///
@@ -126,6 +170,9 @@ pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some(bytes) = custom_icon(path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
         if let Some(bytes) = FlintIcons.load(path)? {
             return Ok(Some(bytes));
         }
@@ -160,12 +207,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flint_icons_declares_49_icons() {
+    fn flint_icons_declares_53_icons() {
         let listed = FlintIcons.list("icons/").expect("FlintIcons.list 应成功");
         assert_eq!(
             listed.len(),
             FLINT_ICON_COUNT,
-            "FlintIcons 应恰好声明 49 个图标，当前 {} 个",
+            "FlintIcons 应恰好声明 53 个图标，当前 {} 个",
             listed.len()
         );
         // 每个声明的图标都必须能按路径取到字节。
@@ -220,13 +267,38 @@ mod tests {
         let listed = assets.list("icons/").expect("AppAssets.list 应成功");
         assert!(listed.iter().any(|p| &**p == "icons/search.svg"));
         assert!(listed.iter().any(|p| &**p == "icons/inbox.svg"));
-        // 合并后去重：49 个额外图标可能与默认 101 部分重叠（如 Search），
-        // 因此只断言下界（≥ 默认 101）与上界（≤ 101 + 49），不写死总数；
-        // 但 49 个额外路径必须全部在列。
+        // 合并后去重：53 个额外图标可能与默认 101 部分重叠（如 Search），
+        // 因此只断言下界（≥ 默认 101）与上界（≤ 101 + 53），不写死总数；
+        // 但 53 个额外路径必须全部在列。
         assert!(listed.len() >= 101, "合并列表不应少于默认 101 个");
         assert!(listed.len() <= 101 + FLINT_ICON_COUNT);
         for path in FlintIcons.list("icons/").expect("FlintIcons.list 应成功") {
             assert!(listed.contains(&path), "合并列表应包含额外图标 {path}");
+        }
+    }
+
+    #[test]
+    fn custom_rail_icons_override_lucide_paths() {
+        for path in [
+            "icons/folder.svg",
+            "icons/git-branch.svg",
+            "icons/clock-arrow-up.svg",
+            "icons/search.svg",
+            "icons/settings.svg",
+            "icons/terminal.svg",
+            "icons/archive.svg",
+            "icons/git-commit-horizontal.svg",
+            "icons/sparkles.svg",
+            "icons/command.svg",
+        ] {
+            let bytes = AppAssets
+                .load(path)
+                .expect("AppAssets.load 应成功")
+                .unwrap_or_else(|| panic!("{path} 应可取"));
+            let text = std::str::from_utf8(&bytes).expect("SVG 应为 UTF-8");
+            assert!(text.contains("viewBox=\"0 0 24 24\""), "{path}");
+            assert!(text.contains("stroke-width=\"2\""), "{path}");
+            assert_eq!(&*bytes, custom_icon(path).expect("custom"), "{path}");
         }
     }
 

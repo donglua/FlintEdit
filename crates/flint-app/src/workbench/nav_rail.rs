@@ -91,15 +91,14 @@ impl NavRailItem {
 
     /// 轨上画的 `FlintIcons` 图标（Phase 4，图标已定稿）。
     ///
-    /// 映射只用已选的 47 个图标，不新增：Files 用 `Folder`（项目目录），
-    /// Changes 用 `GitBranch`（Git 工作区），Stash 用 `Clock`（带时间戳
-    /// 的快照——与 Git Log 的 `ClockArrowUp` 区分开），Git Log 用
-    /// `ClockArrowUp`（提交历史），Settings 用 `Settings`。
+    /// 左栏图标集造型互不相像：Files 文件夹、Changes 提交节点、
+    /// Stash 托盘下箭头、Git Log 回转时钟、Search 放大镜、
+    /// Settings 齿轮；分支图标留给顶栏分支胶囊。
     pub const fn icon(self) -> FlintIconName {
         match self {
             Self::Files => FlintIconName::Folder,
-            Self::Changes => FlintIconName::GitBranch,
-            Self::Stash => FlintIconName::Clock,
+            Self::Changes => FlintIconName::GitCommitHorizontal,
+            Self::Stash => FlintIconName::Archive,
             Self::Search => FlintIconName::Search,
             Self::GitLog => FlintIconName::ClockArrowUp,
             Self::Settings => FlintIconName::Settings,
@@ -231,12 +230,12 @@ mod tests {
             "Files 应为 Folder"
         );
         assert!(
-            path(NavRailItem::Changes).contains("git-branch"),
-            "Changes 应为 GitBranch"
+            path(NavRailItem::Changes).contains("git-commit"),
+            "Changes 应为提交节点"
         );
         assert!(
-            path(NavRailItem::Stash).contains("clock"),
-            "Stash 应为 Clock"
+            path(NavRailItem::Stash).contains("archive"),
+            "Stash 应为托盘"
         );
         assert!(
             path(NavRailItem::Search).contains("search"),
