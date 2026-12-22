@@ -781,9 +781,11 @@ impl SettingsModal {
         cx.notify();
     }
 
-    /// 分段控件：一行等宽分段，选中段浮起（浮层底 + 描边 +
-    /// 半粗），未选中段弱化文字、悬停现底。键盘区位落在
-    /// 本控件时整组描边换强调色，提示左右键作用于此。
+    /// 分段控件（MD3 Segmented Button 描边形态）：纯描边
+    /// 圆角胶囊容器、相邻分段间 1px 纵向分隔线，选中段
+    /// secondaryContainer 填充 + 勾选图标 + 半粗，未选中段
+    /// 次级文字、悬停现底。键盘区位落在本控件时整组描边
+    /// 换强调色，提示左右键作用于此。
     #[allow(clippy::too_many_arguments)]
     fn segmented<T>(
         &self,
@@ -801,12 +803,10 @@ impl SettingsModal {
         let mut row = div()
             .flex()
             .flex_row()
-            .gap_1()
             .mx_2()
             .mb_1()
-            .p_1()
             .rounded_full()
-            .bg(colors.surface_input)
+            .overflow_hidden()
             .border_1()
             .border_color(if focused {
                 colors.accent
@@ -816,6 +816,10 @@ impl SettingsModal {
         for (index, (value, label)) in options.iter().enumerate() {
             let selected = *value == current;
             let value = *value;
+            if index > 0 {
+                // 相邻分段间的 1px 纵向分隔线（MD3 outline）。
+                row = row.child(div().w(px(1.)).flex_shrink_0().bg(colors.border_subtle));
+            }
             row = row.child(
                 div()
                     .id(ElementId::Name(SharedString::from(format!(
@@ -823,11 +827,12 @@ impl SettingsModal {
                     ))))
                     .flex_1()
                     .flex()
+                    .flex_row()
                     .items_center()
                     .justify_center()
+                    .gap_1()
                     .px_2()
                     .py_1p5()
-                    .rounded_full()
                     .cursor_pointer()
                     .text_size(px(crate::ui_kit::theme::ui_font_size()))
                     .when(selected, |d| {
@@ -837,8 +842,17 @@ impl SettingsModal {
                             .text_color(colors.rail_fg)
                     })
                     .when(!selected, |d| {
-                        d.text_color(colors.text_muted)
+                        d.text_color(colors.text_secondary)
                             .hover(|s| s.bg(colors.surface_hover).text_color(colors.text))
+                    })
+                    // 选中勾选指示与 Filter chip 同一形态，
+                    // 语义不只靠颜色（DESIGN.md §9）。
+                    .when(selected, |d| {
+                        d.child(
+                            icon(FlintIconName::Check)
+                                .text_color(colors.rail_fg)
+                                .size(px(theme::ICON_SM)),
+                        )
                     })
                     .child(SharedString::from(label.to_string()))
                     .on_click(cx.listener(move |this, _, _, cx| {
