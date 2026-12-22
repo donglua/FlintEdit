@@ -106,10 +106,21 @@ impl OverlayFocus {
 /// 内容由调用方给。定位（居中 / 锚定在触发点下）由调用方在外层定，
 /// Phase 1 不假装知道浮层应出现在哪。
 pub fn overlay_card(children: Vec<AnyElement>, palette: &FlintEditColors) -> Div {
+    overlay_card_with_radius(children, palette, crate::ui_kit::theme::RADIUS_XL)
+}
+
+/// 指定圆角档位的浮层卡片（docs/DESIGN.md §8 浮层分档）：
+/// 对话框 / Settings 模态 `RADIUS_2XL`，命令面板与大型
+/// Popover `RADIUS_XL`，菜单与小型 Popover `RADIUS_LG`。
+pub fn overlay_card_with_radius(
+    children: Vec<AnyElement>,
+    palette: &FlintEditColors,
+    radius: f32,
+) -> Div {
     let mut card = div()
         .flex()
         .flex_col()
-        .rounded(px(crate::ui_kit::theme::RADIUS_XL))
+        .rounded(px(radius))
         .border_1()
         .border_color(palette.border_strong)
         .bg(palette.surface_overlay)
@@ -169,6 +180,8 @@ mod tests {
     fn overlay_card_and_backdrop_render_without_app() {
         let palette = FlintEditColors::darcula();
         let _ = overlay_card(vec![div().child("内容").into_any_element()], &palette);
+        let _ = overlay_card_with_radius(vec![], &palette, crate::ui_kit::theme::RADIUS_2XL);
+        let _ = overlay_card_with_radius(vec![], &palette, crate::ui_kit::theme::RADIUS_LG);
         let _ = overlay_backdrop(&palette);
     }
 }

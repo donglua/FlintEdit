@@ -490,11 +490,12 @@ impl Render for FileOpsDialog {
 
         // 确认对话框：440px 宽、20px 内边距、12px 纵向间距，
         // 标题/正文/按钮三层分明（macOS 告警框密度）。
-        let mut card = overlay_card(children, &colors)
-            .id("file-ops-card")
-            .w(px(440.))
-            .p_5()
-            .gap_3();
+        let mut card =
+            overlay_card_with_radius(children, &colors, crate::ui_kit::theme::RADIUS_2XL)
+                .id("file-ops-card")
+                .w(px(440.))
+                .p_5()
+                .gap_3();
         if let Some(focus) = &self.focus {
             card = card.track_focus(focus);
         }

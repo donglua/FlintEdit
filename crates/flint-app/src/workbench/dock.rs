@@ -6019,42 +6019,43 @@ impl Render for Workbench {
                     })),
                 );
             }
-            let mut card = overlay_card(vec![], &colors)
-                .id("project-menu")
-                .w(px(360.))
-                .p_2()
-                .gap_1()
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    action_row(
-                        "project-menu-open",
-                        FlintIconName::FolderOpen,
-                        i18n::tr("Open…", "打开…"),
-                        crate::platform::shortcut_label(false, false, "O"),
+            let mut card =
+                overlay_card_with_radius(vec![], &colors, crate::ui_kit::theme::RADIUS_LG)
+                    .id("project-menu")
+                    .w(px(360.))
+                    .p_2()
+                    .gap_1()
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        action_row(
+                            "project-menu-open",
+                            FlintIconName::FolderOpen,
+                            i18n::tr("Open…", "打开…"),
+                            crate::platform::shortcut_label(false, false, "O"),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.project_menu_open = false;
+                            this.open_repo_picker(cx);
+                            cx.notify();
+                        })),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.project_menu_open = false;
-                        this.open_repo_picker(cx);
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    action_row(
-                        "project-menu-new-window",
-                        FlintIconName::Plus,
-                        i18n::tr("New Window", "新建窗口"),
-                        crate::platform::shortcut_label(false, false, "N"),
+                    .child(
+                        action_row(
+                            "project-menu-new-window",
+                            FlintIconName::Plus,
+                            i18n::tr("New Window", "新建窗口"),
+                            crate::platform::shortcut_label(false, false, "N"),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.project_menu_open = false;
+                            cx.emit(WorkbenchEvent::NewWindow);
+                            cx.notify();
+                        })),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.project_menu_open = false;
-                        cx.emit(WorkbenchEvent::NewWindow);
-                        cx.notify();
-                    })),
-                )
-                .child(div().h(px(1.)).mx_1().bg(colors.border_subtle))
-                .child(section(i18n::tr("Recent Projects", "最近项目")))
-                .child(recent_list);
+                    .child(div().h(px(1.)).mx_1().bg(colors.border_subtle))
+                    .child(section(i18n::tr("Recent Projects", "最近项目")))
+                    .child(recent_list);
             let others: Vec<&(String, bool)> =
                 entries.iter().filter(|(_, current)| !current).collect();
             if !others.is_empty() {

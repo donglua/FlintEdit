@@ -1783,16 +1783,22 @@ impl SettingsModal {
                     ))))
                     .px_2()
                     .py_0p5()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_SM))
+                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
+                    .border_1()
+                    .border_color(if selected {
+                        colors.rail_active_bg
+                    } else {
+                        colors.border_subtle
+                    })
                     .cursor_pointer()
                     .bg(if selected {
-                        colors.accent
+                        colors.rail_active_bg
                     } else {
                         colors.surface_hover
                     })
                     .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
                     .text_color(if selected {
-                        colors.accent_fg
+                        colors.rail_fg
                     } else {
                         colors.text
                     })
@@ -1819,17 +1825,7 @@ impl SettingsModal {
                 .text_size(px(crate::ui_kit::theme::ui_font_size()))
                 .text_color(colors.text)
                 .hover(|s| s.bg(colors.surface_hover))
-                .child(
-                    div()
-                        .w(px(6.))
-                        .h(px(6.))
-                        .rounded_full()
-                        .bg(if conventional {
-                            colors.accent
-                        } else {
-                            colors.border
-                        }),
-                )
+                .child(switch(conventional, colors))
                 .child(SharedString::from(if i18n::is_zh() {
                     format!(
                         "Conventional Commits 格式（{}）",
@@ -2253,23 +2249,24 @@ impl Render for SettingsModal {
             .child(nav)
             .child(content);
 
-        let mut card = overlay_card(vec![header.into_any_element()], &colors)
-            .id("settings-modal-card")
-            .w(px(SETTINGS_WIDTH))
-            .h(card_h)
-            .p_5()
-            .gap_4()
-            .child(body)
-            .child(
-                div()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(colors.text_muted)
-                    .child(SharedString::from(if i18n::is_zh() {
-                        format!("设置保存在 {}", AppSettings::path().display())
-                    } else {
-                        format!("Settings are saved in {}", AppSettings::path().display())
-                    })),
-            );
+        let mut card =
+            overlay_card_with_radius(vec![header.into_any_element()], &colors, theme::RADIUS_2XL)
+                .id("settings-modal-card")
+                .w(px(SETTINGS_WIDTH))
+                .h(card_h)
+                .p_5()
+                .gap_4()
+                .child(body)
+                .child(
+                    div()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .child(SharedString::from(if i18n::is_zh() {
+                            format!("设置保存在 {}", AppSettings::path().display())
+                        } else {
+                            format!("Settings are saved in {}", AppSettings::path().display())
+                        })),
+                );
         if let Some(focus) = &self.focus {
             card = card.track_focus(focus);
         }

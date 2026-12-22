@@ -4,11 +4,13 @@
 //! 或 Git 类型。返回 `Div`，由调用方在实体里链式挂
 //! `.on_click(cx.listener(...))`——原语不发明回调类型。
 //!
-//! 四种变体：
+//! 变体与 MD3 对应（docs/DESIGN.md §8）：
 //!
-//! - `Primary`：主操作（对话框默认按钮），实底 `accent`（MD3 primary）+ `accent_fg`（onPrimary），
-//!   悬停加深一阶；
-//! - `Secondary`：次要操作（取消等），`surface_hover` 灰底 +
+//! - `Primary`（Filled）：主操作（对话框默认按钮），实底 `accent`（MD3 primary）+ `accent_fg`（onPrimary），
+//!   悬停加深一阶；一个界面区域至多一个；
+//! - `Tonal`：次要强调，secondaryContainer 底（`rail_active_bg`）+
+//!   onSecondaryContainer 字（`rail_fg`），悬停/按下叠状态层预计算档；
+//! - `Secondary`（Outlined）：次要操作（取消等），`surface_hover` 灰底 +
 //!   `border_strong` 描边，悬停 `surface_active`；
 //! - `Ghost`：工具栏/标题栏里的无边框按钮，悬停才现底色；
 //! - `Danger`：危险操作（删除 / 丢弃），实底 `danger_bg`（MD3 error）+ `accent_fg`
@@ -25,7 +27,9 @@ pub enum ButtonVariant {
     /// 主操作。
     #[default]
     Primary,
-    /// 次要操作。
+    /// 次要强调（MD3 Tonal）。
+    Tonal,
+    /// 次要操作（MD3 Outlined）。
     Secondary,
     /// 无边框（工具栏/标题栏）。
     Ghost,
@@ -72,6 +76,13 @@ pub fn style_for(variant: ButtonVariant, palette: &FlintEditColors) -> ButtonSty
             // 实底按钮按下回到实底色：悬停已加深，按下再深会与
             // 禁用灰底混淆，回落一阶反而有「压下去」的感觉。
             pressed_bg: Some(palette.accent),
+        },
+        ButtonVariant::Tonal => ButtonStyle {
+            bg: Some(palette.rail_active_bg),
+            text: palette.rail_fg,
+            border: None,
+            hover_bg: Some(palette.tonal_hover),
+            pressed_bg: Some(palette.tonal_pressed),
         },
         ButtonVariant::Secondary => ButtonStyle {
             bg: Some(palette.surface_hover),
@@ -342,6 +353,13 @@ mod tests {
         assert_eq!(primary.hover_bg, Some(palette.accent_hover));
         assert_eq!(primary.pressed_bg, Some(palette.accent));
 
+        let tonal = style_for(ButtonVariant::Tonal, &palette);
+        assert_eq!(tonal.bg, Some(palette.rail_active_bg));
+        assert_eq!(tonal.text, palette.rail_fg);
+        assert_eq!(tonal.border, None);
+        assert_eq!(tonal.hover_bg, Some(palette.tonal_hover));
+        assert_eq!(tonal.pressed_bg, Some(palette.tonal_pressed));
+
         let secondary = style_for(ButtonVariant::Secondary, &palette);
         assert_eq!(secondary.bg, Some(palette.surface_hover));
         assert_eq!(secondary.border, Some(palette.border_strong));
@@ -394,6 +412,9 @@ mod tests {
         let _ = FlintButton::icon_only(FlintIconName::Search)
             .variant(ButtonVariant::Ghost)
             .tooltip("Find in Files  Ctrl+Shift+F")
+            .render(&palette);
+        let _ = FlintButton::new("Pull")
+            .variant(ButtonVariant::Tonal)
             .render(&palette);
         let _ = FlintButton::new("Commit")
             .disabled(true)

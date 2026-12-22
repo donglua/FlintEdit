@@ -1938,7 +1938,7 @@ impl Render for ChangesPanel {
         // 历史消息弹出层：锚定在 Commit Message 标题行上方展开
         // （标题行 `relative`，卡片 `absolute` 底边距标题行 4px），
         // 覆盖变更列表区，不挤压提交面板布局。样式走全局浮层规范
-        // （`overlay_card`：surface_overlay + border_strong + RADIUS_XL
+        // （`overlay_card_with_radius`：surface_overlay + border_strong + RADIUS_LG
         // + 双层投影）；标题 + 可滚动列表，点击填入并把焦点还给输入框。
         let history_popup = self.history_open.then(|| {
             let mut list = div()
@@ -1991,7 +1991,7 @@ impl Render for ChangesPanel {
                         })),
                 );
             }
-            overlay_card(vec![], &colors)
+            overlay_card_with_radius(vec![], &colors, crate::ui_kit::theme::RADIUS_LG)
                 .id("commit-history-popup")
                 .absolute()
                 .left_0()
@@ -2085,7 +2085,7 @@ impl Render for ChangesPanel {
                 } else {
                     tr("AI Generate (configure…)", "AI 生成（去配置…）")
                 })
-                .variant(ButtonVariant::Secondary)
+                .variant(ButtonVariant::Tonal)
                 .size(ButtonSize::Xs)
                 .disabled(ai_blocked.is_some())
                 .tooltip(match ai_blocked {

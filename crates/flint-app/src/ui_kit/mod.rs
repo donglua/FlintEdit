@@ -108,10 +108,10 @@ pub mod prelude {
     pub use crate::ui_kit::components::{
         attach_tooltip, button_style_for, card_section_title, checkbox, checkbox_box,
         clamp_ratio_range, empty_state, group_card, group_card_style, nav_item, nav_item_style,
-        overlay_backdrop, overlay_card, panel_header, pill, ratio_at_pointer, split_divider,
-        tooltip_label, ButtonSize, ButtonStyle, ButtonVariant, FlintButton, GroupCardStyle,
-        NavItemStyle, OverlayFocus, PillTone, SplitDirection, SplitGeometry, SplitPane,
-        SPLIT_DIVIDER_HIT_PX,
+        overlay_backdrop, overlay_card, overlay_card_with_radius, panel_header, pill,
+        ratio_at_pointer, split_divider, switch, tooltip_label, ButtonSize, ButtonStyle,
+        ButtonVariant, FlintButton, GroupCardStyle, NavItemStyle, OverlayFocus, PillTone,
+        SplitDirection, SplitGeometry, SplitPane, SPLIT_DIVIDER_HIT_PX,
     };
     pub use crate::ui_kit::icons::{icon, AppAssets, FlintIconName, FlintIcons};
     // 条件链式构造扩展（本文件自己实现的，见下方 `FluentView`）。

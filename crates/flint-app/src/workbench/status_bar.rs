@@ -473,14 +473,15 @@ impl Render for StatusBar {
         // 展开的编码选择器（绝对定位悬浮在状态栏上方，避免被 h(24px) 裁剪或挤压右侧布局）。
         let mut encoding_panel = None;
         if self.encoding_menu_open {
-            let mut panel = overlay_card(vec![], &colors)
-                .absolute()
-                .bottom(px(28.))
-                .right_2()
-                .gap_1p5()
-                .p_3()
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+            let mut panel =
+                overlay_card_with_radius(vec![], &colors, crate::ui_kit::theme::RADIUS_LG)
+                    .absolute()
+                    .bottom(px(28.))
+                    .right_2()
+                    .gap_1p5()
+                    .p_3()
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
             panel = panel.child(
                 div()

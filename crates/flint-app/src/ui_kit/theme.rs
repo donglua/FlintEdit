@@ -57,6 +57,10 @@ pub struct FlintEditColors {
     pub rail_hover_bg: Hsla,
     /// NavRail 激活项底（轨内高亮圆角块）。
     pub rail_active_bg: Hsla,
+    /// MD3 Tonal 按钮悬停底：secondaryContainer 叠 8% 状态层预计算档。
+    pub tonal_hover: Hsla,
+    /// MD3 Tonal 按钮按下底：secondaryContainer 叠 10% 状态层预计算档。
+    pub tonal_pressed: Hsla,
     /// 弹窗 / Popover / 右键菜单 / Tooltip 底色。
     pub surface_overlay: Hsla,
     /// 分组卡片底色（`group_card` 原语，见 `docs/DESIGN.md` §1/§8）。
@@ -262,6 +266,8 @@ impl FlintEditColors {
             rail_fg_muted: c(0xc3c7d5),
             rail_hover_bg: c(0x232833),
             rail_active_bg: c(0x3c475b),
+            tonal_hover: c(0x485368),
+            tonal_pressed: c(0x4a556b),
             surface_overlay: c(0x262b35),
             surface_card: c(0x1c2028),
             surface_input: c(0x0b0e13),
@@ -348,6 +354,8 @@ impl FlintEditColors {
             rail_fg_muted: c(0x434854),
             rail_hover_bg: c(0xe6eaf2),
             rail_active_bg: c(0xd7e2f9),
+            tonal_hover: c(0xc7d2e9),
+            tonal_pressed: c(0xc3cee6),
             surface_overlay: c(0xffffff),
             surface_card: c(0xeceff6),
             surface_input: c(0xffffff),
@@ -466,8 +474,22 @@ pub const RADIUS_SM: f32 = 4.;
 pub const RADIUS_MD: f32 = 8.;
 /// 卡片圆角：激活 Tab 顶部、弹窗内分组。
 pub const RADIUS_LG: f32 = 12.;
-/// 浮层卡片圆角：模态窗、Popover、命令面板。
+/// 浮层卡片圆角：命令面板、大型 Popover、列表型弹窗。
 pub const RADIUS_XL: f32 = 16.;
+/// 对话框圆角（MD3 xl）：确认对话框、Settings 模态外壳。
+pub const RADIUS_2XL: f32 = 28.;
+
+/// MD3 状态层不透明度（docs/DESIGN.md §4）：悬停 8%、焦点与
+/// 按下 10%、拖拽 16%。预计算色档（accent_hover、tonal_hover
+/// 等）按此比例在容器色上叠加状态色得到，改档只改这里并
+/// 同步重算预计算档。
+pub const STATE_HOVER_ALPHA: f32 = 0.08;
+pub const STATE_FOCUS_ALPHA: f32 = 0.10;
+pub const STATE_PRESSED_ALPHA: f32 = 0.10;
+pub const STATE_DRAGGED_ALPHA: f32 = 0.16;
+/// 禁用态：容器 12% / 内容 38%（内容落到 text_muted）。
+pub const DISABLED_CONTAINER_ALPHA: f32 = 0.12;
+pub const DISABLED_CONTENT_ALPHA: f32 = 0.38;
 
 /// 4px 基准栅格。`SPACE_5` / `SPACE_6` 用于大表面留白
 /// （设置模态内边距、分组卡片间距、空状态留白），
@@ -1222,9 +1244,14 @@ mod tests {
     fn design_tokens_form_ordered_scales() {
         // 圆角阶梯严格递增（外层 ≥ 内层的前提）。
         assert_eq!(
-            [RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_XL],
-            [4., 8., 12., 16.]
+            [RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_XL, RADIUS_2XL],
+            [4., 8., 12., 16., 28.]
         );
+        // 状态层档位：悬停 < 焦点 = 按下 < 拖拽，禁用容器 < 内容。
+        assert!(STATE_HOVER_ALPHA < STATE_FOCUS_ALPHA);
+        assert_eq!(STATE_FOCUS_ALPHA, STATE_PRESSED_ALPHA);
+        assert!(STATE_PRESSED_ALPHA < STATE_DRAGGED_ALPHA);
+        assert!(DISABLED_CONTAINER_ALPHA < DISABLED_CONTENT_ALPHA);
         assert_eq!(
             [SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, SPACE_6],
             [4., 8., 12., 16., 20., 24.]
