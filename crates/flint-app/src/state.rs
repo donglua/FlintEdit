@@ -3008,6 +3008,28 @@ impl TabStore {
             self.active = self.tabs.len() - 1;
         }
     }
+
+    /// 把 `from` 处的 Tab 移到下标 `to`（移除后口径，与 gpui-kit 1.1
+    /// `TabBar::on_reorder` 回调一致：`to` 是移动完成后该 Tab 占据的
+    /// 下标）。激活下标跟随被移 Tab；其它 Tab 相对顺序不变。
+    /// 越界或原地移动返回 `false`，不改状态。
+    pub fn reorder(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+            return false;
+        }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = if self.active == from {
+            to
+        } else if from < self.active && self.active <= to {
+            self.active - 1
+        } else if to <= self.active && self.active < from {
+            self.active + 1
+        } else {
+            self.active
+        };
+        true
+    }
 }
 
 impl Default for TabStore {
@@ -4096,5 +4118,60 @@ mod tests {
         store.close(0); // close last tab
         assert!(store.tabs.is_empty());
         assert_eq!(store.active, 0);
+    }
+
+    #[test]
+    fn tab_store_reorder_moves_tab_and_active_follows() {
+        let make_tab = |path: &str| Tab {
+            path: path.to_string(),
+            display: path.to_string(),
+            editor: None,
+            saved_fingerprint: TextFingerprint::empty(),
+            dirty: false,
+            large_file: false,
+            encoding: "UTF-8".to_string(),
+            line_ending: "LF",
+            encoding_choice: EncodingChoice::Utf8,
+            line_ending_kind: LineEnding::Lf,
+            has_bom: false,
+            guard: LargeFileGuard {
+                large_file_mode: false,
+                has_overlong_line: false,
+                byte_len: 0,
+                longest_line_bytes: 0,
+            },
+            lazy: None,
+        };
+        let paths = |store: &TabStore| {
+            store
+                .tabs
+                .iter()
+                .map(|t| t.path.clone())
+                .collect::<Vec<_>>()
+        };
+        let mut store = TabStore::new();
+        store.tabs = vec![
+            make_tab("a.rs"),
+            make_tab("b.rs"),
+            make_tab("c.rs"),
+            make_tab("d.rs"),
+        ];
+        store.active = 0; // a.rs
+
+        // 向后拖：a 移到末尾，激活跟随。
+        assert!(store.reorder(0, 3));
+        assert_eq!(paths(&store), ["b.rs", "c.rs", "d.rs", "a.rs"]);
+        assert_eq!(store.active, 3);
+
+        // 向前拖非激活 Tab 跨过激活位：d(2) -> 0，a 顺移一位。
+        assert!(store.reorder(2, 0));
+        assert_eq!(paths(&store), ["d.rs", "b.rs", "c.rs", "a.rs"]);
+        assert_eq!(store.active_tab().map(|t| t.path.as_str()), Some("a.rs"));
+
+        // 原地与越界不改状态。
+        assert!(!store.reorder(1, 1));
+        assert!(!store.reorder(9, 0));
+        assert!(!store.reorder(0, 9));
+        assert_eq!(paths(&store), ["d.rs", "b.rs", "c.rs", "a.rs"]);
     }
 }

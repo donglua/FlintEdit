@@ -31,6 +31,42 @@ use crate::ui_kit::theme;
 /// 高度统一为 40px，不再按视图类型各画各的。
 pub const TAB_BAR_HEIGHT_PX: f32 = 40.0;
 
+/// Tab 拖拽排序的载荷：被拖 Tab 的下标。语义对齐 gpui-kit 1.1
+/// `TabBar::on_reorder`（拖到目标左半落其下标、右半落其后，
+/// 回调拿到的是移除后口径的目标下标）；本 Tab 条是自绘芯片
+/// （Diff 芯片、脏点/关闭同位、中键关闭），不换组件，只接同语义。
+struct TabDrag {
+    from: usize,
+}
+
+/// 拖拽中的 Tab 预览：跟随指针的标题小芯片。
+struct TabDragPreview {
+    label: SharedString,
+}
+
+impl Render for TabDragPreview {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2p5()
+            .py_1()
+            .rounded(px(theme::RADIUS_MD))
+            .bg(theme::colors(cx).surface_active)
+            .text_size(px(theme::ui_font_size()))
+            .text_color(theme::colors(cx).text)
+            .child(self.label.clone())
+    }
+}
+
+/// 落点下标（移除后口径）：`after` 为真落目标之后。
+fn tab_reorder_to(from: usize, target: usize, after: bool) -> usize {
+    let to = target + usize::from(after);
+    if to > from {
+        to - 1
+    } else {
+        to
+    }
+}
+
 /// Markdown 分屏源码列占比的拖拽钳制区间：任一侧不得窄到
 /// 无法阅读（源码行与预览段落都需要最小行宽）。
 pub const MD_SPLIT_RATIO_MIN: f32 = 0.15;
@@ -668,6 +704,8 @@ pub struct TabHost {
     md_selection: super::markdown_preview::MdSelection,
     /// TabBar 横向滚动句柄：Tab 多到溢出时横向滚动而不是硬截断。
     tab_scroll: ScrollHandle,
+    /// 拖拽排序当前落点在目标 Tab 的右半（落其后）还是左半。
+    tab_drop_after: Rc<Cell<bool>>,
     /// 上一帧激活 Tab 的标识（是否 Diff 页 + 文件路径），用于只在
     /// 激活项变化时把激活 Tab 滚进可见区，不与手动滚动打架。
     last_active_key: Option<(bool, String)>,
@@ -841,6 +879,7 @@ impl TabHost {
             md_scroll: ScrollHandle::new(),
             md_selection: super::markdown_preview::MdSelection::new(cx.focus_handle()),
             tab_scroll: ScrollHandle::new(),
+            tab_drop_after: Rc::new(Cell::new(false)),
             last_active_key: None,
             last_tab_overflow: false,
             image_views: HashMap::new(),
@@ -2558,6 +2597,30 @@ impl TabHost {
     ///
     /// 已 materialize 的 Tab 从编辑器现读光标与滚动：那才是用户最后一次
     /// 操作留下的真实位置，比恢复时的快照新。
+    /// 拖拽排序落点：移动 Tab 并立即把新顺序写入会话快照
+    /// （不等退出落盘，崩溃/强杀也不丢顺序）。快照其它字段
+    /// （commit 草稿、展开目录、左栏）保留盘上原值，退出时
+    /// `flush_session` 会以内存权威值覆盖。
+    pub fn reorder_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if !self.tabs.reorder(from, to) {
+            return;
+        }
+        cx.notify();
+        let (Some(store), Some(root)) = (self.session_store.clone(), self.repo_root.clone()) else {
+            return;
+        };
+        let root_key = root.to_string_lossy().into_owned();
+        let data = self.collect_exit_data(cx);
+        let recent_files = self.recent_files.clone();
+        self.recent_write = cx.background_executor().spawn(async move {
+            let mut snapshot = store.load_snapshot(&root_key).unwrap_or_default();
+            snapshot.tabs = data.tabs;
+            snapshot.active_index = data.active;
+            snapshot.recent_files = recent_files;
+            let _ = store.save_snapshot(&root_key, &snapshot);
+        });
+    }
+
     pub fn collect_exit_data(&self, cx: &App) -> TabExitData {
         let tabs: Vec<TabSnapshot> = self
             .tabs
@@ -3932,6 +3995,7 @@ impl Render for TabHost {
             let mut tab_el = div()
                 .id(ElementId::Name(SharedString::from(format!("tab-{i}"))))
                 .group(group_name)
+                .group(SharedString::from(format!("tab-drop-{i}")))
                 .relative()
                 .overflow_hidden()
                 .flex()
@@ -3958,6 +4022,45 @@ impl Render for TabHost {
                         this.close(i, cx);
                         this.focus_active_content(window, cx);
                     }),
+                )
+                .on_drag(TabDrag { from: i }, {
+                    let label = tab.title();
+                    move |_, _, _, cx| {
+                        let label = label.clone();
+                        cx.new(|_| TabDragPreview { label })
+                    }
+                })
+                .on_drag_move::<TabDrag>(cx.listener({
+                    let drop_after = self.tab_drop_after.clone();
+                    move |_, event: &DragMoveEvent<TabDrag>, _, cx| {
+                        if event.bounds.contains(&event.event.position) {
+                            let after = event.event.position.x > event.bounds.center().x;
+                            if drop_after.get() != after {
+                                drop_after.set(after);
+                                cx.notify();
+                            }
+                        }
+                    }
+                }))
+                .on_drop::<TabDrag>(cx.listener({
+                    let drop_after = self.tab_drop_after.clone();
+                    move |this, drag: &TabDrag, _, cx| {
+                        let to = tab_reorder_to(drag.from, i, drop_after.get());
+                        this.reorder_tab(drag.from, to, cx);
+                    }
+                }))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(2.))
+                        .when(self.tab_drop_after.get(), |d| d.right_0())
+                        .when(!self.tab_drop_after.get(), |d| d.left_0())
+                        .group_drag_over::<TabDrag>(
+                            SharedString::from(format!("tab-drop-{i}")),
+                            |d| d.bg(colors.accent),
+                        ),
                 )
                 .child(file_badge_element(&badge_label, badge_bg))
                 .child(

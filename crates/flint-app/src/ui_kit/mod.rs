@@ -28,12 +28,12 @@ pub mod prelude {
     pub use gpui_kit::{
         div, img, px, relative, rgb, rgba, size, transparent_black, white, Action, Animation,
         AnimationExt as _, AnyElement, AnyView, App, AppContext as _, Bounds, BoxShadow,
-        ClickEvent, Context, Div, ElementId, Entity, EntityId, EventEmitter, ExternalPaths,
-        FocusHandle, Focusable, Hsla, Image, ImageFormat, InteractiveElement, IntoElement,
-        KeyBinding, KeyDownEvent, Menu, MenuItem, MouseButton, MouseDownEvent, MouseMoveEvent,
-        MouseUpEvent, ParentElement as _, PathPromptOptions, Pixels, Point, Render, RenderOnce,
-        ScrollDelta, ScrollEvent, SharedString, SpringAnimation, SpringConfig, Stateful,
-        StatefulInteractiveElement as _, Styled as _, Subscription, SystemMenuType, Task,
+        ClickEvent, Context, Div, DragMoveEvent, ElementId, Entity, EntityId, EventEmitter,
+        ExternalPaths, FocusHandle, Focusable, Hsla, Image, ImageFormat, InteractiveElement,
+        IntoElement, KeyBinding, KeyDownEvent, Menu, MenuItem, MouseButton, MouseDownEvent,
+        MouseMoveEvent, MouseUpEvent, ParentElement as _, PathPromptOptions, Pixels, Point, Render,
+        RenderOnce, ScrollDelta, ScrollEvent, SharedString, SpringAnimation, SpringConfig,
+        Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, SystemMenuType, Task,
         WeakEntity, Window, WindowAppearance, WindowBackgroundAppearance, WindowOptions,
     };
 
