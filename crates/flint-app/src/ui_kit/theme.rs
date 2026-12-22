@@ -415,20 +415,24 @@ impl FlintEditColors {
     /// 毛玻璃开时 chrome 表面（侧栏/顶底栏/NavRail）降 alpha，
     /// 让窗口模糊背景透出；编辑区与浮层保持不透明保可读性。
     pub fn current() -> Self {
-        let mut colors = match current_variant() {
-            ThemeVariant::Dark => Self::darcula(),
-            ThemeVariant::Light => Self::light(),
-        };
+        let variant = current_variant();
+        let mut colors = variant.palette();
         if glass_enabled() {
-            let alpha = match current_variant() {
-                ThemeVariant::Dark => 0.78,
-                ThemeVariant::Light => 0.82,
-            };
-            colors.sidebar_bg.a = alpha;
-            colors.chrome_bg.a = alpha;
-            colors.surface_rail.a = alpha;
+            colors.apply_glass_alpha(variant);
         }
         colors
+    }
+
+    /// 毛玻璃开时把 chrome 表面（侧栏/顶底栏/NavRail）降到
+    /// [`glass_alpha`]，让窗口模糊背景明显透出。自绘表面
+    /// （`current`）与 gpui-kit 组件主题（`apply_theme`）共用
+    /// 这一处，避免顶栏一半透、一半不透。编辑区与浮层不调用，
+    /// 保持不透明保可读性。
+    fn apply_glass_alpha(&mut self, variant: ThemeVariant) {
+        let alpha = glass_alpha(variant);
+        self.sidebar_bg.a = alpha;
+        self.chrome_bg.a = alpha;
+        self.surface_rail.a = alpha;
     }
 
     /// 按 `color_id` 取泳道色，模 8 循环。
@@ -630,6 +634,17 @@ static CURRENT_VARIANT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU
 /// 读路径在每帧 `colors()`，只做一次原子读。
 static GLASS_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+/// 毛玻璃 chrome 表面 alpha（越低越透）。原深色 0.78 / 浅色
+/// 0.82 在实机上几乎看不出透感，现降到深色 0.62 / 浅色 0.66：
+/// 模糊背景明显透出，同时正文在常见桌面亮度下仍可读；再低
+/// 次要文字在亮色桌面上会先糊掉。
+pub const fn glass_alpha(variant: ThemeVariant) -> f32 {
+    match variant {
+        ThemeVariant::Dark => 0.62,
+        ThemeVariant::Light => 0.66,
+    }
+}
+
 pub fn glass_enabled() -> bool {
     GLASS_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -734,17 +749,19 @@ pub const fn resolve_variant(preference: ThemePreference, system_dark: bool) -> 
 static LAST_APPLIED_THEME: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(u64::MAX);
 
-fn theme_fingerprint(variant: ThemeVariant, ui_px: f32, mono_px: f32) -> u64 {
-    // 三个输入各占不重叠的位段：变体 1 bit、两档字号各取 f32 位
-    // 表示的低 31 bit（字号在 11–20px 内，符号位恒 0、指数段由
-    // 尾数与低位共同区分，足够判等）。
+fn theme_fingerprint(variant: ThemeVariant, ui_px: f32, mono_px: f32, glass: bool) -> u64 {
+    // 四个输入各占不重叠的位段：变体 1 bit、毛玻璃 1 bit、两档
+    // 字号各取 f32 位表示的低 31 bit（字号在 11–20px 内，符号位
+    // 恒 0、指数段由尾数与低位共同区分，足够判等）。毛玻璃必须
+    // 进指纹：组件主题的 chrome 色带 alpha，开关切换要重应用。
     let variant_bit = match variant {
         ThemeVariant::Dark => 0u64,
         ThemeVariant::Light => 1u64,
     };
     (variant_bit << 62)
-        | (((ui_px.to_bits() & 0x7fff_ffff) as u64) << 31)
-        | (mono_px.to_bits() & 0x7fff_ffff) as u64
+        | ((glass as u64) << 61)
+        | (((ui_px.to_bits() & 0x7fff_ffff) as u64) << 30)
+        | ((mono_px.to_bits() & 0x7fff_ffff) as u64 >> 1)
 }
 
 /// 双轨同步（RFC §4.2 不变量）：`AtomicU8` 与 `gpui-kit` 全局 `Theme`
@@ -755,7 +772,7 @@ fn theme_fingerprint(variant: ThemeVariant, ui_px: f32, mono_px: f32) -> u64 {
 /// 所以模式切换必须发生在颜色编辑之前），再 `Theme::update` 覆写语义色。
 pub fn apply_theme(cx: &mut App, variant: ThemeVariant) {
     let (ui_px, mono_px) = font_sizes();
-    let fingerprint = theme_fingerprint(variant, ui_px, mono_px);
+    let fingerprint = theme_fingerprint(variant, ui_px, mono_px, glass_enabled());
     if LAST_APPLIED_THEME.load(std::sync::atomic::Ordering::Relaxed) == fingerprint {
         return;
     }
@@ -767,7 +784,12 @@ pub fn apply_theme(cx: &mut App, variant: ThemeVariant) {
     // 而探测需要 `&App`。探测结果进程内缓存，重复调用只是一次原子读。
     let mono_family = mono_font_family(cx);
 
-    let palette = variant.palette();
+    // 组件主题的 sidebar/tab_bar/title_bar/muted 与自绘 chrome
+    // 同步降 alpha，否则毛玻璃只透自绘层、组件层仍是不透明块。
+    let mut palette = variant.palette();
+    if glass_enabled() {
+        palette.apply_glass_alpha(variant);
+    }
     Theme::update(cx, move |theme| {
         theme.colors.background = palette.editor_bg;
         theme.colors.foreground = palette.text;
@@ -1322,6 +1344,23 @@ mod tests {
         assert_eq!(palette.gutter_bg, palette.editor_bg);
     }
 
+    /// 毛玻璃 alpha 锁定：chrome 三表面同步降透，编辑区不透。
+    #[test]
+    fn glass_alpha_applies_to_chrome_only() {
+        assert_eq!(glass_alpha(ThemeVariant::Dark), 0.62);
+        assert_eq!(glass_alpha(ThemeVariant::Light), 0.66);
+        for variant in [ThemeVariant::Dark, ThemeVariant::Light] {
+            let mut palette = variant.palette();
+            palette.apply_glass_alpha(variant);
+            let alpha = glass_alpha(variant);
+            assert_eq!(palette.sidebar_bg.a, alpha);
+            assert_eq!(palette.chrome_bg.a, alpha);
+            assert_eq!(palette.surface_rail.a, alpha);
+            assert_eq!(palette.editor_bg.a, 1.0);
+            assert_eq!(palette.surface_overlay.a, 1.0);
+        }
+    }
+
     /// 十六进制 → Hsla 的转换必须保真：写错通道会让整块界面偏色。
     #[test]
     fn hex_conversion_preserves_channels() {
@@ -1858,11 +1897,27 @@ mod tests {
 
     #[test]
     fn theme_fingerprint_distinguishes_variant_and_sizes() {
-        let base = theme_fingerprint(ThemeVariant::Dark, 13.0, 13.0);
-        assert_eq!(base, theme_fingerprint(ThemeVariant::Dark, 13.0, 13.0));
-        assert_ne!(base, theme_fingerprint(ThemeVariant::Light, 13.0, 13.0));
-        assert_ne!(base, theme_fingerprint(ThemeVariant::Dark, 14.0, 13.0));
-        assert_ne!(base, theme_fingerprint(ThemeVariant::Dark, 13.0, 14.0));
+        let base = theme_fingerprint(ThemeVariant::Dark, 13.0, 13.0, true);
+        assert_eq!(
+            base,
+            theme_fingerprint(ThemeVariant::Dark, 13.0, 13.0, true)
+        );
+        assert_ne!(
+            base,
+            theme_fingerprint(ThemeVariant::Light, 13.0, 13.0, true)
+        );
+        assert_ne!(
+            base,
+            theme_fingerprint(ThemeVariant::Dark, 14.0, 13.0, true)
+        );
+        assert_ne!(
+            base,
+            theme_fingerprint(ThemeVariant::Dark, 13.0, 14.0, true)
+        );
+        assert_ne!(
+            base,
+            theme_fingerprint(ThemeVariant::Dark, 13.0, 13.0, false)
+        );
         assert_ne!(base, u64::MAX, "指纹不得与未应用哨兵冲突");
     }
 

@@ -2346,6 +2346,9 @@ impl Workbench {
                     }
                     SettingsEvent::GlassChanged(glass) => {
                         theme::set_glass(glass);
+                        // 组件主题 chrome 色的 alpha 随毛玻璃开关
+                        // 变化，指纹含 glass 位，重应用才生效。
+                        theme::apply_theme(cx, theme::current_variant());
                         let appearance = if glass {
                             WindowBackgroundAppearance::Blurred
                         } else {
