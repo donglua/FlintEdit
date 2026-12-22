@@ -239,23 +239,51 @@ fn history_path() -> PathBuf {
     crate::ui_kit::app_data_dir().join("search-history.json")
 }
 
-fn load_history() -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(history_path()) else {
+/// 读回的历史做规范化：去空白、去空、去重（保最新序）、截上限。
+/// 手改或旧版本写坏的文件不能把脏数据带进下拉。
+pub fn normalize_history(raw: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for entry in raw {
+        let entry = entry.trim().to_string();
+        if entry.is_empty() || out.contains(&entry) {
+            continue;
+        }
+        out.push(entry);
+        if out.len() >= HISTORY_LIMIT {
+            break;
+        }
+    }
+    out
+}
+
+fn load_history_from(path: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
-    let mut history: Vec<String> = serde_json::from_str(&text).unwrap_or_default();
-    history.truncate(HISTORY_LIMIT);
-    history
+    let raw: Vec<String> = serde_json::from_str(&text).unwrap_or_default();
+    normalize_history(raw)
+}
+
+fn load_history() -> Vec<String> {
+    load_history_from(&history_path())
+}
+
+/// 原子写：先写同目录临时文件再 rename，崩溃/断电不留半截 JSON。
+fn save_history_to(path: &Path, history: &[String]) {
+    let Ok(text) = serde_json::to_string(history) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
 fn save_history(history: &[String]) {
-    if let Ok(text) = serde_json::to_string(history) {
-        let path = history_path();
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::write(path, text);
-    }
+    save_history_to(&history_path(), history);
 }
 
 /// 全局搜索模态框。
@@ -423,7 +451,19 @@ impl FindInFilesPanel {
         cx.notify();
     }
 
+    /// 把当前查询词记入历史并持久化（去重、最新在前、上限 20）。
+    /// 打开结果、执行替换、关闭模态都走这里：查过就留痕，
+    /// 不必非得 Enter 打开一条匹配才算数。
+    fn record_history(&mut self) {
+        let before = self.history.clone();
+        push_history(&mut self.history, &self.query);
+        if self.history != before {
+            save_history(&self.history);
+        }
+    }
+
     pub fn hide(&mut self) {
+        self.record_history();
         self.open = false;
         self.history_open = false;
         self.cancel_in_flight();
@@ -642,8 +682,7 @@ impl FindInFilesPanel {
         let Some(m) = self.state.matches.get(self.active).cloned() else {
             return;
         };
-        push_history(&mut self.history, &self.query);
-        save_history(&self.history);
+        self.record_history();
         cx.emit(FindInFilesEvent::OpenMatch {
             path: m.path,
             line_number: m.line_number,
@@ -711,8 +750,7 @@ impl FindInFilesPanel {
         if items.is_empty() {
             return;
         }
-        push_history(&mut self.history, &self.query);
-        save_history(&self.history);
+        self.record_history();
         cx.emit(FindInFilesEvent::Replace { items });
     }
 
@@ -952,6 +990,23 @@ impl Render for FindInFilesPanel {
             query_row = query_row.child(div().flex_1().min_w_0().child(Input::new(input)));
         }
         query_row = query_row
+            .child(
+                FlintButton::new(tr("History", "历史"))
+                    .icon(if self.history_open {
+                        FlintIconName::ChevronUp
+                    } else {
+                        FlintIconName::ChevronDown
+                    })
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .active(self.history_open)
+                    .render(&colors)
+                    .id("fif-history-toggle")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.history_open = !this.history_open;
+                        cx.notify();
+                    })),
+            )
             .child(toggle_btn(
                 "Aa",
                 self.case_sensitive,
@@ -999,23 +1054,6 @@ impl Render for FindInFilesPanel {
         if let Some(input) = &self.exclude_input {
             scope_row = scope_row.child(div().flex_1().min_w_0().child(Input::new(input)));
         }
-        scope_row = scope_row.child(
-            FlintButton::new(tr("History", "历史"))
-                .icon(if self.history_open {
-                    FlintIconName::ChevronUp
-                } else {
-                    FlintIconName::ChevronDown
-                })
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Sm)
-                .active(self.history_open)
-                .render(&colors)
-                .id("fif-history-toggle")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.history_open = !this.history_open;
-                    cx.notify();
-                })),
-        );
 
         let history_list = self.history_open.then(|| {
             let mut list = div()
@@ -1039,6 +1077,7 @@ impl Render for FindInFilesPanel {
                         .child(tr("No search history", "暂无搜索历史")),
                 );
             }
+            let has_history = !self.history.is_empty();
             for (i, entry) in self.history.clone().into_iter().enumerate() {
                 let value = entry.clone();
                 list = list.child(
@@ -1060,12 +1099,33 @@ impl Render for FindInFilesPanel {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.history_open = false;
                             this.query = value.clone();
+                            this.record_history();
                             if let Some(input) = this.input.clone() {
                                 let v = value.clone();
                                 input.update(cx, |state, cx| state.set_value(v, window, cx));
                             }
                             this.schedule_search(cx);
                             this.focus_input(window, cx);
+                        })),
+                );
+            }
+            if has_history {
+                list = list.child(
+                    div()
+                        .id("fif-history-clear")
+                        .px_2()
+                        .py_1()
+                        .rounded(px(theme::RADIUS_MD))
+                        .cursor_pointer()
+                        .text_size(px(theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .hover(|s| s.bg(colors.surface_hover))
+                        .child(tr("Clear history", "清空历史"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.history.clear();
+                            this.history_open = false;
+                            save_history(&this.history);
+                            cx.notify();
                         })),
                 );
             }
@@ -1329,6 +1389,11 @@ impl Render for FindInFilesPanel {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 match ev.keystroke.key.as_str() {
+                    "down" if ev.keystroke.modifiers.alt => {
+                        this.history_open = !this.history_open;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
                     "down" => {
                         this.move_by(1, cx);
                         cx.stop_propagation();
@@ -1366,8 +1431,8 @@ impl Render for FindInFilesPanel {
             .child(shell::header(
                 tr("Find in Path", "在路径中查找"),
                 tr(
-                    "↑↓ select · Enter open · Esc close",
-                    "↑↓ 选择 · Enter 打开 · Esc 关闭",
+                    "↑↓ select · Enter open · Alt+↓ history · Esc close",
+                    "↑↓ 选择 · Enter 打开 · Alt+↓ 历史 · Esc 关闭",
                 ),
                 cx,
             ))
@@ -1785,6 +1850,35 @@ mod tests {
             parse_exclude("target, **/*.min.js"),
             vec!["**/target/**", "**/*.min.js"]
         );
+    }
+
+    #[test]
+    fn history_normalize_filters_dedupes_and_caps() {
+        let raw = vec![
+            "  alpha ".to_string(),
+            String::new(),
+            "beta".to_string(),
+            "alpha".to_string(),
+            "  ".to_string(),
+        ];
+        assert_eq!(normalize_history(raw), vec!["alpha", "beta"]);
+        let many: Vec<String> = (0..30).map(|i| format!("q{i}")).collect();
+        assert_eq!(normalize_history(many).len(), HISTORY_LIMIT);
+    }
+
+    #[test]
+    fn history_save_load_roundtrip() {
+        let dir =
+            std::env::temp_dir().join(format!("flint-search-history-test-{}", std::process::id()));
+        let path = dir.join("search-history.json");
+        let history = vec!["最新".to_string(), "older".to_string()];
+        save_history_to(&path, &history);
+        assert_eq!(load_history_from(&path), history);
+        // 原子写不留临时文件；坏 JSON 读回为空而不是崩。
+        assert!(!path.with_extension("json.tmp").exists());
+        std::fs::write(&path, "not json").unwrap();
+        assert!(load_history_from(&path).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
