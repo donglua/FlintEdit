@@ -574,14 +574,26 @@ fn render_tree_row(
             .text_color(label_color)
             .child(SharedString::from(row.label.clone())),
     )
-    .child(
+    .child(if glyph.trim().is_empty() {
+        // 未变更项保留与徽标同宽的空白占位，维持文件名右端对齐。
+        div().w(px(18.)).h(px(18.)).flex_shrink_0()
+    } else {
+        // 与 Changes 面板一致的 MD3 VCS 状态徽标。
         div()
-            .w(px(10.))
+            .w(px(18.))
+            .h(px(18.))
+            .flex()
+            .items_center()
+            .justify_center()
             .flex_shrink_0()
+            .rounded(px(theme::RADIUS_SM))
+            .bg(colors.surface_input)
+            .border_1()
+            .border_color(colors.border_hairline)
             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
             .text_color(status_color)
-            .child(SharedString::from(glyph)),
-    )
+            .child(SharedString::from(glyph))
+    })
     .into_any_element()
 }
 
