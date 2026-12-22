@@ -1188,9 +1188,18 @@ impl TabHost {
                 .is_some_and(|tab| flint_core::image::is_image_path(&tab.path))
     }
 
+    /// 打开失败提示：用户主动打开（activate_tab）时发 Toast 说明原因，
+    /// 不静默无反应；会话恢复预热（activate_tab=false）不打扰。
+    fn toast_open_failed(&self, path: &str, reason: &str, cx: &mut Context<Self>) {
+        cx.emit(TabHostEvent::toast_error(format!(
+            "{} {path}: {reason}",
+            tr("Cannot open", "无法打开")
+        )));
+    }
+
     /// 打开（或激活）图片 Tab：不读全文、不建编辑器，
     /// 只探测文件头拿格式与尺寸，像素由图片元素异步解码。
-    /// 文件不存在或不可读时静默返回，与文本打开路径一致。
+    /// 文件不存在或不可读时 Toast 提示（恢复预热除外）。
     pub fn open_image_tab(
         &mut self,
         path: &str,
@@ -1207,6 +1216,13 @@ impl TabHost {
         }
         let abs_path = root.join(path);
         let Some(state) = super::image_view::ImageTabState::load(abs_path) else {
+            if activate_tab {
+                self.toast_open_failed(
+                    path,
+                    tr("file is missing or unreadable", "文件不存在或不可读"),
+                    cx,
+                );
+            }
             return;
         };
         self.image_views.insert(path.to_string(), state);
@@ -1252,7 +1268,7 @@ impl TabHost {
     }
 
     /// 打开（或激活）归档 Tab：只读中央目录与摘要，不建编辑器。
-    /// 文件不存在时静默返回；结构损坏时建 Tab 并在视图内报错。
+    /// 文件不存在时 Toast 提示（恢复预热除外）；结构损坏时建 Tab 并在视图内报错。
     pub fn open_archive_tab(
         &mut self,
         path: &str,
@@ -1271,6 +1287,13 @@ impl TabHost {
             return;
         };
         let Some(state) = super::archive_view::ArchiveTabState::load(root.join(path), kind) else {
+            if activate_tab {
+                self.toast_open_failed(
+                    path,
+                    tr("file is missing or unreadable", "文件不存在或不可读"),
+                    cx,
+                );
+            }
             return;
         };
         self.archive_views.insert(path.to_string(), state);
@@ -1730,6 +1753,16 @@ impl TabHost {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        if std::fs::metadata(root.join(&path)).is_ok_and(|m| !m.is_file()) {
+            if activate_tab {
+                self.toast_open_failed(
+                    &path,
+                    tr("not a regular file", "不是普通文件，不支持打开"),
+                    cx,
+                );
+            }
+            return;
+        }
         if flint_core::image::is_image_path(&path) {
             self.open_image_tab(&path, &root, activate_tab, cx);
             return;
@@ -1771,20 +1804,29 @@ impl TabHost {
                 .background_executor()
                 .spawn(async move {
                     let full = root.join(&path_bg);
-                    let bytes = std::fs::read(&full).ok()?;
+                    let bytes = match std::fs::read(&full) {
+                        Ok(bytes) => bytes,
+                        Err(e) => return Err(e.to_string()),
+                    };
                     let decoded = flint_core::text::encoding::detect_encoding(&bytes, None);
                     let draft = session_store
                         .as_ref()
                         .and_then(|s| s.load_draft(&root_str, &path_bg));
-                    Some((decoded, draft))
+                    Ok((decoded, draft))
                 })
                 .await;
 
             let _ = win_handle.update(cx, |_, window, cx| {
                 this.update(cx, |host, cx| {
                     host.pending_opens.remove(&path);
-                    let Some((decoded, draft)) = loaded else {
-                        return;
+                    let (decoded, draft) = match loaded {
+                        Ok(pair) => pair,
+                        Err(reason) => {
+                            if activate_tab {
+                                host.toast_open_failed(&path, &reason, cx);
+                            }
+                            return;
+                        }
                     };
                     host.finish_open_decoded(&path, decoded, draft, activate_tab, window, cx);
                 })
@@ -1845,6 +1887,14 @@ impl TabHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if std::fs::metadata(root.join(path)).is_ok_and(|m| !m.is_file()) {
+            self.toast_open_failed(
+                path,
+                tr("not a regular file", "不是普通文件，不支持打开"),
+                cx,
+            );
+            return;
+        }
         if flint_core::image::is_image_path(path) {
             self.open_image_tab(path, root, true, cx);
             return;
@@ -1867,8 +1917,12 @@ impl TabHost {
             return;
         }
         let full = root.join(path);
-        let Ok(bytes) = std::fs::read(&full) else {
-            return;
+        let bytes = match std::fs::read(&full) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                self.toast_open_failed(path, &e.to_string(), cx);
+                return;
+            }
         };
         let decoded = flint_core::text::encoding::detect_encoding(&bytes, None);
         let root_str = root.to_string_lossy().into_owned();
