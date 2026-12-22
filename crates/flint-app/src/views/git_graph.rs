@@ -553,13 +553,12 @@ impl Render for GitGraphView {
                 // 搜索框定宽上限：面板再宽也不无限拉长，
                 // 与触发按钮同为面板头右侧的定宽控件组。
                 bar = bar.child(
-                    div()
+                    search_bar_shell("git-log-search", false, &colors)
                         .w(px(280.))
                         .flex_shrink_1()
                         .min_w(px(140.))
-                        .rounded(px(theme::RADIUS_MD))
-                        .bg(colors.surface_input)
-                        .child(Input::new(input)),
+                        .px_1()
+                        .child(div().flex_1().min_w_0().child(Input::new(input))),
                 );
             }
 
@@ -577,12 +576,19 @@ impl Render for GitGraphView {
             );
 
             if self.loading {
-                bar = bar.child(
-                    div()
-                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.text_muted)
-                        .child(tr("Loading…", "读取中…")),
-                );
+                bar = bar
+                    .child(
+                        div()
+                            .w(px(72.))
+                            .flex_shrink_0()
+                            .child(indeterminate_progress("git-log-loading", &colors)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .child(tr("Loading…", "读取中…")),
+                    );
             }
 
             bar
@@ -853,26 +859,14 @@ impl Render for GitGraphView {
                     // Diff 比例条：标题行下方整宽全圆红绿分段，
                     // 不与标题、徽标抢同一行宽度；全为 0 时画
                     // 中性底条占位，避免标题区跳动。
-                    .child({
-                        let total = (total_adds + total_dels).max(1) as f32;
-                        let add_ratio = total_adds as f32 / total;
-                        div()
-                            .flex()
-                            .flex_row()
-                            .w_full()
-                            .h(px(6.))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .overflow_hidden()
-                            .bg(colors.surface_hover)
-                            .child(
-                                div()
-                                    .w(relative(add_ratio))
-                                    .h_full()
-                                    .bg(colors.status_added),
-                            )
-                            .child(div().flex_1().h_full().bg(colors.status_deleted))
-                    }),
+                    .child(segmented_progress(
+                        &[
+                            (total_adds as f32, colors.status_added),
+                            (total_dels as f32, colors.status_deleted),
+                        ],
+                        6.,
+                        &colors,
+                    )),
             );
         }
         let mut prev_dir: Option<String> = None;
@@ -911,94 +905,88 @@ impl Render for GitGraphView {
             // RADIUS_MD 选中底；增删数右对齐并用 VCS 语义色，
             // 不再拼进文件名同一串灰字。
             files = files.child(
-                div()
-                    .id(ElementId::Name(SharedString::from(format!("cg-file-{i}"))))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1p5()
-                    .h(px(26.))
-                    .mx_1()
-                    .px_1p5()
-                    .rounded(px(theme::RADIUS_MD))
-                    .cursor_pointer()
-                    .bg(if is_active {
-                        colors.selection_bg
+                apply_list_row_state(
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!("cg-file-{i}"))))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1p5()
+                        .h(px(26.))
+                        .mx_1()
+                        .px_1p5(),
+                    if is_active {
+                        ListRowState::active()
                     } else {
-                        colors.sidebar_bg
-                    })
-                    .hover(|s| {
-                        s.bg(if is_active {
-                            colors.selection_bg
-                        } else {
-                            colors.surface_hover
+                        ListRowState::default()
+                    },
+                    &colors,
+                )
+                .child(
+                    div()
+                        .w(px(16.))
+                        .h(px(16.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(theme::RADIUS_SM))
+                        .bg(colors.surface_hover)
+                        .border_1()
+                        .border_color(colors.border_subtle)
+                        .font_family(theme::mono_font_family(cx))
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(match file_status_label(diff) {
+                            "A" => colors.status_added,
+                            "D" => colors.status_deleted,
+                            _ => colors.status_modified,
                         })
-                    })
-                    .child(
+                        .child(file_status_label(diff)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .overflow_hidden()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(colors.text)
+                        .child(SharedString::from(base)),
+                )
+                .children(if diff.is_binary {
+                    vec![div()
+                        .flex_shrink_0()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                        .text_color(colors.text_muted)
+                        .child(SharedString::from(tr("binary", "二进制").to_string()))]
+                } else {
+                    // 增删数定宽右对齐：位数不同时两列仍逐行对齐，
+                    // 扫读时不用逐行找数字起点。
+                    vec![
                         div()
-                            .w(px(16.))
-                            .h(px(16.))
+                            .w(px(38.))
                             .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(theme::RADIUS_SM))
-                            .bg(colors.surface_hover)
-                            .border_1()
-                            .border_color(colors.border_subtle)
+                            .text_right()
                             .font_family(theme::mono_font_family(cx))
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(match file_status_label(diff) {
-                                "A" => colors.status_added,
-                                "D" => colors.status_deleted,
-                                _ => colors.status_modified,
-                            })
-                            .child(file_status_label(diff)),
-                    )
-                    .child(
+                            .text_color(colors.status_added)
+                            .child(SharedString::from(format!("+{adds}"))),
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .overflow_hidden()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text)
-                            .child(SharedString::from(base)),
-                    )
-                    .children(if diff.is_binary {
-                        vec![div()
+                            .w(px(32.))
                             .flex_shrink_0()
+                            .text_right()
+                            .font_family(theme::mono_font_family(cx))
                             .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                            .text_color(colors.text_muted)
-                            .child(SharedString::from(tr("binary", "二进制").to_string()))]
-                    } else {
-                        // 增删数定宽右对齐：位数不同时两列仍逐行对齐，
-                        // 扫读时不用逐行找数字起点。
-                        vec![
-                            div()
-                                .w(px(38.))
-                                .flex_shrink_0()
-                                .text_right()
-                                .font_family(theme::mono_font_family(cx))
-                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                .text_color(colors.status_added)
-                                .child(SharedString::from(format!("+{adds}"))),
-                            div()
-                                .w(px(32.))
-                                .flex_shrink_0()
-                                .text_right()
-                                .font_family(theme::mono_font_family(cx))
-                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                .text_color(colors.status_deleted)
-                                .child(SharedString::from(format!("-{dels}"))),
-                        ]
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_file(i, cx);
-                        cx.notify();
-                    })),
+                            .text_color(colors.status_deleted)
+                            .child(SharedString::from(format!("-{dels}"))),
+                    ]
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.select_file(i, cx);
+                    cx.notify();
+                })),
             );
         }
 

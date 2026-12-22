@@ -895,12 +895,7 @@ impl Render for FindInFilesPanel {
                           which: Toggle,
                           colors: &theme::FlintEditColors,
                           cx: &mut Context<Self>| {
-            FlintButton::new(label)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Sm)
-                .active(active)
-                .render(colors)
-                .id(id)
+            chip(id, label, ChipKind::Filter, active, colors)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle(which, cx)))
         };
 

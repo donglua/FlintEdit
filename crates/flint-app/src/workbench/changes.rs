@@ -1712,104 +1712,103 @@ impl Render for ChangesPanel {
                 let row_selected = self.selected.as_ref().is_some_and(|(path, staged_side)| {
                     path == &row.path && *staged_side == (side == ChangeSide::Staged)
                 });
-                let mut line = div()
-                    .id(ElementId::Name(SharedString::from(format!(
-                        "chg-{}-{}",
-                        side.label(),
-                        row.path
-                    ))))
-                    .bg(if row_selected {
-                        colors.selection_bg
+                let mut line = apply_list_row_state(
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!(
+                            "chg-{}-{}",
+                            side.label(),
+                            row.path
+                        ))))
+                        .flex()
+                        .flex_row()
+                        .flex_shrink_0()
+                        .items_center()
+                        .mx_1()
+                        .h(px(26.))
+                        .overflow_hidden()
+                        .pl(indent)
+                        .pr_2()
+                        .gap_1(),
+                    if row_selected {
+                        ListRowState::active()
                     } else {
-                        colors.sidebar_bg
-                    })
-                    .flex()
-                    .flex_row()
-                    .flex_shrink_0()
-                    .items_center()
-                    .mx_1()
-                    .h(px(26.))
-                    .overflow_hidden()
-                    .pl(indent)
-                    .pr_2()
-                    .gap_1()
-                    .rounded(px(theme::RADIUS_MD))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(colors.surface_hover))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener({
-                            let row_path = row_path.clone();
-                            move |this, _, _, cx| {
-                                // 右键先选中该行（AS 习惯），菜单目标与
-                                // 高亮行恒一致，不会出现「菜单作用于
-                                // 另一行」的错位。
-                                this.selected =
-                                    Some((row_path.clone(), side == ChangeSide::Staged));
-                                cx.notify();
-                            }
-                        }),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected = Some((row_path.clone(), side == ChangeSide::Staged));
-                        if is_dir {
+                        ListRowState::default()
+                    },
+                    &colors,
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener({
+                        let row_path = row_path.clone();
+                        move |this, _, _, cx| {
+                            // 右键先选中该行（AS 习惯），菜单目标与
+                            // 高亮行恒一致，不会出现「菜单作用于
+                            // 另一行」的错位。
+                            this.selected = Some((row_path.clone(), side == ChangeSide::Staged));
                             cx.notify();
-                            return;
                         }
+                    }),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.selected = Some((row_path.clone(), side == ChangeSide::Staged));
+                    if is_dir {
                         cx.notify();
-                        // 冲突文件必须进三方合并视图：普通 Diff 只给出
-                        // 「工作区 vs Index」的两侧对比，而冲突文件的
-                        // 工作区内容里带着 `<<<<<<<` 标记，逐行暂存毫无意义。
-                        //
-                        // 行状态是渲染快照：外部合并后字形可能滞后，点按时
-                        // 再以 store 的最新状态复核一次（文件树同款问题，
-                        // 见 `RepoStore::is_path_conflicted`）。
-                        if is_conflicted || this.repo_store.read(cx).is_path_conflicted(&row_path) {
-                            cx.emit(ChangesEvent::OpenMerge {
-                                path: row_path.clone(),
-                            });
-                            return;
-                        }
-                        cx.emit(ChangesEvent::OpenDiff {
+                        return;
+                    }
+                    cx.notify();
+                    // 冲突文件必须进三方合并视图：普通 Diff 只给出
+                    // 「工作区 vs Index」的两侧对比，而冲突文件的
+                    // 工作区内容里带着 `<<<<<<<` 标记，逐行暂存毫无意义。
+                    //
+                    // 行状态是渲染快照：外部合并后字形可能滞后，点按时
+                    // 再以 store 的最新状态复核一次（文件树同款问题，
+                    // 见 `RepoStore::is_path_conflicted`）。
+                    if is_conflicted || this.repo_store.read(cx).is_path_conflicted(&row_path) {
+                        cx.emit(ChangesEvent::OpenMerge {
                             path: row_path.clone(),
-                            staged: side == ChangeSide::Staged,
-                            is_untracked,
                         });
-                    }))
-                    .child(
-                        div()
-                            .id(ElementId::Name(SharedString::from(format!(
-                                "chg-check-{}-{}",
-                                side.label(),
-                                row_idx
-                            ))))
-                            .flex_shrink_0()
-                            .cursor_pointer()
-                            .child(checkbox_box(side == ChangeSide::Staged, &colors))
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.stop_propagation();
-                                match side {
-                                    ChangeSide::Unstaged => {
-                                        cx.emit(ChangesEvent::StagePaths(expand_paths.clone()));
-                                    }
-                                    ChangeSide::Staged => {
-                                        cx.emit(ChangesEvent::UnstagePaths(expand_paths.clone()));
-                                    }
+                        return;
+                    }
+                    cx.emit(ChangesEvent::OpenDiff {
+                        path: row_path.clone(),
+                        staged: side == ChangeSide::Staged,
+                        is_untracked,
+                    });
+                }))
+                .child(
+                    div()
+                        .id(ElementId::Name(SharedString::from(format!(
+                            "chg-check-{}-{}",
+                            side.label(),
+                            row_idx
+                        ))))
+                        .flex_shrink_0()
+                        .cursor_pointer()
+                        .child(checkbox_box(side == ChangeSide::Staged, &colors))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.stop_propagation();
+                            match side {
+                                ChangeSide::Unstaged => {
+                                    cx.emit(ChangesEvent::StagePaths(expand_paths.clone()));
                                 }
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .pr_1()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                            .text_color(text_color)
-                            .child(SharedString::from(label)),
-                    );
+                                ChangeSide::Staged => {
+                                    cx.emit(ChangesEvent::UnstagePaths(expand_paths.clone()));
+                                }
+                            }
+                        })),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .pr_1()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                        .text_color(text_color)
+                        .child(SharedString::from(label)),
+                );
 
                 // 未跟踪文件才给「加入 .gitignore」：已跟踪文件加 ignore
                 // 不会让它从变更列表消失，只会造成误解。

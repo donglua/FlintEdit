@@ -106,11 +106,13 @@ pub mod prelude {
 
     // 图标与原语（Phase 1）：业务代码经这里消费，不直接 `use gpui_kit`。
     pub use crate::ui_kit::components::{
-        attach_tooltip, button_style_for, card_section_title, checkbox, checkbox_box,
-        clamp_ratio_range, empty_state, group_card, group_card_style, nav_item, nav_item_style,
-        overlay_backdrop, overlay_card, overlay_card_with_radius, panel_header, pill,
-        ratio_at_pointer, split_divider, switch, tooltip_label, ButtonSize, ButtonStyle,
-        ButtonVariant, FlintButton, GroupCardStyle, NavItemStyle, OverlayFocus, PillTone,
+        apply_list_row_state, attach_tooltip, button_style_for, card_section_title, checkbox,
+        checkbox_box, chip, clamp_ratio_range, empty_state, group_card, group_card_style,
+        indeterminate_progress, linear_progress, list_row_style, menu_item_shell, nav_item,
+        nav_item_style, overlay_backdrop, overlay_card, overlay_card_with_radius, panel_header,
+        pill, ratio_at_pointer, search_bar_shell, segmented_progress, split_divider, switch,
+        tooltip_label, ButtonSize, ButtonStyle, ButtonVariant, ChipKind, FlintButton,
+        GroupCardStyle, ListRowState, MenuItemState, NavItemStyle, OverlayFocus, PillTone,
         SplitDirection, SplitGeometry, SplitPane, SPLIT_DIVIDER_HIT_PX,
     };
     pub use crate::ui_kit::icons::{icon, AppAssets, FlintIconName, FlintIcons};

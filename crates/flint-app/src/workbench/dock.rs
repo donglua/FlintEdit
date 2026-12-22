@@ -5787,28 +5787,17 @@ impl Render for Workbench {
                 // 快捷键同一入口），占位文案含快捷键提示。
                 .child(
                     attach_tooltip(
-                        div().id("top-command-box"),
+                        search_bar_shell("top-command-box", false, &colors),
                         tooltip_label(
                             i18n::tr("Quick Open", "快速打开"),
                             Some(&crate::platform::shortcut_label(false, false, "P")),
                         ),
                     )
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
                     .w(px(420.))
                     .min_w(px(180.))
                     .flex_shrink_1()
                     .h(px(theme::TOP_BAR_PILL_HEIGHT))
-                    .px_3()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
                     .cursor_pointer()
-                    .bg(colors.surface_input)
-                    .border_1()
-                    .border_color(colors.border_subtle)
-                    .hover(|style| style.border_color(colors.border_strong))
-                    .text_color(colors.text_muted)
                     .child(icon(FlintIconName::Search))
                     .child(
                         top_bar_pill_label(
@@ -5918,19 +5907,7 @@ impl Render for Workbench {
                               icon_name: FlintIconName,
                               label: &'static str,
                               shortcut: String| {
-                div()
-                    .id(id)
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .h(px(28.))
-                    .px_2()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                    .cursor_pointer()
-                    .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                    .text_color(colors.text)
-                    .hover(|st| st.bg(colors.surface_hover))
+                menu_item_shell(id, MenuItemState::default(), &colors)
                     .child(icon(icon_name))
                     .child(div().flex_1().child(label))
                     .child(
@@ -5942,47 +5919,42 @@ impl Render for Workbench {
             };
             let project_row =
                 |id: String, leading: Option<FlintIconName>, path: &str, current: bool| {
-                    div()
-                        .id(ElementId::Name(SharedString::from(id)))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .h(px(28.))
-                        .px_2()
-                        .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                        .cursor_pointer()
-                        .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                        .text_color(colors.text)
-                        .hover(|st| st.bg(colors.surface_hover))
-                        .child(
-                            div()
-                                .w(px(16.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .children(leading.map(icon)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .when(current, |d| d.font_weight(FontWeight::SEMIBOLD))
-                                .child(SharedString::from(project_path_name(path))),
-                        )
-                        .child(
-                            div()
-                                .max_w(px(150.))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                                .text_color(colors.text_muted)
-                                .child(SharedString::from(project_parent_label(path))),
-                        )
+                    menu_item_shell(
+                        ElementId::Name(SharedString::from(id)),
+                        MenuItemState {
+                            selected: current,
+                            ..Default::default()
+                        },
+                        &colors,
+                    )
+                    .child(
+                        div()
+                            .w(px(16.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .children(leading.map(icon)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .when(current, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(SharedString::from(project_path_name(path))),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(150.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .child(SharedString::from(project_parent_label(path))),
+                    )
                 };
             let mut recent_list = div()
                 .id("project-menu-recent")

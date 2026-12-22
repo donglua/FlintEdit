@@ -81,17 +81,20 @@ pub fn header(title: impl Into<SharedString>, hint: impl Into<SharedString>, cx:
 /// `surface_hover`。
 pub fn list_row(id: impl Into<SharedString>, active: bool, cx: &App) -> Stateful<Div> {
     let colors = theme::colors(cx);
-    div()
-        .id(ElementId::Name(id.into()))
-        .px_2()
-        .py_1p5()
-        .rounded(px(theme::RADIUS_MD))
-        .cursor_pointer()
-        .when(active, |d| d.bg(colors.selection_bg))
-        .when(!active, |d| d.hover(|s| s.bg(colors.surface_hover)))
-        // 按下态比悬停深一阶；选中行按下不换色（已是选中底）。
-        .when(!active, |d| d.active(|s| s.bg(colors.surface_active)))
-        .text_size(px(crate::ui_kit::theme::ui_font_size()))
+    let state = if active {
+        ListRowState::active()
+    } else {
+        ListRowState::default()
+    };
+    apply_list_row_state(
+        div()
+            .id(ElementId::Name(id.into()))
+            .px_2()
+            .py_1p5()
+            .text_size(px(crate::ui_kit::theme::ui_font_size())),
+        state,
+        &colors,
+    )
 }
 
 /// 对话框按钮：统一走 `FlintButton` 的 Md 尺寸（28px 高、最小宽

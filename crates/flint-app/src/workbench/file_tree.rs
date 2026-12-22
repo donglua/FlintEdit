@@ -414,51 +414,53 @@ fn render_tree_row(
         is_dir,
     };
 
-    let mut line = div()
-        .id(ElementId::Name(SharedString::from(format!(
-            "tree-{}",
-            row.path
-        ))))
-        .relative()
-        .flex()
-        .flex_row()
-        .items_center()
-        .w_full()
-        .mx(px(4.))
-        .h(px(TREE_ROW_HEIGHT_PX))
-        .pl(indent)
-        .pr_2()
-        .gap_1()
-        .rounded(px(theme::RADIUS_MD))
-        .cursor_pointer()
-        // 选中高亮分两档：面板有焦点时用选中底色，失焦时退到
-        // 按下态底色——用户一眼能看出键盘现在归谁管。
-        .when(selected && panel_focused, |s| s.bg(colors.selection_bg))
-        .when(selected && !panel_focused, |s| s.bg(colors.surface_active))
-        .when(!selected, |s| s.hover(|s| s.bg(colors.surface_hover)))
-        .on_click(cx.listener(move |this, _ev, window, cx| {
-            // 点击即把键盘焦点送进面板，后续方向键 / F2 / Delete
-            // 直接作用于刚点的这一行。
-            this.focus.focus(window, cx);
-            this.selected_path = Some(row_path.clone());
-            if is_dir {
-                this.toggle(&row_path);
-                cx.notify();
-            } else if is_conflicted
+    // 选中高亮分两档：面板有焦点时用选中底色，失焦时退到
+    // 按下态底色——用户一眼能看出键盘现在归谁管（list_row 原语）。
+    let mut line = apply_list_row_state(
+        div()
+            .id(ElementId::Name(SharedString::from(format!(
+                "tree-{}",
+                row.path
+            ))))
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .w_full()
+            .mx(px(4.))
+            .h(px(TREE_ROW_HEIGHT_PX))
+            .pl(indent)
+            .pr_2()
+            .gap_1(),
+        ListRowState {
+            selected,
+            panel_focused,
+        },
+        colors,
+    )
+    .on_click(cx.listener(move |this, _ev, window, cx| {
+        // 点击即把键盘焦点送进面板，后续方向键 / F2 / Delete
+        // 直接作用于刚点的这一行。
+        this.focus.focus(window, cx);
+        this.selected_path = Some(row_path.clone());
+        if is_dir {
+            this.toggle(&row_path);
+            cx.notify();
+        } else if is_conflicted
                 // 行状态是渲染快照：外部合并后字形可能滞后，点按时再以
                 // store 的最新状态复核一次（见 `RepoStore::is_path_conflicted`）。
                 || this.repo_store.read(cx).is_path_conflicted(&row_path)
-            {
-                cx.notify();
-                cx.emit(FileTreeEvent::OpenMerge(row_path.clone()));
-            } else {
-                cx.notify();
-                cx.emit(FileTreeEvent::OpenFile(row_path.clone()));
-            }
-        }))
-        // 右键菜单：新建 / 重命名 / 在文件管理器中显示。
-        // 只发意图事件，弹窗与落盘在 Workbench 侧（见 FileTreeEvent）。
-        .context_menu(tree_context_menu(weak_for_menu, menu_target, true));
+        {
+            cx.notify();
+            cx.emit(FileTreeEvent::OpenMerge(row_path.clone()));
+        } else {
+            cx.notify();
+            cx.emit(FileTreeEvent::OpenFile(row_path.clone()));
+        }
+    }))
+    // 右键菜单：新建 / 重命名 / 在文件管理器中显示。
+    // 只发意图事件，弹窗与落盘在 Workbench 侧（见 FileTreeEvent）。
+    .context_menu(tree_context_menu(weak_for_menu, menu_target, true));
 
     // 缩进参考线：每个祖先层级一根竖线，深层目录的归属
     // 不用数缩进。最内一根（直接父级）加深一档。

@@ -1776,38 +1776,18 @@ impl SettingsModal {
         for lang in CommitLanguage::ALL {
             let selected = self.settings.ai.commit_language == lang;
             lang_row = lang_row.child(
-                div()
-                    .id(ElementId::Name(SharedString::from(format!(
-                        "ai-lang-{}",
-                        lang.label()
-                    ))))
-                    .px_2()
-                    .py_0p5()
-                    .rounded(px(crate::ui_kit::theme::RADIUS_MD))
-                    .border_1()
-                    .border_color(if selected {
-                        colors.rail_active_bg
-                    } else {
-                        colors.border_subtle
-                    })
-                    .cursor_pointer()
-                    .bg(if selected {
-                        colors.rail_active_bg
-                    } else {
-                        colors.surface_hover
-                    })
-                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                    .text_color(if selected {
-                        colors.rail_fg
-                    } else {
-                        colors.text
-                    })
-                    .child(lang.label())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.settings.ai.commit_language = lang;
-                        let _ = this.settings.save();
-                        cx.notify();
-                    })),
+                chip(
+                    ElementId::Name(SharedString::from(format!("ai-lang-{}", lang.label()))),
+                    lang.label(),
+                    ChipKind::Filter,
+                    selected,
+                    colors,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.ai.commit_language = lang;
+                    let _ = this.settings.save();
+                    cx.notify();
+                })),
             );
         }
         out.push(lang_row.into_any_element());
