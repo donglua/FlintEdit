@@ -7,14 +7,23 @@
 `TEXT_*` 常量）。组件代码只引用 token，不写十六进制色值与魔法
 尺寸。
 
-设计取向：Material Design 3（种子色 `#1B6EF3`）。表面走
-surface / container 五级 tonal 层级，层次靠明度阶梯与
-outlineVariant 描边；primary 只作小面积指示（激活线、主按钮、
-计数、当前焦点），深色 primary 浅蓝底深字、浅色深蓝底白字；
-导航选中用 secondaryContainer pill，内容选中用
-primaryContainer。默认跟随系统。语法色保持高分离可读档。
-毛玻璃开启时侧栏/顶底栏/NavRail 降 alpha 透出窗口模糊，
-编辑区与浮层保持不透明，MD3 表面层级不被模糊破坏。
+设计取向：Material Design 3（种子色 `#1B6EF3`），不只换配色：
+表面 tonal 层级、形状圆角、状态层与组件形态四者一起按 MD3
+定义；布局形态与信息密度以 Android Studio 为锚点（顶栏动作、
+左工具窗与 Commit 面板、底部工具窗、状态栏），不照搬移动端
+48px 触控尺寸与大留白。表面走 surface / container 五级
+tonal 层级，层次靠明度阶梯与 outlineVariant 描边；primary
+只作小面积指示（激活线、主按钮、计数、当前焦点），深色
+primary 浅蓝底深字、浅色深蓝底白字；导航选中用
+secondaryContainer pill，内容选中用 primaryContainer。
+默认跟随系统。语法色保持高分离可读档。毛玻璃默认开启
+（Settings 可关）：侧栏/顶底栏/NavRail 等 chrome 表面降
+alpha（深色 0.62、浅色 0.66）透出窗口模糊，编辑区与浮层
+保持不透明，MD3 表面层级不被模糊破坏。
+
+本文是实现依据：与本文不一致的现有界面属于待改差距，不因
+已上线而成为规范；新组件先在 `ui_kit` 原语层落地形态与
+状态，再组装业务界面，不在业务代码里逐处描样式。
 
 ## 1. 表面层级
 
@@ -41,15 +50,22 @@ MD3 tonal 层级：深色 surface 画布、containerLow 外壳、container 卡�
 
 | Token | 值 | 用途 |
 |---|---|---|
-| `RADIUS_SM` | 4px（MD3 xs） | 行内小元素：引用徽标、文件状态框、关闭按钮、复选框、Diff 行内标记 |
-| `RADIUS_MD` | 8px（MD3 s） | 输入框、顶栏命令框、列表行选中底、芯片 |
-| `RADIUS_LG` | 12px（MD3 m） | 卡片、激活 Tab 顶部圆角 |
-| `RADIUS_XL` | 16px（MD3 l） | 模态窗、Popover、命令面板 |
-| 全圆 | — | 按钮、NavRail/导航 pill、分段控件、分支胶囊、计数角标、脏标记圆点 |
+| `RADIUS_SM` | 4px（MD3 xs） | 普通文本输入框、行内小元素：引用徽标、文件状态框、关闭按钮、Diff 行内标记 |
+| `RADIUS_MD` | 8px（MD3 s） | 芯片（Chip）、列表行选中底、菜单项选中底 |
+| `RADIUS_LG` | 12px（MD3 m） | 卡片、面板内分组、菜单 / Popover、激活 Tab 顶部圆角 |
+| `RADIUS_XL` | 16px（MD3 l） | 大面板、命令面板、设置分组卡片、Toast |
+| `RADIUS_2XL` | 28px（MD3 xl） | 模态对话框（确认框、设置模态外壳） |
+| 全圆 | 高度的一半 | 按钮、搜索栏、NavRail/导航 pill、分段控件、分支胶囊、计数角标、脏标记圆点 |
 
-同一组件内外层圆角遵循「外层 ≥ 内层」：浮层卡片 `RADIUS_XL` 内的
-按钮与输入框用 `RADIUS_MD`，行选中底用 `RADIUS_MD`；分组卡片
-为 `RADIUS_LG`，其内选项行选中底与步进器按钮用 `RADIUS_MD`。
+形状按组件语义选档，不按「越大越 MD3」一律放大：搜索栏
+全圆而普通输入框 4px，芯片 8px 而按钮全圆，对话框 28px
+而菜单 12px。`RADIUS_2XL` 为目标 token，落地时先补入
+`theme.rs` 再引用，业务代码不写 28px 魔法值。
+
+同一组件内外层圆角遵循「外层 ≥ 内层」：28px 对话框内的
+卡片用 `RADIUS_LG`、输入框用 `RADIUS_SM`、按钮全圆；
+16px 分组卡片内的选项行选中底用 `RADIUS_MD`；12px 菜单
+内的菜单项选中底用 `RADIUS_MD` 并左右内缩 4px。
 
 ## 3. 边框与分隔线
 
@@ -60,8 +76,12 @@ MD3 tonal 层级：深色 surface 画布、containerLow 外壳、container 卡�
 | `border` | 区域边界：面板与编辑器、TabBar 与内容、面包屑栏与状态栏边界（半透明发丝线，与 `border_subtle` 同值，靠色调分层不靠实线成格） |
 | `border_strong` | 浮层卡片描边、焦点环外圈 |
 
-边框宽度统一 1px；强调指示线（激活 Tab 顶部、可选列表激活左缘）
-2px。分隔线只用边框 token 着色，不用表面色冒充。
+边框宽度统一 1px；强调指示线（激活 Tab 顶部）2px。分隔线
+只用边框 token 着色，不用表面色冒充。MD3 层次优先靠 tonal
+表面差，其次 outlineVariant 描边，最后才是投影：卡片与
+面板零投影，菜单 / Popover 用低层投影，对话框与 Toast 用
+`theme::overlay_shadow` 双层投影；不给普通列表行、工具栏
+按钮加投影。
 
 ## 4. 状态语义
 
@@ -70,12 +90,24 @@ MD3 tonal 层级：深色 surface 画布、containerLow 外壳、container 卡�
 | 状态 | 底色 | 文字 | 说明 |
 |---|---|---|---|
 | 静止 | 所在表面色 | `text`（主要标签）/ `text_secondary`（次级主标签）/ `text_muted`（辅助与弱化信息） | 文件树源码目录与文件名用 `text`（目录 semibold），点文件/隐藏项与作者、时间等辅助信息用 `text_muted`，非激活 Tab 与面包屑用 `text_secondary` |
-| 悬停 | `surface_hover` | `text` | 指针悬停即时反馈 |
-| 按下 | `surface_active` | `text` | 点击瞬间 |
-| 选中 | `selection_bg` | `text` | 文件树当前项、Git 日志选中行、菜单项、当前分支（低饱和冷蓝灰底，保证高可读性与明确焦点感） |
+| 悬停 | 状态层 8% | `text` | 指针悬停即时反馈 |
+| 焦点 | 状态层 10% + 2px `accent` 焦点环 | `text` | 键盘焦点可见，焦点环不改变布局尺寸 |
+| 按下 | 状态层 10% | `text` | 点击瞬间；与悬停叠加时以按下档为准，不累加成深色块 |
+| 拖拽 | 状态层 16% / `accent` 边框环 | `text` | 拖拽悬停与插入指示，见 Tab 拖拽排序 |
+| 选中 | `selection_bg`（primaryContainer 档） | `text` | 文件树当前项、Git 日志选中行、菜单项、当前分支（低饱和冷蓝灰底，保证高可读性与明确焦点感） |
 | 激活 | `editor_bg` + 顶部 2px `accent` 线 | `text`，加粗 | 激活 Tab；NavRail 激活项用 secondaryContainer pill + onSecondaryContainer 图标 |
-| 禁用 | 所在表面色 | `text_muted` | 无悬停、无指针手型 |
-| 焦点 | — | — | 输入框焦点边框用 `accent` |
+| 禁用 | 容器 12% 透明度档 | 内容 38% 透明度档（落到 `text_muted`） | 无悬停、无指针手型、无状态层 |
+
+状态层（state layer）是 MD3 的统一反馈机制：在组件自身
+容器色之上叠加 on-surface / on-container 色，悬停 8%、
+焦点 10%、按下 10%、拖拽 16%。现有 `surface_hover` /
+`surface_active` 是这套叠加在常用表面上的预计算等价色，
+继续作为 token 使用；新表面或新容器色上的悬停 / 按下态
+按上述百分比推导并补对比度测试，不凭手感另调一档灰。
+选中态不用状态层冒充：选中是容器色切换
+（primaryContainer / secondaryContainer），状态层只叠加
+在其上表达悬停与按下。文字与图标在状态层之上绘制，
+不随状态层一起变淡（禁用态除外）。
 
 `accent` 只用于：主按钮实底、激活指示线、计数角标、脏标记圆点、
 拖拽悬停边框环、链接与焦点边框。不用高饱和 `accent` 作大面积实底，
@@ -101,6 +133,25 @@ MD3 tonal 层级：深色 surface 画布、containerLow 外壳、container 卡�
 左导航与右内容间距 `SPACE_5`；空状态留白 `SPACE_6`。
 新界面只引用 `SPACE_*` 档位，不写阶梯外数值（行高、栏宽
 等结构尺寸除外）。
+
+密度按桌面工具定档，不用 MD3 移动端尺寸：
+
+| 元素 | 尺寸 |
+|---|---|
+| 文件树 / 变更 / 详情文件行 | 26px 高 |
+| 菜单项、列表型弹窗行 | 28px 高 |
+| Git Log 提交行 | 32px 高 |
+| 按钮 | 28px 高（对话框 Md 档），紧凑档 24px |
+| 芯片、分支胶囊 | 24px 高 |
+| 普通输入框、搜索栏 | 28px 高（顶栏搜索栏可至 32px） |
+| 图标按钮 | 28×28px 命中区，图标 16px |
+| NavRail | 52px 宽，激活 pill 40×34px |
+| 顶栏 / 面板头 / TabBar | 40px 高 |
+| 面包屑栏 / 状态栏 | 26px / 24px 高 |
+
+命中区下限 24px（图标按钮 28px），靠内边距扩命中区、
+不放大视觉形态；行高与栏高只取上表档位，新界面需要
+新档位时先改本文再改代码。
 
 ## 6. 字号层级
 
@@ -137,7 +188,11 @@ Markdown 标题按编辑器字号等比偏移；Diff/合并行高为编辑器
 | `ICON_SM` | 14px | Tab 内文件微标、行内操作图标、面包屑分隔箭头 |
 | `ICON_MD` | 16px | 按钮、面板头操作、NavRail 图标 |
 
-图标线条保持 1.5px 统一描边风格。文件类型微标优先采用极简
+图标为 24px viewBox、2px 描边、圆角端点的线性风格，
+渲染尺寸取 `ICON_SM` / `ICON_MD`；同一工具栏内不混用
+填充与描边两套风格，选中态靠 pill 底色与前景色区分、
+不换图标造型。左栏各入口图标造型必须互不相像
+（文件 / 提交 / 分支 / 历史 / 搜索 / 设置可一眼区分）。文件类型微标优先采用极简
 符号或缩写色调块（16×16px，如 `{}`、`TS` 或语言微标；色块
 形态使用 `RADIUS_SM`、前景色 14%–16% 透明度作底、原色 8px 半粗
 字），颜色按语言家族固定并分深浅两档（`theme::file_badge` 按
@@ -150,25 +205,28 @@ Markdown 标题按编辑器字号等比偏移；Diff/合并行高为编辑器
 - **顶部栏**：40px，`chrome_bg` 底，常驻。采用三段式布局：
   - **左侧**：项目切换器（仓库名 + 下拉箭头）+ 分支胶囊（点击开
     BranchPopover）+ 标签入口；
-  - **居中**：全局命令 / 快速搜索框（`surface_input` 底 +
-    `border_subtle` 描边 + `RADIUS_MD`，占位提示「搜索文件、符号、
-    提交或命令... (`⌘P`)」，点击唤起命令面板）；
+  - **居中**：全局命令 / 快速搜索栏（MD3 Search bar：
+    全圆、`surface_input` 底 + `border_subtle` 描边，左侧
+    搜索图标，占位提示「搜索文件、符号、提交或命令...
+    (`⌘P`)」，点击唤起命令面板）；
   - **右侧**：Fetch / Pull / Push 紧凑图文 Ghost 动作 + 设置、
     侧栏开关图标按钮，与变更面板同步按钮同一收口。全局文本
     搜索入口在 NavRail，不与居中命令框重复。
   - macOS 为 Overlay Titlebar：系统标题栏透明，红绿灯融入顶部栏
     （左侧预留 78px、全屏收回，按钮纵向居中于 40px 栏），空白区
     拖拽移窗、双击走系统标题栏双击语义；Linux 保持原生标题栏。
-    毛玻璃/半透明背景默认不开，无实机性能数据前不引入。
+    毛玻璃默认开启（Settings 可关），chrome 表面 alpha
+    深色 0.62 / 浅色 0.66，编辑区与浮层不透明。
 - **NavRail**：52px 宽，`surface_rail` 底。纯图标模式，不显示
   文字标签，悬停通过 Tooltip 展示名称与快捷键；上下分区：
   顶部为主视图切换（文件、提交/变更、Stash），底部为辅助入口
-  （Git 日志、全局搜索、设置）。项为居中 40×34px 全圆胶囊；
-  轨底深浅两套均为深色（浅色为高对比深炭灰锚点、深色为最暗
-  基准层），非激活图标银白 `rail_fg_muted`（`#CBD5E1`），
-  悬停底 `rail_hover_bg`，激活为蓝胶囊 `rail_active_bg`
-  （`#2563EB`）+ 白图标 `rail_fg`；计数角标为 `accent`
-  全圆胶囊，压在项右上角。
+  （Git 日志、全局搜索、设置）。项为居中 40×34px 全圆
+  pill（MD3 navigation rail indicator 的桌面缩放档）；
+  轨底随主题走 `surface_rail`（深色近黑、浅色浅灰），
+  非激活图标 `rail_fg_muted`，悬停叠加 8% 状态层，激活为
+  secondaryContainer 档 `rail_active_bg` pill +
+  onSecondaryContainer 档 `rail_fg` 图标；计数角标为
+  `accent` 全圆胶囊，压在项右上角。
 - **TabBar 与编辑器辅助层**：
   - **TabBar**：40px，`chrome_bg` 底。激活 Tab 为圆角卡片式：
     `editor_bg` 底、顶部 2px `accent` 线（内缩至圆角弧内、圆头
@@ -201,15 +259,40 @@ Markdown 标题按编辑器字号等比偏移；Diff/合并行高为编辑器
   `TEXT_XS` 次要文字。左侧只显示就绪 / 后台任务状态，右侧统一
   收口编辑器与仓库元信息（`Ln / Col · UTF-8 · LF · Git: <branch>`）；
   状态片段用 `RADIUS_SM` 小块，语义色只作文字色或浅底。
-- **按钮**：全圆角（MD3），统一走 `FlintButton` 原语。Primary 为
-  `accent` 实底白字（悬停 `accent_hover`）；Secondary 为
-  `surface_hover` 灰底 + `border_strong` 描边（悬停
-  `surface_active`）；Ghost 无边框悬停现 `surface_hover`，
-  顶栏 / 面板头弱化档用 `muted(true)`（静止 `text_secondary`、
-  悬停提亮到 `text`），调用方不在 `render` 后重复链
-  `.hover(...)`；Danger 见 §4。对话框按钮用 Md 尺寸（28px 高、
-  最小宽 76px、半粗），禁用态统一灰底 + `text_muted`。
-- **确认对话框**：440px 宽、20px 内边距、12px 纵向间距；
+- **按钮**：全圆胶囊（MD3），统一走 `FlintButton` 原语，
+  四档与 MD3 一一对应，不自创第五档：
+  - **Filled**（主动作）：`accent` 实底 + onPrimary 字，
+    悬停 / 按下叠加状态层（`accent_hover` 为预计算档）；
+    一个界面区域至多一个 Filled。
+  - **Tonal**（次要强调）：secondaryContainer 档底 +
+    onSecondaryContainer 字，如 Fetch / Pull / Push
+    胶囊组中的主推动作。
+  - **Outlined**（次要动作）：透明底 + `border_strong`
+    描边 + `text` 字，悬停叠加 8% 状态层。
+  - **Text / Ghost**（弱动作）：无底无边框，悬停现
+    状态层；顶栏 / 面板头弱化档用 `muted(true)`（静止
+    `text_secondary`、悬停提亮到 `text`），调用方不在
+    `render` 后重复链 `.hover(...)`。
+  尺寸：28px 高、左右内边距 12px、图标与文字间距 6px；
+  对话框按钮最小宽 76px、半粗；紧凑档 24px 高只用于
+  工具栏内嵌动作。禁用态按 §4（容器 12% / 内容 38%）。
+  Danger 见 §4。
+- **芯片与胶囊**：Chip 24px 高、`RADIUS_MD`、左右内边距
+  8px，分 Assist / Filter / Input 三种语义：Filter 选中
+  用 secondaryContainer 底 + 勾选图标，未选中用
+  `border_subtle` 描边；引用徽标、分支胶囊是只读芯片
+  变体（分支胶囊全圆，见下），不高饱和实底。计数角标
+  全圆 `accent` 底，压在宿主右上角。
+- **开关与选择控件**：Switch 为桌面缩放档（轨道 36×20px
+  全圆，开启 `accent` 底 + onPrimary 拇指，关闭
+  surfaceVariant 档底 + outline 描边 + `text_muted`
+  拇指），设置项整行可点、开关只作状态指示；Checkbox
+  18px、`RADIUS_SM` 内缩档（2px），选中 `accent` 实底
+  + 对勾；Radio 18px 圆环，选中 `accent` 环 + 实心点。
+  三者悬停都在控件外扩 28px 命中区上叠加状态层，
+  不放大控件本身。
+- **确认对话框**：440px 宽、`RADIUS_2XL`（28px）外壳、
+  20px 内边距、12px 纵向间距；
   标题 `TEXT_MD` 半粗，正文界面字号 + `text_secondary` +
   1.45 倍行高，错误行用 `danger` 文字色；按钮取消在左、
   默认动作在右，回车确认、Esc 取消。列表型弹窗（分支 /
@@ -226,7 +309,8 @@ Markdown 标题按编辑器字号等比偏移；Diff/合并行高为编辑器
   + `RADIUS_MD` + 半粗，未选中 `text_secondary`、悬停
   `surface_hover`）。卡片与导航样式只在 `ui_kit` 原语层
   定义，业务界面只组装内容。
-- **设置模态**：720×600px 固定尺寸、`SPACE_5` 内边距；左栏 180px
+- **设置模态**：720×600px 固定尺寸、`RADIUS_2XL` 外壳、
+  `SPACE_5` 内边距；左栏 180px
   分类导航（外观：主题 + 字号；Git：Pull 策略），右栏卡片
   分组，底部设置文件路径说明。改动即保存即生效，Esc /
   回车关闭、点击遮罩关闭、焦点往返与其它模态一致；主体
@@ -234,13 +318,33 @@ Markdown 标题按编辑器字号等比偏移；Diff/合并行高为编辑器
 - **空状态**：居中图标圈（40px，`surface_card` 底 +
   `border_subtle` 描边）+ `TEXT_MD` 半粗标题 + 次要说明，
   `SPACE_6` 留白，统一走 `empty_state` 原语。
-- **输入框**：`surface_input` 底 + `border` 描边 +
-  `RADIUS_MD`，焦点边框 `accent`。
+- **输入框**：普通文本框（提交信息、重命名、设置字段）
+  为 MD3 Outlined text field 桌面档：28px 高、
+  `surface_input` 底 + `border` 描边 + `RADIUS_SM`，
+  焦点时描边转 2px `accent` 且不改变布局；占位文字
+  `text_muted`，错误态描边与辅助文字用 `danger`。
+  搜索类输入不用此形态：顶栏命令框与全局搜索用全圆
+  Search bar（见顶部栏），面板内定宽搜索框同为全圆。
+- **菜单**：`surface_overlay` 底 + `RADIUS_LG` + 低层
+  投影，菜单项 28px 高、左右内缩 4px 的 `RADIUS_MD`
+  选中底，悬停 8% / 按下 10% 状态层，勾选与快捷键
+  分别靠左、靠右弱化呈现，分隔线 `border_hairline`；
+  危险项文字 `danger`、悬停底 `diff_del_bg`。
+- **分段控件**：全圆槽（surfaceVariant 档底）+ 全圆
+  选中滑块（secondaryContainer 档），段高 24px，
+  选中段文字 `text` 半粗、未选中 `text_secondary`，
+  如 Diff 的 `统一 | 并排`；段数超过 3 改用下拉或
+  Filter 芯片组，不硬塞。
+- **进度指示**：线性进度 4px 高、全圆端点，轨道
+  surfaceVariant 档、指示 `accent`；不确定进度只用于
+  无总量的后台任务，有总量用确定进度或计数文案。
 - **浮层**：`surface_overlay` 底 + `border_strong` 描边 +
-  `RADIUS_XL` + 双层投影（环境层 + 接触层，
-  `theme::overlay_shadow`）；遮罩
-  `backdrop`。BranchPopover、Settings 模态与各类弹窗共用
-  `overlay_card` 原语，不自建卡片样式。
+  双层投影（环境层 + 接触层，`theme::overlay_shadow`）；
+  圆角按语义分档：对话框 `RADIUS_2XL`、命令面板与
+  大型 Popover `RADIUS_XL`、菜单与小型 Popover
+  `RADIUS_LG`；遮罩 `backdrop`。BranchPopover、
+  Settings 模态与各类弹窗共用 `overlay_card` 原语
+  （圆角档位为参数），不自建卡片样式。
 - **Toast 通知**：锚定右下角、距右边缘与状态栏顶部各 `SPACE_4`
   （16px），宽 380px 并带 `max_w_full` 保护；`surface_overlay` 底 +
   `RADIUS_XL` + `overlay_shadow` + `border_strong` 描边（Error
@@ -257,7 +361,8 @@ Markdown 标题按编辑器字号等比偏移；Diff/合并行高为编辑器
 - **列表行**（文件树、变更、搜索、快速打开、分支列表）：
   选中 `selection_bg` + `RADIUS_MD` 整行内缩底（左右统一内缩
   4px、与缩进深度无关，不另画左缘强调条；文件树点击文件即
-  选中高亮），悬停 `surface_hover`；长名称单行省略号截断并
+  选中高亮），悬停叠加 8% 状态层、按下 10%，选中行
+  悬停时状态层叠加在 `selection_bg` 之上；长名称单行省略号截断并
   保留右侧内边距，不硬裁切；VCS 状态色只染状态字形
   与文件名，不染整行底。文件树目录用线框文件夹图标，展开态提供
   `border_hairline` 纵向缩进引导线；**点文件、隐藏目录与被忽略项
@@ -330,3 +435,21 @@ Diff 比例条、指示线、圆点）≥3:1。
 滚动跳动。全部为一次性动画，结束后不保留帧调度；系统「减少
 动态效果」开启时直接渲染终态。悬停色为样式瞬时切换（GPUI
 样式层无过渡），不做逐元素状态跟踪。
+
+## 11. 落地顺序与验收
+
+MD3 化按层推进，不逐界面零散改：
+
+1. **Token 层**：补 `RADIUS_2XL`，状态层百分比与禁用
+   透明度档进 `theme.rs` 并有单测锁定；深浅双轨同步。
+2. **原语层**：`FlintButton` 四档、芯片、Search bar、
+   Outlined 输入框、Switch / Checkbox / Radio、菜单项、
+   分段控件在 `ui_kit` 统一形态与状态，业务界面只组装。
+3. **表面层**：顶栏、NavRail、TabBar、面板头、列表行、
+   对话框与设置模态按 §8 对齐圆角档位与密度表。
+4. **验收**：深浅两套实跑截图（主界面、Settings、
+   对话框、菜单、搜索框各一），逐项核对圆角档位、
+   状态层、行高密度与入口可发现性；对比度测试全绿；
+   激活 / 焦点 / 悬停切换不引起布局跳动。截图与
+   §2 / §4 / §5 表格对不上即未完成，不以「看起来
+   差不多」交付。
