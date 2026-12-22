@@ -180,6 +180,12 @@ pub enum RepoEvent {
     /// 操作反馈提示：文案 + 语义类别（状态栏据此上色）。
     Toast(String, crate::workbench::status_bar::ToastKind),
     MergeFailed(String),
+    /// 同步操作（Pull）停在冲突态：工作台弹冲突文件列表，
+    /// 点「解决…」进三方合并。`source` 是动作名（Pull）。
+    ConflictsDetected {
+        source: String,
+        paths: Vec<String>,
+    },
     /// 整文件回滚已落地：工作台据此重载已打开文件 / 关闭已删
     /// 文件的 Tab 并清 Diff 草稿，避免旧 buffer 保存时把回滚
     /// 结果覆盖回去。`restored` 重载，`deleted` 关 Tab。
@@ -1572,7 +1578,9 @@ impl StoreHandle {
     }
 
     pub fn pull(&self, strategy: PullStrategy, cx: &mut Context<RepoStore>) {
-        self.spawn_logged_write_sync(
+        // Pull 停在冲突态时弹冲突文件列表（AS 式 Conflicts 对话框），
+        // 不只给一条失败 Toast 让用户自己找冲突文件。
+        self.spawn_logged_write_sync_conflicts(
             SyncKind::Pull,
             cx,
             move |repo| repo.run_exclusive(|| repo.pull(strategy)),
@@ -2200,7 +2208,7 @@ impl StoreHandle {
         F: FnOnce(&GitRepo) -> flint_core::Result<CommandOutcome> + Send + 'static,
         C: FnOnce(&CommandOutcome, &mut RepoStore, &mut Context<RepoStore>) + 'static,
     {
-        self.spawn_logged_write_sync_inner(None, cx, work, on_done);
+        self.spawn_logged_write_sync_inner(None, false, cx, work, on_done);
     }
 
     /// 同步动作专用：完成时清 `sync_in_flight`（见
@@ -2215,12 +2223,30 @@ impl StoreHandle {
         F: FnOnce(&GitRepo) -> flint_core::Result<CommandOutcome> + Send + 'static,
         C: FnOnce(&CommandOutcome, &mut RepoStore, &mut Context<RepoStore>) + 'static,
     {
-        self.spawn_logged_write_sync_inner(Some(kind), cx, work, on_done);
+        self.spawn_logged_write_sync_inner(Some(kind), false, cx, work, on_done);
+    }
+
+    /// 同 [`Self::spawn_logged_write_sync`]，但命令结束后在同一后台
+    /// 任务里查冲突文件：非空时发 `ConflictsDetected` 弹列表，并
+    /// 抑制通用失败 Toast（弹窗本身就是提示，两处都报是噪音）。
+    /// 冲突列表必须在后台查：完成回调在主线程，不能同步跑 git。
+    fn spawn_logged_write_sync_conflicts<F, C>(
+        &self,
+        kind: SyncKind,
+        cx: &mut Context<RepoStore>,
+        work: F,
+        on_done: C,
+    ) where
+        F: FnOnce(&GitRepo) -> flint_core::Result<CommandOutcome> + Send + 'static,
+        C: FnOnce(&CommandOutcome, &mut RepoStore, &mut Context<RepoStore>) + 'static,
+    {
+        self.spawn_logged_write_sync_inner(Some(kind), true, cx, work, on_done);
     }
 
     fn spawn_logged_write_sync_inner<F, C>(
         &self,
         sync: Option<SyncKind>,
+        check_conflicts: bool,
         cx: &mut Context<RepoStore>,
         work: F,
         on_done: C,
@@ -2234,9 +2260,22 @@ impl StoreHandle {
         let ids = self.ids.clone();
         let repo_for_after = repo.clone();
         cx.spawn(async move |this, cx| {
-            let res = cx
+            let (res, conflict_paths) = cx
                 .background_executor()
-                .spawn(async move { work(&repo) })
+                .spawn(async move {
+                    let res = work(&repo);
+                    // 只在命令失败时查冲突：成功路径多跑一次 status
+                    // 是浪费；失败但无冲突（网络/认证）也不弹列表。
+                    let paths =
+                        if check_conflicts && matches!(&res, Ok(outcome) if !outcome.success) {
+                            repo.status()
+                                .map(|st| st.conflicted_paths())
+                                .unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
+                    (res, paths)
+                })
                 .await;
 
             this.update(cx, |store, cx| {
@@ -2250,7 +2289,12 @@ impl StoreHandle {
                 match res {
                     Ok(outcome) => {
                         on_done(&outcome, store, cx);
-                        if !outcome.success {
+                        if !conflict_paths.is_empty() {
+                            cx.emit(RepoEvent::ConflictsDetected {
+                                source: sync.map(|k| k.label().to_string()).unwrap_or_default(),
+                                paths: conflict_paths,
+                            });
+                        } else if !outcome.success {
                             let summary = outcome
                                 .stderr
                                 .lines()

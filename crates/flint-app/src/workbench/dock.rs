@@ -33,6 +33,9 @@ use crate::workbench::changes::{render_rollback_dialog, ChangesEvent, ChangesPan
 use crate::workbench::command_palette::{
     CommandId, CommandPalette as CommandPaletteModal, CommandPaletteEvent,
 };
+use crate::workbench::conflict_dialog::{
+    ConflictDialog as ConflictDialogModal, ConflictDialogEvent,
+};
 use crate::workbench::file_ops_dialog::{FileOpsDialog, FileOpsEvent};
 use crate::workbench::file_tree::{
     is_at_or_under, parent_rel, remap_prefix, FileTreeEvent, FileTreePanel,
@@ -116,6 +119,7 @@ enum OverlayKind {
     Settings,
     FileOps,
     FindInFiles,
+    Conflicts,
 }
 
 /// 顶部栏右侧同步动作。
@@ -175,6 +179,8 @@ pub struct Workbench {
     ai_review_cancel: Option<Arc<AtomicBool>>,
     pub branch_compare: Option<Entity<BranchCompareDialog>>,
     pub tag_dialog: Option<Entity<TagDialogModal>>,
+    /// Pull 冲突文件列表弹窗（AS 式 Conflicts 对话框）。惰性构造。
+    pub conflict_dialog: Option<Entity<ConflictDialogModal>>,
     pub push_dialog: Option<Entity<PushDialogModal>>,
     /// 最近文件弹窗（Cmd+E），与 QuickOpen 同构的顶层 overlay。
     pub recent_files: Option<Entity<RecentFilesModal>>,
@@ -398,6 +404,7 @@ impl Workbench {
             ai_review_cancel: None,
             branch_compare: None,
             tag_dialog: None,
+            conflict_dialog: None,
             push_dialog: None,
             recent_files: None,
             find_in_files: None,
@@ -768,6 +775,12 @@ impl Workbench {
                             cx.notify();
                         }
                     });
+                }
+                RepoEvent::ConflictsDetected { source, paths } => {
+                    // Pull 停在冲突态：弹冲突文件列表按提示解决，
+                    // 而不是只留一条失败 Toast 让用户自己找文件。
+                    let (source, paths) = (source.clone(), paths.clone());
+                    this.open_conflict_dialog(source, paths, window, cx);
                 }
                 RepoEvent::MergeFailed(err) => {
                     let err = err.clone();
@@ -2554,6 +2567,7 @@ impl Workbench {
         close!(OverlayKind::Settings, settings_modal);
         close!(OverlayKind::FileOps, file_ops_dialog);
         close!(OverlayKind::FindInFiles, find_in_files);
+        close!(OverlayKind::Conflicts, conflict_dialog);
         self.close_dropdown_menus(cx);
     }
 
@@ -2589,6 +2603,7 @@ impl Workbench {
             cx.notify();
             return true;
         }
+        dismiss!(conflict_dialog);
         dismiss!(find_in_files);
         if let Some(modal) = self.ai_review_modal.clone().filter(|m| m.read(cx).open) {
             self.cancel_ai_review();
@@ -3908,6 +3923,53 @@ impl Workbench {
         )
         .detach();
         self.branch_compare = Some(modal.clone());
+        modal
+    }
+
+    /// 打开冲突文件列表弹窗（Pull 冲突时由 `ConflictsDetected` 触发）。
+    fn open_conflict_dialog(
+        &mut self,
+        source: String,
+        paths: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        self.close_overlays_except(OverlayKind::Conflicts, window, cx);
+        let modal = self.ensure_conflict_dialog(window, cx);
+        modal.update(cx, |d, cx| {
+            d.show_and_focus(source, paths, window, cx);
+        });
+        cx.notify();
+    }
+
+    /// 取（必要时构造）冲突文件列表弹窗。
+    fn ensure_conflict_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ConflictDialogModal> {
+        if let Some(existing) = &self.conflict_dialog {
+            return existing.clone();
+        }
+        let modal = cx.new(|cx| ConflictDialogModal::with_window(window, cx));
+        cx.subscribe_in(
+            &modal,
+            window,
+            |this, _, event: &ConflictDialogEvent, window, cx| {
+                match event {
+                    ConflictDialogEvent::Resolve(path) => {
+                        this.open_merge_resolver(path.clone(), window, cx);
+                    }
+                    ConflictDialogEvent::Dismiss => {}
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+        self.conflict_dialog = Some(modal.clone());
         modal
     }
 
@@ -6713,6 +6775,10 @@ impl Render for Workbench {
                 .clone()
                 .filter(|m| m.read(cx).open)
                 .map(Modal::FindInFiles),
+            self.conflict_dialog
+                .clone()
+                .filter(|m| m.read(cx).open)
+                .map(Modal::Conflicts),
         ]
         .into_iter()
         .flatten()
@@ -6808,6 +6874,8 @@ enum Modal {
     CommandPalette(Entity<CommandPaletteModal>),
     /// 全局搜索模态框（Cmd/Ctrl+Shift+F）。
     FindInFiles(Entity<FindInFilesPanel>),
+    /// Pull 冲突文件列表弹窗。
+    Conflicts(Entity<ConflictDialogModal>),
 }
 
 impl Modal {
@@ -6834,6 +6902,7 @@ impl Modal {
             Modal::FileOps(e) => dismiss!(e),
             Modal::CommandPalette(e) => dismiss!(e),
             Modal::FindInFiles(e) => dismiss!(e),
+            Modal::Conflicts(e) => dismiss!(e),
         }
     }
 
@@ -6866,6 +6935,11 @@ impl Modal {
                 false,
             ),
             Modal::FindInFiles(e) => ("find-in-files-backdrop", e.clone().into_any_element(), true),
+            Modal::Conflicts(e) => (
+                "conflict-dialog-backdrop",
+                e.clone().into_any_element(),
+                true,
+            ),
         };
         // 遮罩是卡片的兄弟节点而非父节点：卡片 `occlude` 后点击卡片
         // 不会命中遮罩，点击卡片之外才关闭。遮罩盖满窗口也阻断了

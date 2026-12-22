@@ -7,6 +7,7 @@ pub mod branch_compare;
 pub mod branch_popover;
 pub mod changes;
 pub mod command_palette;
+pub mod conflict_dialog;
 // 定义跳转候选面板（F12 / Cmd+Click 的多结果分支，决策 #39）。
 pub mod definition_picker;
 pub mod dialog_shell;

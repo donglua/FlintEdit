@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Pull 冲突弹窗**：Pull 停在冲突态时弹出冲突文件列表，
+  点「解决…」直接进三方合并，不再只给一条失败提示。
 - **AAR 归档预览**：`.aar` 按 ZIP 结构打开为归档 Tab，摘要显示
   清单包名、`classes.jar` 大小、资源文件数与 `jni/` Native 库，
   默认预览文本 `AndroidManifest.xml`。

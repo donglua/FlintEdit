@@ -155,6 +155,16 @@ impl RepoStatus {
     pub fn conflicted_count(&self) -> usize {
         self.entries.iter().filter(|e| e.is_conflicted).count()
     }
+
+    /// 全部冲突文件路径（状态顺序）。Pull 等操作停在冲突态时，
+    /// 界面据此列出待解决文件，而不是让用户自己去变更面板找。
+    pub fn conflicted_paths(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|e| e.is_conflicted)
+            .map(|e| e.path.clone())
+            .collect()
+    }
 }
 
 /// 按优先级探测 `git_dir` 下的哨兵文件，判定进行中的多步操作。
@@ -377,6 +387,7 @@ mod tests {
         assert_eq!(st.entries[0].path, "conflict.rs");
         assert_eq!(st.entries[1].unstaged, FileStatusKind::Untracked);
         assert_eq!(st.conflicted_count(), 1);
+        assert_eq!(st.conflicted_paths(), vec!["conflict.rs".to_string()]);
     }
 
     #[test]
