@@ -29,7 +29,7 @@ lsp-types = "0.97"
 # 0.x minor 可能改 API，升级须逐个评估。
 alacritty_terminal = "~0.26.0"
 
-# gpui-kit 1.0 默认后端为官方 `gpui =0.3.0`（含 `gpui_platform` 平台层）；
+# gpui-kit 1.1 默认后端为官方 `gpui =0.3.0`（含 `gpui_platform` 平台层）；
 # `gpui-fast` 作为 A/B 压测选项保留，通过 `--features gpui-fast` 切换。
 #
 # 只启用实际用到的树语法：`.json` 走 `tree-sitter` 自带的 `tree-sitter-json`，
@@ -55,11 +55,11 @@ alacritty_terminal = "~0.26.0"
 # - `dart` 无专用 grammar（决策 #9）：gpui-kit 1.0.0 没有
 #   `tree-sitter-dart` feature，映射到 java 近似上色（editor_host）。
 #
-# feature 名已核对 gpui-kit 1.0.0 的 `[features]` 段。
+# feature 名已核对 gpui-kit 1.1.0 的 `[features]` 段。
 [dependencies.gpui-kit]
-# ~1.0 只吃 patch：GPUI 本体仍为 0.x，Kit 在 1.x minor 中升级 GPUI，
+# ~1.1 只吃 patch：GPUI 本体仍为 0.x，Kit 在 1.x minor 中升级 GPUI，
 # minor 升级须逐个评估行为变更后再放宽。
-version = "~1.0"
+version = "~1.1"
 features = [
     "tree-sitter",
     "tree-sitter-rust",
