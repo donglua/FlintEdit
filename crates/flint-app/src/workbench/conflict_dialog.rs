@@ -20,6 +20,31 @@ pub enum ConflictDialogEvent {
 
 impl EventEmitter<ConflictDialogEvent> for ConflictDialog {}
 
+/// 弹窗键盘动作（纯映射，可单测）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DialogKeyAction {
+    Close,
+    MoveDown,
+    MoveUp,
+    Accept,
+}
+
+/// 把按键映射为弹窗动作。带任何修饰键（Ctrl/Alt/Meta/Shift）
+/// 的方向键 / Enter / Esc 一律忽略，避免组合键误触发选择或
+/// 解决；无修饰键时保持原行为。
+fn map_dialog_key(key: &str, has_modifier: bool) -> Option<DialogKeyAction> {
+    if has_modifier {
+        return None;
+    }
+    match key {
+        "escape" => Some(DialogKeyAction::Close),
+        "down" => Some(DialogKeyAction::MoveDown),
+        "up" => Some(DialogKeyAction::MoveUp),
+        "enter" => Some(DialogKeyAction::Accept),
+        _ => None,
+    }
+}
+
 pub struct ConflictDialog {
     pub open: bool,
     /// 触发动作名（Pull），标题与说明文案用。
@@ -193,29 +218,34 @@ impl Render for ConflictDialog {
             if !this.open {
                 return;
             }
-            match ev.keystroke.key.as_str() {
-                "escape" => {
+            let m = ev.keystroke.modifiers;
+            let has_modifier = m.control || m.alt || m.platform || m.shift;
+            match map_dialog_key(ev.keystroke.key.as_str(), has_modifier) {
+                Some(DialogKeyAction::Close) => {
                     cx.stop_propagation();
                     this.hide_and_restore(window, cx);
                     cx.emit(ConflictDialogEvent::Dismiss);
                     cx.notify();
                 }
-                "down" => {
+                Some(DialogKeyAction::MoveDown) => {
+                    cx.stop_propagation();
                     this.move_down();
                     cx.notify();
                 }
-                "up" => {
+                Some(DialogKeyAction::MoveUp) => {
+                    cx.stop_propagation();
                     this.move_up();
                     cx.notify();
                 }
-                "enter" => {
+                Some(DialogKeyAction::Accept) => {
+                    cx.stop_propagation();
                     if let Some(ev) = this.accept() {
                         this.hide_and_restore(window, cx);
                         cx.emit(ev);
                     }
                     cx.notify();
                 }
-                _ => {}
+                None => {}
             }
         }))
         .child(shell::header(
@@ -305,6 +335,27 @@ mod tests {
             Some(ConflictDialogEvent::Resolve("b.rs".into()))
         );
         assert_eq!(d.active, 1);
+    }
+
+    #[test]
+    fn modified_keys_are_ignored() {
+        for key in ["escape", "down", "up", "enter"] {
+            assert_eq!(map_dialog_key(key, true), None, "{key} 带修饰键应忽略");
+        }
+        assert_eq!(
+            map_dialog_key("escape", false),
+            Some(DialogKeyAction::Close)
+        );
+        assert_eq!(
+            map_dialog_key("down", false),
+            Some(DialogKeyAction::MoveDown)
+        );
+        assert_eq!(map_dialog_key("up", false), Some(DialogKeyAction::MoveUp));
+        assert_eq!(
+            map_dialog_key("enter", false),
+            Some(DialogKeyAction::Accept)
+        );
+        assert_eq!(map_dialog_key("a", false), None);
     }
 
     #[test]
