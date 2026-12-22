@@ -634,6 +634,7 @@ impl Render for StatusBar {
         if !self.branch.is_empty() {
             right = right.child(
                 div()
+                    .min_w_0()
                     .max_w(px(160.))
                     .overflow_hidden()
                     .whitespace_nowrap()
