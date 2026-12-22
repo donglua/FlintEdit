@@ -33,6 +33,8 @@ pub enum BinaryFormat {
     Gzip,
     Xz,
     Sqlite,
+    /// 超大文本：Diff 不整算，只展示信息卡（不是二进制内容）。
+    LargeText,
     Unknown,
 }
 
@@ -50,6 +52,7 @@ impl BinaryFormat {
             BinaryFormat::Gzip => "gzip",
             BinaryFormat::Xz => "XZ",
             BinaryFormat::Sqlite => "SQLite",
+            BinaryFormat::LargeText => "大文本",
             BinaryFormat::Unknown => "二进制",
         }
     }
@@ -156,6 +159,20 @@ pub struct BinarySide {
 }
 
 impl BinarySide {
+    /// 只用文件头构造信息卡（超大文件 Diff 用）：不保留全文。
+    pub fn from_head(head: &[u8], byte_len: u64, format: BinaryFormat) -> Self {
+        Self {
+            card: BinaryCard {
+                format,
+                byte_len,
+                hex_lines: hex_preview(head),
+                truncated: byte_len as usize > HEX_PREVIEW_BYTES,
+            },
+            image: None,
+            image_bytes: None,
+        }
+    }
+
     pub fn from_bytes(bytes: Vec<u8>) -> Self {
         let byte_len = bytes.len() as u64;
         let image = probe_image(&bytes);

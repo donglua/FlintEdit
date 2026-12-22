@@ -954,6 +954,42 @@ impl StoreHandle {
             ) = cx
                 .background_executor()
                 .spawn(async move {
+                    // 超大文件不整算 Diff：git diff 输出与对齐结构
+                    // 都会膨胀到文件数倍。降级为信息卡（只读文件头），
+                    // 内容查看走只读分块视图。
+                    let abs = repo.root().join(&path_for_bg);
+                    if let Ok(meta) = std::fs::metadata(&abs) {
+                        if flint_core::text::large_file::is_huge_file(meta.len()) {
+                            use std::io::Read;
+                            let mut head = Vec::new();
+                            if let Ok(file) = std::fs::File::open(&abs) {
+                                let _ = file.take(8192).read_to_end(&mut head);
+                            }
+                            let fd = FileDiff {
+                                old_path: path_for_bg.clone(),
+                                new_path: path_for_bg.clone(),
+                                raw_headers: Vec::new(),
+                                is_binary: true,
+                                hunks: Vec::new(),
+                            };
+                            let compare = BinaryCompare {
+                                old: None,
+                                new: Some(BinarySide::from_head(
+                                    &head,
+                                    meta.len(),
+                                    flint_core::binary::BinaryFormat::LargeText,
+                                )),
+                            };
+                            return (
+                                Ok(Some(fd.clone())),
+                                Ok(Some(fd.clone())),
+                                Ok(Some(fd)),
+                                Some(compare.clone()),
+                                Some(compare.clone()),
+                                Some(compare),
+                            );
+                        }
+                    }
                     let worktree = repo.diff_file(&path_for_bg, false, 3);
                     let staged = repo.diff_file(&path_for_bg, true, 3);
                     let uncommitted = repo.diff_file_uncommitted(&path_for_bg, 3);
@@ -2265,14 +2301,35 @@ impl StoreHandle {
         let buf = Arc::new(std::sync::Mutex::new(None::<DecodedText>));
         let buf_bg = buf.clone();
         cx.spawn(async move |this, cx| {
-            let decoded = cx
-                .background_executor()
-                .spawn(async move {
-                    let full = repo_root.join(&path_for_bg);
-                    let bytes = std::fs::read(&full).ok()?;
-                    Some(flint_core::text::encoding::detect_encoding(&bytes, None))
-                })
-                .await;
+            let decoded =
+                cx.background_executor()
+                    .spawn(async move {
+                        let full = repo_root.join(&path_for_bg);
+                        // 超大文件只探测文件头，不整读解码（状态栏元信息足够）。
+                        if let Ok(meta) = std::fs::metadata(&full) {
+                            if flint_core::text::large_file::is_huge_file(meta.len()) {
+                                let (encoding, has_bom, _) =
+                                    flint_core::text::large_file::probe_encoding(&full)
+                                        .unwrap_or((EncodingChoice::Utf8, false, 0));
+                                return Some(DecodedText {
+                                    text: String::new(),
+                                    encoding,
+                                    line_ending: LineEnding::Lf,
+                                    has_bom,
+                                    guard: LargeFileGuard {
+                                        large_file_mode: true,
+                                        has_overlong_line: false,
+                                        byte_len: meta.len() as usize,
+                                        longest_line_bytes: 0,
+                                    },
+                                    had_errors: false,
+                                });
+                            }
+                        }
+                        let bytes = std::fs::read(&full).ok()?;
+                        Some(flint_core::text::encoding::detect_encoding(&bytes, None))
+                    })
+                    .await;
 
             if let Some(decoded) = decoded {
                 *buf_bg.lock().unwrap_or_else(|e| e.into_inner()) = Some(decoded);

@@ -1029,6 +1029,18 @@ impl Workbench {
                     let Some(root) = store_entity.read(cx).root().map(|p| p.to_path_buf()) else {
                         return;
                     };
+                    // 超大文件不进 Diff 原地编辑：整读进编辑器会重演卡死。
+                    if std::fs::metadata(root.join(&path))
+                        .map(|m| flint_core::text::large_file::is_huge_file(m.len()))
+                        .unwrap_or(false)
+                    {
+                        store_entity.update(cx, |_, cx| {
+                            cx.emit(crate::state::RepoEvent::toast_warning(
+                                "大文件只读，不支持在 Diff 中编辑".to_string(),
+                            ));
+                        });
+                        return;
+                    }
                     let path_bg = path.clone();
                     cx.spawn(async move |weak_this, cx| {
                         let decoded = cx

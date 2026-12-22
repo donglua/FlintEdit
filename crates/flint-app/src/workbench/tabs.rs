@@ -721,6 +721,9 @@ pub struct TabHost {
     /// 归档（jar/apk/zip）Tab 的视图状态（按路径记）。
     /// 与图片/二进制 Tab 同理不建编辑器。
     archive_views: HashMap<String, super::archive_view::ArchiveTabState>,
+    /// 超大文本（>32 MiB）只读分块视图状态（按路径记）。
+    /// 不建编辑器实体，行索引后台流式构建，见 `large_text_view`。
+    large_views: HashMap<String, super::large_text_view::LargeTextTabState>,
     /// hover 定义查询上下文；未绑定仓库时为 `None`，编辑器不挂
     /// 定义提供者（无下划线，Cmd/Ctrl+Click 走光标路径）。
     definition_context: Option<DefinitionContext>,
@@ -815,6 +818,7 @@ pub(crate) fn can_convert_encoding(
     is_image: bool,
     is_binary: bool,
     is_archive: bool,
+    is_large_text: bool,
 ) -> Result<(), &'static str> {
     if showing_diff {
         return Err("当前处于 Diff 视图，无法转换文件编码");
@@ -824,6 +828,9 @@ pub(crate) fn can_convert_encoding(
     }
     if is_image || is_binary || is_archive {
         return Err("二进制、图片或归档文件不支持编码转换");
+    }
+    if is_large_text {
+        return Err("大文件只读视图不支持编码转换");
     }
     Ok(())
 }
@@ -885,6 +892,7 @@ impl TabHost {
             image_views: HashMap::new(),
             binary_views: HashMap::new(),
             archive_views: HashMap::new(),
+            large_views: HashMap::new(),
             definition_context: None,
             hover_stash: Rc::new(RefCell::new(None)),
             hover_routed: Rc::new(Cell::new(false)),
@@ -1050,11 +1058,94 @@ impl TabHost {
 
     /// 活动 Tab 是否为 Markdown 文件（决定模式切换入口是否出现）。
     pub fn active_is_markdown(&self) -> bool {
+        if self.showing_diff {
+            return false;
+        }
+        let Some(tab) = self.tabs.active_tab() else {
+            return false;
+        };
+        // 超大 Markdown 走只读分块视图，不进预览/分栏。
+        flint_core::markdown::is_markdown_path(&tab.path)
+            && !self.large_views.contains_key(&tab.path)
+    }
+
+    /// 活动 Tab 是否为超大文本只读视图。
+    pub fn active_is_large_text(&self) -> bool {
         !self.showing_diff
             && self
                 .tabs
                 .active_tab()
-                .is_some_and(|tab| flint_core::markdown::is_markdown_path(&tab.path))
+                .is_some_and(|tab| self.large_views.contains_key(&tab.path))
+    }
+
+    pub(crate) fn large_text_state(
+        &self,
+        path: &str,
+    ) -> Option<&super::large_text_view::LargeTextTabState> {
+        self.large_views.get(path)
+    }
+
+    pub(crate) fn select_large_text_line(
+        &mut self,
+        path: &str,
+        line: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(state) = self.large_views.get_mut(path) {
+            state.selected_line = Some(line);
+            cx.notify();
+        }
+    }
+
+    /// 超大文本只读视图键盘导航：上下行、翻页、Home/End 到首尾，
+    /// Cmd/Ctrl+C 复制选中行。314 万行靠滚轮到不了尾，必须有键盘路。
+    fn handle_large_text_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        if !self.active_is_large_text() {
+            return;
+        }
+        let Some(path) = self.active_path() else {
+            return;
+        };
+        let modifiers = ev.keystroke.modifiers;
+        let primary = modifiers.platform || modifiers.control;
+        if primary && ev.keystroke.key == "c" {
+            if let Some(state) = self.large_views.get(&path) {
+                if let Some(line) = state.selected_line {
+                    let text = state.lines_for_range(line..line + 1);
+                    if let Some(text) = text.first() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                        cx.stop_propagation();
+                    }
+                }
+            }
+            return;
+        }
+        if modifiers.alt {
+            return;
+        }
+        let Some(state) = self.large_views.get_mut(&path) else {
+            return;
+        };
+        let count = state.line_count();
+        if count == 0 {
+            return;
+        }
+        let current = state.selected_line.unwrap_or(0);
+        let (target, strategy) = match ev.keystroke.key.as_str() {
+            "up" if primary => (0, ScrollStrategy::Top),
+            "down" if primary => (count - 1, ScrollStrategy::Nearest),
+            "up" => (current.saturating_sub(1), ScrollStrategy::Nearest),
+            "down" => ((current + 1).min(count - 1), ScrollStrategy::Nearest),
+            "pageup" => (current.saturating_sub(40), ScrollStrategy::Top),
+            "pagedown" => ((current + 40).min(count - 1), ScrollStrategy::Top),
+            "home" => (0, ScrollStrategy::Top),
+            "end" => (count - 1, ScrollStrategy::Nearest),
+            _ => return,
+        };
+        state.selected_line = Some(target);
+        state.scroll.scroll_to_item(target, strategy);
+        cx.stop_propagation();
+        cx.notify();
     }
 
     /// 活动 Markdown Tab 的当前模式（未切换过时为默认 Preview）。
@@ -1306,6 +1397,153 @@ impl TabHost {
         true
     }
 
+    /// 为 `path` 挂超大文本只读视图（若体积超阈值）并后台建索引。
+    /// 已有视图直接返回真。返回是否已挂视图。
+    fn ensure_large_text_view(&mut self, path: &str, root: &Path, cx: &mut Context<Self>) -> bool {
+        if self.large_views.contains_key(path) {
+            return true;
+        }
+        let abs_path = root.join(path);
+        let Ok(meta) = std::fs::metadata(&abs_path) else {
+            return false;
+        };
+        if !meta.is_file() || !flint_core::text::large_file::is_huge_file(meta.len()) {
+            return false;
+        }
+        // 只读文件头探测编码填状态栏；索引建完后以索引为准修正。
+        let (encoding, has_bom, _bom_len) = flint_core::text::large_file::probe_encoding(&abs_path)
+            .unwrap_or((EncodingChoice::Utf8, false, 0));
+        let state = super::large_text_view::LargeTextTabState::new(abs_path.clone(), meta.len());
+        let id = state.id;
+        self.large_views.insert(path.to_string(), state);
+        if let Some(idx) = self.tabs.find(path) {
+            let tab = &mut self.tabs.tabs[idx];
+            tab.large_file = true;
+            tab.encoding = encoding.label();
+            tab.encoding_choice = encoding;
+            tab.has_bom = has_bom;
+            tab.guard = flint_core::text::encoding::LargeFileGuard {
+                large_file_mode: true,
+                has_overlong_line: false,
+                byte_len: meta.len() as usize,
+                longest_line_bytes: 0,
+            };
+        }
+        self.spawn_large_index(path.to_string(), id, abs_path, cx);
+        true
+    }
+
+    /// 后台流式建行索引；回来时核对视图代次，关掉/重开后
+    /// 旧任务的结果直接丢弃，不写进新视图。
+    fn spawn_large_index(&self, path: String, id: u64, abs_path: PathBuf, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { flint_core::text::large_file::build_index(&abs_path) })
+                .await;
+            this.update(cx, |host, cx| {
+                let Some(state) = host.large_views.get_mut(&path) else {
+                    return;
+                };
+                if state.id != id {
+                    return;
+                }
+                match result {
+                    Ok(index) => {
+                        let pending = state.pending_line.take();
+                        let line_count = index.line_count;
+                        if let Some(idx) = host.tabs.find(&path) {
+                            let tab = &mut host.tabs.tabs[idx];
+                            tab.encoding = index.encoding.label();
+                            tab.encoding_choice = index.encoding.clone();
+                            tab.line_ending = index.line_ending.label();
+                            tab.line_ending_kind = index.line_ending;
+                            tab.has_bom = index.has_bom;
+                            tab.guard = index.guard();
+                        }
+                        state.index = Some(Arc::new(index));
+                        state.error = None;
+                        state.invalidate_cache();
+                        if let Some(line) = pending {
+                            let line = line.min(line_count.saturating_sub(1));
+                            state.selected_line = Some(line);
+                            state.scroll.scroll_to_item(line, ScrollStrategy::Top);
+                        }
+                        host.emit_active_tab(cx);
+                    }
+                    Err(e) => {
+                        state.error = Some(format!("{e}"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 若文件超大则打开只读分块 Tab 并返回真。
+    /// 打开即建 Tab（只读文件头），索引在后台建，不阻塞首帧。
+    pub fn open_large_text_tab_if_huge(
+        &mut self,
+        path: &str,
+        root: &Path,
+        activate_tab: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Some(existing) = self.tabs.find(path) {
+            if self.large_views.contains_key(path) {
+                self.record_recent_file(path, cx);
+                if activate_tab {
+                    self.activate(existing, None, cx);
+                }
+                return true;
+            }
+            return false;
+        }
+        if !self.ensure_large_text_view(path, root, cx) {
+            return false;
+        }
+        self.record_recent_file(path, cx);
+        let display = path.rsplit('/').next().unwrap_or(path).to_string();
+        let (encoding, encoding_choice, has_bom, byte_len) = {
+            let abs_path = root.join(path);
+            let (encoding, has_bom, _) = flint_core::text::large_file::probe_encoding(&abs_path)
+                .unwrap_or((EncodingChoice::Utf8, false, 0));
+            let byte_len = std::fs::metadata(&abs_path).map(|m| m.len()).unwrap_or(0);
+            (encoding.label(), encoding, has_bom, byte_len)
+        };
+        self.tabs.tabs.push(crate::state::Tab {
+            path: path.to_string(),
+            display,
+            editor: None,
+            saved_fingerprint: TextFingerprint::empty(),
+            dirty: false,
+            large_file: true,
+            encoding,
+            line_ending: "LF",
+            encoding_choice,
+            line_ending_kind: LineEnding::Lf,
+            has_bom,
+            guard: flint_core::text::encoding::LargeFileGuard {
+                large_file_mode: true,
+                has_overlong_line: false,
+                byte_len: byte_len as usize,
+                longest_line_bytes: 0,
+            },
+            lazy: None,
+        });
+        if activate_tab || self.tabs.tabs.len() == 1 {
+            self.tabs.active = self.tabs.tabs.len() - 1;
+            self.showing_diff = false;
+        }
+        self.showing_diff = false;
+        self.emit_active_tab(cx);
+        self.sync_blame_for_active(cx);
+        cx.notify();
+        true
+    }
+
     /// 设置活动图片 Tab 的缩放模式（图片工具栏入口）。
     pub fn set_image_zoom(&mut self, zoom: super::image_view::ZoomMode, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.active_tab() {
@@ -1503,6 +1741,9 @@ impl TabHost {
         if self.open_binary_tab_if_binary(&path, &root, activate_tab, cx) {
             return;
         }
+        if self.open_large_text_tab_if_huge(&path, &root, activate_tab, cx) {
+            return;
+        }
         if let Some(existing) = self.tabs.find(&path) {
             // 惰性恢复留下的占位 Tab 也要能被「打开同一文件」命中：
             // 需要激活时走 `activate`；仅预热但不切换焦点时，只记
@@ -1613,6 +1854,9 @@ impl TabHost {
             return;
         }
         if self.open_binary_tab_if_binary(path, root, true, cx) {
+            return;
+        }
+        if self.open_large_text_tab_if_huge(path, root, true, cx) {
             return;
         }
         if let Some(existing) = self.tabs.find(path) {
@@ -1767,6 +2011,7 @@ impl TabHost {
             && !flint_core::image::is_image_path(&self.tabs.tabs[index].path)
             && !flint_core::archive::is_archive_path(&self.tabs.tabs[index].path)
             && !self.binary_views.contains_key(&self.tabs.tabs[index].path)
+            && !self.large_views.contains_key(&self.tabs.tabs[index].path)
         {
             match window.as_deref_mut() {
                 Some(window) => self.materialize_lazy(index, window, cx),
@@ -1842,6 +2087,22 @@ impl TabHost {
             return;
         };
         self.activate(index, Some(window), cx);
+        // 超大文本只读视图：按行滚动定位（索引未就绪先记 pending）。
+        if self.large_views.contains_key(path) {
+            let line = line_number.saturating_sub(1);
+            if let Some(state) = self.large_views.get_mut(path) {
+                state.selected_line = Some(line);
+                if state.index.is_some() {
+                    let line = line.min(state.line_count().saturating_sub(1));
+                    state.selected_line = Some(line);
+                    state.scroll.scroll_to_item(line, ScrollStrategy::Top);
+                } else {
+                    state.pending_line = Some(line);
+                }
+            }
+            cx.notify();
+            return;
+        }
         let Some(editor) = self.tabs.tabs[index].editor.clone() else {
             return;
         };
@@ -1924,7 +2185,18 @@ impl TabHost {
                         .find(&tab_path)
                         .and_then(|idx| self.tabs.tabs[idx].editor.clone())
                         .map(|editor| editor.read(cx).value().to_string())
-                        .or_else(|| std::fs::read_to_string(&path).ok())?;
+                        .or_else(|| {
+                            // 超大目标不整读找锚点：丢锚点定位，
+                            // 打开本身走只读分块视图。
+                            let huge = std::fs::metadata(&path)
+                                .map(|m| flint_core::text::large_file::is_huge_file(m.len()))
+                                .unwrap_or(false);
+                            if huge {
+                                None
+                            } else {
+                                std::fs::read_to_string(&path).ok()
+                            }
+                        })?;
                     find_heading_line(&source, anchor)
                 });
                 match heading_line {
@@ -2002,6 +2274,22 @@ impl TabHost {
         let Some(root) = self.repo_root.clone() else {
             return;
         };
+        // 会话恢复的超大文本：挂只读分块视图，不读全文建编辑器。
+        // 快照光标行转成跳转目标，索引就绪后滚动定位。
+        if self.ensure_large_text_view(&path, &root, cx) {
+            if meta.snapshot.cursor_line > 1 {
+                if let Some(state) = self.large_views.get_mut(&path) {
+                    state.pending_line = Some(meta.snapshot.cursor_line - 1);
+                }
+            }
+            if let Some(tab) = self.tabs.tabs.get_mut(index) {
+                tab.lazy = None;
+                tab.dirty = false;
+            }
+            self.emit_active_tab(cx);
+            cx.notify();
+            return;
+        }
 
         // scratch 缓冲没有磁盘文件：内容来自 SessionStore 的 drafts。
         let (decoded, draft) = if meta.scratch {
@@ -2168,12 +2456,14 @@ impl TabHost {
         self.image_views.remove(&closed_path);
         self.binary_views.remove(&closed_path);
         self.archive_views.remove(&closed_path);
+        self.large_views.remove(&closed_path);
         self.md_modes.remove(&closed_path);
         let active_is_lazy = self.tabs.active_tab().is_some_and(|t| {
             t.editor.is_none()
                 && !flint_core::image::is_image_path(&t.path)
                 && !flint_core::archive::is_archive_path(&t.path)
                 && !self.binary_views.contains_key(&t.path)
+                && !self.large_views.contains_key(&t.path)
         });
         self.pending_materialize = reconcile_pending_after_close(
             self.pending_materialize,
@@ -2304,6 +2594,18 @@ impl TabHost {
                 }
             }
         }
+        let large_keys: Vec<String> = self.large_views.keys().cloned().collect();
+        for key in large_keys {
+            if let Some(new_path) = crate::workbench::file_tree::remap_prefix(&key, from, to) {
+                if let Some(mut state) = self.large_views.remove(&key) {
+                    if let Some(root) = &self.repo_root {
+                        state.abs_path = root.join(&new_path);
+                    }
+                    state.invalidate_cache();
+                    self.large_views.insert(new_path, state);
+                }
+            }
+        }
         let md_keys: Vec<String> = self.md_modes.keys().cloned().collect();
         for key in md_keys {
             if let Some(new_path) = crate::workbench::file_tree::remap_prefix(&key, from, to) {
@@ -2385,13 +2687,58 @@ impl TabHost {
                 continue;
             }
             if self.binary_views.contains_key(path) {
-                if let Ok(bytes) = std::fs::read(root.join(path)) {
-                    self.binary_views.insert(
-                        path.clone(),
-                        flint_core::binary::BinaryCard::from_bytes(&bytes, bytes.len() as u64),
-                    );
+                // 只读文件头刷新信息卡，不把整文件读进内存。
+                use std::io::Read;
+                let abs = root.join(path);
+                if let (Ok(meta), Ok(file)) = (std::fs::metadata(&abs), std::fs::File::open(&abs)) {
+                    let mut head = Vec::new();
+                    if file.take(8192).read_to_end(&mut head).is_ok() {
+                        self.binary_views.insert(
+                            path.clone(),
+                            flint_core::binary::BinaryCard::from_bytes(&head, meta.len()),
+                        );
+                        changed = true;
+                    }
+                }
+                continue;
+            }
+            // 超大文本（或回滚后长成超大）：丢弃旧视图/编辑器，
+            // 重新挂只读分块视图并后台重建索引，绝不整读。
+            let abs = root.join(path);
+            let is_huge = std::fs::metadata(&abs)
+                .map(|m| flint_core::text::large_file::is_huge_file(m.len()))
+                .unwrap_or(false);
+            if is_huge {
+                self.large_views.remove(path);
+                {
+                    let tab = &mut self.tabs.tabs[idx];
+                    tab.editor = None;
+                    tab.lazy = None;
+                    tab.dirty = false;
+                }
+                if self.ensure_large_text_view(path, &root, cx) {
                     changed = true;
                 }
+                continue;
+            }
+            if self.large_views.contains_key(path) {
+                // 文件已缩小到阈值以下：撤掉只读视图，退回惰性占位，
+                // 激活时按普通文本重新打开。
+                self.large_views.remove(path);
+                let tab = &mut self.tabs.tabs[idx];
+                tab.editor = None;
+                tab.dirty = false;
+                tab.lazy = Some(LazyTabMeta {
+                    snapshot: TabSnapshot {
+                        path: path.clone(),
+                        cursor_line: 1,
+                        cursor_col: 1,
+                        scroll_top: 0.0,
+                        is_dirty: false,
+                    },
+                    scratch: false,
+                });
+                changed = true;
                 continue;
             }
             let editor = self.tabs.tabs[idx].editor.clone();
@@ -2641,9 +2988,18 @@ impl TabHost {
                                 state.scroll_y_f64() as f32,
                             )
                         }
-                        // 既无 lazy 又无 editor：只可能出现在构造途中，
-                        // 退化为安全值而不是 panic。
-                        None => (1, 1, 0.0),
+                        // 既无 lazy 又无 editor：图片/二进制/归档/
+                        // 超大文本只读视图。超大文本记选中行，
+                        // 恢复时滚回该行；其余退化为安全值。
+                        None => {
+                            let line = self
+                                .large_views
+                                .get(&t.path)
+                                .and_then(|s| s.selected_line.or(s.pending_line))
+                                .map(|l| l + 1)
+                                .unwrap_or(1);
+                            (line, 1, 0.0)
+                        }
                     };
                     TabSnapshot {
                         path: t.path.clone(),
@@ -2676,6 +3032,10 @@ impl TabHost {
 
     /// 切换当前 Tab 的换行符（供状态栏点击切换 LF / CRLF）。
     pub fn toggle_active_eol(&mut self, cx: &mut Context<Self>) {
+        // 超大文本只读：换行符切换会暗示可保存，直接忽略。
+        if self.active_is_large_text() {
+            return;
+        }
         let Some(tab) = self.tabs.tabs.get_mut(self.tabs.active) else {
             return;
         };
@@ -2696,6 +3056,12 @@ impl TabHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.active_is_large_text() {
+            cx.emit(TabHostEvent::toast_warning(
+                "大文件只读视图不支持切换编码".to_string(),
+            ));
+            return;
+        }
         // Reopen 的前提是「有一个正在显示的编辑器」。惰性 Tab 先 materialize，
         // 否则下面 `editor.update` 无处可施，换编码会静默失效。
         let idx = self.tabs.active;
@@ -2752,12 +3118,14 @@ impl TabHost {
         let is_binary = self.binary_views.contains_key(&tab.path);
         let is_archive = self.archive_views.contains_key(&tab.path)
             || flint_core::archive::is_archive_path(&tab.path);
+        let is_large_text = self.large_views.contains_key(&tab.path);
         if let Err(msg) = can_convert_encoding(
             self.showing_diff,
             is_scratch_path(&tab.path),
             is_image,
             is_binary,
             is_archive,
+            is_large_text,
         ) {
             cx.emit(TabHostEvent::toast_warning(msg.to_string()));
             return;
@@ -2989,6 +3357,7 @@ impl TabHost {
                     && !flint_core::image::is_image_path(&path)
                     && !flint_core::archive::is_archive_path(&path)
                     && !self.binary_views.contains_key(&path)
+                    && !self.large_views.contains_key(&path)
                 {
                     cx.emit(TabHostEvent::BlameNeeded(path));
                 }
@@ -4260,6 +4629,44 @@ impl Render for TabHost {
             }
         }
 
+        // 超大文本 Tab：只读横幅 + 虚拟化分块行列表。
+        // 会话恢复时视图可能还没挂（惰性占位先渲染），在这里补挂。
+        if self.active_is_large_text()
+            || self.tabs.active_tab().is_some_and(|t| {
+                t.editor.is_none()
+                    && t.lazy.is_some()
+                    && self.repo_root.as_ref().is_some_and(|root| {
+                        std::fs::metadata(root.join(&t.path))
+                            .map(|m| flint_core::text::large_file::is_huge_file(m.len()))
+                            .unwrap_or(false)
+                    })
+            })
+        {
+            let path = self.tabs.active_tab().map(|t| t.path.clone());
+            if let Some(path) = path {
+                if !self.large_views.contains_key(&path) {
+                    if let Some(root) = self.repo_root.clone() {
+                        self.ensure_large_text_view(&path, &root, cx);
+                    }
+                }
+                if let Some(state) = self.large_views.get(&path) {
+                    let body = super::large_text_view::render_large_text(&path, state, &colors, cx);
+                    return div()
+                        .track_focus(&self.focus)
+                        .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
+                            this.handle_large_text_key(ev, cx);
+                        }))
+                        .flex()
+                        .flex_col()
+                        .size_full()
+                        .bg(colors.editor_bg)
+                        .child(bar)
+                        .child(body)
+                        .when_some(breadcrumb, |d, b| d.child(b));
+                }
+            }
+        }
+
         // 图片 Tab：工具栏（信息 + 缩放）+ 棋盘格透明底 + 图片元素。
         // 会话恢复的图片 Tab 没有视图状态，在这里按仓库根补建。
         if self.active_is_image() {
@@ -5457,12 +5864,13 @@ mod tests {
 
     #[test]
     fn convert_encoding_guard_blocks_diff_image_binary_and_scratch() {
-        assert!(can_convert_encoding(true, false, false, false, false).is_err());
-        assert!(can_convert_encoding(false, true, false, false, false).is_err());
-        assert!(can_convert_encoding(false, false, true, false, false).is_err());
-        assert!(can_convert_encoding(false, false, false, true, false).is_err());
-        assert!(can_convert_encoding(false, false, false, false, true).is_err());
-        assert!(can_convert_encoding(false, false, false, false, false).is_ok());
+        assert!(can_convert_encoding(true, false, false, false, false, false).is_err());
+        assert!(can_convert_encoding(false, true, false, false, false, false).is_err());
+        assert!(can_convert_encoding(false, false, true, false, false, false).is_err());
+        assert!(can_convert_encoding(false, false, false, true, false, false).is_err());
+        assert!(can_convert_encoding(false, false, false, false, true, false).is_err());
+        assert!(can_convert_encoding(false, false, false, false, false, true).is_err());
+        assert!(can_convert_encoding(false, false, false, false, false, false).is_ok());
     }
 
     #[test]
