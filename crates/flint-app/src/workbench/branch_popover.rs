@@ -135,6 +135,12 @@ impl BranchPopover {
                 cx.notify();
             }
             InputEvent::PressEnter { .. } => {
+                // 卡片 on_key_down 的回车分支可能先一步 accept 并关闭
+                // 弹窗；这里再 accept 一次会拿空查询切到高亮项，
+                // 一次回车切两次分支。已关闭就不再处理。
+                if !this.open {
+                    return;
+                }
                 if let Some(ev) = this.accept() {
                     this.hide();
                     cx.emit(ev);
@@ -997,6 +1003,7 @@ mod tests {
                 upstream: Some("origin/main".into()),
                 short_oid: "aaaa".into(),
                 summary: "head".into(),
+                committer_date: 0,
             },
             BranchEntry {
                 name: "feature/login".into(),
@@ -1005,6 +1012,7 @@ mod tests {
                 upstream: None,
                 short_oid: "bbbb".into(),
                 summary: "feat".into(),
+                committer_date: 0,
             },
             BranchEntry {
                 name: "fix/typo".into(),
@@ -1013,6 +1021,7 @@ mod tests {
                 upstream: None,
                 short_oid: "cccc".into(),
                 summary: "fix".into(),
+                committer_date: 0,
             },
         ]
     }
@@ -1188,6 +1197,7 @@ mod tests {
             upstream: None,
             short_oid: "dddd".into(),
             summary: "feat".into(),
+            committer_date: 0,
         });
         p.branches = all;
         // 精确输入远程名回车 = 跟踪切换，不是新建。

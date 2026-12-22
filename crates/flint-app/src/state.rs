@@ -279,8 +279,12 @@ pub struct RepoStore {
     /// Diff 更新代数（每次 diff 刷新递增）。
     pub diff_generation: u64,
 
-    /// 分支列表，Commit 面板的分支下拉用。
+    /// 分支列表（已按最近切换 → 最近更新排序），分支弹窗与
+    /// Commit 面板的分支下拉用。
     pub branches: Vec<BranchEntry>,
+    /// 本仓库最近切换过的分支名（最新在前），分支列表排序第一键。
+    /// `None` 表示尚未从盘上加载；首次 `refresh_branches` 回填。
+    branch_history: Option<Vec<String>>,
     /// 标签列表，TagDialog 用。首次打开弹窗时才拉取。
     pub tags: Vec<flint_core::TagInfo>,
     /// 远端列表，PushDialog 的远端选择用。
@@ -465,6 +469,7 @@ impl RepoStore {
             uncommitted_binary_compare: None,
             diff_generation: 0,
             branches: Vec::new(),
+            branch_history: None,
             tags: Vec::new(),
             remotes: Vec::new(),
             push_preview: None,
@@ -521,6 +526,7 @@ impl RepoStore {
             uncommitted_binary_compare: None,
             diff_generation: 0,
             branches: Vec::new(),
+            branch_history: None,
             tags: Vec::new(),
             remotes: Vec::new(),
             push_preview: None,
@@ -602,6 +608,36 @@ impl RepoStore {
     /// 用真实仓库替换占位内容。所有派生状态一并重置。
     pub fn replace_with(&mut self, other: RepoStore) {
         *self = other;
+    }
+
+    /// 更新切换历史（内存为准、后台落盘），并按新历史重排当前列表。
+    ///
+    /// 内存先行保证紧随其后的 `refresh_branches` 立刻用上新顺序，
+    /// 不等盘上写完；落盘走后台执行器，主线程不做 I/O。
+    fn update_branch_history(
+        &mut self,
+        cx: &mut Context<Self>,
+        update: impl FnOnce(&mut Vec<String>),
+    ) {
+        let history = self.branch_history.get_or_insert_with(Vec::new);
+        update(history);
+        let snapshot = history.clone();
+        sort_branches(&mut self.branches, &snapshot);
+        let root_key = self.root_key.clone();
+        if root_key.is_empty() {
+            return;
+        }
+        cx.background_executor()
+            .spawn(async move {
+                save_branch_history(&root_key, &snapshot);
+            })
+            .detach();
+    }
+
+    /// 记录一次成功切换（新建并切换、跟踪远程切换同样算）。
+    fn record_branch_switch(&mut self, name: &str, cx: &mut Context<Self>) {
+        let name = name.to_string();
+        self.update_branch_history(cx, move |history| push_branch_history(history, &name));
     }
 
     /// 仓库根路径；未打开仓库时为 `None`。
@@ -695,6 +731,84 @@ impl RepoStore {
         }
         (staged, unstaged)
     }
+}
+
+/// 分支切换历史上限：只影响排序，留 50 条足够覆盖日常来回切换的分支。
+const BRANCH_HISTORY_LIMIT: usize = 50;
+
+fn branch_history_path() -> std::path::PathBuf {
+    crate::ui_kit::app_data_dir().join("branch-switch-history.json")
+}
+
+/// 读某仓库的切换历史（最新在前）。文件按仓库根路径分键存一张表，
+/// 不同仓库的同名分支互不串扰；文件缺失/损坏一律返回空（排序退化为
+/// 按最近更新，不报错打扰用户）。
+fn load_branch_history(root_key: &str) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(branch_history_path()) else {
+        return Vec::new();
+    };
+    let map: std::collections::HashMap<String, Vec<String>> =
+        serde_json::from_str(&text).unwrap_or_default();
+    normalize_branch_history(map.get(root_key).cloned().unwrap_or_default())
+}
+
+/// 把某仓库的切换历史写回分键表（原子写）。多窗口并发时后写覆盖
+/// 同一仓库条目——只是排序依据，丢失一条记录的代价可接受。
+fn save_branch_history(root_key: &str, history: &[String]) {
+    let path = branch_history_path();
+    let mut map: std::collections::HashMap<String, Vec<String>> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    map.insert(root_key.to_string(), history.to_vec());
+    let Ok(text) = serde_json::to_string(&map) else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = write_file_atomic(&path, text.as_bytes());
+}
+
+/// 历史规范化：去空白、去空、去重（保最新序）、截上限。
+fn normalize_branch_history(raw: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for entry in raw {
+        let entry = entry.trim().to_string();
+        if entry.is_empty() || out.contains(&entry) {
+            continue;
+        }
+        out.push(entry);
+        if out.len() >= BRANCH_HISTORY_LIMIT {
+            break;
+        }
+    }
+    out
+}
+
+/// 记录一次切换：移到最前、去重、截上限。
+fn push_branch_history(history: &mut Vec<String>, name: &str) {
+    let name = name.trim();
+    if name.is_empty() {
+        return;
+    }
+    history.retain(|h| h != name);
+    history.insert(0, name.to_string());
+    history.truncate(BRANCH_HISTORY_LIMIT);
+}
+
+/// 分支列表排序：本地在前、远程在后（弹窗分组头要求同组连续）；
+/// 组内先按最近切换（历史里越靠前越先），没切换过的按最近更新
+/// （committer 时间降序），再同则按名字升序保证稳定可预期。
+fn sort_branches(branches: &mut [BranchEntry], history: &[String]) {
+    let rank = |name: &str| history.iter().position(|h| h == name).unwrap_or(usize::MAX);
+    branches.sort_by(|a, b| {
+        a.is_remote
+            .cmp(&b.is_remote)
+            .then_with(|| rank(&a.name).cmp(&rank(&b.name)))
+            .then_with(|| b.committer_date.cmp(&a.committer_date))
+            .then_with(|| a.name.cmp(&b.name))
+    });
 }
 
 /// 后台任务的统一去向：把结果与「是否仍然有效」一起交回主线程。
@@ -1458,6 +1572,7 @@ impl StoreHandle {
             move |repo| repo.run_exclusive(|| repo.switch_branch(&name, create)),
             move |outcome, store, cx| {
                 if outcome.success {
+                    store.record_branch_switch(&name_for_toast, cx);
                     let handle = StoreHandle::from_store(store);
                     handle.refresh_branches(cx);
                     cx.emit(RepoEvent::toast_success(format!(
@@ -1476,6 +1591,14 @@ impl StoreHandle {
             move |repo| repo.run_exclusive(|| repo.switch_remote_branch(&name)),
             move |outcome, store, cx| {
                 if outcome.success {
+                    // 历史里记本地名：列表里本地行才是切换目标，
+                    // 远程行同名时靠 committer 时间排序即可。
+                    let local = name_for_toast
+                        .split_once('/')
+                        .map(|(_, rest)| rest)
+                        .unwrap_or(&name_for_toast)
+                        .to_string();
+                    store.record_branch_switch(&local, cx);
                     let handle = StoreHandle::from_store(store);
                     handle.refresh_branches(cx);
                     cx.emit(RepoEvent::toast_success(format!(
@@ -1492,11 +1615,15 @@ impl StoreHandle {
     /// 而这正是我们想要的保护。强删需要用户明确去终端操作 —— 一次误点就
     /// 丢掉未合并分支的风险不值得为省一次切终端而承担。
     pub fn delete_branch(&self, name: String, cx: &mut Context<RepoStore>) {
+        let name_for_history = name.clone();
         self.spawn_logged_write(
             cx,
             move |repo| repo.run_exclusive(|| repo.delete_branch(&name, false)),
-            |outcome, store, cx| {
+            move |outcome, store, cx| {
                 if outcome.success {
+                    store.update_branch_history(cx, |history| {
+                        history.retain(|h| h != &name_for_history);
+                    });
                     StoreHandle::from_store(store).refresh_branches(cx);
                 }
             },
@@ -1562,6 +1689,9 @@ impl StoreHandle {
             cx,
             move |repo| repo.run_exclusive(|| repo.checkout_and_rebase(&target)),
             move |outcome, store, cx| {
+                if outcome.success {
+                    store.record_branch_switch(&target_for_toast, cx);
+                }
                 let handle = StoreHandle::from_store(store);
                 handle.refresh_branches(cx);
                 if outcome.success {
@@ -1581,6 +1711,9 @@ impl StoreHandle {
             cx,
             move |repo| repo.run_exclusive(|| repo.checkout_and_merge(&target)),
             move |outcome, store, cx| {
+                if outcome.success {
+                    store.record_branch_switch(&target_for_toast, cx);
+                }
                 let handle = StoreHandle::from_store(store);
                 handle.refresh_branches(cx);
                 if outcome.success {
@@ -1600,6 +1733,7 @@ impl StoreHandle {
             move |repo| repo.run_exclusive(|| repo.create_branch_from(&name, &base)),
             move |outcome, store, cx| {
                 if outcome.success {
+                    store.record_branch_switch(&name_for_toast, cx);
                     let handle = StoreHandle::from_store(store);
                     handle.refresh_branches(cx);
                     cx.emit(RepoEvent::toast_success(format!(
@@ -1613,11 +1747,20 @@ impl StoreHandle {
     /// 重命名分支。
     pub fn rename_branch(&self, old: String, new: String, cx: &mut Context<RepoStore>) {
         let new_for_toast = new.clone();
+        let old_for_history = old.clone();
+        let new_for_history = new.clone();
         self.spawn_logged_write(
             cx,
             move |repo| repo.run_exclusive(|| repo.rename_branch(&old, &new)),
             move |outcome, store, cx| {
                 if outcome.success {
+                    store.update_branch_history(cx, |history| {
+                        for entry in history.iter_mut() {
+                            if *entry == old_for_history {
+                                *entry = new_for_history.clone();
+                            }
+                        }
+                    });
                     let handle = StoreHandle::from_store(store);
                     handle.refresh_branches(cx);
                     cx.emit(RepoEvent::toast_success(format!(
@@ -2690,13 +2833,29 @@ impl StoreHandle {
         );
     }
 
-    /// 刷新分支列表。
+    /// 刷新分支列表，并按「最近切换 → 最近更新」排序。
+    ///
+    /// 切换历史与分支列表同一次后台加载读回；内存里已有更新记录时
+    /// 以内存为准、盘上条目补在后面（落盘是异步的，盘上可能还差
+    /// 最近一次切换）。
     pub fn refresh_branches(&self, cx: &mut Context<RepoStore>) {
         self.spawn_load(
             cx,
-            |repo| repo.list_branches(),
-            |branches, store, cx| {
-                if let Ok(branches) = branches {
+            |repo| {
+                let history = load_branch_history(&repo.root().to_string_lossy());
+                (repo.list_branches(), history)
+            },
+            |(branches, disk_history), store, cx| {
+                if let Ok(mut branches) = branches {
+                    let mut history = store.branch_history.take().unwrap_or_default();
+                    for entry in disk_history {
+                        if !history.contains(&entry) {
+                            history.push(entry);
+                        }
+                    }
+                    history.truncate(BRANCH_HISTORY_LIMIT);
+                    sort_branches(&mut branches, &history);
+                    store.branch_history = Some(history);
                     store.branches = branches;
                     cx.notify();
                 }
@@ -4173,5 +4332,67 @@ mod tests {
         assert!(!store.reorder(9, 0));
         assert!(!store.reorder(0, 9));
         assert_eq!(paths(&store), ["d.rs", "b.rs", "c.rs", "a.rs"]);
+    }
+    fn branch(name: &str, is_remote: bool, committer_date: i64) -> BranchEntry {
+        BranchEntry {
+            name: name.into(),
+            is_head: false,
+            is_remote,
+            upstream: None,
+            short_oid: "0000".into(),
+            summary: String::new(),
+            committer_date,
+        }
+    }
+
+    #[test]
+    fn branch_sort_recent_switch_first_then_committer_date() {
+        let mut branches = vec![
+            branch("old-but-recent-commit", false, 300),
+            branch("switched-earlier", false, 100),
+            branch("switched-last", false, 50),
+            branch("never-switched-older", false, 200),
+            branch("origin/newest", true, 999),
+            branch("origin/older", true, 10),
+        ];
+        let history = vec!["switched-last".to_string(), "switched-earlier".to_string()];
+        sort_branches(&mut branches, &history);
+        let names: Vec<&str> = branches.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "switched-last",
+                "switched-earlier",
+                "old-but-recent-commit",
+                "never-switched-older",
+                "origin/newest",
+                "origin/older",
+            ]
+        );
+    }
+
+    #[test]
+    fn branch_sort_without_history_uses_committer_date_then_name() {
+        let mut branches = vec![
+            branch("b-same-date", false, 100),
+            branch("a-same-date", false, 100),
+            branch("newest", false, 200),
+        ];
+        sort_branches(&mut branches, &[]);
+        let names: Vec<&str> = branches.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, ["newest", "a-same-date", "b-same-date"]);
+    }
+
+    #[test]
+    fn branch_history_push_dedupes_and_normalize_cleans() {
+        let mut history = vec!["a".to_string(), "b".to_string()];
+        push_branch_history(&mut history, "b");
+        assert_eq!(history, ["b", "a"]);
+        push_branch_history(&mut history, "  ");
+        assert_eq!(history, ["b", "a"]);
+        assert_eq!(
+            normalize_branch_history(vec![" x ".into(), "".into(), "x".into(), "y".into()]),
+            ["x", "y"]
+        );
     }
 }

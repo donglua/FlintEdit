@@ -41,6 +41,10 @@ pub struct BranchEntry {
     pub short_oid: String,
     /// 最近一次提交的标题。
     pub summary: String,
+    /// 最近一次提交的 committer 时间（Unix 秒，`%(committerdate:unix)`）。
+    /// 分支列表「最近更新」排序用；旧序列化数据缺失时为 0。
+    #[serde(default)]
+    pub committer_date: i64,
 }
 
 /// 解析 `git log --pretty=%B%x1e` 输出：去首尾空白、去空、去重保序。
@@ -135,7 +139,7 @@ impl GitRepo {
         // 额外带 %(refname) 全名，用来区分本地与远程。
         let out = self.run_logged(&[
             "for-each-ref",
-            "--format=%(refname:short)%00%(HEAD)%00%(upstream:short)%00%(objectname:short)%00%(contents:subject)%00%(refname)",
+            "--format=%(refname:short)%00%(HEAD)%00%(upstream:short)%00%(objectname:short)%00%(contents:subject)%00%(refname)%00%(committerdate:unix)",
             "refs/heads",
             "refs/remotes",
         ])?;
@@ -167,6 +171,10 @@ impl GitRepo {
                 upstream: (!fields[2].is_empty()).then(|| fields[2].to_string()),
                 short_oid: fields[3].to_string(),
                 summary: fields[4].to_string(),
+                committer_date: fields
+                    .get(6)
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0),
             });
         }
         Ok(branches)
