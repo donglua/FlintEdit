@@ -373,6 +373,7 @@ impl Workbench {
         }
         theme::set_font_sizes(settings.font_size_px, settings.mono_font_size_px);
         crate::workbench::settings::set_sync_arrow_style(settings.sync_arrow_style);
+        crate::workbench::settings::set_merge_accept_style(settings.merge_accept_style);
         theme::set_glass(settings.glass);
         // 界面语言同理：首帧渲染前把持久化语言装进全局，
         // 面板与菜单文案从第一帧起就是该语言。
@@ -2366,6 +2367,11 @@ impl Workbench {
                     }
                     SettingsEvent::SyncArrowStyleChanged(style) => {
                         crate::workbench::settings::set_sync_arrow_style(style);
+                        this.notify_all_panels(cx);
+                        cx.refresh_windows();
+                    }
+                    SettingsEvent::MergeAcceptStyleChanged(style) => {
+                        crate::workbench::settings::set_merge_accept_style(style);
                         this.notify_all_panels(cx);
                         cx.refresh_windows();
                     }

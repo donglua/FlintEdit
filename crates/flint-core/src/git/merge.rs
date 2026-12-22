@@ -29,6 +29,23 @@ pub enum MergeRegionKind {
     Conflict,
 }
 
+/// 合并区域的一侧（左 = Ours，右 = Theirs）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MergeSide {
+    Ours,
+    Theirs,
+}
+
+/// 某一侧改动的决定状态（Android Studio 式逐侧处理）：
+/// `»` / `«` 采纳该侧，`×` 忽略该侧；两侧都处理完
+/// （采纳或忽略）该区域才算解决，只处理一侧是部分解决。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SideDecision {
+    Pending,
+    Accepted,
+    Ignored,
+}
+
 /// 冲突解决方式。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ConflictResolution {
@@ -39,13 +56,25 @@ pub enum ConflictResolution {
     AcceptBoth {
         ours_first: bool,
     },
+    /// 两侧改动都忽略，结果保留 Base 内容。
+    Ignore,
+    /// 只处理了一侧（另一侧仍待决定），尚不能写回。
+    Partial {
+        ours: SideDecision,
+        theirs: SideDecision,
+    },
     /// 用户手工编辑的结果。
     Custom(String),
 }
 
 impl ConflictResolution {
     pub fn is_resolved(&self) -> bool {
-        !matches!(self, Self::Unresolved)
+        !matches!(self, Self::Unresolved | Self::Partial { .. })
+    }
+
+    /// 是否只处理了一侧、另一侧仍待决定。
+    pub fn is_partially_resolved(&self) -> bool {
+        matches!(self, Self::Partial { .. })
     }
 }
 
@@ -64,6 +93,95 @@ pub struct MergeRegion {
 }
 
 impl MergeRegion {
+    /// 某一侧当前处于什么决定状态。
+    ///
+    /// 自动区默认已采纳改动侧、忽略未改动侧；`Custom` 覆盖了
+    /// 逐侧决定，两侧都报 `Pending`，使界面不把任一侧标为已选。
+    pub fn side_decision(&self, side: MergeSide) -> SideDecision {
+        use SideDecision::{Accepted, Ignored, Pending};
+        let (ours, theirs) = match &self.resolution {
+            ConflictResolution::Unresolved => match self.kind {
+                MergeRegionKind::Common => (Accepted, Accepted),
+                MergeRegionKind::AutoOurs => (Accepted, Ignored),
+                MergeRegionKind::AutoTheirs => (Ignored, Accepted),
+                MergeRegionKind::Conflict => (Pending, Pending),
+            },
+            ConflictResolution::AcceptOurs => (Accepted, Ignored),
+            ConflictResolution::AcceptTheirs => (Ignored, Accepted),
+            ConflictResolution::AcceptBoth { .. } => (Accepted, Accepted),
+            ConflictResolution::Ignore => (Ignored, Ignored),
+            ConflictResolution::Partial { ours, theirs } => (*ours, *theirs),
+            ConflictResolution::Custom(_) => (Pending, Pending),
+        };
+        match side {
+            MergeSide::Ours => ours,
+            MergeSide::Theirs => theirs,
+        }
+    }
+
+    /// 逐侧决定：采纳（`accept = true`）或忽略某一侧改动。
+    ///
+    /// 返回 `true` 表示状态确实改变。语义对齐 Android Studio：
+    /// 冲突区两侧分别决定，先采纳一侧只是部分解决，另一侧
+    /// 随后采纳则两边都留（顺序即点击顺序），忽略则只留先
+    /// 采纳的一侧；两侧都忽略保留 Base。自动区只有改动侧
+    /// 可决定，忽略即撤销自动采纳、保留 Base，可再采纳恢复。
+    /// `Common` 区与自动区的未改动侧拒绝决定，避免掩盖调用方错误。
+    pub fn decide_side(&mut self, side: MergeSide, accept: bool) -> bool {
+        match self.kind {
+            MergeRegionKind::Common => return false,
+            MergeRegionKind::AutoOurs if side == MergeSide::Theirs => return false,
+            MergeRegionKind::AutoTheirs if side == MergeSide::Ours => return false,
+            _ => {}
+        }
+        let target = if accept {
+            SideDecision::Accepted
+        } else {
+            SideDecision::Ignored
+        };
+        if !matches!(self.resolution, ConflictResolution::Custom(_))
+            && self.side_decision(side) == target
+        {
+            return false;
+        }
+        if self.kind != MergeRegionKind::Conflict {
+            self.resolution = if accept {
+                match side {
+                    MergeSide::Ours => ConflictResolution::AcceptOurs,
+                    MergeSide::Theirs => ConflictResolution::AcceptTheirs,
+                }
+            } else {
+                ConflictResolution::Ignore
+            };
+            return true;
+        }
+        let mut ours = self.side_decision(MergeSide::Ours);
+        let mut theirs = self.side_decision(MergeSide::Theirs);
+        // 两边都留时的顺序：先采纳的一侧在前。
+        let previously_accepted = if ours == SideDecision::Accepted {
+            Some(MergeSide::Ours)
+        } else if theirs == SideDecision::Accepted {
+            Some(MergeSide::Theirs)
+        } else {
+            None
+        };
+        match side {
+            MergeSide::Ours => ours = target,
+            MergeSide::Theirs => theirs = target,
+        }
+        use SideDecision::{Accepted, Ignored};
+        self.resolution = match (ours, theirs) {
+            (Accepted, Accepted) => ConflictResolution::AcceptBoth {
+                ours_first: previously_accepted != Some(MergeSide::Theirs),
+            },
+            (Accepted, Ignored) => ConflictResolution::AcceptOurs,
+            (Ignored, Accepted) => ConflictResolution::AcceptTheirs,
+            (Ignored, Ignored) => ConflictResolution::Ignore,
+            _ => ConflictResolution::Partial { ours, theirs },
+        };
+        true
+    }
+
     /// 该区域最终输出的行。
     ///
     /// 未解决的冲突返回 `None`，调用方据此判断能否写回。
@@ -71,11 +189,23 @@ impl MergeRegion {
         match self.kind {
             MergeRegionKind::Common => Some(self.ours.clone()),
             MergeRegionKind::AutoOurs => match &self.resolution {
+                // 忽略自动改动保留 Base；改选 Theirs 保留 Theirs
+                // （两边改成同一内容时 Theirs 与 Ours 相同，不等于 Base）。
+                ConflictResolution::Ignore => Some(self.base.clone()),
                 ConflictResolution::AcceptTheirs => Some(self.theirs.clone()),
+                ConflictResolution::Partial {
+                    ours: SideDecision::Ignored,
+                    ..
+                } => Some(self.base.clone()),
                 _ => Some(self.ours.clone()),
             },
             MergeRegionKind::AutoTheirs => match &self.resolution {
+                ConflictResolution::Ignore => Some(self.base.clone()),
                 ConflictResolution::AcceptOurs => Some(self.ours.clone()),
+                ConflictResolution::Partial {
+                    theirs: SideDecision::Ignored,
+                    ..
+                } => Some(self.base.clone()),
                 _ => Some(self.theirs.clone()),
             },
             MergeRegionKind::Conflict => match &self.resolution {
@@ -93,6 +223,16 @@ impl MergeRegion {
                     }
                     Some(v)
                 }
+                ConflictResolution::Ignore => Some(self.base.clone()),
+                // 部分解决时 Result 先显示已采纳一侧；只忽略了一侧
+                // 时仍是 Base。两者都还不能写回（`is_resolved` 为假，
+                // `MergeFile::render` 由未解决计数把关，见下）。
+                ConflictResolution::Partial { ours, theirs } => match (ours, theirs) {
+                    (SideDecision::Accepted, _) => Some(self.ours.clone()),
+                    (_, SideDecision::Accepted) => Some(self.theirs.clone()),
+                    (SideDecision::Pending, SideDecision::Pending) => None,
+                    _ => Some(self.base.clone()),
+                },
                 ConflictResolution::Custom(text) => {
                     Some(text.lines().map(str::to_string).collect())
                 }
@@ -153,6 +293,11 @@ impl MergeFile {
 
     /// 汇总所有区域，得到最终文件内容。仍有未解决冲突时返回 `None`。
     pub fn render(&self) -> Option<String> {
+        // 部分解决区域的 `resolved_lines` 有预览值，但另一侧尚未
+        // 决定，绝不能据此写回。
+        if self.unresolved_count() > 0 {
+            return None;
+        }
         let mut all: Vec<String> = Vec::new();
         for region in &self.regions {
             all.extend(region.resolved_lines()?);
@@ -957,7 +1102,128 @@ mod tests {
         assert!(ConflictResolution::AcceptOurs.is_resolved());
         assert!(ConflictResolution::AcceptTheirs.is_resolved());
         assert!(ConflictResolution::AcceptBoth { ours_first: true }.is_resolved());
+        assert!(ConflictResolution::Ignore.is_resolved());
         assert!(ConflictResolution::Custom("x".into()).is_resolved());
+        let partial = ConflictResolution::Partial {
+            ours: SideDecision::Accepted,
+            theirs: SideDecision::Pending,
+        };
+        assert!(!partial.is_resolved());
+        assert!(partial.is_partially_resolved());
+    }
+
+    fn conflict_file() -> MergeFile {
+        MergeFile {
+            path: "f".into(),
+            regions: build_merge_regions(
+                &lines(&["a", "b", "c"]),
+                &lines(&["a", "OURS", "c"]),
+                &lines(&["a", "THEIRS", "c"]),
+            ),
+            is_binary: false,
+            ..MergeFile::default()
+        }
+    }
+
+    fn conflict_region_mut(file: &mut MergeFile) -> &mut MergeRegion {
+        file.regions
+            .iter_mut()
+            .find(|r| r.kind == MergeRegionKind::Conflict)
+            .expect("应有冲突区")
+    }
+
+    /// 只采纳一侧是部分解决：Result 有预览，但不能写回；
+    /// 随后忽略另一侧才真正解决。
+    #[test]
+    fn accepting_one_side_is_partial_until_other_side_decided() {
+        let mut merged = conflict_file();
+        assert!(conflict_region_mut(&mut merged).decide_side(MergeSide::Ours, true));
+        assert_eq!(merged.unresolved_count(), 1);
+        assert!(merged.render().is_none(), "部分解决不得写回");
+        let region = conflict_region_mut(&mut merged);
+        assert_eq!(region.resolved_lines(), Some(vec!["OURS".to_string()]));
+        assert_eq!(
+            region.side_decision(MergeSide::Ours),
+            SideDecision::Accepted
+        );
+        assert_eq!(
+            region.side_decision(MergeSide::Theirs),
+            SideDecision::Pending
+        );
+        // 重复采纳同一侧无变化。
+        assert!(!region.decide_side(MergeSide::Ours, true));
+        assert!(region.decide_side(MergeSide::Theirs, false));
+        assert_eq!(region.resolution, ConflictResolution::AcceptOurs);
+        assert_eq!(merged.unresolved_count(), 0);
+        assert_eq!(merged.render().unwrap(), "a\nOURS\nc\n");
+    }
+
+    /// 两侧都忽略保留 Base；只忽略一侧时 Result 先显示 Base。
+    #[test]
+    fn ignoring_both_sides_keeps_base() {
+        let mut merged = conflict_file();
+        let region = conflict_region_mut(&mut merged);
+        assert!(region.decide_side(MergeSide::Theirs, false));
+        assert_eq!(region.resolved_lines(), Some(vec!["b".to_string()]));
+        assert!(merged.render().is_none());
+        let region = conflict_region_mut(&mut merged);
+        assert!(region.decide_side(MergeSide::Ours, false));
+        assert_eq!(region.resolution, ConflictResolution::Ignore);
+        assert_eq!(merged.unresolved_count(), 0);
+        assert_eq!(merged.render().unwrap(), "a\nb\nc\n");
+    }
+
+    /// 先采纳 Theirs 再采纳 Ours：两边都留且 Theirs 在前。
+    #[test]
+    fn accepting_both_sides_keeps_click_order() {
+        let mut merged = conflict_file();
+        let region = conflict_region_mut(&mut merged);
+        assert!(region.decide_side(MergeSide::Theirs, true));
+        assert!(region.decide_side(MergeSide::Ours, true));
+        assert_eq!(
+            region.resolution,
+            ConflictResolution::AcceptBoth { ours_first: false }
+        );
+        assert_eq!(merged.render().unwrap(), "a\nTHEIRS\nOURS\nc\n");
+        // 已解决后忽略一侧，退回只留另一侧。
+        let region = conflict_region_mut(&mut merged);
+        assert!(region.decide_side(MergeSide::Theirs, false));
+        assert_eq!(region.resolution, ConflictResolution::AcceptOurs);
+        assert_eq!(merged.render().unwrap(), "a\nOURS\nc\n");
+    }
+
+    /// 自动区忽略改动侧保留 Base，可再采纳恢复；未改动侧不可决定。
+    #[test]
+    fn ignoring_auto_change_keeps_base_and_can_reaccept() {
+        let mut merged = MergeFile {
+            path: "f".into(),
+            regions: build_merge_regions(
+                &lines(&["a", "b", "c"]),
+                &lines(&["a", "X", "c"]),
+                &lines(&["a", "b", "c"]),
+            ),
+            is_binary: false,
+            ..MergeFile::default()
+        };
+        assert_eq!(merged.render().unwrap(), "a\nX\nc\n");
+        let region = merged
+            .regions
+            .iter_mut()
+            .find(|r| r.kind == MergeRegionKind::AutoOurs)
+            .expect("应有自动区");
+        assert!(
+            !region.decide_side(MergeSide::Theirs, true),
+            "未改动侧不可决定"
+        );
+        assert!(region.decide_side(MergeSide::Ours, false));
+        assert_eq!(merged.render().unwrap(), "a\nb\nc\n");
+        let region = merged
+            .regions
+            .iter_mut()
+            .find(|r| r.kind == MergeRegionKind::AutoOurs)
+            .expect("应有自动区");
+        assert!(region.decide_side(MergeSide::Ours, true));
+        assert_eq!(merged.render().unwrap(), "a\nX\nc\n");
     }
 
     #[test]

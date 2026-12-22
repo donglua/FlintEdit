@@ -14,13 +14,23 @@
 //! - 每个区域前插一行区域头（显示冲突序号与可用的操作）；
 //! - Result 栏显示该区域「当前会输出什么」，未解决时显示占位提示。
 //!
+//! 逐块操作对齐 Android Studio：每侧分别决定，`»` / `«` 把该侧
+//! 采纳进 Result，`×` 忽略该侧；冲突区两侧都处理完才算解决，
+//! 只处理一侧是部分解决（Result 先预览、不能写回），两侧都忽略
+//! 保留 Base。自动区只有改动侧有操作，忽略即撤销自动采纳。
+//! 操作样式（箭头 / 文字）由 Settings → Git 配置。
+//!
 //! 二进制冲突没有行级结构，走独立的二选一横幅（`git checkout --ours/--theirs`
 //! + `git add`），不做逐行选择——对二进制做行级 LCS 只会产出损坏的文件。
 
 use crate::i18n::tr;
 use crate::ui_kit::prelude::*;
 
-use flint_core::git::merge::{ConflictResolution, MergeFile, MergeRegion, MergeRegionKind};
+use flint_core::git::merge::{
+    ConflictResolution, MergeFile, MergeRegion, MergeRegionKind, MergeSide, SideDecision,
+};
+
+use crate::workbench::settings::{merge_accept_style, MergeAcceptStyle};
 
 use crate::ui_kit::theme;
 
@@ -34,6 +44,11 @@ pub enum MergeRow {
         /// 冲突在全部冲突中的序号（1-based）；非冲突区为 `None`。
         conflict_no: Option<usize>,
         resolved: bool,
+        /// 当前解决方式（区域头文案区分部分解决 / 已忽略）。
+        resolution: ConflictResolution,
+        /// 两侧决定状态（箭头 / 忽略按钮的激活态）。
+        ours_decision: SideDecision,
+        theirs_decision: SideDecision,
     },
     /// 内容行：三侧各自的文本。
     Content {
@@ -42,9 +57,11 @@ pub enum MergeRow {
         ours: Option<String>,
         /// Theirs 侧文本。
         theirs: Option<String>,
-        /// Result 栏文本；未解决时为 `None`。
+        /// Result 栏文本；未解决时为 `None`，部分解决时为预览。
         result: Option<String>,
         kind: MergeRegionKind,
+        /// 该区域是否已完全解决（部分解决的预览不画已解决底色）。
+        resolved: bool,
     },
 }
 
@@ -230,14 +247,31 @@ impl MergeView {
         true
     }
 
+    /// 逐侧决定某个区域：采纳或忽略一侧（见
+    /// `MergeRegion::decide_side`）。返回是否改变了状态。
+    pub fn decide_side(&mut self, region_index: usize, side: MergeSide, accept: bool) -> bool {
+        let Some(file) = self.file.as_mut() else {
+            return false;
+        };
+        let Some(region) = file.regions.get_mut(region_index) else {
+            return false;
+        };
+        if !region.decide_side(side, accept) {
+            return false;
+        }
+        self.rows = flatten_merge_regions(&file.regions);
+        true
+    }
+
     /// 全部冲突统一采纳某一侧。
     pub fn accept_all(&mut self, ours: bool) -> bool {
         let Some(file) = self.file.as_mut() else {
             return false;
         };
-        let before = file.unresolved_count();
+        let before: Vec<ConflictResolution> =
+            file.regions.iter().map(|r| r.resolution.clone()).collect();
         file.accept_all(ours);
-        let changed = file.unresolved_count() != before;
+        let changed = file.regions.iter().map(|r| &r.resolution).ne(before.iter());
         self.rows = flatten_merge_regions(&file.regions);
         changed
     }
@@ -334,11 +368,15 @@ pub fn flatten_merge_regions(regions: &[MergeRegion]) -> Vec<MergeRow> {
             conflict_no += 1;
         }
 
+        let resolved = region.resolution.is_resolved() || !is_conflict;
         rows.push(MergeRow::RegionHeader {
             region_index: index,
             kind: region.kind,
             conflict_no: is_conflict.then_some(conflict_no),
-            resolved: region.resolution.is_resolved() || !is_conflict,
+            resolved,
+            resolution: region.resolution.clone(),
+            ours_decision: region.side_decision(MergeSide::Ours),
+            theirs_decision: region.side_decision(MergeSide::Theirs),
         });
 
         // Result 栏：已解决时逐行给出最终内容；未解决时整段留白。
@@ -360,6 +398,7 @@ pub fn flatten_merge_regions(regions: &[MergeRegion]) -> Vec<MergeRow> {
                     .as_ref()
                     .and_then(|lines| lines.get(line).cloned()),
                 kind: region.kind,
+                resolved,
             });
         }
     }
@@ -393,6 +432,101 @@ pub fn region_header_label(
                 format!("Conflict #{no} (unresolved)")
             }
         }
+    }
+}
+
+/// 带解决方式的区域头文案：部分解决与已忽略必须和
+/// 「已解决 / 未解决」区分开，用户据此判断还差哪一侧。
+pub fn region_header_label_for(
+    kind: MergeRegionKind,
+    conflict_no: Option<usize>,
+    resolution: &ConflictResolution,
+) -> String {
+    let zh = crate::i18n::is_zh();
+    match (kind, resolution) {
+        (MergeRegionKind::AutoOurs, ConflictResolution::Ignore) => tr(
+            "Auto: only ours changed (ignored)",
+            "自动：仅我方改动（已忽略）",
+        )
+        .to_string(),
+        (MergeRegionKind::AutoTheirs, ConflictResolution::Ignore) => tr(
+            "Auto: only theirs changed (ignored)",
+            "自动：仅对方改动（已忽略）",
+        )
+        .to_string(),
+        (MergeRegionKind::Conflict, ConflictResolution::Ignore) => {
+            let no = conflict_no.unwrap_or(0);
+            if zh {
+                format!("冲突 #{no}（已忽略，保留原文）")
+            } else {
+                format!("Conflict #{no} (ignored, base kept)")
+            }
+        }
+        (MergeRegionKind::Conflict, ConflictResolution::Partial { ours, theirs }) => {
+            let no = conflict_no.unwrap_or(0);
+            let side = |decision: SideDecision, ours_side: bool| match (decision, zh) {
+                (SideDecision::Accepted, true) => {
+                    if ours_side {
+                        "我方已采纳"
+                    } else {
+                        "对方已采纳"
+                    }
+                }
+                (SideDecision::Accepted, false) => {
+                    if ours_side {
+                        "ours accepted"
+                    } else {
+                        "theirs accepted"
+                    }
+                }
+                (SideDecision::Ignored, true) => {
+                    if ours_side {
+                        "我方已忽略"
+                    } else {
+                        "对方已忽略"
+                    }
+                }
+                (SideDecision::Ignored, false) => {
+                    if ours_side {
+                        "ours ignored"
+                    } else {
+                        "theirs ignored"
+                    }
+                }
+                (SideDecision::Pending, true) => {
+                    if ours_side {
+                        "我方待决定"
+                    } else {
+                        "对方待决定"
+                    }
+                }
+                (SideDecision::Pending, false) => {
+                    if ours_side {
+                        "ours pending"
+                    } else {
+                        "theirs pending"
+                    }
+                }
+            };
+            if zh {
+                format!(
+                    "冲突 #{no}（部分解决：{}，{}）",
+                    side(*ours, true),
+                    side(*theirs, false)
+                )
+            } else {
+                format!(
+                    "Conflict #{no} (partial: {}, {})",
+                    side(*ours, true),
+                    side(*theirs, false)
+                )
+            }
+        }
+        _ => region_header_label(
+            kind,
+            conflict_no,
+            resolution.is_resolved() || kind != MergeRegionKind::Conflict,
+        ),
     }
 }
 
@@ -528,6 +662,24 @@ impl Render for MergeView {
                             cx.notify();
                         })),
                 );
+        }
+
+        if !is_binary {
+            toolbar = toolbar.child(
+                div()
+                    .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                    .text_color(colors.text_muted)
+                    .child(match merge_accept_style() {
+                        MergeAcceptStyle::Arrows => tr(
+                            "» / « accept a side · × ignore it",
+                            "» / « 采纳该侧 · × 忽略该侧",
+                        ),
+                        MergeAcceptStyle::Text => tr(
+                            "Accept or ignore each side per block",
+                            "逐块采纳或忽略每一侧",
+                        ),
+                    }),
+            );
         }
 
         // 「完成解决并暂存」在全部解决前禁用。
@@ -725,6 +877,80 @@ impl Render for MergeView {
     }
 }
 
+/// 某一侧的逐块操作：采纳（`»` / `«`）与忽略（`×`），
+/// 或文字版「采纳 / 忽略」。箭头贴近 Result 栏：我方
+/// 顺序 `[×][»]`、对方 `[«][×]`，与 Android Studio 一致。
+/// 已决定的按钮呈激活态，再点另一动作可改决定。
+fn side_actions(
+    region_index: usize,
+    side: MergeSide,
+    decision: SideDecision,
+    style: MergeAcceptStyle,
+    colors: &theme::FlintEditColors,
+    cx: &mut Context<MergeView>,
+) -> Div {
+    let (accept_id, ignore_id, accept_tip, ignore_tip, accept_icon) = match side {
+        MergeSide::Ours => (
+            format!("merge-ours-{region_index}"),
+            format!("merge-ignore-ours-{region_index}"),
+            tr("Accept ours into result", "把我方采纳进结果"),
+            tr(
+                "Ignore ours (keep base for this block)",
+                "忽略我方（本块保留原文）",
+            ),
+            FlintIconName::ChevronsRight,
+        ),
+        MergeSide::Theirs => (
+            format!("merge-theirs-{region_index}"),
+            format!("merge-ignore-theirs-{region_index}"),
+            tr("Accept theirs into result", "把对方采纳进结果"),
+            tr(
+                "Ignore theirs (keep base for this block)",
+                "忽略对方（本块保留原文）",
+            ),
+            FlintIconName::ChevronsLeft,
+        ),
+    };
+    let accept_button = match style {
+        MergeAcceptStyle::Arrows => FlintButton::icon_only(accept_icon),
+        MergeAcceptStyle::Text => FlintButton::new(tr("Accept", "采纳")),
+    }
+    .variant(ButtonVariant::Secondary)
+    .size(ButtonSize::Xs)
+    .active(decision == SideDecision::Accepted)
+    .tooltip(accept_tip)
+    .render(colors)
+    .id(ElementId::Name(SharedString::from(accept_id)))
+    .on_click(cx.listener(move |this, _, _, cx| {
+        this.decide_side(region_index, side, true);
+        cx.notify();
+    }));
+    let ignore_button = match style {
+        MergeAcceptStyle::Arrows => FlintButton::icon_only(FlintIconName::X),
+        MergeAcceptStyle::Text => FlintButton::new(tr("Ignore", "忽略")),
+    }
+    .variant(ButtonVariant::Ghost)
+    .size(ButtonSize::Xs)
+    .active(decision == SideDecision::Ignored)
+    .tooltip(ignore_tip)
+    .render(colors)
+    .id(ElementId::Name(SharedString::from(ignore_id)))
+    .on_click(cx.listener(move |this, _, _, cx| {
+        this.decide_side(region_index, side, false);
+        cx.notify();
+    }));
+    let row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .flex_shrink_0();
+    match side {
+        MergeSide::Ours => row.child(ignore_button).child(accept_button),
+        MergeSide::Theirs => row.child(accept_button).child(ignore_button),
+    }
+}
+
 /// 渲染一行（区域头或内容行）。
 fn render_merge_row(
     row: MergeRow,
@@ -737,72 +963,72 @@ fn render_merge_row(
             kind,
             conflict_no,
             resolved,
+            resolution,
+            ours_decision,
+            theirs_decision,
         } => {
-            let label = region_header_label(kind, conflict_no, resolved);
-            let mut bar = div()
+            // 区域头与内容行同为三段：左段尾部是我方操作、
+            // 右段头部是对方操作，箭头都贴近中间 Result 栏；
+            // 中段放「两边都留 / 编辑结果」。
+            let label = region_header_label_for(kind, conflict_no, &resolution);
+            let style = merge_accept_style();
+            let show_ours = matches!(kind, MergeRegionKind::Conflict | MergeRegionKind::AutoOurs);
+            let show_theirs = matches!(
+                kind,
+                MergeRegionKind::Conflict | MergeRegionKind::AutoTheirs
+            );
+
+            let mut left = div()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_row()
                 .items_center()
-                .justify_between()
-                .w_full()
-                .h(px(crate::ui_kit::theme::editor_line_height().max(24.0)))
-                .px_2()
-                .bg(region_bg(kind, resolved, colors))
-                .border_t_1()
-                .border_color(colors.border)
-                .text_size(px(crate::ui_kit::theme::editor_font_size()))
-                .text_color(if kind == MergeRegionKind::Conflict && !resolved {
-                    colors.status_conflicted
-                } else {
-                    colors.text_muted
-                })
-                .child(SharedString::from(label));
-
-            // 只有冲突区与自动区需要操作按钮；Common 区无操作。
-            if kind != MergeRegionKind::Common {
-                let mut actions = div().flex().flex_row().items_center().gap_1();
-
-                // `on_click` 只存在于 `StatefulInteractiveElement`（要求元素先
-                // 有稳定 `id`），因此每个 pill 都必须带 id —— 这里用
-                // `region_index + 动作` 拼出唯一 id，重复 id 会让点击命中错误元素。
-                actions = actions.child(
-                    FlintButton::new(tr("Accept Ours", "采用我方"))
-                        .variant(ButtonVariant::Secondary)
-                        .size(ButtonSize::Xs)
-                        .render(colors)
-                        .id(ElementId::Name(SharedString::from(format!(
-                            "merge-ours-{region_index}"
-                        ))))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.apply_region_resolution(
-                                region_index,
-                                ConflictResolution::AcceptOurs,
-                            );
-                            cx.notify();
-                        })),
+                .gap_1()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .pl_2()
+                        .child(SharedString::from(label)),
                 );
-                actions = actions.child(
-                    FlintButton::new(tr("Accept Theirs", "采用对方"))
-                        .variant(ButtonVariant::Secondary)
-                        .size(ButtonSize::Xs)
-                        .render(colors)
-                        .id(ElementId::Name(SharedString::from(format!(
-                            "merge-theirs-{region_index}"
-                        ))))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.apply_region_resolution(
-                                region_index,
-                                ConflictResolution::AcceptTheirs,
-                            );
-                            cx.notify();
-                        })),
-                );
+            if show_ours {
+                left = left.child(side_actions(
+                    region_index,
+                    MergeSide::Ours,
+                    ours_decision,
+                    style,
+                    colors,
+                    cx,
+                ));
+            }
 
-                if kind == MergeRegionKind::Conflict {
-                    actions = actions.child(
+            let mut center = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .border_l_1()
+                .border_r_1()
+                .border_color(colors.border);
+            if kind == MergeRegionKind::Conflict {
+                center = center
+                    .child(
                         FlintButton::new(tr("Keep Both", "两边都留"))
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
+                            .active(matches!(
+                                resolution,
+                                ConflictResolution::AcceptBoth { .. }
+                            ))
+                            .tooltip(tr(
+                                "Keep both sides, ours first (accept theirs first for the other order)",
+                                "两边都留、我方在前（先采纳对方可换顺序）",
+                            ))
                             .render(colors)
                             .id(ElementId::Name(SharedString::from(format!(
                                 "merge-both-{region_index}"
@@ -814,12 +1040,12 @@ fn render_merge_row(
                                 );
                                 cx.notify();
                             })),
-                    );
-                    // 「编辑结果」：打开内联手工编辑器，生成 `ConflictResolution::Custom`。
-                    actions = actions.child(
+                    )
+                    .child(
                         FlintButton::new(tr("Edit Result", "编辑结果"))
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::Xs)
+                            .active(matches!(resolution, ConflictResolution::Custom(_)))
                             .render(colors)
                             .id(ElementId::Name(SharedString::from(format!(
                                 "merge-edit-{region_index}"
@@ -830,21 +1056,57 @@ fn render_merge_row(
                                 cx.notify();
                             })),
                     );
-                }
-
-                bar = bar.child(actions);
             }
-            bar.into_any_element()
+
+            let mut right = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1();
+            if show_theirs {
+                right = right.child(side_actions(
+                    region_index,
+                    MergeSide::Theirs,
+                    theirs_decision,
+                    style,
+                    colors,
+                    cx,
+                ));
+            }
+
+            div()
+                .flex()
+                .flex_row()
+                .w_full()
+                .h(px(crate::ui_kit::theme::editor_line_height().max(24.0)))
+                .bg(region_bg(kind, resolved, colors))
+                .border_t_1()
+                .border_color(colors.border)
+                .text_size(px(crate::ui_kit::theme::editor_font_size()))
+                .text_color(if kind == MergeRegionKind::Conflict && !resolved {
+                    colors.status_conflicted
+                } else {
+                    colors.text_muted
+                })
+                .child(left)
+                .child(center)
+                .child(right)
+                .into_any_element()
         }
         MergeRow::Content {
             ours,
             theirs,
             result,
             kind,
+            resolved,
             ..
         } => {
             let has_result = result.is_some();
-            let bg = region_bg(kind, has_result, colors);
+            // 部分解决有 Result 预览，但底色仍按未解决画，
+            // 避免误以为该块已经处理完。
+            let bg = region_bg(kind, resolved, colors);
             let result_fg = if has_result {
                 colors.text
             } else {
@@ -869,7 +1131,7 @@ fn render_merge_row(
                 c
             };
 
-            let result_bg = (kind == MergeRegionKind::Conflict && has_result)
+            let result_bg = (kind == MergeRegionKind::Conflict && resolved && has_result)
                 .then_some(colors.merge_resolved_bg);
             div()
                 .flex()
@@ -1167,6 +1429,96 @@ mod tests {
         view.fail_saving("写入失败".to_string());
         assert!(!view.saving);
         assert_eq!(view.error.as_deref(), Some("写入失败"));
+    }
+
+    /// 逐侧决定：采纳一侧只是部分解决、不能写回；
+    /// 忽略另一侧后才解决。区域头须标明部分解决。
+    #[test]
+    fn decide_side_partial_blocks_finish_until_both_sides_decided() {
+        let mut view = MergeView::new();
+        view.load(sample());
+        assert!(view.decide_side(1, MergeSide::Ours, true));
+        assert_eq!(view.unresolved_count(), 1);
+        assert!(view.finish().is_none(), "部分解决不得写回");
+        // Result 预览已采纳侧，但行标记未解决。
+        let content = view
+            .rows
+            .iter()
+            .find_map(|r| match r {
+                MergeRow::Content {
+                    region_index: 1,
+                    result,
+                    resolved,
+                    ..
+                } => Some((result.clone(), *resolved)),
+                _ => None,
+            })
+            .expect("应有冲突内容行");
+        assert_eq!(content, (Some("ours".to_string()), false));
+        let header_label = view
+            .rows
+            .iter()
+            .find_map(|r| match r {
+                MergeRow::RegionHeader {
+                    kind,
+                    conflict_no,
+                    resolution,
+                    ..
+                } if *kind == MergeRegionKind::Conflict => {
+                    Some(region_header_label_for(*kind, *conflict_no, resolution))
+                }
+                _ => None,
+            })
+            .expect("应有冲突区域头");
+        assert!(header_label.contains("partial"), "{header_label}");
+        assert!(view.decide_side(1, MergeSide::Theirs, false));
+        assert_eq!(view.unresolved_count(), 0);
+        assert_eq!(view.rendered_result().as_deref(), Some("a\nours\n"));
+        assert!(view.finish().is_some());
+    }
+
+    /// 两侧都忽略保留 Base；先采纳对方再采纳我方则对方在前。
+    #[test]
+    fn ignore_both_sides_keeps_base_and_click_order_orders_both() {
+        let mut view = MergeView::new();
+        view.load(sample());
+        assert!(view.decide_side(1, MergeSide::Ours, false));
+        assert!(view.finish().is_none());
+        assert!(view.decide_side(1, MergeSide::Theirs, false));
+        assert_eq!(view.rendered_result().as_deref(), Some("a\nx\n"));
+
+        let mut view = MergeView::new();
+        view.load(sample());
+        assert!(view.decide_side(1, MergeSide::Theirs, true));
+        assert!(view.decide_side(1, MergeSide::Ours, true));
+        assert_eq!(view.rendered_result().as_deref(), Some("a\ntheirs\nours\n"));
+    }
+
+    /// 自动区忽略改动侧保留 Base；全部采纳能翻转已忽略的冲突。
+    #[test]
+    fn ignore_auto_region_and_accept_all_flips_ignored() {
+        let auto = MergeRegion {
+            kind: MergeRegionKind::AutoOurs,
+            base: vec!["b".into()],
+            ours: vec!["x".into()],
+            theirs: vec!["b".into()],
+            resolution: ConflictResolution::Unresolved,
+        };
+        let mut view = MergeView::new();
+        view.load(MergeFile {
+            path: "f.rs".into(),
+            is_binary: false,
+            regions: vec![auto, conflict(&["ours"], &["theirs"])],
+            ..MergeFile::default()
+        });
+        assert!(!view.decide_side(0, MergeSide::Theirs, true));
+        assert!(view.decide_side(0, MergeSide::Ours, false));
+        assert!(view.decide_side(1, MergeSide::Ours, false));
+        assert!(view.decide_side(1, MergeSide::Theirs, false));
+        assert_eq!(view.rendered_result().as_deref(), Some("b\nx\n"));
+        // 已全部解决时 Accept All 仍应报告变化（翻转忽略）。
+        assert!(view.accept_all(true));
+        assert_eq!(view.rendered_result().as_deref(), Some("b\nours\n"));
     }
 
     #[test]

@@ -9,6 +9,7 @@
 //! - 编辑器等宽字号（`mono_font_size_px`，默认 13px）；
 //! - Pull 策略（`PullStrategy`，默认 Merge，2026-12-12 定稿）；
 //! - 同步计数箭头样式（`SyncArrowStyle`，默认箭头式 `↑` / `↓`）；
+//! - 合并逐块采纳样式（`MergeAcceptStyle`，默认箭头式 `»` / `«` / `×`）；
 //! - 毛玻璃窗口背景（`glass`，默认开；平台不支持模糊时回退不透明）。
 //!
 //! 持久化：`app_data_dir()/settings.json`（与会话存储同一目录，
@@ -98,6 +99,41 @@ pub fn set_sync_arrow_style(style: SyncArrowStyle) {
     );
 }
 
+/// 三方合并逐块采纳 / 忽略的操作样式。设置文件里按小写
+/// 字面量存（`"arrows"` / `"text"`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MergeAcceptStyle {
+    /// Android Studio 式箭头：`»` 采纳我方、`«` 采纳对方、
+    /// `×` 忽略该侧（默认，悬停提示说明含义）。
+    #[default]
+    Arrows,
+    /// 文字按钮：采纳 / 忽略，含义不靠字形猜。
+    Text,
+}
+
+/// 当前生效的合并采纳样式（全局，模式同 `sync_arrow_style`）：
+/// 启动时由 `Workbench` 按设置文件注入，设置模态窗变更时
+/// 即时更新，合并视图渲染时直接读。
+static MERGE_ACCEPT_STYLE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn merge_accept_style() -> MergeAcceptStyle {
+    match MERGE_ACCEPT_STYLE.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => MergeAcceptStyle::Text,
+        _ => MergeAcceptStyle::Arrows,
+    }
+}
+
+pub fn set_merge_accept_style(style: MergeAcceptStyle) {
+    MERGE_ACCEPT_STYLE.store(
+        match style {
+            MergeAcceptStyle::Arrows => 0,
+            MergeAcceptStyle::Text => 1,
+        },
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
 fn default_font_size() -> f32 {
     DEFAULT_FONT_SIZE_PX
 }
@@ -124,6 +160,9 @@ pub struct AppSettings {
     /// 同步计数箭头样式；缺失时默认箭头式。
     #[serde(default)]
     pub sync_arrow_style: SyncArrowStyle,
+    /// 合并逐块采纳样式；缺失时默认箭头式。
+    #[serde(default)]
+    pub merge_accept_style: MergeAcceptStyle,
     /// AI 档案与 Commit 生成选项；只存元数据与 key 引用，不落明文 key。
     #[serde(default)]
     pub ai: AiSettings,
@@ -148,6 +187,7 @@ impl Default for AppSettings {
             mono_font_size_px: 13.0,
             pull_strategy: PullStrategy::Merge,
             sync_arrow_style: SyncArrowStyle::Arrows,
+            merge_accept_style: MergeAcceptStyle::Arrows,
             ai: AiSettings::default(),
             language: Language::English,
             glass: true,
@@ -208,6 +248,11 @@ impl AppSettings {
                 "sync_arrow_style",
                 SyncArrowStyle,
                 defaults.sync_arrow_style
+            ),
+            merge_accept_style: field!(
+                "merge_accept_style",
+                MergeAcceptStyle,
+                defaults.merge_accept_style
             ),
             ai: field!("ai", AiSettings, defaults.ai.clone()).sanitized(),
             language: field!("language", Language, defaults.language),
@@ -313,6 +358,8 @@ pub enum SettingsEvent {
     LanguageChanged(Language),
     /// 同步计数箭头样式变更。
     SyncArrowStyleChanged(SyncArrowStyle),
+    /// 合并逐块采纳样式变更。
+    MergeAcceptStyleChanged(MergeAcceptStyle),
     /// 毛玻璃开关变更。
     GlassChanged(bool),
 }
@@ -392,12 +439,12 @@ pub fn font_stepper_state(value: f32, min: f32, max: f32, default: f32) -> (bool
 }
 
 /// 每个分类可键盘聚焦的控件数（外观：主题/语言/界面字号/
-/// 编辑器字号/毛玻璃；Git：Pull 策略 / 同步箭头样式；AI 区是表单，
-/// 焦点归输入框，不参与这套区位导航）。
+/// 编辑器字号/毛玻璃；Git：Pull 策略 / 同步箭头样式 /
+/// 合并采纳样式；AI 区是表单，焦点归输入框，不参与区位导航）。
 pub fn settings_zone_count(category: SettingsCategory) -> usize {
     match category {
         SettingsCategory::Appearance => 5,
-        SettingsCategory::Git => 2,
+        SettingsCategory::Git => 3,
         SettingsCategory::Ai => 0,
     }
 }
@@ -705,6 +752,19 @@ impl SettingsModal {
         let _ = self.settings.save();
         set_sync_arrow_style(style);
         cx.emit(SettingsEvent::SyncArrowStyleChanged(style));
+        cx.notify();
+    }
+
+    /// 应用合并采纳样式：更新全局样式并发事件，合并视图
+    /// 逐块操作随即按新样式重渲染。
+    fn apply_merge_accept_style(&mut self, style: MergeAcceptStyle, cx: &mut Context<Self>) {
+        if self.settings.merge_accept_style == style {
+            return;
+        }
+        self.settings.merge_accept_style = style;
+        let _ = self.settings.save();
+        set_merge_accept_style(style);
+        cx.emit(SettingsEvent::MergeAcceptStyleChanged(style));
         cx.notify();
     }
 
@@ -1038,6 +1098,15 @@ impl SettingsModal {
                     .unwrap_or(0);
                 let next = options[segmented_next(current, options.len(), delta)];
                 self.apply_sync_arrow_style(next, cx);
+            }
+            (SettingsCategory::Git, 2) => {
+                let options = [MergeAcceptStyle::Arrows, MergeAcceptStyle::Text];
+                let current = options
+                    .iter()
+                    .position(|style| *style == self.settings.merge_accept_style)
+                    .unwrap_or(0);
+                let next = options[segmented_next(current, options.len(), delta)];
+                self.apply_merge_accept_style(next, cx);
             }
             _ => {}
         }
@@ -2200,6 +2269,31 @@ impl Render for SettingsModal {
                     ],
                     &colors,
                 ))
+                .child(Self::group_card(
+                    vec![
+                        Self::section_title(i18n::tr("Merge Accept Style", "合并采纳样式"), &colors).into_any_element(),
+                        self.segmented(
+                            "settings-merge-accept",
+                            &[
+                                (MergeAcceptStyle::Arrows, i18n::tr("Arrows » « ×", "箭头 » « ×")),
+                                (MergeAcceptStyle::Text, i18n::tr("Text", "文字")),
+                            ],
+                            settings.merge_accept_style,
+                            self.kbd_zone == 2,
+                            &colors,
+                            cx,
+                            Self::apply_merge_accept_style,
+                        )
+                        .into_any_element(),
+                        div()
+                            .px_2()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .child(i18n::tr("Per-block actions in the merge resolver: arrows accept a side into the result, × ignores that side; or plain text buttons.", "三方合并里逐块操作的样式：箭头把该侧采纳进结果、× 忽略该侧；或用文字按钮。"))
+                            .into_any_element(),
+                    ],
+                    &colors,
+                ))
                 .into_any_element(),
             SettingsCategory::Ai => {
                 let mut column = div().flex().flex_col().w_full().gap_1();
@@ -2348,6 +2442,7 @@ mod tests {
             mono_font_size_px: 13.0,
             pull_strategy: PullStrategy::Rebase,
             sync_arrow_style: SyncArrowStyle::Plain,
+            merge_accept_style: MergeAcceptStyle::Text,
             ai: AiSettings::default(),
             language: Language::SimplifiedChinese,
             glass: false,
@@ -2416,6 +2511,22 @@ mod tests {
         assert_eq!(back.sync_arrow_style, SyncArrowStyle::Arrows);
         assert_eq!(back.font_size_px, 15.0);
         assert_eq!(dropped, vec!["sync_arrow_style"]);
+    }
+
+    #[test]
+    fn settings_merge_accept_style_defaults_to_arrows() {
+        assert_eq!(
+            AppSettings::default().merge_accept_style,
+            MergeAcceptStyle::Arrows
+        );
+        let back = AppSettings::from_json(r#"{"merge_accept_style": "text"}"#);
+        assert_eq!(back.merge_accept_style, MergeAcceptStyle::Text);
+        let (back, dropped) = AppSettings::from_json_report(
+            r#"{"merge_accept_style": "emoji", "font_size_px": 15.0}"#,
+        );
+        assert_eq!(back.merge_accept_style, MergeAcceptStyle::Arrows);
+        assert_eq!(back.font_size_px, 15.0);
+        assert_eq!(dropped, vec!["merge_accept_style"]);
     }
 
     #[test]
@@ -2616,7 +2727,7 @@ mod tests {
     #[test]
     fn settings_zones_per_category_and_wrap() {
         assert_eq!(settings_zone_count(SettingsCategory::Appearance), 5);
-        assert_eq!(settings_zone_count(SettingsCategory::Git), 2);
+        assert_eq!(settings_zone_count(SettingsCategory::Git), 3);
         assert_eq!(settings_zone_count(SettingsCategory::Ai), 0);
         // Appearance has 5 zones (including glass at index 4).
         assert_eq!(next_settings_zone(4, 5, 1), 0);
