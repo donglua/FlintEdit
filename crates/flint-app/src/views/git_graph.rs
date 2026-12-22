@@ -40,13 +40,20 @@ use crate::views::editable_diff::EditableDiff;
 /// 使用的常数保持一致 —— 差 1px 就会让连线在行边界处错位。
 pub const ROW_HEIGHT: f32 = 32.0;
 /// 泳道起始 x 坐标。
-pub const LANE_ORIGIN_X: f32 = 12.0;
-/// 泳道间距。
-pub const LANE_STRIDE: f32 = 14.0;
+pub const LANE_ORIGIN_X: f32 = 8.0;
+/// 泳道间距。紧凑档（11px）：多分支仓库十余条活跃泳道时，
+/// 旧 14px 间距会把泳道栏撑到上限并挤占提交标题。
+pub const LANE_STRIDE: f32 = 11.0;
 /// 提交节点半径。
-pub const NODE_RADIUS: f32 = 3.6;
+pub const NODE_RADIUS: f32 = 3.0;
+/// 节点外围背景描边（Halo）宽度，隔离交叉连线。
+pub const NODE_HALO_WIDTH: f32 = 1.25;
+/// 分支连线描边宽度。
+pub const LANE_LINE_WIDTH: f32 = 1.5;
+/// 自动列宽参与计算的最多泳道数，超出裁剪并以 `+N` 提示。
+pub const MAX_AUTO_LANES: usize = 10;
 /// 泳道栏最大宽度（超过就裁掉，避免挤占提交标题）。
-pub const LANE_AREA_MAX_WIDTH: f32 = 160.0;
+pub const LANE_AREA_MAX_WIDTH: f32 = 121.0;
 
 /// 三栏（提交列表 / 变更文件 / Diff 预览）的默认占比与拖拽下限。
 /// 用比例而不是固定像素：窗口缩放时三栏等比伸缩，不会出现某一栏
@@ -117,9 +124,16 @@ pub fn lane_x(lane: usize) -> f32 {
 }
 
 /// 泳道栏应有的宽度（含 1 个泳道的内边距）。
+/// 参与计算的泳道数封顶 [`MAX_AUTO_LANES`]：历史上短暂并发的
+/// 极端泳道数不该永久撑宽整列，超出部分裁剪并以 `+N` 提示。
 pub fn lane_area_width(lane_count: usize) -> f32 {
-    let lanes = lane_count.max(1);
+    let lanes = lane_count.clamp(1, MAX_AUTO_LANES);
     (lane_x(lanes) + NODE_RADIUS).min(LANE_AREA_MAX_WIDTH)
+}
+
+/// 被裁剪、未完整展示的泳道数（0 表示全部可见）。
+pub fn hidden_lane_count(lane_count: usize) -> usize {
+    lane_count.saturating_sub(MAX_AUTO_LANES)
 }
 
 /// 按查询词过滤提交行。
@@ -1087,7 +1101,12 @@ impl Render for GitGraphView {
                 d.w(relative(self.list_ratio)).flex_shrink_0()
             })
             .when(!diff_shown, |d| d.flex_1())
-            .child(column_header(lane_w, diff_shown, &colors))
+            .child(column_header(
+                lane_w,
+                hidden_lane_count(lane_count),
+                diff_shown,
+                &colors,
+            ))
             .child(div().flex_1().min_h_0().child(list))
             .children(show_more.then(|| {
                 div()
@@ -1333,6 +1352,7 @@ fn ref_badge(label: &str, colors: &theme::FlintEditColors) -> impl IntoElement {
 /// 提交列表列头：与行共用泳道宽与定宽列常数，标签与数据对齐。
 fn column_header(
     lane_width: f32,
+    hidden_lanes: usize,
     diff_shown: bool,
     colors: &theme::FlintEditColors,
 ) -> impl IntoElement {
@@ -1363,7 +1383,24 @@ fn column_header(
         .px_1()
         .border_b_1()
         .border_color(colors.border_hairline)
-        .child(div().w(px(lane_width)).flex_shrink_0())
+        .child(
+            div()
+                .w(px(lane_width))
+                .flex_shrink_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .pr_1()
+                .when(hidden_lanes > 0, |d| {
+                    d.child(
+                        div()
+                            .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                            .text_color(colors.text_muted)
+                            .child(SharedString::from(format!("+{hidden_lanes}"))),
+                    )
+                }),
+        )
         .child(
             div()
                 .flex()
@@ -1428,7 +1465,7 @@ fn render_graph_row(
 
                 // 1. 直穿本行的其它泳道：整行高度的竖线。
                 for lane_idx in &passes {
-                    let mut builder = PathBuilder::stroke(px(1.8));
+                    let mut builder = PathBuilder::stroke(px(LANE_LINE_WIDTH));
                     let x = origin_x + px(lane_x(*lane_idx));
                     builder.move_to(point(x, top));
                     builder.line_to(point(x, bottom));
@@ -1446,7 +1483,7 @@ fn render_graph_row(
                     if edge.from_lane == edge.to_lane && edge.from_lane != lane {
                         continue;
                     }
-                    let mut builder = PathBuilder::stroke(px(1.8));
+                    let mut builder = PathBuilder::stroke(px(LANE_LINE_WIDTH));
                     let from_x = origin_x + px(lane_x(edge.from_lane));
                     let to_x = origin_x + px(lane_x(edge.to_lane));
                     builder.move_to(point(from_x, top));
@@ -1467,7 +1504,7 @@ fn render_graph_row(
 
                 // 3. 离开本行的边：节点中心 → 下边界。
                 for edge in &outgoing {
-                    let mut builder = PathBuilder::stroke(px(1.8));
+                    let mut builder = PathBuilder::stroke(px(LANE_LINE_WIDTH));
                     let from_x = origin_x + px(lane_x(edge.from_lane));
                     let to_x = origin_x + px(lane_x(edge.to_lane));
                     builder.move_to(point(from_x, mid_y));
@@ -1504,6 +1541,17 @@ fn render_graph_row(
                     ring.border_color = node_color;
                     window.paint_quad(ring);
                 }
+                // Halo：节点下垫一圈背景色，交叉连线不贴节点。
+                let halo_r = NODE_RADIUS + NODE_HALO_WIDTH;
+                let mut halo = fill(
+                    Bounds {
+                        origin: point(node_x - px(halo_r), mid_y - px(halo_r)),
+                        size: size(px(halo_r * 2.0), px(halo_r * 2.0)),
+                    },
+                    palette.editor_bg,
+                );
+                halo.corner_radii = Corners::all(px(halo_r));
+                window.paint_quad(halo);
                 let r = NODE_RADIUS;
                 let mut quad = fill(
                     Bounds {
@@ -1864,6 +1912,18 @@ mod tests {
         }
         // 上限：极多泳道时不应无限变宽挤掉提交标题。
         assert_eq!(lane_area_width(1000), LANE_AREA_MAX_WIDTH);
+    }
+
+    /// 超出自动列宽封顶的泳道计入隐藏数，列宽不再随之增长。
+    #[test]
+    fn hidden_lane_count_reports_overflow_beyond_cap() {
+        assert_eq!(hidden_lane_count(1), 0);
+        assert_eq!(hidden_lane_count(MAX_AUTO_LANES), 0);
+        assert_eq!(hidden_lane_count(MAX_AUTO_LANES + 5), 5);
+        assert_eq!(
+            lane_area_width(MAX_AUTO_LANES + 5),
+            lane_area_width(MAX_AUTO_LANES)
+        );
     }
 
     /// 空仓库时 `lane_area_width(0)` 不能返回 0 或负数，否则画布不可见。
