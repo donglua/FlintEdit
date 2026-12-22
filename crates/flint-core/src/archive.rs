@@ -1,4 +1,4 @@
-//! JAR / APK / ZIP 归档预览：中央目录解析与有界条目读取。
+//! JAR / APK / AAR / ZIP 归档预览：中央目录解析与有界条目读取。
 //!
 //! 只做只读预览，不解包落盘：
 //! - ZIP 中央目录（含 ZIP64 基本支持）手写解析，条目数、
@@ -10,8 +10,9 @@
 //!   提取动作上保持同一口径。
 //! - APK 摘要解析二进制 `AndroidManifest.xml`（AXML 字符串池 +
 //!   元素/属性块）与 `classes*.dex` 的类描述符；JAR 摘要解析
-//!   `META-INF/MANIFEST.MF`。解析失败时摘要字段留空，不阻断
-//!   条目列表展示。
+//!   `META-INF/MANIFEST.MF`；AAR 本身是 ZIP 结构，摘要取文本
+//!   `AndroidManifest.xml` 的包名与 `classes.jar` / `res/` /
+//!   `jni/` 概况。解析失败时摘要字段留空，不阻断条目列表展示。
 
 use std::fmt;
 use std::io::{Read, Seek, SeekFrom};
@@ -37,6 +38,7 @@ pub const MAX_LISTED_PERMISSIONS: usize = 200;
 pub enum ArchiveKind {
     Jar,
     Apk,
+    Aar,
     Zip,
 }
 
@@ -45,12 +47,13 @@ impl ArchiveKind {
         match self {
             ArchiveKind::Jar => "JAR",
             ArchiveKind::Apk => "APK",
+            ArchiveKind::Aar => "AAR",
             ArchiveKind::Zip => "ZIP",
         }
     }
 }
 
-/// 路径是否为可预览归档（jar/apk/zip，大小写不敏感）。
+/// 路径是否为可预览归档（jar/apk/aar/zip，大小写不敏感）。
 pub fn archive_kind_for_path(path: &str) -> Option<ArchiveKind> {
     let name = path.rsplit('/').next().unwrap_or(path);
     let (stem, ext) = name.rsplit_once('.')?;
@@ -60,6 +63,7 @@ pub fn archive_kind_for_path(path: &str) -> Option<ArchiveKind> {
     match ext.to_ascii_lowercase().as_str() {
         "jar" => Some(ArchiveKind::Jar),
         "apk" => Some(ArchiveKind::Apk),
+        "aar" => Some(ArchiveKind::Aar),
         "zip" => Some(ArchiveKind::Zip),
         _ => None,
     }
@@ -596,6 +600,99 @@ impl Archive {
             }
         }
         summary
+    }
+}
+
+// ---------------------------------------------------------------------------
+// AAR 摘要：文本清单 + classes.jar / res / jni 概况
+// ---------------------------------------------------------------------------
+
+/// AAR 摘要。AAR 是 ZIP 结构，条目预览与 ZIP 共用同一路径；
+/// 摘要只补充 Android 库特有的概况，不解开内嵌 `classes.jar`。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AarSummary {
+    /// 文本 `AndroidManifest.xml` 的 `package` 属性。
+    pub package: Option<String>,
+    /// 根目录 `classes.jar` 的未压缩大小；缺失为 `None`。
+    pub classes_jar_size: Option<u64>,
+    /// `res/` 下文件条目数（不含目录条目）。
+    pub resource_count: usize,
+    /// `jni/<abi>/*.so` 条目名。
+    pub native_libs: Vec<String>,
+    /// 是否带根目录 `R.txt`。
+    pub has_r_txt: bool,
+}
+
+/// 从 AAR 文本清单取 `<manifest ... package="...">`。
+/// 只在 manifest 开始标签内找属性，避免误取其它元素的同名属性；
+/// 值为空或含空白/尖括号时视为无效。
+pub fn parse_aar_manifest_package(text: &str) -> Option<String> {
+    let start = text.find("<manifest")?;
+    let tag = &text[start..];
+    let tag = &tag[..tag.find('>')?];
+    let mut rest = tag;
+    while let Some(pos) = rest.find("package") {
+        let after = &rest[pos + "package".len()..];
+        // 属性名前必须是空白，避免匹配到 data-package 之类。
+        let boundary_ok = pos == 0
+            || rest[..pos]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_whitespace());
+        if boundary_ok {
+            if let Some(value) = after.trim_start().strip_prefix('=') {
+                let value = value.trim_start();
+                let quote = value.chars().next()?;
+                if quote == '"' || quote == '\'' {
+                    let value = &value[quote.len_utf8()..];
+                    let end = value.find(quote)?;
+                    let package = value[..end].trim();
+                    if !package.is_empty()
+                        && !package
+                            .chars()
+                            .any(|c| c.is_whitespace() || c == '<' || c == '>')
+                    {
+                        return Some(package.to_string());
+                    }
+                    return None;
+                }
+            }
+        }
+        rest = after;
+    }
+    None
+}
+
+impl Archive {
+    /// AAR 摘要。清单缺失/不可读时包名为空，计数照常。
+    pub fn aar_summary<R: Read + Seek>(&self, reader: &mut R, file_len: u64) -> AarSummary {
+        let package = self.find("AndroidManifest.xml").and_then(|idx| {
+            let read = self
+                .read_entry(reader, file_len, idx, SUMMARY_ENTRY_BYTES)
+                .ok()?;
+            let text = decode_text_preview(&read.bytes)?;
+            parse_aar_manifest_package(&text)
+        });
+        AarSummary {
+            package,
+            classes_jar_size: self
+                .entries
+                .iter()
+                .find(|e| e.name == "classes.jar" && !e.is_dir)
+                .map(|e| e.size),
+            resource_count: self
+                .entries
+                .iter()
+                .filter(|e| e.name.starts_with("res/") && !e.is_dir)
+                .count(),
+            native_libs: self
+                .entries
+                .iter()
+                .filter(|e| e.name.starts_with("jni/") && e.name.ends_with(".so") && !e.is_dir)
+                .map(|e| e.name.clone())
+                .collect(),
+            has_r_txt: self.entries.iter().any(|e| e.name == "R.txt" && !e.is_dir),
+        }
     }
 }
 
@@ -1144,6 +1241,7 @@ mod tests {
     fn archive_path_kinds() {
         assert_eq!(archive_kind_for_path("a/b.jar"), Some(ArchiveKind::Jar));
         assert_eq!(archive_kind_for_path("app.APK"), Some(ArchiveKind::Apk));
+        assert_eq!(archive_kind_for_path("lib.AAR"), Some(ArchiveKind::Aar));
         assert_eq!(archive_kind_for_path("x.zip"), Some(ArchiveKind::Zip));
         assert_eq!(archive_kind_for_path("x.tar.gz"), None);
         assert_eq!(archive_kind_for_path(".jar"), None);
@@ -1308,6 +1406,35 @@ mod tests {
         assert!(summary
             .manifest_attrs
             .contains(&("Implementation-Title".to_string(), "Demo".to_string())));
+    }
+
+    #[test]
+    fn aar_summary_counts() {
+        let zip = build_zip(&[
+            (
+                "AndroidManifest.xml",
+                8,
+                b"<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.example.lib\"></manifest>",
+            ),
+            ("classes.jar", 0, b"PK\x03\x04fake"),
+            ("res/layout/main.xml", 0, b"<LinearLayout/>"),
+            ("res/values/strings.xml", 0, b"<resources/>"),
+            ("jni/arm64-v8a/libdemo.so", 0, b"\x7fELF"),
+            ("R.txt", 0, b"int string app_name 0x7f000001\n"),
+        ]);
+        let archive = parse_archive_bytes(&zip).unwrap();
+        let mut cursor = std::io::Cursor::new(&zip);
+        let summary = archive.aar_summary(&mut cursor, zip.len() as u64);
+        assert_eq!(summary.package.as_deref(), Some("com.example.lib"));
+        assert_eq!(summary.classes_jar_size, Some(8));
+        assert_eq!(summary.resource_count, 2);
+        assert_eq!(summary.native_libs, vec!["jni/arm64-v8a/libdemo.so"]);
+        assert!(summary.has_r_txt);
+        // 只认 manifest 标签内的 package，不误取其它元素。
+        assert_eq!(
+            parse_aar_manifest_package("<manifest><activity package=\"x.y\"/></manifest>"),
+            None
+        );
     }
 
     /// 构造最小 AXML：UTF-8 字符串池 + manifest/uses-sdk/

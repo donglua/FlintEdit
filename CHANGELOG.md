@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **AAR 归档预览**：`.aar` 按 ZIP 结构打开为归档 Tab，摘要显示
+  清单包名、`classes.jar` 大小、资源文件数与 `jni/` Native 库，
+  默认预览文本 `AndroidManifest.xml`。
+
 ## [0.5.0] - 2026-12-21
 
 ### Added

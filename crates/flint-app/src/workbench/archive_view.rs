@@ -1,4 +1,4 @@
-//! JAR / APK / ZIP 归档 Tab 视图：摘要卡、条目列表与文本预览。
+//! JAR / APK / AAR / ZIP 归档 Tab 视图：摘要卡、条目列表与文本预览。
 //!
 //! 解析与有界读取在 `flint_core::archive`；本模块只持有视图状态
 //! （选中条目、预览文本、滚动位置）并渲染。归档文件本身不常驻
@@ -12,8 +12,8 @@ use crate::ui_kit::components::card::{card_section_title, group_card};
 use crate::ui_kit::prelude::*;
 use crate::ui_kit::theme;
 use flint_core::archive::{
-    decode_text_preview, is_text_entry_name, parse_archive, ApkSummary, Archive, ArchiveKind,
-    JarSummary, TEXT_PREVIEW_BYTES,
+    decode_text_preview, is_text_entry_name, parse_archive, AarSummary, ApkSummary, Archive,
+    ArchiveKind, JarSummary, TEXT_PREVIEW_BYTES,
 };
 
 use super::image_view::format_byte_size;
@@ -43,6 +43,7 @@ pub struct ArchiveTabState {
     pub error: Option<String>,
     pub jar: Option<JarSummary>,
     pub apk: Option<ApkSummary>,
+    pub aar: Option<AarSummary>,
     pub selected: Option<usize>,
     pub preview: Option<EntryPreview>,
     pub entries_scroll: ScrollHandle,
@@ -63,6 +64,7 @@ impl ArchiveTabState {
             error: None,
             jar: None,
             apk: None,
+            aar: None,
             selected: None,
             preview: None,
             entries_scroll: ScrollHandle::new(),
@@ -72,18 +74,26 @@ impl ArchiveTabState {
             .map_err(|e| e.to_string())
             .and_then(|mut file| {
                 let archive = parse_archive(&mut file, byte_len).map_err(|e| e.to_string())?;
-                let (jar, apk) = match kind {
-                    ArchiveKind::Jar => (Some(archive.jar_summary(&mut file, byte_len)), None),
-                    ArchiveKind::Apk => (None, Some(archive.apk_summary(&mut file, byte_len))),
-                    ArchiveKind::Zip => (None, None),
+                let (jar, apk, aar) = match kind {
+                    ArchiveKind::Jar => {
+                        (Some(archive.jar_summary(&mut file, byte_len)), None, None)
+                    }
+                    ArchiveKind::Apk => {
+                        (None, Some(archive.apk_summary(&mut file, byte_len)), None)
+                    }
+                    ArchiveKind::Aar => {
+                        (None, None, Some(archive.aar_summary(&mut file, byte_len)))
+                    }
+                    ArchiveKind::Zip => (None, None, None),
                 };
-                Ok((archive, jar, apk))
+                Ok((archive, jar, apk, aar))
             });
         match parsed {
-            Ok((archive, jar, apk)) => {
+            Ok((archive, jar, apk, aar)) => {
                 state.archive = Some(archive);
                 state.jar = jar;
                 state.apk = apk;
+                state.aar = aar;
                 state.select_default_preview();
             }
             Err(message) => state.error = Some(message),
@@ -92,7 +102,8 @@ impl ArchiveTabState {
     }
 
     /// 默认预览：JAR 选 MANIFEST.MF；APK 展示 dex 类列表；
-    /// ZIP 选第一个文本条目。都没有则只展示摘要与列表。
+    /// AAR 选文本 AndroidManifest.xml；ZIP 选第一个文本条目。
+    /// 都没有则只展示摘要与列表。
     fn select_default_preview(&mut self) {
         let Some(archive) = &self.archive else { return };
         match self.kind {
@@ -127,12 +138,19 @@ impl ArchiveTabState {
                     }
                 }
             }
-            ArchiveKind::Zip => {
-                if let Some(idx) = archive
-                    .entries
-                    .iter()
-                    .position(|e| !e.is_dir && is_text_entry_name(&e.name))
-                {
+            ArchiveKind::Aar | ArchiveKind::Zip => {
+                let manifest = if self.kind == ArchiveKind::Aar {
+                    archive.find("AndroidManifest.xml")
+                } else {
+                    None
+                };
+                let idx = manifest.or_else(|| {
+                    archive
+                        .entries
+                        .iter()
+                        .position(|e| !e.is_dir && is_text_entry_name(&e.name))
+                });
+                if let Some(idx) = idx {
                     self.select_entry(idx);
                 }
             }
@@ -325,6 +343,31 @@ impl ArchiveTabState {
                     tr("Native libraries", "Native 库").to_string(),
                     apk.native_libs.join(", "),
                 ));
+            }
+        }
+        if let Some(aar) = &self.aar {
+            if let Some(package) = &aar.package {
+                rows.push((tr("Package", "包名").to_string(), package.clone()));
+            }
+            rows.push((
+                "classes.jar".to_string(),
+                match aar.classes_jar_size {
+                    Some(size) => format_byte_size(size),
+                    None => tr("missing", "缺失").to_string(),
+                },
+            ));
+            rows.push((
+                tr("Resources", "资源文件").to_string(),
+                aar.resource_count.to_string(),
+            ));
+            if !aar.native_libs.is_empty() {
+                rows.push((
+                    tr("Native libraries", "Native 库").to_string(),
+                    aar.native_libs.join(", "),
+                ));
+            }
+            if aar.has_r_txt {
+                rows.push(("R.txt".to_string(), tr("present", "有").to_string()));
             }
         }
         rows
@@ -582,6 +625,7 @@ mod tests {
             error: None,
             jar: None,
             apk: None,
+            aar: None,
             selected: None,
             preview: None,
             entries_scroll: ScrollHandle::new(),
@@ -634,5 +678,22 @@ mod tests {
         assert!(rows
             .iter()
             .any(|(k, v)| k == "DEX" && v.contains("5 classes")));
+    }
+    #[test]
+    fn aar_summary_rows() {
+        let mut state = state(ArchiveKind::Aar);
+        state.aar = Some(AarSummary {
+            package: Some("com.example.lib".into()),
+            classes_jar_size: Some(2048),
+            resource_count: 2,
+            native_libs: vec!["jni/arm64-v8a/libdemo.so".into()],
+            has_r_txt: true,
+        });
+        assert!(state.header_label().starts_with("AAR archive"));
+        let rows = state.summary_rows();
+        assert!(rows.contains(&("Package".to_string(), "com.example.lib".to_string())));
+        assert!(rows.contains(&("classes.jar".to_string(), "2.0 KiB".to_string())));
+        assert!(rows.contains(&("Resources".to_string(), "2".to_string())));
+        assert!(rows.contains(&("R.txt".to_string(), "present".to_string())));
     }
 }

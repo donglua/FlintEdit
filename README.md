@@ -82,7 +82,7 @@ xattr -cr /Applications/FlintEdit.app
   TypeScript/TSX, Python, Java, Kotlin, Swift, Go, C/C++, ArkTS/ETS,
   Markdown, and more, with sensible fallbacks), multi-cursor and column
   selection, Markdown source/split/preview, image and archive
-  (`.jar`/`.apk`/`.zip`) tabs, atomic saves that preserve permissions.
+  (`.jar`/`.apk`/`.aar`/`.zip`) tabs, atomic saves that preserve permissions.
 - **Git** — stage/unstage, amend, commit & push with a pre-commit check
   line, stash, branch actions (checkout, rebase, merge, rename), Git Log
   with graph and commit detail, blame annotate gutter, side-by-side and
