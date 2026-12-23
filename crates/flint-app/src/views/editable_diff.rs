@@ -3585,9 +3585,11 @@ diff --git a/a.rs b/a.rs
     #[test]
     fn toggle_at_row_clamps_stale_anchor_row() {
         let (rows, _) = rows_from(SAMPLE);
-        let mut sel = DiffSelection::default();
-        sel.anchor = Some((1, Side::Left));
-        sel.anchor_row = Some(rows.len() + 100);
+        let mut sel = DiffSelection {
+            anchor: Some((1, Side::Left)),
+            anchor_row: Some(rows.len() + 100),
+            ..Default::default()
+        };
         let first = rows
             .iter()
             .position(|r| r.is_selectable())
