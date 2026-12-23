@@ -124,10 +124,15 @@ impl MdSelection {
     }
 
     /// 当前选区（投影字节区间，已排序）；无选区或空选区为 `None`。
+    /// 偏移先钳到投影长度并吸附字符边界，陈旧偏移不外泄。
     fn range(&self) -> Option<Range<usize>> {
         let inner = self.inner.borrow();
         match (inner.anchor, inner.head) {
-            (Some(a), Some(h)) if a != h => Some(a.min(h)..a.max(h)),
+            (Some(a), Some(h)) if a != h => {
+                let a = clamp_text_offset(&inner.plain, a);
+                let h = clamp_text_offset(&inner.plain, h);
+                (a != h).then(|| a.min(h)..a.max(h))
+            }
             _ => None,
         }
     }
@@ -150,6 +155,16 @@ impl MdSelection {
         inner.head = None;
         inner.dragging = false;
     }
+}
+
+/// 把字节偏移钳到文本内并吸附到字符边界（向下取整）。
+/// 拖拽命中偏移来自布局系统，可能越界或落在多字节字符中间。
+fn clamp_text_offset(text: &str, offset: usize) -> usize {
+    let mut offset = offset.min(text.len());
+    while offset > 0 && !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    offset
 }
 
 /// 按字符边界夹取切片：区间越界或落在多字节字符中间时收拢到
@@ -1168,8 +1183,8 @@ fn selectable_text(
     let start = ctx.selection.register(text);
     let highlights = match ctx.selection.range() {
         Some(range) => {
-            let local_start = range.start.saturating_sub(start).min(text.len());
-            let local_end = range.end.saturating_sub(start).min(text.len());
+            let local_start = clamp_text_offset(text, range.start.saturating_sub(start));
+            let local_end = clamp_text_offset(text, range.end.saturating_sub(start));
             if local_end > local_start {
                 apply_selection_highlight(
                     highlights,
@@ -1198,10 +1213,12 @@ fn selectable_text(
     let down_notify = notify.clone();
     let text_owned = text.to_string();
     let move_layout = layout.clone();
+    let move_text = text.to_string();
     let move_selection = selection.clone();
     let move_notify = notify.clone();
     let up_selection = selection.clone();
     let link_handler = ctx.on_link.cloned();
+    let click_text = text.to_string();
     let click_selection = selection.clone();
     div()
         .id(ElementId::Name(SharedString::from(format!(
@@ -1212,7 +1229,7 @@ fn selectable_text(
         .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
             down_selection.focus.focus(window, cx);
             let index = match down_layout.index_for_position(ev.position) {
-                Ok(index) | Err(index) => index.min(text_owned.len()),
+                Ok(index) | Err(index) => clamp_text_offset(&text_owned, index),
             };
             let mut inner = down_selection.inner.borrow_mut();
             match ev.click_count {
@@ -1245,7 +1262,7 @@ fn selectable_text(
                 return;
             }
             let index = match move_layout.index_for_position(ev.position) {
-                Ok(index) | Err(index) => index,
+                Ok(index) | Err(index) => clamp_text_offset(&move_text, index),
             };
             let mut inner = move_selection.inner.borrow_mut();
             if !inner.dragging {
@@ -1271,7 +1288,7 @@ fn selectable_text(
                 return;
             };
             let index = match layout.index_for_position(ev.position()) {
-                Ok(index) | Err(index) => index,
+                Ok(index) | Err(index) => clamp_text_offset(&click_text, index),
             };
             if let Some((_, url)) = links
                 .iter()
@@ -1287,6 +1304,16 @@ fn selectable_text(
 mod tests {
     use super::*;
     use flint_core::markdown::parse_inline;
+
+    #[test]
+    fn clamp_text_offset_clamps_and_snaps_to_boundary() {
+        let text = "中文😀x";
+        assert_eq!(clamp_text_offset(text, 999), text.len());
+        assert_eq!(clamp_text_offset(text, 4), 3);
+        assert_eq!(clamp_text_offset(text, 8), 6);
+        assert_eq!(clamp_text_offset(text, 0), 0);
+        assert_eq!(clamp_text_offset("", 9), 0);
+    }
 
     #[test]
     fn mode_cycle_and_labels() {

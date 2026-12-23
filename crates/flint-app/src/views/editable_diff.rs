@@ -202,6 +202,10 @@ impl DiffSelection {
 
         if shift {
             if let (Some(anchor_idx), Some((_, anchor_side))) = (self.anchor_row, self.anchor) {
+                // 锚点可能来自刷新前的更长行列表：先钳到当前末行，
+                // 否则 `rows[lo..=hi]` 切片越界直接 panic。
+                let anchor_idx = anchor_idx.min(rows.len() - 1);
+                self.anchor_row = Some(anchor_idx);
                 let lo = anchor_idx.min(row_idx);
                 let hi = anchor_idx.max(row_idx);
                 for r in &rows[lo..=hi] {
@@ -1172,6 +1176,7 @@ impl EditableDiff {
         });
         editor.update(cx, |state, cx| {
             state.set_value(text, window, cx);
+            state.set_selected_range(0..0, cx);
         });
         // 内容变化 → 标记脏 + 重置 200ms 防抖。
         // 这里刻意**不**在回调里直接发 `RecomputeLiveDiff`：
@@ -3573,6 +3578,22 @@ diff --git a/a.rs b/a.rs
         sel.toggle_at_row(&rows, deleted, Side::Left, true);
         assert_eq!(sel.old_lines, HashSet::from([1usize, 2]));
         assert_eq!(sel.new_lines, HashSet::from([1usize]));
+    }
+
+    /// 回归：锚点行下标来自刷新前的更长列表时，Shift 区间选择
+    /// 必须钳制而不是切片越界 panic。
+    #[test]
+    fn toggle_at_row_clamps_stale_anchor_row() {
+        let (rows, _) = rows_from(SAMPLE);
+        let mut sel = DiffSelection::default();
+        sel.anchor = Some((1, Side::Left));
+        sel.anchor_row = Some(rows.len() + 100);
+        let first = rows
+            .iter()
+            .position(|r| r.is_selectable())
+            .expect("样本应有可勾选行");
+        sel.toggle_at_row(&rows, first, Side::Left, true);
+        assert_eq!(sel.anchor_row, Some(rows.len() - 1));
     }
 
     // ---- 右侧原地编辑 ----

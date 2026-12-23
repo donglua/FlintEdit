@@ -79,6 +79,9 @@ pub struct StashPanel {
     message_input: Option<Entity<InputState>>,
     /// 列表滚动句柄。
     pub scroll_handle: UniformListScrollHandle,
+    /// 上次渲染见到的列表指纹（下标 + 引用 + 消息 + 时间戳）。
+    /// 列表刷新后下标会整体漂移，靠它识别「列表变了」。
+    last_list_signature: Vec<(usize, String, String, i64)>,
 }
 
 impl StashPanel {
@@ -96,6 +99,7 @@ impl StashPanel {
             creating: false,
             message_input: None,
             scroll_handle: UniformListScrollHandle::new(),
+            last_list_signature: Vec::new(),
         }
     }
 
@@ -131,6 +135,21 @@ impl StashPanel {
     /// 取消删除。
     pub fn cancel_drop(&mut self) {
         self.pending_drop = None;
+    }
+
+    /// 列表刷新同步：指纹与上次不同说明下标已漂移（外部
+    /// push/pop/drop 或本面板操作后刷新），待删确认与预览
+    /// 下标都可能指向另一条，必须清掉而不是继续用。
+    pub fn sync_with_list(&mut self, stashes: &[StashEntry]) {
+        let signature: Vec<(usize, String, String, i64)> = stashes
+            .iter()
+            .map(|s| (s.index, s.reference.clone(), s.message.clone(), s.timestamp))
+            .collect();
+        if signature != self.last_list_signature {
+            self.last_list_signature = signature;
+            self.pending_drop = None;
+            self.preview_index = None;
+        }
     }
 
     /// 生成删除确认文案（需要列表里的目标条目）。
@@ -198,6 +217,7 @@ impl Render for StashPanel {
             .as_ref()
             .map(|store| store.read(cx).stashes.clone())
             .unwrap_or_default();
+        self.sync_with_list(&stashes);
 
         // 面板头（40px 原语，与 TabBar 齐平）：标题带计数，右侧刷新 / 新建操作。
         // Dock 分组条已消掉，面板标题由这里承担。
@@ -558,6 +578,26 @@ mod tests {
             "(no message)"
         );
         assert_eq!(panel.message_of(&entry(0, "stash@{0}", "real")), "real");
+    }
+
+    /// 列表刷新（下标漂移）后待删确认与预览必须清掉，
+    /// 否则确认删除会删到漂移后的另一条。
+    #[test]
+    fn list_refresh_clears_pending_drop_and_preview() {
+        let mut panel = StashPanel::new();
+        let before = vec![entry(0, "stash@{0}", "a"), entry(1, "stash@{1}", "b")];
+        panel.sync_with_list(&before);
+        panel.request_drop(1);
+        panel.preview_index = Some(1);
+        // 同列表再同步不清状态。
+        panel.sync_with_list(&before);
+        assert_eq!(panel.pending_drop, Some(1));
+        assert_eq!(panel.preview_index, Some(1));
+        // 外部 pop 后列表变化：状态清空。
+        let after = vec![entry(0, "stash@{0}", "b")];
+        panel.sync_with_list(&after);
+        assert_eq!(panel.pending_drop, None);
+        assert_eq!(panel.preview_index, None);
     }
 
     /// 「包含未跟踪文件」默认开启 —— 用户直觉是「stash 应该把工作区清空」。

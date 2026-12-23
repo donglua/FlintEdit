@@ -353,6 +353,9 @@ impl GitGraphView {
 
     /// 载入一页历史。
     pub fn load_page(&mut self, page: HistoryPage, cx: &mut Context<Self>) {
+        // 新一页历史到达即作废待确认的 hard reset：目标提交
+        // 可能已不在新历史里，确认条不能跨刷新存活。
+        self.pending_hard_reset = None;
         self.page = page;
         self.rows = filter_graph_rows(&self.page.rows, &self.query);
         self.loading = false;

@@ -796,18 +796,43 @@ pub enum ColumnUnit {
     Utf16(usize),
 }
 
+/// 把 UTF-16 列钳到行内，并吸附到代理对边界：落在 emoji 等
+/// 代理对中间时退回该字符起点，避免把非法列交给编辑器。
+pub fn snap_utf16_column(line: &str, utf16_col: usize) -> usize {
+    let mut units = 0usize;
+    for ch in line.chars() {
+        let width = ch.len_utf16();
+        if utf16_col < units + width {
+            return units;
+        }
+        units += width;
+    }
+    units
+}
+
 /// 把不同来源的列偏移统一转换为 GPUI `Position.character` 所需的 UTF-16 码元偏移。
+/// 行号越界时按末行计算，列越界或落在代理对中间时钳制吸附，绝不原样透传。
 pub fn resolve_utf16_column(text: &str, line_zero_based: usize, col: ColumnUnit) -> u32 {
-    let line_text = text.lines().nth(line_zero_based);
+    let line = clamp_cursor_position(text, line_zero_based as u32, 0).line as usize;
+    let line_text = text.split('\n').nth(line).unwrap_or("");
+    let line_text = line_text.strip_suffix('\r').unwrap_or(line_text);
     match col {
-        ColumnUnit::Utf8Byte(byte_col) => match line_text {
-            Some(line) => byte_col_to_utf16(line, byte_col) as u32,
-            None => byte_col as u32,
-        },
-        ColumnUnit::Utf16(u16_col) => match line_text {
-            Some(line) => u16_col.min(line.encode_utf16().count()) as u32,
-            None => u16_col as u32,
-        },
+        ColumnUnit::Utf8Byte(byte_col) => byte_col_to_utf16(line_text, byte_col) as u32,
+        ColumnUnit::Utf16(u16_col) => snap_utf16_column(line_text, u16_col) as u32,
+    }
+}
+
+/// 把光标位置钳到文本范围内：行钳到末行，UTF-16 列钳到行尾并
+/// 吸附代理对边界。快照恢复、外部跳转、重载恢复三处共用，
+/// 避免陈旧行列在 `panic = "abort"` 下直接带崩进程。
+pub fn clamp_cursor_position(text: &str, line: u32, character: u32) -> Position {
+    let last_line = text.matches('\n').count() as u32;
+    let line = line.min(last_line);
+    let line_text = text.split('\n').nth(line as usize).unwrap_or("");
+    let line_text = line_text.strip_suffix('\r').unwrap_or(line_text);
+    Position {
+        line,
+        character: snap_utf16_column(line_text, character as usize) as u32,
     }
 }
 
@@ -1967,6 +1992,7 @@ impl TabHost {
 
         editor.update(cx, |state, cx| {
             state.set_value(initial_text, window, cx);
+            state.set_selected_range(0..0, cx);
         });
         self.install_definition_provider(&editor, path, cx);
 
@@ -2163,8 +2189,9 @@ impl TabHost {
         let line = line_number.saturating_sub(1) as u32;
         let text = editor.read(cx).value();
         let character = resolve_utf16_column(&text, line as usize, col);
+        let position = clamp_cursor_position(&text, line, character);
         editor.update(cx, |state, cx| {
-            state.set_cursor_position(Position { line, character }, window, cx);
+            state.set_cursor_position(position, window, cx);
         });
         cx.notify();
     }
@@ -2411,12 +2438,19 @@ impl TabHost {
             state = state.folding(policy.folding);
             state
         });
+        let text_for_cursor = initial_text.clone();
         editor.update(cx, |state, cx| {
             state.set_value(initial_text, window, cx);
+            state.set_selected_range(0..0, cx);
             // 恢复光标（快照是 1-based；`Position` 是 0-based）。
+            // 快照可能来自更长旧版本：行列先钳制再交给编辑器。
             let line = meta.snapshot.cursor_line.saturating_sub(1) as u32;
             let character = meta.snapshot.cursor_col.saturating_sub(1) as u32;
-            state.set_cursor_position(Position { line, character }, window, cx);
+            state.set_cursor_position(
+                clamp_cursor_position(&text_for_cursor, line, character),
+                window,
+                cx,
+            );
             if meta.snapshot.scroll_top > 0.0 {
                 state.set_scroll_y_f64(f64::from(meta.snapshot.scroll_top), cx);
             }
@@ -2806,13 +2840,10 @@ impl TabHost {
                     let cursor = editor.read(cx).cursor_position();
                     editor.update(cx, |state, cx| {
                         state.set_value(text.clone(), window, cx);
-                        // 光标尽量留在原处，行数变少时钳到末行。
-                        let last_line = text.lines().count().saturating_sub(1) as u32;
+                        state.set_selected_range(0..0, cx);
+                        // 光标尽量留在原处，行列都钳到新文本范围。
                         state.set_cursor_position(
-                            Position {
-                                line: cursor.line.min(last_line),
-                                character: cursor.character,
-                            },
+                            clamp_cursor_position(&text, cursor.line, cursor.character),
                             window,
                             cx,
                         );
@@ -3140,6 +3171,7 @@ impl TabHost {
         let text = decoded.text.clone();
         editor.update(cx, |state, cx| {
             state.set_value(text.clone(), window, cx);
+            state.set_selected_range(0..0, cx);
         });
         tab.mark_saved(&text);
         tab.encoding = decoded.encoding.label();
@@ -3292,6 +3324,7 @@ impl TabHost {
         let editor = cx.new(|cx| EditorState::new(window, cx));
         editor.update(cx, |state, cx| {
             state.set_value(content.clone(), window, cx);
+            state.set_selected_range(0..0, cx);
         });
         self.install_definition_provider(&editor, &path, cx);
 
@@ -5914,6 +5947,25 @@ mod tests {
         assert_eq!(resolve_utf16_column(text, 0, ColumnUnit::Utf8Byte(12)), 8);
         // SymbolLocation::col_utf16 is already 8: must remain 8, NOT be converted again.
         assert_eq!(resolve_utf16_column(text, 0, ColumnUnit::Utf16(8)), 8);
+    }
+
+    #[test]
+    fn clamp_cursor_position_clamps_line_column_and_surrogate() {
+        let text = "ab\n中文😀x";
+        // 行越界钳末行，列越界钳行尾（中文 2 + emoji 2 + x 1 = 5）。
+        let pos = clamp_cursor_position(text, 99, 99);
+        assert_eq!((pos.line, pos.character), (1, 5));
+        // 列落在 emoji 代理对中间（中文后第 3 个码元）吸附到字符起点 2。
+        let pos = clamp_cursor_position(text, 1, 3);
+        assert_eq!((pos.line, pos.character), (1, 2));
+        // 空文本与尾随换行不越界。
+        let pos = clamp_cursor_position("", 5, 5);
+        assert_eq!((pos.line, pos.character), (0, 0));
+        let pos = clamp_cursor_position("a\n", 1, 9);
+        assert_eq!((pos.line, pos.character), (1, 0));
+        // resolve 同样钳制：行越界按末行、代理对中间吸附。
+        assert_eq!(resolve_utf16_column(text, 99, ColumnUnit::Utf16(3)), 2);
+        assert_eq!(resolve_utf16_column(text, 99, ColumnUnit::Utf16(999)), 5);
     }
 
     #[test]

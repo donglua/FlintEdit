@@ -165,7 +165,52 @@ impl AppRuntime {
     }
 }
 
+/// 安装 panic 落盘钩子：`panic = "abort"` 下进程直接退出，
+/// 系统崩溃报告没有 Rust 侧信息。钩子把消息、位置、线程与
+/// backtrace 追加到 `app_data_dir()/panic.log` 再走默认钩子，
+/// 下次崩溃能定位到具体 panic 点。钩子自身绝不 panic。
+fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "Box<dyn Any>".to_string()
+        };
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "<unknown>".to_string());
+        let thread = std::thread::current();
+        let thread_name = thread.name().unwrap_or("<unnamed>").to_string();
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let entry = format!(
+            "[{secs}] thread={thread_name} location={location} payload={payload}\n{}\n",
+            std::backtrace::Backtrace::force_capture()
+        );
+        let dir = app_data_dir();
+        if std::fs::create_dir_all(&dir).is_ok() {
+            use std::io::Write;
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("panic.log"))
+            {
+                let _ = file.write_all(entry.as_bytes());
+                let _ = file.flush();
+            }
+        }
+        previous(info);
+    }));
+}
+
 fn main() {
+    install_panic_hook();
     // 启动计时器必须是第一条语句：后面每个 `mark` 都是相对这里的偏移。
     // 未设 `FLINT_STARTUP_TRACE` 时全部 `mark` 都是空操作（见 startup_trace）。
     startup_trace::init();

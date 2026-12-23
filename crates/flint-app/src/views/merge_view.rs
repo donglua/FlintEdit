@@ -178,6 +178,7 @@ impl MergeView {
         });
         input.update(cx, |state, cx| {
             state.set_value(initial, window, cx);
+            state.set_selected_range(0..0, cx);
         });
         self.editing_region = Some(region_index);
         self.edit_input = Some(input);
