@@ -372,3 +372,15 @@ VT 模拟，damage 跟踪支撑增量渲染，避免分叉维护。备选 `porta
    生成可用草稿，断网与错 key 场景提示正确。已落地。
 3. **收尾** ✅：包体积与内存门禁复测、审计文档与 CHANGELOG
    同步，纳入 v0.2.0 发布。
+
+## Git 工作台：动作可撤销（规划）
+
+- **Git 动作可撤销（journal）**：reset / merge / rebase /
+  cherry-pick / revert / pull / stash 动作前后记录引用移动
+  与 HEAD 状态到 `.git/flintedit/journal.jsonl`，快照 commit
+  以 `refs/flintedit/undo/<id>` 保活被切掉的提交；undo/redo
+  先全量校验（引用、HEAD、stash 未被外部改动）再以
+  `update-ref` 事务恢复，校验不过带理由拒绝、什么都不动。
+  记不全的动作明确标记不可撤及原因。一期只做引用层 +
+  stash 列表恢复；工作区文件字节快照（连未提交改动一起
+  精确恢复）为二期，带单文件与总量上限。
