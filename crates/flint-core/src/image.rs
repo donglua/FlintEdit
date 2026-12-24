@@ -6,7 +6,8 @@
 //! 文件头损坏时解码层会给出自己的失败占位。
 
 /// 支持以图片方式打开的扩展名（小写，不含点）。
-pub const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
+pub const IMAGE_EXTENSIONS: [&str; 8] =
+    ["png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "heif"];
 
 /// 路径是否为图片文件（按扩展名判定，大小写不敏感）。
 pub fn is_image_path(path: &str) -> bool {
@@ -27,6 +28,7 @@ pub enum ImageFormat {
     Gif,
     WebP,
     Svg,
+    Heif,
 }
 
 impl ImageFormat {
@@ -37,6 +39,7 @@ impl ImageFormat {
             ImageFormat::Gif => "GIF",
             ImageFormat::WebP => "WebP",
             ImageFormat::Svg => "SVG",
+            ImageFormat::Heif => "HEIF",
         }
     }
 }
@@ -101,10 +104,183 @@ pub fn probe_image(bytes: &[u8]) -> Option<ImageInfo> {
             height,
         });
     }
+    if let Some(info) = probe_heif(bytes) {
+        return Some(info);
+    }
     if let Some(info) = probe_svg(bytes) {
         return Some(info);
     }
     None
+}
+
+/// ISOBMFF Box 视图。
+struct IsoBox<'a> {
+    kind: [u8; 4],
+    body: &'a [u8],
+    end: usize,
+}
+
+/// 安全解析单个 ISOBMFF Box（支持 `size == 0` 直至末尾与 `size == 1` 64 位扩展长度）。
+/// 任何截断、长度非法或溢出都返回 `None`，绝不 panic。
+fn read_iso_box(bytes: &[u8], start: usize) -> Option<IsoBox<'_>> {
+    let size_slice = bytes.get(start..start.checked_add(4)?)?;
+    let size32 = u32::from_be_bytes(size_slice.try_into().ok()?);
+    let kind_start = start.checked_add(4)?;
+    let kind_end = kind_start.checked_add(4)?;
+    let kind: [u8; 4] = bytes.get(kind_start..kind_end)?.try_into().ok()?;
+
+    let (header_len, box_size) = if size32 == 0 {
+        (8usize, bytes.len().checked_sub(start)?)
+    } else if size32 == 1 {
+        let ext_start = start.checked_add(8)?;
+        let ext_end = ext_start.checked_add(8)?;
+        let size64 = u64::from_be_bytes(bytes.get(ext_start..ext_end)?.try_into().ok()?);
+        let size = usize::try_from(size64).ok()?;
+        if size < 16 {
+            return None;
+        }
+        (16usize, size)
+    } else {
+        let size = size32 as usize;
+        if size < 8 {
+            return None;
+        }
+        (8usize, size)
+    };
+
+    let body_start = start.checked_add(header_len)?;
+    let end = start.checked_add(box_size)?;
+    if end > bytes.len() || body_start > end {
+        return None;
+    }
+    Some(IsoBox {
+        kind,
+        body: &bytes[body_start..end],
+        end,
+    })
+}
+
+/// 识别 ISOBMFF 中的 HEIF/HEIC 文件并提取 `meta -> iprp -> ipco -> ispe` 像素尺寸。
+///
+/// 会显式排除 `avif` / `avis` 品牌（即使其 `compatible_brands` 含 `mif1`），
+/// 避免把 AVIF 误判为 HEIF。
+fn probe_heif(bytes: &[u8]) -> Option<ImageInfo> {
+    const HEIF_BRANDS: [&[u8; 4]; 8] = [
+        b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1", b"heis", b"heim",
+    ];
+    const AVIF_BRANDS: [&[u8; 4]; 2] = [b"avif", b"avis"];
+
+    let ftyp = read_iso_box(bytes, 0)?;
+    if &ftyp.kind != b"ftyp" || ftyp.body.len() < 8 {
+        return None;
+    }
+    let major: &[u8; 4] = ftyp.body.get(0..4)?.try_into().ok()?;
+    let compat = ftyp.body.get(8..).unwrap_or(&[]);
+
+    let compat_brands = compat.as_chunks::<4>().0;
+    let is_avif = AVIF_BRANDS.contains(&major)
+        || compat_brands
+            .iter()
+            .any(|b| AVIF_BRANDS.iter().any(|a| a.as_slice() == b.as_slice()));
+    if is_avif {
+        return None;
+    }
+
+    let is_heif = HEIF_BRANDS.contains(&major)
+        || compat_brands
+            .iter()
+            .any(|b| HEIF_BRANDS.iter().any(|h| h.as_slice() == b.as_slice()));
+    if !is_heif {
+        return None;
+    }
+
+    let (width, height) = heif_dimensions(bytes, ftyp.end);
+    Some(ImageInfo {
+        format: ImageFormat::Heif,
+        width,
+        height,
+    })
+}
+
+/// 沿顶层 `meta`（FullBox）-> `iprp` -> `ipco` -> `ispe`（FullBox）读取尺寸。
+/// 若存在多个 `ispe`（例如缩略图与主图并存），取面积最大的一项。
+fn heif_dimensions(bytes: &[u8], mut offset: usize) -> (Option<u32>, Option<u32>) {
+    while offset < bytes.len() {
+        let Some(top) = read_iso_box(bytes, offset) else {
+            break;
+        };
+        if &top.kind == b"meta" {
+            // `meta` 是 FullBox：跳过 version(1) + flags(3)。
+            if let Some(meta_children) = top.body.get(4..) {
+                if let Some((w, h)) = find_ispe_in_meta(meta_children) {
+                    return (Some(w), Some(h));
+                }
+            }
+        }
+        if top.end <= offset {
+            break;
+        }
+        offset = top.end;
+    }
+    (None, None)
+}
+
+fn find_ispe_in_meta(meta_children: &[u8]) -> Option<(u32, u32)> {
+    let mut offset = 0usize;
+    while offset < meta_children.len() {
+        let b = read_iso_box(meta_children, offset)?;
+        if &b.kind == b"iprp" {
+            if let Some(dims) = find_ispe_in_iprp(b.body) {
+                return Some(dims);
+            }
+        }
+        if b.end <= offset {
+            break;
+        }
+        offset = b.end;
+    }
+    None
+}
+
+fn find_ispe_in_iprp(iprp_body: &[u8]) -> Option<(u32, u32)> {
+    let mut offset = 0usize;
+    while offset < iprp_body.len() {
+        let b = read_iso_box(iprp_body, offset)?;
+        if &b.kind == b"ipco" {
+            if let Some(dims) = find_best_ispe_in_ipco(b.body) {
+                return Some(dims);
+            }
+        }
+        if b.end <= offset {
+            break;
+        }
+        offset = b.end;
+    }
+    None
+}
+
+fn find_best_ispe_in_ipco(ipco_body: &[u8]) -> Option<(u32, u32)> {
+    let mut best: Option<(u32, u32)> = None;
+    let mut best_area = 0u64;
+    let mut offset = 0usize;
+    while offset < ipco_body.len() {
+        let b = read_iso_box(ipco_body, offset)?;
+        if &b.kind == b"ispe" && b.body.len() >= 12 {
+            // `ispe` 是 FullBox：version(1) + flags(3) + width(4 BE) + height(4 BE)。
+            let w = u32::from_be_bytes(b.body.get(4..8)?.try_into().ok()?);
+            let h = u32::from_be_bytes(b.body.get(8..12)?.try_into().ok()?);
+            let area = (w as u64).checked_mul(h as u64)?;
+            if w > 0 && h > 0 && area > best_area {
+                best = Some((w, h));
+                best_area = area;
+            }
+        }
+        if b.end <= offset {
+            break;
+        }
+        offset = b.end;
+    }
+    best
 }
 
 /// 扫描 JPEG 段找帧头（SOF0/1/2 等）：段结构为 0xFF + 标记 +
@@ -276,6 +452,8 @@ mod tests {
         assert!(is_image_path("a/b/icon.SVG"));
         assert!(is_image_path("anim.gif"));
         assert!(is_image_path("x.webp"));
+        assert!(is_image_path("photo.heic"));
+        assert!(is_image_path("IMG_0001.HEIF"));
         assert!(!is_image_path("src/main.rs"));
         assert!(!is_image_path("archive.png.bak"));
         assert!(!is_image_path(".png"));
@@ -343,6 +521,106 @@ mod tests {
         assert_eq!((info.width, info.height), (Some(24), Some(24)));
 
         let info = probe_image(br#"<svg width="100%" height="100%"></svg>"#).expect("svg pct");
+        assert_eq!((info.width, info.height), (None, None));
+    }
+
+    fn iso_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let len = (8 + body.len()) as u32;
+        let mut out = Vec::with_capacity(8 + body.len());
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn iso_full_box(kind: &[u8; 4], version: u8, flags: [u8; 3], payload: &[u8]) -> Vec<u8> {
+        let mut body = Vec::with_capacity(4 + payload.len());
+        body.push(version);
+        body.extend_from_slice(&flags);
+        body.extend_from_slice(payload);
+        iso_box(kind, &body)
+    }
+
+    fn synthetic_ftyp(major: &[u8; 4], compat: &[&[u8; 4]]) -> Vec<u8> {
+        let mut body = Vec::with_capacity(8 + compat.len() * 4);
+        body.extend_from_slice(major);
+        body.extend_from_slice(&0u32.to_be_bytes()); // minor_version
+        for brand in compat {
+            body.extend_from_slice(*brand);
+        }
+        iso_box(b"ftyp", &body)
+    }
+
+    #[test]
+    fn probe_heic_dimensions_from_ispe() {
+        let mut ispe_thumb = Vec::new();
+        ispe_thumb.extend_from_slice(&320u32.to_be_bytes());
+        ispe_thumb.extend_from_slice(&240u32.to_be_bytes());
+        let mut ispe_main = Vec::new();
+        ispe_main.extend_from_slice(&4032u32.to_be_bytes());
+        ispe_main.extend_from_slice(&3024u32.to_be_bytes());
+
+        let mut ipco_body = Vec::new();
+        ipco_body.extend_from_slice(&iso_full_box(b"ispe", 0, [0; 3], &ispe_thumb));
+        ipco_body.extend_from_slice(&iso_full_box(b"ispe", 0, [0; 3], &ispe_main));
+        let iprp = iso_box(b"iprp", &iso_box(b"ipco", &ipco_body));
+        let meta = iso_full_box(b"meta", 0, [0; 3], &iprp);
+
+        let mut bytes = synthetic_ftyp(b"heic", &[b"mif1", b"heic"]);
+        bytes.extend_from_slice(&meta);
+
+        let info = probe_image(&bytes).expect("heic");
+        assert_eq!(info.format, ImageFormat::Heif);
+        assert_eq!((info.width, info.height), (Some(4032), Some(3024)));
+    }
+
+    #[test]
+    fn probe_heif_extended_size_box() {
+        let mut ispe_payload = Vec::new();
+        ispe_payload.extend_from_slice(&1920u32.to_be_bytes());
+        ispe_payload.extend_from_slice(&1080u32.to_be_bytes());
+        let iprp = iso_box(
+            b"iprp",
+            &iso_box(b"ipco", &iso_full_box(b"ispe", 0, [0; 3], &ispe_payload)),
+        );
+        let meta_body = [vec![0u8; 4], iprp].concat();
+        let ext_len = (16 + meta_body.len()) as u64;
+
+        let mut bytes = synthetic_ftyp(b"mif1", &[b"msf1"]);
+        bytes.extend_from_slice(&1u32.to_be_bytes());
+        bytes.extend_from_slice(b"meta");
+        bytes.extend_from_slice(&ext_len.to_be_bytes());
+        bytes.extend_from_slice(&meta_body);
+
+        let info = probe_image(&bytes).expect("heif ext");
+        assert_eq!(info.format, ImageFormat::Heif);
+        assert_eq!((info.width, info.height), (Some(1920), Some(1080)));
+    }
+
+    #[test]
+    fn probe_rejects_avif_even_with_mif1() {
+        let avif = synthetic_ftyp(b"avif", &[b"mif1", b"miaf"]);
+        assert!(probe_image(&avif).is_none());
+        let avis = synthetic_ftyp(b"mif1", &[b"avis"]);
+        assert!(probe_image(&avis).is_none());
+    }
+
+    #[test]
+    fn probe_heif_missing_ispe_and_malformed_boxes() {
+        // 仅 ftyp 无 meta/ispe：仍识别为 HEIF，但尺寸为 None。
+        let only_ftyp = synthetic_ftyp(b"heix", &[]);
+        let info = probe_image(&only_ftyp).expect("heif no ispe");
+        assert_eq!(info.format, ImageFormat::Heif);
+        assert_eq!((info.width, info.height), (None, None));
+
+        // 截断与非法长度 box（size < 8、size=1 截断、超大长度）：绝不 panic。
+        assert!(probe_image(&[0, 0, 0, 4, b'f', b't', b'y', b'p']).is_none());
+        assert!(probe_image(&[0, 0, 0, 1, b'f', b't', b'y', b'p', 0, 0]).is_none());
+
+        let mut bad_meta = synthetic_ftyp(b"heic", &[]);
+        bad_meta.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF, b'm', b'e', b't', b'a']);
+        let info = probe_image(&bad_meta).expect("heif bad meta");
+        assert_eq!(info.format, ImageFormat::Heif);
         assert_eq!((info.width, info.height), (None, None));
     }
 

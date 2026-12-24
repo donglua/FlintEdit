@@ -1251,6 +1251,7 @@ impl TabHost {
             return;
         };
         self.image_views.insert(path.to_string(), state);
+        self.maybe_start_heif_decode(path, cx);
         self.record_recent_file(path, cx);
         let display = path.rsplit('/').next().unwrap_or(path).to_string();
         self.tabs.tabs.push(crate::state::Tab {
@@ -1590,6 +1591,46 @@ impl TabHost {
         self.sync_blame_for_active(cx);
         cx.notify();
         true
+    }
+
+    /// 对 HEIC/HEIF 图片启动后台解码（macOS）。非 macOS 或非 HEIF 为空操作。
+    fn maybe_start_heif_decode(&mut self, path: &str, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        {
+            let Some(state) = self.image_views.get_mut(path) else {
+                return;
+            };
+            if !state.is_heif() || !matches!(state.heif, super::image_view::HeifDecodeState::Idle) {
+                return;
+            }
+            state.decode_generation = state.decode_generation.wrapping_add(1);
+            let expected_gen = state.decode_generation;
+            let abs_path = state.abs_path.clone();
+            state.heif = super::image_view::HeifDecodeState::Loading;
+            let target_path = path.to_string();
+            cx.spawn(async move |this, cx| {
+                let decoded = cx
+                    .background_executor()
+                    .spawn(async move { super::image_view::decode_heif_macos(&abs_path) })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(state) = this.image_views.get_mut(&target_path) {
+                        if state.decode_generation == expected_gen {
+                            state.heif = match decoded {
+                                Some(img) => super::image_view::HeifDecodeState::Ready(img),
+                                None => super::image_view::HeifDecodeState::Failed,
+                            };
+                            cx.notify();
+                        }
+                    }
+                });
+            })
+            .detach();
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (path, cx);
+        }
     }
 
     /// 设置活动图片 Tab 的缩放模式（图片工具栏入口）。
@@ -2648,15 +2689,26 @@ impl TabHost {
         }
         // 图片视图状态的键与绝对路径跟随重命名。
         let image_keys: Vec<String> = self.image_views.keys().cloned().collect();
+        let mut heif_restart: Vec<String> = Vec::new();
         for key in image_keys {
             if let Some(new_path) = crate::workbench::file_tree::remap_prefix(&key, from, to) {
                 if let Some(mut state) = self.image_views.remove(&key) {
                     if let Some(root) = &self.repo_root {
                         state.abs_path = root.join(&new_path);
                     }
+                    // 在途解码完成时会写回旧键而丢失：作废代次并按新路径重启，
+                    // 否则状态永久停在 Loading。
+                    if matches!(state.heif, super::image_view::HeifDecodeState::Loading) {
+                        state.heif = super::image_view::HeifDecodeState::Idle;
+                        state.decode_generation = state.decode_generation.wrapping_add(1);
+                        heif_restart.push(new_path.clone());
+                    }
                     self.image_views.insert(new_path, state);
                 }
             }
+        }
+        for path in heif_restart {
+            self.maybe_start_heif_decode(&path, cx);
         }
         let binary_keys: Vec<String> = self.binary_views.keys().cloned().collect();
         for key in binary_keys {
@@ -2757,8 +2809,15 @@ impl TabHost {
                 continue;
             };
             if self.image_views.contains_key(path) {
-                if let Some(state) = super::image_view::ImageTabState::load(root.join(path)) {
+                let prev_gen = self
+                    .image_views
+                    .get(path)
+                    .map(|s| s.decode_generation)
+                    .unwrap_or(0);
+                if let Some(mut state) = super::image_view::ImageTabState::load(root.join(path)) {
+                    state.decode_generation = prev_gen;
                     self.image_views.insert(path.clone(), state);
+                    self.maybe_start_heif_decode(path, cx);
                     changed = true;
                 }
                 continue;
@@ -4765,6 +4824,7 @@ impl Render for TabHost {
                             super::image_view::ImageTabState::load(root.join(&path))
                         {
                             self.image_views.insert(path.clone(), state);
+                            self.maybe_start_heif_decode(&path, cx);
                         }
                     }
                 }

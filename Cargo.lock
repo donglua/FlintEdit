@@ -1722,6 +1722,7 @@ dependencies = [
  "flint-core",
  "futures-lite",
  "gpui-kit",
+ "image",
  "lsp-types",
  "oo7 0.6.0",
  "rustls",

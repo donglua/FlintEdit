@@ -29,12 +29,13 @@ pub mod prelude {
         div, img, px, relative, rgb, rgba, size, transparent_black, white, Action, Animation,
         AnimationExt as _, AnyElement, AnyView, App, AppContext as _, Bounds, BoxShadow,
         ClickEvent, Context, Div, DragMoveEvent, ElementId, Entity, EntityId, EventEmitter,
-        ExternalPaths, FocusHandle, Focusable, Hsla, Image, ImageFormat, InteractiveElement,
-        IntoElement, KeyBinding, KeyDownEvent, Menu, MenuItem, MouseButton, MouseDownEvent,
-        MouseMoveEvent, MouseUpEvent, ParentElement as _, PathPromptOptions, Pixels, Point, Render,
-        RenderOnce, ScrollDelta, ScrollEvent, SharedString, SpringAnimation, SpringConfig,
-        Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, SystemMenuType, Task,
-        WeakEntity, Window, WindowAppearance, WindowBackgroundAppearance, WindowOptions,
+        ExternalPaths, FocusHandle, Focusable, Hsla, Image, ImageFormat, ImageSource, Img,
+        InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, Menu, MenuItem, MouseButton,
+        MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathPromptOptions,
+        Pixels, Point, Render, RenderImage, RenderOnce, ScrollDelta, ScrollEvent, SharedString,
+        SpringAnimation, SpringConfig, Stateful, StatefulInteractiveElement as _, Styled as _,
+        Subscription, SystemMenuType, Task, WeakEntity, Window, WindowAppearance,
+        WindowBackgroundAppearance, WindowOptions,
     };
 
     // Canvas 与路径绘制。目前只有 Commit 拓扑图（`views/git_graph.rs`）用到，

@@ -1503,14 +1503,15 @@ fn render_binary_side(
             .text_color(colors.text_muted)
             .child(info),
     );
-    if let (Some(image), Some(bytes)) = (side.image, side.image_bytes.clone()) {
-        let format = match image.format {
-            flint_core::image::ImageFormat::Png => ImageFormat::Png,
-            flint_core::image::ImageFormat::Jpeg => ImageFormat::Jpeg,
-            flint_core::image::ImageFormat::Gif => ImageFormat::Gif,
-            flint_core::image::ImageFormat::WebP => ImageFormat::Webp,
-            flint_core::image::ImageFormat::Svg => ImageFormat::Svg,
-        };
+    let gpui_format = side.image.and_then(|image| match image.format {
+        flint_core::image::ImageFormat::Png => Some(ImageFormat::Png),
+        flint_core::image::ImageFormat::Jpeg => Some(ImageFormat::Jpeg),
+        flint_core::image::ImageFormat::Gif => Some(ImageFormat::Gif),
+        flint_core::image::ImageFormat::WebP => Some(ImageFormat::Webp),
+        flint_core::image::ImageFormat::Svg => Some(ImageFormat::Svg),
+        flint_core::image::ImageFormat::Heif => None,
+    });
+    if let (Some(format), Some(bytes)) = (gpui_format, side.image_bytes.clone()) {
         // 图片 ID 必须对同一份字节稳定：GPUI 资产系统以 ID 为缓存键，
         // 每次渲染生成新 ID 会让解码结果永远落在旧键上，画面只剩棋盘格。
         let source = Arc::new(Image {
@@ -1529,6 +1530,24 @@ fn render_binary_side(
                 .overflow_hidden()
                 .child(crate::workbench::image_view::checkerboard(colors))
                 .child(img(source).max_w_full().max_h_full()),
+        );
+    } else if side
+        .image
+        .is_some_and(|i| i.format == flint_core::image::ImageFormat::Heif)
+    {
+        col = col.child(
+            div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .p_4()
+                .text_size(px(crate::ui_kit::theme::ui_font_size()))
+                .text_color(colors.text_muted)
+                .child(tr(
+                    "HEIC/HEIF diff preview is not yet supported",
+                    "暂不支持 HEIC/HEIF 差异预览",
+                )),
         );
     } else {
         let mut hex = div()
