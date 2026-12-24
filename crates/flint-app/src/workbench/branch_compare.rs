@@ -584,7 +584,14 @@ impl Render for BranchCompareDialog {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_color(colors.text)
+                                    .text_color(if file.status == CompareFileStatus::Deleted {
+                                        colors.text_muted
+                                    } else {
+                                        colors.text
+                                    })
+                                    .when(file.status == CompareFileStatus::Deleted, |d| {
+                                        d.line_through()
+                                    })
                                     .child(path_text),
                             )
                             .child(

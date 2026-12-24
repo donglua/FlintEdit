@@ -955,7 +955,13 @@ impl Render for GitGraphView {
                         .text_ellipsis()
                         .overflow_hidden()
                         .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
-                        .text_color(colors.text)
+                        // 与变更列表一致：删除文件灰字 + 删除线。
+                        .text_color(if file_status_label(diff) == "D" {
+                            colors.text_muted
+                        } else {
+                            colors.text
+                        })
+                        .when(file_status_label(diff) == "D", |d| d.line_through())
                         .child(SharedString::from(base)),
                 )
                 .children(if diff.is_binary {

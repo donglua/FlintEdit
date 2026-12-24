@@ -1705,7 +1705,15 @@ impl Render for ChangesPanel {
                 } else {
                     row.label.clone()
                 };
-                let text_color = colors.text;
+                // 删除文件行整名降权：灰字 + 删除线，扫读时与现存文件
+                // 一眼分开（只靠 D 角标区分度不够）。目录行状态是聚合值，
+                // 不代表整目录删除，不参与。D 角标保留原色。
+                let is_deleted = !row.is_dir && row.status == FileStatusKind::Deleted;
+                let text_color = if is_deleted {
+                    colors.text_muted
+                } else {
+                    colors.text
+                };
                 let row_path = row.path.clone();
                 let is_dir = row.is_dir;
                 let is_untracked = row.is_untracked_like;
@@ -1812,6 +1820,7 @@ impl Render for ChangesPanel {
                         .text_ellipsis()
                         .text_size(px(crate::ui_kit::theme::ui_font_size()))
                         .text_color(text_color)
+                        .when(is_deleted, |d| d.line_through())
                         .child(SharedString::from(label)),
                 );
 

@@ -551,9 +551,12 @@ fn render_tree_row(
     });
 
     let is_hidden = row.label.starts_with('.');
+    // 删除状态文件（暂存删除后同名重建等场景下仍可能出现在树里）
+    // 与变更列表一致：灰字 + 删除线。
+    let is_deleted = !is_dir && row.status == FileStatusKind::Deleted;
     // 源码目录与文件名用正文色（目录半粗），点文件 / 隐藏项降权
     // 为 text_muted，让业务层级一眼清晰。
-    let label_color = if is_hidden && !selected {
+    let label_color = if is_deleted || (is_hidden && !selected) {
         colors.text_muted
     } else {
         colors.text
@@ -572,6 +575,7 @@ fn render_tree_row(
                 FontWeight::NORMAL
             })
             .text_color(label_color)
+            .when(is_deleted, |d| d.line_through())
             .child(SharedString::from(row.label.clone())),
     )
     .child(if glyph.trim().is_empty() {
