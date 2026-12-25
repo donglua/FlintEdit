@@ -658,7 +658,12 @@ impl Workbench {
             if merge_gen != this.last_merge_gen {
                 this.last_merge_gen = merge_gen;
                 if let Some(merge) = this.merge_view.clone() {
-                    let merge_file = store.read(cx).merge_file.clone();
+                    let (merge_file, ours_branch) = {
+                        let s = store.read(cx);
+                        let branch = s.branch_name();
+                        let ours = (!branch.trim().is_empty()).then(|| branch.to_string());
+                        (s.merge_file.clone(), ours)
+                    };
                     merge.update(cx, |view, cx| {
                         match merge_file {
                             Some(file) => {
@@ -668,6 +673,7 @@ impl Workbench {
                                 } else {
                                     view.saving = false;
                                 }
+                                view.set_branch_labels(ours_branch, None);
                             }
                             None => view.clear(),
                         }
@@ -2168,7 +2174,7 @@ impl Workbench {
     /// 取（必要时构造）合并解决器。挂载由调用方经 `show_center_panel` 做。
     fn ensure_merge_view(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<MergeView> {
         if let Some(existing) = &self.merge_view {
@@ -2176,24 +2182,33 @@ impl Workbench {
         }
         let view = cx.new(MergeView::with_context);
 
-        cx.subscribe(&view, |this, _, event: &MergeViewEvent, cx| {
-            let store_entity = this.repo_store.clone();
-            let handle = StoreHandle::from_store(store_entity.read(cx));
-            match event.clone() {
-                MergeViewEvent::Resolve { path, content } => {
-                    store_entity.update(cx, |s, cx| {
-                        s.pending_writes += 1;
-                        handle.resolve_merge_file(path, content, cx);
-                    });
+        cx.subscribe_in(
+            &view,
+            window,
+            |this, _, event: &MergeViewEvent, window, cx| {
+                let store_entity = this.repo_store.clone();
+                let handle = StoreHandle::from_store(store_entity.read(cx));
+                match event.clone() {
+                    MergeViewEvent::Resolve { path, content } => {
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.resolve_merge_file(path, content, cx);
+                        });
+                    }
+                    MergeViewEvent::ResolveBinary { path, accept_ours } => {
+                        store_entity.update(cx, |s, cx| {
+                            s.pending_writes += 1;
+                            handle.resolve_binary_merge(path, accept_ours, cx);
+                        });
+                    }
+                    MergeViewEvent::Close => {
+                        this.show_editor(window, cx);
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    }
                 }
-                MergeViewEvent::ResolveBinary { path, accept_ours } => {
-                    store_entity.update(cx, |s, cx| {
-                        s.pending_writes += 1;
-                        handle.resolve_binary_merge(path, accept_ours, cx);
-                    });
-                }
-            }
-        })
+            },
+        )
         .detach();
 
         self.merge_view = Some(view.clone());
@@ -6468,12 +6483,32 @@ impl Render for Workbench {
                 this.dispatch_current_hunk(cx, false);
             }))
             .on_action(cx.listener(|this, _: &NextHunk, _window, cx| {
+                // 合并框显示时 F7 跳下一处未解决冲突，而非 Diff Hunk：
+                // 全局 action 分发先于合并框 on_key_down，不路由则 F7 被吞。
+                if this.center_shown == CenterKind::Merge {
+                    if let Some(merge) = this.merge_view.clone() {
+                        merge.update(cx, |m, cx| {
+                            m.jump_to_unresolved(true);
+                            cx.notify();
+                        });
+                        return;
+                    }
+                }
                 this.diff_view.update(cx, |d, cx| {
                     d.jump_hunk(true);
                     cx.notify();
                 });
             }))
             .on_action(cx.listener(|this, _: &PrevHunk, _window, cx| {
+                if this.center_shown == CenterKind::Merge {
+                    if let Some(merge) = this.merge_view.clone() {
+                        merge.update(cx, |m, cx| {
+                            m.jump_to_unresolved(false);
+                            cx.notify();
+                        });
+                        return;
+                    }
+                }
                 this.diff_view.update(cx, |d, cx| {
                     d.jump_hunk(false);
                     cx.notify();
