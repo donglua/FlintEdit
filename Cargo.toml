@@ -26,6 +26,10 @@ lto = true
 codegen-units = 1
 strip = "symbols"
 panic = "abort"
+# Rust 1.101 起稳定：清理 release 产物嵌入的本机绝对路径（panic/调试信息），
+# 避免泄露构建机目录结构；Cargo < 1.101 解析 manifest 会直接报错，
+# 构建工具链下限随之升到 1.101。
+trim-paths = "all"
 
 # AI HTTP/TLS 栈按体积优化：这些 crate 不在渲染热路径，opt-level="z"
 # 实测显著减小包体积（见 docs/BENCHMARKS.md），性能影响可忽略。
