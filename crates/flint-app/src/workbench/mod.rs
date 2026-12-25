@@ -19,6 +19,7 @@ pub mod image_view;
 pub mod large_text_view;
 pub mod markdown_preview;
 pub mod nav_rail;
+pub mod preview_fallback;
 pub mod push_dialog;
 pub mod quick_open;
 pub mod recent_files;

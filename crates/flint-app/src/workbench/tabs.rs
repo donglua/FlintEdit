@@ -2834,7 +2834,7 @@ impl TabHost {
                 continue;
             }
             if self.binary_views.contains_key(path) {
-                // 只读文件头刷新信息卡，不把整文件读进内存。
+                // 只读文件头刷新二进制卡片（格式/大小/hex），不把整文件读进内存。
                 use std::io::Read;
                 let abs = root.join(path);
                 if let (Ok(meta), Ok(file)) = (std::fs::metadata(&abs), std::fs::File::open(&abs)) {
@@ -2894,6 +2894,18 @@ impl TabHost {
                     let Ok(bytes) = std::fs::read(root.join(path)) else {
                         continue;
                     };
+                    if flint_core::binary::is_binary_bytes(&bytes) {
+                        self.binary_views.insert(
+                            path.clone(),
+                            flint_core::binary::BinaryCard::from_bytes(&bytes, bytes.len() as u64),
+                        );
+                        let tab = &mut self.tabs.tabs[idx];
+                        tab.editor = None;
+                        tab.lazy = None;
+                        tab.dirty = false;
+                        changed = true;
+                        continue;
+                    }
                     let decoded = flint_core::text::encoding::detect_encoding(&bytes, None);
                     let text = decoded.text.clone();
                     let cursor = editor.read(cx).cursor_position();
@@ -4796,7 +4808,9 @@ impl Render for TabHost {
                     }
                 }
                 if let Some(state) = self.large_views.get(&path) {
-                    let body = super::large_text_view::render_large_text(&path, state, &colors, cx);
+                    let body = super::large_text_view::render_large_text(
+                        &path, state, &colors, window, cx,
+                    );
                     return div()
                         .track_focus(&self.focus)
                         .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
@@ -4829,6 +4843,57 @@ impl Render for TabHost {
                     }
                 }
                 if let Some(state) = self.image_views.get(&path) {
+                    let heif_fallback = if state.is_heif() {
+                        #[cfg(target_os = "macos")]
+                        {
+                            matches!(state.heif, super::image_view::HeifDecodeState::Failed).then(
+                                || {
+                                    (
+                                        state.abs_path.clone(),
+                                        super::preview_fallback::classify_heif_failure(
+                                            state.byte_len,
+                                            super::image_view::MAX_HEIF_FILE_BYTES,
+                                            true,
+                                        ),
+                                        Some(state.info_label()),
+                                    )
+                                },
+                            )
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            Some((
+                                state.abs_path.clone(),
+                                super::preview_fallback::classify_heif_failure(
+                                    state.byte_len,
+                                    super::image_view::MAX_HEIF_FILE_BYTES,
+                                    false,
+                                ),
+                                Some(state.info_label()),
+                            ))
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some((abs_path, reason, detail)) = heif_fallback {
+                        let body = super::preview_fallback::render_preview_fallback(
+                            "image-heif-fallback",
+                            abs_path,
+                            reason,
+                            detail,
+                            &colors,
+                            window,
+                            cx,
+                        );
+                        return div()
+                            .flex()
+                            .flex_col()
+                            .size_full()
+                            .bg(colors.editor_bg)
+                            .child(bar)
+                            .child(body)
+                            .when_some(breadcrumb, |d, b| d.child(b));
+                    }
                     use super::image_view::ZoomMode;
                     let zoom = state.zoom;
                     let zoom_button =
@@ -4926,7 +4991,11 @@ impl Render for TabHost {
                             .justify_center()
                             .overflow_hidden()
                             .child(super::image_view::checkerboard(&colors))
-                            .child(super::image_view::image_element(state, &colors))
+                            .child(super::image_view::image_element(
+                                state,
+                                &colors,
+                                Some(cx.weak_entity()),
+                            ))
                             .into_any_element(),
                         _ => div()
                             .id("image-viewport")
@@ -4946,7 +5015,11 @@ impl Render for TabHost {
                                     .min_w_full()
                                     .min_h_full()
                                     .p_4()
-                                    .child(super::image_view::image_element(state, &colors)),
+                                    .child(super::image_view::image_element(
+                                        state,
+                                        &colors,
+                                        Some(cx.weak_entity()),
+                                    )),
                             )
                             .into_any_element(),
                     };
@@ -4981,7 +5054,7 @@ impl Render for TabHost {
                     }
                 }
                 if let Some(state) = self.archive_views.get(&path) {
-                    let body = super::archive_view::render_archive(state, &colors, cx);
+                    let body = super::archive_view::render_archive(state, &colors, window, cx);
                     return div()
                         .flex()
                         .flex_col()
@@ -4994,34 +5067,42 @@ impl Render for TabHost {
             }
         }
 
-        // 二进制 Tab：信息卡（格式 / 大小 / 十六进制预览）。
+        // 二进制 Tab：统一「无法预览」回退空状态（格式与大小 + 系统打开动作），
+        // 下方保留原有十六进制预览，不因统一兜底丢掉可看内容。
         if self.active_is_binary() {
             if let Some(path) = self.tabs.active_tab().map(|t| t.path.clone()) {
                 if let Some(card) = self.binary_views.get(&path) {
-                    let mut body = div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .p_4()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                                .text_color(colors.text)
-                                .child(format!(
-                                    "{} · {}",
-                                    card.format.label(),
-                                    super::image_view::format_byte_size(card.byte_len)
-                                )),
-                        );
+                    let abs_path = self
+                        .repo_root
+                        .as_ref()
+                        .map(|root| root.join(&path))
+                        .unwrap_or_else(|| PathBuf::from(&path));
+                    let detail = format!(
+                        "{} · {}",
+                        card.format.label(),
+                        super::image_view::format_byte_size(card.byte_len)
+                    );
+                    let fallback = super::preview_fallback::render_preview_fallback(
+                        "binary-preview-fallback",
+                        abs_path,
+                        super::preview_fallback::PreviewFailureReason::Binary,
+                        Some(detail),
+                        &colors,
+                        window,
+                        cx,
+                    );
                     let mono = theme::mono_font_family(cx);
                     let mut hex = div()
+                        .id("binary-hex-preview")
                         .flex()
                         .flex_col()
+                        .max_h(px(220.))
+                        .overflow_y_scroll()
+                        .border_t_1()
+                        .border_color(colors.border_subtle)
+                        .p_4()
                         .font_family(mono)
-                        .text_size(px(crate::ui_kit::theme::editor_font_size_sm()))
+                        .text_size(px(theme::editor_font_size_sm()))
                         .text_color(colors.text_muted);
                     for line in &card.hex_lines {
                         hex = hex.child(div().child(line.clone()));
@@ -5030,7 +5111,13 @@ impl Render for TabHost {
                         hex =
                             hex.child(div().child(tr("… (preview truncated)", "…（预览已截断）")));
                     }
-                    body = body.child(hex);
+                    let body = div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .child(fallback)
+                        .child(hex);
                     return div()
                         .flex()
                         .flex_col()

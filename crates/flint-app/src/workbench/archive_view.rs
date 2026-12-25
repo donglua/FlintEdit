@@ -378,6 +378,7 @@ impl ArchiveTabState {
 pub fn render_archive(
     state: &ArchiveTabState,
     colors: &FlintEditColors,
+    window: &mut Window,
     cx: &mut Context<TabHost>,
 ) -> AnyElement {
     let mut page = div()
@@ -397,19 +398,15 @@ pub fn render_archive(
         );
 
     if let Some(error) = &state.error {
-        page = page.child(group_card(
-            vec![
-                card_section_title(tr("Could not parse archive", "无法解析归档"), colors)
-                    .into_any_element(),
-                div()
-                    .text_size(px(theme::ui_font_size()))
-                    .text_color(colors.text_muted)
-                    .child(error.clone())
-                    .into_any_element(),
-            ],
+        return super::preview_fallback::render_preview_fallback(
+            "archive-preview-fallback",
+            state.abs_path.clone(),
+            super::preview_fallback::PreviewFailureReason::ArchiveParseFailed,
+            Some(error.clone()),
             colors,
-        ));
-        return page.into_any_element();
+            window,
+            cx,
+        );
     }
 
     let rows = state.summary_rows();

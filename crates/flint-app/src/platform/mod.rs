@@ -170,11 +170,72 @@ pub fn is_git_internal(path: &str) -> bool {
     path == ".git" || path.starts_with(".git/")
 }
 
-/// 打开 Finder / 资源管理器定位到文件。
+/// 外部进程调用描述（参数数组形式，绝不经过 shell 字符串拼接，防止注入）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalCommand {
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+impl ExternalCommand {
+    fn to_command(&self) -> std::process::Command {
+        let mut cmd = std::process::Command::new(&self.program);
+        cmd.args(&self.args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        cmd
+    }
+
+    fn run_status(&self) -> bool {
+        self.to_command()
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
+
+    fn spawn_detached(&self) -> bool {
+        match self.to_command().spawn() {
+            Ok(mut child) => {
+                // 后台 wait 回收子进程，避免 xdg-open/open 退出后留僵尸；
+                // 不阻塞 UI 线程等默认应用本身退出。
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
+/// 将本地路径编码为 RFC 8089 `file://` URI（保留 `/`，编码非 unreserved 字节与 UTF-8）。
 ///
-/// macOS 用 `open -R`（在 Finder 里选中该文件），
-/// 其它平台退化为打开所在目录。失败时不 panic——这是便利功能，
-/// 打不开不应该让应用崩溃。
+/// 特别对 `,`（`%2C`）和 `'`（`%27`）做编码，确保传给 `dbus-send` 的
+/// `array:string:<uri>` 不会被逗号拆分成多个参数，也不含任何 shell 元字符。
+pub fn file_uri_for_path(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut uri = String::with_capacity(raw.len() + 16);
+    uri.push_str("file://");
+    if !raw.starts_with('/') {
+        uri.push('/');
+    }
+    for byte in raw.as_bytes() {
+        let keep = matches!(
+            *byte,
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/'
+        );
+        if keep {
+            uri.push(*byte as char);
+        } else {
+            uri.push('%');
+            let hex = b"0123456789ABCDEF";
+            uri.push(hex[(*byte >> 4) as usize] as char);
+            uri.push(hex[(*byte & 0x0F) as usize] as char);
+        }
+    }
+    uri
+}
+
 /// Linux `xdg-open` 的目标：文件打开所在目录，目录打开它自己。
 ///
 /// 无条件取 `parent()` 的话，对目录点「在文件管理器中显示」
@@ -188,26 +249,92 @@ fn linux_reveal_target(full_path: &std::path::Path, is_dir: bool) -> &std::path:
     }
 }
 
-pub fn reveal_in_file_manager(full_path: &std::path::Path) -> bool {
-    let mut cmd = if cfg!(target_os = "macos") {
-        let mut c = std::process::Command::new("open");
-        c.arg("-R").arg(full_path);
-        c
-    } else if cfg!(target_os = "windows") {
-        let mut c = std::process::Command::new("explorer");
-        c.arg(format!("/select,{}", full_path.display()));
-        c
-    } else {
-        let mut c = std::process::Command::new("xdg-open");
-        c.arg(linux_reveal_target(full_path, full_path.is_dir()));
-        c
-    };
+/// Linux 优先通过 `org.freedesktop.FileManager1.ShowItems` D-Bus 方法选中文件。
+///
+/// 不引入 `Cargo.lock` 之外的新 crate，直接使用系统 `dbus-send` 参数数组调用。
+pub fn linux_file_manager1_command(full_path: &std::path::Path) -> ExternalCommand {
+    ExternalCommand {
+        program: "dbus-send".to_string(),
+        args: vec![
+            "--session".to_string(),
+            "--print-reply".to_string(),
+            "--reply-timeout=3000".to_string(),
+            "--dest=org.freedesktop.FileManager1".to_string(),
+            "/org/freedesktop/FileManager1".to_string(),
+            "org.freedesktop.FileManager1.ShowItems".to_string(),
+            format!("array:string:{}", file_uri_for_path(full_path)),
+            "string:".to_string(),
+        ],
+    }
+}
 
-    cmd.stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+/// 按平台构造「在文件管理器中显示」命令（Linux 处返回 `xdg-open` 回退命令）。
+pub fn reveal_command_for_os(
+    os: &str,
+    full_path: &std::path::Path,
+    is_dir: bool,
+) -> ExternalCommand {
+    match os {
+        "macos" => ExternalCommand {
+            program: "open".to_string(),
+            args: vec!["-R".to_string(), full_path.to_string_lossy().into_owned()],
+        },
+        "windows" => ExternalCommand {
+            program: "explorer".to_string(),
+            args: vec![format!("/select,{}", full_path.display())],
+        },
+        _ => ExternalCommand {
+            program: "xdg-open".to_string(),
+            args: vec![linux_reveal_target(full_path, is_dir)
+                .to_string_lossy()
+                .into_owned()],
+        },
+    }
+}
+
+/// 按平台构造「用默认应用打开文件」命令。
+pub fn open_path_command_for_os(os: &str, full_path: &std::path::Path) -> ExternalCommand {
+    match os {
+        "macos" => ExternalCommand {
+            program: "open".to_string(),
+            args: vec![full_path.to_string_lossy().into_owned()],
+        },
+        "windows" => ExternalCommand {
+            program: "rundll32".to_string(),
+            args: vec![
+                "url.dll,FileProtocolHandler".to_string(),
+                full_path.to_string_lossy().into_owned(),
+            ],
+        },
+        _ => ExternalCommand {
+            program: "xdg-open".to_string(),
+            args: vec![full_path.to_string_lossy().into_owned()],
+        },
+    }
+}
+
+/// 打开 Finder / 资源管理器定位到文件。
+///
+/// macOS 用 `open -R` 在 Finder 里选中该文件；Linux 优先经
+/// `org.freedesktop.FileManager1.ShowItems` 选中，失败回退 `xdg-open`
+/// 打开所在目录。失败返回 `false` 不 panic——这是便利功能，
+/// 打不开不应该让应用崩溃。
+pub fn reveal_in_file_manager(full_path: &std::path::Path) -> bool {
+    let is_dir = full_path.is_dir();
+    if cfg!(target_os = "macos") || cfg!(target_os = "windows") {
+        return reveal_command_for_os(std::env::consts::OS, full_path, is_dir).run_status();
+    }
+    if !is_dir && linux_file_manager1_command(full_path).run_status() {
+        return true;
+    }
+    reveal_command_for_os(std::env::consts::OS, full_path, is_dir).run_status()
+}
+
+/// 用系统默认应用打开本地文件（不等待子进程退出，避免阻塞 UI 线程）。
+///
+/// 失败返回 `false` 由调用方经 Toast 提示，不 panic。
+pub fn open_with_default_app(full_path: &std::path::Path) -> bool {
+    open_path_command_for_os(std::env::consts::OS, full_path).spawn_detached()
 }
 
 /// 用系统默认程序打开外部链接（http/https/mailto）。
@@ -249,6 +376,60 @@ mod tests {
             assert_eq!(m, PrimaryModifier::Control);
             assert_eq!(m.label(), "Ctrl+");
         }
+    }
+
+    #[test]
+    fn reveal_command_builds_platform_args_without_shell() {
+        use std::path::Path;
+        let path = Path::new("/tmp/经传/demo;rm -rf.heic");
+
+        let mac = reveal_command_for_os("macos", path, false);
+        assert_eq!(mac.program, "open");
+        assert_eq!(mac.args, vec!["-R", "/tmp/经传/demo;rm -rf.heic"]);
+
+        let win = reveal_command_for_os("windows", path, false);
+        assert_eq!(win.program, "explorer");
+        assert_eq!(win.args, vec!["/select,/tmp/经传/demo;rm -rf.heic"]);
+
+        let linux_fallback = reveal_command_for_os("linux", path, false);
+        assert_eq!(linux_fallback.program, "xdg-open");
+        assert_eq!(linux_fallback.args, vec!["/tmp/经传"]);
+
+        let linux_dir = reveal_command_for_os("linux", Path::new("/tmp/经传"), true);
+        assert_eq!(linux_dir.program, "xdg-open");
+        assert_eq!(linux_dir.args, vec!["/tmp/经传"]);
+    }
+
+    #[test]
+    fn linux_file_manager1_command_encodes_file_uri_safely() {
+        use std::path::Path;
+        let path = Path::new("/tmp/经传 文件,1'2.heic");
+        let cmd = linux_file_manager1_command(path);
+        assert_eq!(cmd.program, "dbus-send");
+        assert_eq!(cmd.args[0], "--session");
+        assert_eq!(cmd.args[2], "--reply-timeout=3000");
+        assert_eq!(cmd.args[3], "--dest=org.freedesktop.FileManager1");
+        assert_eq!(cmd.args[4], "/org/freedesktop/FileManager1");
+        assert_eq!(cmd.args[5], "org.freedesktop.FileManager1.ShowItems");
+        assert_eq!(
+            cmd.args[6],
+            "array:string:file:///tmp/%E7%BB%8F%E4%BC%A0%20%E6%96%87%E4%BB%B6%2C1%272.heic"
+        );
+        assert_eq!(cmd.args[7], "string:");
+    }
+
+    #[test]
+    fn open_path_command_builds_platform_args() {
+        use std::path::Path;
+        let path = Path::new("/tmp/photo.heic");
+
+        let mac = open_path_command_for_os("macos", path);
+        assert_eq!(mac.program, "open");
+        assert_eq!(mac.args, vec!["/tmp/photo.heic"]);
+
+        let linux = open_path_command_for_os("linux", path);
+        assert_eq!(linux.program, "xdg-open");
+        assert_eq!(linux.args, vec!["/tmp/photo.heic"]);
     }
 
     #[test]

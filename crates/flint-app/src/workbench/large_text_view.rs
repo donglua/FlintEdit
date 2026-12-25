@@ -130,6 +130,7 @@ pub fn render_large_text(
     path: &str,
     state: &LargeTextTabState,
     colors: &theme::FlintEditColors,
+    window: &mut Window,
     cx: &mut Context<TabHost>,
 ) -> AnyElement {
     let banner = div()
@@ -148,19 +149,27 @@ pub fn render_large_text(
 
     let line_count = state.line_count();
     let body: AnyElement = if line_count == 0 {
-        div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .p_4()
-            .text_size(px(theme::ui_font_size()))
-            .text_color(colors.text_muted)
-            .child(if state.error.is_some() {
-                tr("Could not index this file", "无法为该文件建索引").to_string()
-            } else {
-                tr("Indexing large file…", "正在为大文件建索引…").to_string()
-            })
-            .into_any_element()
+        if state.error.is_some() {
+            super::preview_fallback::render_preview_fallback(
+                "large-text-preview-fallback",
+                state.abs_path.clone(),
+                super::preview_fallback::PreviewFailureReason::IndexFailed,
+                None,
+                colors,
+                window,
+                cx,
+            )
+        } else {
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .p_4()
+                .text_size(px(theme::ui_font_size()))
+                .text_color(colors.text_muted)
+                .child(tr("Indexing large file…", "正在为大文件建索引…").to_string())
+                .into_any_element()
+        }
     } else {
         let gutter_digits = line_count.to_string().len().max(4);
         let gutter_width = gutter_digits as f32 * 8.0 + 16.0;

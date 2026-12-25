@@ -22,8 +22,7 @@ use flint_core::image::{ImageFormat as CoreImageFormat, ImageInfo};
 const MAX_HEIF_DECODE_DIM: i32 = 4096;
 
 /// 读取 HEIC/HEIF 文件的体积上限（256 MiB），避免异常文件导致 OOM。
-#[cfg(target_os = "macos")]
-const MAX_HEIF_FILE_BYTES: u64 = 256 * 1024 * 1024;
+pub const MAX_HEIF_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// HEIC/HEIF 异步解码状态。PNG/JPEG/GIF/WebP/SVG 始终保持 `Idle`。
 #[derive(Clone, Default)]
@@ -199,6 +198,7 @@ pub fn checkerboard(colors: &FlintEditColors) -> AnyElement {
     .into_any_element()
 }
 
+#[cfg(target_os = "macos")]
 fn image_placeholder(colors: &FlintEditColors, message: &'static str) -> AnyElement {
     div()
         .flex()
@@ -229,33 +229,48 @@ fn apply_zoom(mut el: Img, state: &ImageTabState) -> Img {
     el
 }
 
-/// 按缩放模式构造图片元素。解码失败时画失败占位，
-/// 而不是留空白让用户以为文件是空的。
-pub fn image_element(state: &ImageTabState, colors: &FlintEditColors) -> AnyElement {
+/// 按缩放模式构造图片元素。解码失败时画统一回退状态，
+/// 而不是留空白或纯文本占位让用户无从操作。
+pub fn image_element(
+    state: &ImageTabState,
+    colors: &FlintEditColors,
+    weak_host: Option<WeakEntity<super::tabs::TabHost>>,
+) -> AnyElement {
+    use super::preview_fallback::{
+        classify_heif_failure, render_preview_fallback_in_closure, PreviewFailureReason,
+    };
+
     if state.is_heif() {
         #[cfg(target_os = "macos")]
         {
-            let muted = colors.text_muted;
             return match &state.heif {
                 HeifDecodeState::Idle | HeifDecodeState::Loading => image_placeholder(
                     colors,
                     tr("Decoding HEIC/HEIF image…", "正在解码 HEIC/HEIF 图片…"),
                 ),
                 HeifDecodeState::Failed => {
-                    image_placeholder(colors, tr("Could not decode this image", "无法解码该图片"))
+                    let reason = classify_heif_failure(state.byte_len, MAX_HEIF_FILE_BYTES, true);
+                    render_preview_fallback_in_closure(
+                        "image-heif-fallback",
+                        state.abs_path.clone(),
+                        reason,
+                        *colors,
+                        weak_host,
+                    )
                 }
                 HeifDecodeState::Ready(render_img) => {
+                    let fallback_path = state.abs_path.clone();
+                    let fallback_colors = *colors;
+                    let fallback_weak = weak_host.clone();
                     let el =
                         img(ImageSource::Render(render_img.clone())).with_fallback(move || {
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .p_4()
-                                .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                                .text_color(muted)
-                                .child(tr("Could not decode this image", "无法解码该图片"))
-                                .into_any_element()
+                            render_preview_fallback_in_closure(
+                                "image-heif-render-fallback",
+                                fallback_path.clone(),
+                                PreviewFailureReason::DecodeFailed,
+                                fallback_colors,
+                                fallback_weak.clone(),
+                            )
                         });
                     apply_zoom(el, state).into_any_element()
                 }
@@ -263,27 +278,28 @@ pub fn image_element(state: &ImageTabState, colors: &FlintEditColors) -> AnyElem
         }
         #[cfg(not(target_os = "macos"))]
         {
-            return image_placeholder(
-                colors,
-                tr(
-                    "HEIC/HEIF preview is currently supported on macOS only",
-                    "当前仅支持在 macOS 上预览 HEIC/HEIF 图片",
-                ),
+            let reason = classify_heif_failure(state.byte_len, MAX_HEIF_FILE_BYTES, false);
+            return render_preview_fallback_in_closure(
+                "image-heif-unsupported",
+                state.abs_path.clone(),
+                reason,
+                *colors,
+                weak_host,
             );
         }
     }
 
-    let muted = colors.text_muted;
+    let fallback_path = state.abs_path.clone();
+    let fallback_colors = *colors;
+    let fallback_weak = weak_host;
     let el = img(state.abs_path.clone()).with_fallback(move || {
-        div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p_4()
-            .text_size(px(crate::ui_kit::theme::ui_font_size()))
-            .text_color(muted)
-            .child(tr("Could not decode this image", "无法解码该图片"))
-            .into_any_element()
+        render_preview_fallback_in_closure(
+            "image-decode-fallback",
+            fallback_path.clone(),
+            PreviewFailureReason::DecodeFailed,
+            fallback_colors,
+            fallback_weak.clone(),
+        )
     });
     apply_zoom(el, state).into_any_element()
 }

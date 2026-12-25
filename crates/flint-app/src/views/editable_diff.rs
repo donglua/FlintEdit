@@ -1536,18 +1536,15 @@ fn render_binary_side(
         .is_some_and(|i| i.format == flint_core::image::ImageFormat::Heif)
     {
         col = col.child(
-            div()
-                .flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .p_4()
-                .text_size(px(crate::ui_kit::theme::ui_font_size()))
-                .text_color(colors.text_muted)
-                .child(tr(
+            crate::workbench::preview_fallback::render_preview_fallback_compact(
+                "",
+                crate::workbench::preview_fallback::PreviewFailureReason::UnsupportedType,
+                Some(tr(
                     "HEIC/HEIF diff preview is not yet supported",
                     "暂不支持 HEIC/HEIF 差异预览",
                 )),
+                colors,
+            ),
         );
     } else {
         let mut hex = div()
