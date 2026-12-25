@@ -110,6 +110,10 @@ pub mod app_actions {
             ToggleTerminalSearch,
             /// 清空终端 scrollback 历史（macOS 终端焦点内 Cmd+K）。
             ClearTerminal,
+            /// 终端内 Tab：搜索打开时下一匹配，否则向 PTY 写 `\t`。
+            TerminalTab,
+            /// 终端内 Shift+Tab：搜索打开时上一匹配，否则向 PTY 写 CSI Z（`\x1b[Z`）。
+            TerminalTabPrev,
         ]
     );
 

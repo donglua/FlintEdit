@@ -1196,6 +1196,10 @@ fn build_key_bindings() -> Vec<KeyBinding> {
         // 终端焦点内 Cmd/Ctrl+F 改开终端搜索栏（上下文绑定优先于
         // 全局 FindInFile；终端外仍是文件内查找）。
         KeyBinding::new(k(M, "f"), ToggleTerminalSearch, Some("Terminal")),
+        // 终端焦点内 Tab / Shift+Tab：覆盖 gpui-base Root 的焦点遍历绑定，
+        // 把补全与反向选择交回终端 PTY（搜索打开时用于跳匹配）。
+        KeyBinding::new("tab", TerminalTab, Some("Terminal")),
+        KeyBinding::new("shift-tab", TerminalTabPrev, Some("Terminal")),
         KeyBinding::new(k(ALT_MOD, "f"), ReplaceInFile, None),
         KeyBinding::new("shift-f3", PrevFindMatch, None),
         KeyBinding::new(k(M, "e"), RecentFiles, None),
@@ -1348,6 +1352,26 @@ mod key_binding_tests {
                 .any(|(k, a)| *k == expected && *a == "flint::ToggleMarkdownPreview"),
             "missing {expected} -> flint::ToggleMarkdownPreview"
         );
+    }
+
+    #[test]
+    fn terminal_tab_bindings_are_scoped_to_terminal_context() {
+        let bindings = build_key_bindings();
+        for (expected_key, expected_action) in [
+            ("tab", "flint::TerminalTab"),
+            ("shift-tab", "flint::TerminalTabPrev"),
+        ] {
+            let matched = bindings
+                .iter()
+                .find(|b| key_text(b) == expected_key && b.action().name() == expected_action);
+            let binding =
+                matched.unwrap_or_else(|| panic!("missing {expected_key} -> {expected_action}"));
+            let pred = format!("{:?}", binding.predicate());
+            assert!(
+                pred.contains("Terminal"),
+                "{expected_key} -> {expected_action} must be scoped to Terminal context, got {pred}"
+            );
+        }
     }
     /// 命令面板快捷键标注与全局键位表不得漂移：每条标注必须对应
     /// 一条真实绑定，且该动作的首条绑定（macOS 菜单等价键取首条）

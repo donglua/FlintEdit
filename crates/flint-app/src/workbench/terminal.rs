@@ -619,6 +619,26 @@ impl TerminalPanel {
         }
     }
 
+    fn handle_tab_action(&mut self, prev: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_open {
+            self.goto_match(if prev { -1 } else { 1 }, cx);
+            return;
+        }
+        // 若由终端内子控件触发，写 PTY 前先将焦点归还给终端主体。
+        if !self.focus.is_focused(window) {
+            self.focus.focus(window, cx);
+        }
+        if let Some(session) = &self.session {
+            session.term.lock().scroll_display(Scroll::Bottom);
+        }
+        let bytes = if prev {
+            b"\x1b[Z".to_vec()
+        } else {
+            vec![b'\t']
+        };
+        self.write_input(bytes);
+    }
+
     fn handle_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         // 复制 / 粘贴：macOS Cmd+C/V，其它平台 Ctrl+Shift+C/V
@@ -715,6 +735,7 @@ impl TerminalPanel {
             ks.modifiers.control,
             ks.modifiers.alt,
             ks.modifiers.platform,
+            ks.modifiers.shift,
             app_cursor,
         ) {
             // 输入即回到底部（主流终端行为），避免在 scrollback
@@ -810,6 +831,7 @@ pub fn encode_key(
     control: bool,
     alt: bool,
     platform: bool,
+    shift: bool,
     app_cursor: bool,
 ) -> Option<Vec<u8>> {
     if platform {
@@ -818,7 +840,13 @@ pub fn encode_key(
     let mut bytes: Vec<u8> = match key {
         "enter" => b"\r".to_vec(),
         "backspace" => vec![0x7f],
-        "tab" => vec![b'\t'],
+        "tab" => {
+            if shift {
+                b"\x1b[Z".to_vec()
+            } else {
+                vec![b'\t']
+            }
+        }
         "escape" => vec![0x1b],
         "space" if control => vec![0],
         "left" if alt && !control => return Some(b"\x1bb".to_vec()),
@@ -1505,6 +1533,16 @@ impl Render for TerminalPanel {
                     this.clear_scrollback(cx);
                 },
             ))
+            .on_action(cx.listener(
+                |this, _: &crate::platform::menus::app_actions::TerminalTab, window, cx| {
+                    this.handle_tab_action(false, window, cx);
+                },
+            ))
+            .on_action(cx.listener(
+                |this, _: &crate::platform::menus::app_actions::TerminalTabPrev, window, cx| {
+                    this.handle_tab_action(true, window, cx);
+                },
+            ))
             .on_action(
                 cx.listener(|this, _: &crate::ui_kit::prelude::Copy, _window, cx| {
                     this.copy_selection(cx);
@@ -1645,33 +1683,33 @@ mod tests {
     #[test]
     fn encode_key_covers_control_and_navigation() {
         assert_eq!(
-            encode_key("enter", None, false, false, false, false),
+            encode_key("enter", None, false, false, false, false, false),
             Some(b"\r".to_vec())
         );
         assert_eq!(
-            encode_key("c", Some("c"), true, false, false, false),
+            encode_key("c", Some("c"), true, false, false, false, false),
             Some(vec![3])
         );
         assert_eq!(
-            encode_key("up", None, false, false, false, false),
+            encode_key("up", None, false, false, false, false, false),
             Some(b"\x1b[A".to_vec())
         );
         // APP_CURSOR 模式方向键走 SS3。
         assert_eq!(
-            encode_key("up", None, false, false, false, true),
+            encode_key("up", None, false, false, false, false, true),
             Some(b"\x1bOA".to_vec())
         );
         assert_eq!(
-            encode_key("x", Some("x"), false, true, false, false),
+            encode_key("x", Some("x"), false, true, false, false, false),
             Some(b"\x1bx".to_vec())
         );
         // Opt+Left / Opt+Right 按词移动（ESC b / ESC f）。
         assert_eq!(
-            encode_key("left", None, false, true, false, false),
+            encode_key("left", None, false, true, false, false, false),
             Some(b"\x1bb".to_vec())
         );
         assert_eq!(
-            encode_key("right", None, false, true, false, false),
+            encode_key("right", None, false, true, false, false, false),
             Some(b"\x1bf".to_vec())
         );
         // Cmd+Backspace 删除到行首（Ctrl+U / 0x15）。
@@ -1694,10 +1732,33 @@ mod tests {
         );
         assert_eq!(encode_macos_shortcut("left", false, false, false), None);
         // Cmd 组合不进 PTY。
-        assert_eq!(encode_key("c", Some("c"), false, false, true, false), None);
         assert_eq!(
-            encode_key("a", Some("a"), false, false, false, false),
+            encode_key("c", Some("c"), false, false, true, false, false),
+            None
+        );
+        assert_eq!(
+            encode_key("a", Some("a"), false, false, false, false, false),
             Some(b"a".to_vec())
+        );
+    }
+
+    #[test]
+    fn encode_key_tab_shift_tab_ctrl_i_and_escape() {
+        assert_eq!(
+            encode_key("tab", None, false, false, false, false, false),
+            Some(vec![b'\t'])
+        );
+        assert_eq!(
+            encode_key("tab", None, false, false, false, true, false),
+            Some(b"\x1b[Z".to_vec())
+        );
+        assert_eq!(
+            encode_key("i", Some("i"), true, false, false, false, false),
+            Some(vec![0x09])
+        );
+        assert_eq!(
+            encode_key("escape", None, false, false, false, false, false),
+            Some(vec![0x1b])
         );
     }
 
