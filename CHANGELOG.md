@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **QuickLook 预览（macOS）**：二进制文件（PDF、音视频、
+  Office 文档、字体、磁盘镜像等）打开后直接以系统
+  QLPreviewView 原生预览，不再只显示兜底页；预览创建失败
+  时仍回落到原兜底页与十六进制预览。Linux 行为不变。
+
 ## [0.7.0] - 2026-12-25
 
 ### Added
