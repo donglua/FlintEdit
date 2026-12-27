@@ -31,11 +31,11 @@ pub mod prelude {
         ClickEvent, Context, Div, DragMoveEvent, ElementId, Entity, EntityId, EventEmitter,
         ExternalPaths, FocusHandle, Focusable, Hsla, Image, ImageFormat, ImageSource, Img,
         InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, Menu, MenuItem, MouseButton,
-        MouseDownEvent, MouseMoveEvent, MouseUpEvent, NativeView, ParentElement as _, PathPromptOptions,
-        Pixels, Point, Render, RenderImage, RenderOnce, ScrollDelta, ScrollEvent, SharedString,
-        SpringAnimation, SpringConfig, Stateful, StatefulInteractiveElement as _, Styled as _,
-        Subscription, SystemMenuType, Task, WeakEntity, Window, WindowAppearance,
-        WindowBackgroundAppearance, WindowOptions,
+        MouseDownEvent, MouseMoveEvent, MouseUpEvent, NativeView, ParentElement as _,
+        PathPromptOptions, Pixels, Point, Render, RenderImage, RenderOnce, ScrollDelta,
+        ScrollEvent, SharedString, SpringAnimation, SpringConfig, Stateful,
+        StatefulInteractiveElement as _, Styled as _, Subscription, SystemMenuType, Task,
+        WeakEntity, Window, WindowAppearance, WindowBackgroundAppearance, WindowOptions,
     };
 
     // Canvas 与路径绘制。目前只有 Commit 拓扑图（`views/git_graph.rs`）用到，
