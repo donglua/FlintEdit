@@ -1,3 +1,4 @@
+// Donglu Huang (donglua)
 //! 工作台 Dock 装配：三栏布局（左：文件/变更，中：主区，下：Git 日志底栏）。
 //!
 //! 装配顺序固定：先建 `DockArea`，再依次 `set_dock(Left)` / `set_center` /

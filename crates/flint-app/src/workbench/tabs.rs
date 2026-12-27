@@ -1,3 +1,4 @@
+// Donglu Huang (donglua)
 //! 多 Tab 编辑区宿主。
 //!
 //! 负责把 `TabStore` 里的 Tab 渲染成 Tab 条 + 编辑器。

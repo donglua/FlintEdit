@@ -1,3 +1,4 @@
+// Donglu Huang (donglua)
 //! FlintEdit GPUI 桌面壳入口。
 //!
 //! 启动顺序（顺序错了会静默出问题，逐条注释原因）：
