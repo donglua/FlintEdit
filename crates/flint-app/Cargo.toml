@@ -142,7 +142,7 @@ security-framework = "3.7"
 # 已随 GPUI 0.3 平台层进入 Cargo.lock 且版本一致，新增的只有
 # QuickLookUI 的生成绑定小 crate；只开 QLPreviewView / QLPreviewItem。
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSURL", "NSGeometry"] }
+objc2-foundation = { version = "0.3", features = ["NSURL", "NSGeometry", "NSProcessInfo"] }
 objc2-quick-look-ui = { version = "0.3", default-features = false, features = ["std", "QLPreviewView", "QLPreviewItem", "objc2-app-kit"] }
 # 复用 Cargo.lock 中已有的 image 0.25.10（关闭默认特性，不启用任何解码器），
 # 仅用于构造 `image::Frame` 喂给 GPUI `RenderImage::new`。

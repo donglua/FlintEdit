@@ -6,6 +6,11 @@
 //! 非 macOS 平台不创建任何原生视图，`tab_element` 恒返回 `None`，
 //! 调用方回落到统一「无法预览」兜底页 + 十六进制预览，行为不变。
 //!
+//! macOS 11–13 同样不创建：GPUI 平台层 attach 原生视图时无条件
+//! 发送 macOS 14 才有的 `setClipsToBounds:`，低版本会抛未捕获
+//! 异常崩溃；创建前先过版本闸（见 `mac::native_view_supported`），
+//! 不达标与非 macOS 一样走兜底页。
+//!
 //! 生命周期：`NativeView` 句柄随 Tab 状态保存在 `TabHost` 里；
 //! Tab 关闭/重命名时状态被移除，句柄 drop 后 GPUI 自动把原生视图
 //! 从窗口层级摘除。视图的 frame 与可见性由 GPUI 按元素绘制结果
@@ -84,6 +89,11 @@ pub fn tab_element(
     }
     #[cfg(target_os = "macos")]
     {
+        // 版本闸：低于 macOS 14 时 GPUI 的 attach 必崩（见模块文档），
+        // 连状态都不建，渲染与刷新路径自然全部落到兜底页。
+        if !mac::native_view_supported() {
+            return None;
+        }
         let state = views
             .entry(path.to_string())
             .or_insert_with(|| QuickLookTabState::new(abs_path.to_path_buf()));
@@ -124,11 +134,28 @@ mod mac {
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
     use objc2::MainThreadMarker;
-    use objc2_foundation::NSURL;
+    use objc2_foundation::{NSProcessInfo, NSURL};
     use objc2_quick_look_ui::{QLPreviewItem, QLPreviewView};
 
     use super::MacAttachment;
     use crate::ui_kit::prelude::{App, NativeView, Window};
+
+    /// 本机 macOS 是否 >= 14（`NSView.clipsToBounds` 的可用线）。
+    ///
+    /// GPUI 0.3 的 macOS 平台层在 attach 原生视图时无条件发送
+    /// `setClipsToBounds:`，该属性 macOS 14 才有，11–13 上会以
+    /// unrecognized selector 抛未捕获异常。创建 NativeView 前先
+    /// 过这道闸，不达标根本不调 attach。系统版本进程内恒定，
+    /// 查一次缓存，避免每帧调用。
+    pub(super) fn native_view_supported() -> bool {
+        static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *SUPPORTED.get_or_init(|| {
+            NSProcessInfo::processInfo()
+                .operatingSystemVersion()
+                .majorVersion
+                >= 14
+        })
+    }
 
     /// 创建 `QLPreviewView`、挂上文件 URL 并交给 GPUI 接管。
     ///
