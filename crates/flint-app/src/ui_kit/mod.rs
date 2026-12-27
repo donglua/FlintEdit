@@ -31,7 +31,7 @@ pub mod prelude {
         ClickEvent, Context, Div, DragMoveEvent, ElementId, Entity, EntityId, EventEmitter,
         ExternalPaths, FocusHandle, Focusable, Hsla, Image, ImageFormat, ImageSource, Img,
         InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, Menu, MenuItem, MouseButton,
-        MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathPromptOptions,
+        MouseDownEvent, MouseMoveEvent, MouseUpEvent, NativeView, ParentElement as _, PathPromptOptions,
         Pixels, Point, Render, RenderImage, RenderOnce, ScrollDelta, ScrollEvent, SharedString,
         SpringAnimation, SpringConfig, Stateful, StatefulInteractiveElement as _, Styled as _,
         Subscription, SystemMenuType, Task, WeakEntity, Window, WindowAppearance,
