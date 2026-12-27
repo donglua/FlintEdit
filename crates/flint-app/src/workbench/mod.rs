@@ -22,6 +22,7 @@ pub mod nav_rail;
 pub mod preview_fallback;
 pub mod push_dialog;
 pub mod quick_open;
+pub mod quicklook_view;
 pub mod recent_files;
 pub mod settings;
 pub mod stash;

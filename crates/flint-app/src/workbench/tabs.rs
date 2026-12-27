@@ -718,6 +718,9 @@ pub struct TabHost {
     image_views: HashMap<String, super::image_view::ImageTabState>,
     /// 二进制 Tab 的信息卡（按路径记）。与图片 Tab 同理不建编辑器。
     binary_views: HashMap<String, flint_core::binary::BinaryCard>,
+    /// macOS QuickLook 预览状态（按路径记）。仅二进制 Tab 在 macOS
+    /// 上懒创建原生视图；非 macOS 恒为空操作，见 `quicklook_view`。
+    quicklook_views: HashMap<String, super::quicklook_view::QuickLookTabState>,
     /// 归档（jar/apk/zip）Tab 的视图状态（按路径记）。
     /// 与图片/二进制 Tab 同理不建编辑器。
     archive_views: HashMap<String, super::archive_view::ArchiveTabState>,
@@ -916,6 +919,7 @@ impl TabHost {
             last_tab_overflow: false,
             image_views: HashMap::new(),
             binary_views: HashMap::new(),
+            quicklook_views: HashMap::new(),
             archive_views: HashMap::new(),
             large_views: HashMap::new(),
             definition_context: None,
@@ -2584,6 +2588,7 @@ impl TabHost {
         // 图片/二进制/Markdown 状态随 Tab 关闭释放。
         self.image_views.remove(&closed_path);
         self.binary_views.remove(&closed_path);
+        self.quicklook_views.remove(&closed_path);
         self.archive_views.remove(&closed_path);
         self.large_views.remove(&closed_path);
         self.md_modes.remove(&closed_path);
@@ -2718,6 +2723,13 @@ impl TabHost {
                 }
             }
         }
+        let quicklook_keys: Vec<String> = self.quicklook_views.keys().cloned().collect();
+        for key in quicklook_keys {
+            if crate::workbench::file_tree::remap_prefix(&key, from, to).is_some() {
+                // 状态内持有旧绝对路径，重命名后丢弃，下次渲染按新路径重建。
+                self.quicklook_views.remove(&key);
+            }
+        }
         let archive_keys: Vec<String> = self.archive_views.keys().cloned().collect();
         for key in archive_keys {
             if let Some(new_path) = crate::workbench::file_tree::remap_prefix(&key, from, to) {
@@ -2844,6 +2856,9 @@ impl TabHost {
                             path.clone(),
                             flint_core::binary::BinaryCard::from_bytes(&head, meta.len()),
                         );
+                        if let Some(state) = self.quicklook_views.get_mut(path) {
+                            state.refresh();
+                        }
                         changed = true;
                     }
                 }
@@ -5067,11 +5082,23 @@ impl Render for TabHost {
             }
         }
 
-        // 二进制 Tab：统一「无法预览」回退空状态（格式与大小 + 系统打开动作），
-        // 下方保留原有十六进制预览，不因统一兜底丢掉可看内容。
+        // 二进制 Tab：macOS 优先用 QuickLook 原生预览（QLPreviewView
+        // 经 NativeView 嵌入）接管内置预览处理不了的格式；不可用时
+        // 回落到统一「无法预览」兜底空状态（格式与大小 + 系统打开
+        // 动作）。两种形态下方都保留原有十六进制预览，不因统一兜底
+        // 丢掉可看内容。非 macOS 恒走兜底页，行为不变。
         if self.active_is_binary() {
             if let Some(path) = self.tabs.active_tab().map(|t| t.path.clone()) {
-                if let Some(card) = self.binary_views.get(&path) {
+                // 先把卡片数据拷出，避免与 QuickLook 状态的可变借用冲突。
+                let card_data = self.binary_views.get(&path).map(|card| {
+                    (
+                        card.format.label(),
+                        card.byte_len,
+                        card.hex_lines.clone(),
+                        card.truncated,
+                    )
+                });
+                if let Some((format_label, byte_len, hex_lines, truncated)) = card_data {
                     let abs_path = self
                         .repo_root
                         .as_ref()
@@ -5079,17 +5106,8 @@ impl Render for TabHost {
                         .unwrap_or_else(|| PathBuf::from(&path));
                     let detail = format!(
                         "{} · {}",
-                        card.format.label(),
-                        super::image_view::format_byte_size(card.byte_len)
-                    );
-                    let fallback = super::preview_fallback::render_preview_fallback(
-                        "binary-preview-fallback",
-                        abs_path,
-                        super::preview_fallback::PreviewFailureReason::Binary,
-                        Some(detail),
-                        &colors,
-                        window,
-                        cx,
+                        format_label,
+                        super::image_view::format_byte_size(byte_len)
                     );
                     let mono = theme::mono_font_family(cx);
                     let mut hex = div()
@@ -5104,20 +5122,48 @@ impl Render for TabHost {
                         .font_family(mono)
                         .text_size(px(theme::editor_font_size_sm()))
                         .text_color(colors.text_muted);
-                    for line in &card.hex_lines {
+                    for line in &hex_lines {
                         hex = hex.child(div().child(line.clone()));
                     }
-                    if card.truncated {
+                    if truncated {
                         hex =
                             hex.child(div().child(tr("… (preview truncated)", "…（预览已截断）")));
                     }
-                    let body = div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .child(fallback)
-                        .child(hex);
+                    let quicklook = super::quicklook_view::tab_element(
+                        &mut self.quicklook_views,
+                        &path,
+                        &abs_path,
+                        colors.editor_bg,
+                        window,
+                        cx,
+                    );
+                    let body = match quicklook {
+                        Some(preview) => div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .child(preview)
+                            .child(hex),
+                        None => {
+                            let fallback = super::preview_fallback::render_preview_fallback(
+                                "binary-preview-fallback",
+                                abs_path,
+                                super::preview_fallback::PreviewFailureReason::Binary,
+                                Some(detail),
+                                &colors,
+                                window,
+                                cx,
+                            );
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_h_0()
+                                .child(fallback)
+                                .child(hex)
+                        }
+                    };
                     return div()
                         .flex()
                         .flex_col()
