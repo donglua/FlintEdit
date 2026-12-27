@@ -74,6 +74,120 @@ fn clamp_left_dock_width(width: Pixels, window_width: Pixels) -> Pixels {
     );
     px(f32::from(width).clamp(f32::from(LEFT_DOCK_MIN_WIDTH), max))
 }
+/// 主窗口顶部「进行中操作」提示条的展示模型（纯函数，可单测）。
+///
+/// 数据与变更面板内的横幅同源（同一份 `RepoStatus`)，职责不同：
+/// 面板内横幅是就地操作区（Continue / Abort / 提交），这里是
+/// AS 式的主窗口常驻提示——不管用户停在哪个面板，进行中的
+/// merge / rebase 停在半路都必须一眼可见。这里只做「提示 +
+/// 领路」：有冲突时打开冲突文件列表弹窗逐个解决，冲突清完时
+/// 领用户去变更面板走既有 Commit / Continue 流程完成操作，
+/// 不在这里另建第二套提交路径。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OpBannerModel {
+    /// 主文案，如「正在合并 ohos · 3 个文件冲突」。
+    label: String,
+    /// 是否有未解决冲突（决定配色与按钮行为）。
+    has_conflicts: bool,
+    /// 冲突弹窗的来源名（点「解决冲突」时传给 ConflictDialog）。
+    dialog_source: String,
+}
+
+/// 进行中操作的人类可读短语，如「正在合并 ohos」/「Merging ohos」。
+/// 来源缺失（解析不到）时回退为只报操作名，不猜。
+fn op_phrase(op: Option<flint_core::InProgressOp>, source: Option<&str>, zh: bool) -> String {
+    use flint_core::InProgressOp as Op;
+    match (op, zh) {
+        (Some(Op::Merge), true) => source.map_or_else(
+            || "正在合并".to_string(),
+            |s| format!("正在合并 {s}"),
+        ),
+        (Some(Op::Merge), false) => source.map_or_else(
+            || "Merge in progress".to_string(),
+            |s| format!("Merging {s}"),
+        ),
+        (Some(Op::Rebase), true) => source.map_or_else(
+            || "正在变基".to_string(),
+            |s| format!("正在变基 {s}"),
+        ),
+        (Some(Op::Rebase), false) => source.map_or_else(
+            || "Rebase in progress".to_string(),
+            |s| format!("Rebasing {s}"),
+        ),
+        (Some(Op::CherryPick), true) => source.map_or_else(
+            || "正在拣选提交".to_string(),
+            |s| format!("正在拣选 {s}"),
+        ),
+        (Some(Op::CherryPick), false) => source.map_or_else(
+            || "Cherry-pick in progress".to_string(),
+            |s| format!("Cherry-picking {s}"),
+        ),
+        (Some(Op::Revert), true) => source.map_or_else(
+            || "正在回退提交".to_string(),
+            |s| format!("正在回退 {s}"),
+        ),
+        (Some(Op::Revert), false) => source.map_or_else(
+            || "Revert in progress".to_string(),
+            |s| format!("Reverting {s}"),
+        ),
+        (None, true) => "存在未解决冲突".to_string(),
+        (None, false) => "Unresolved conflicts".to_string(),
+    }
+}
+
+/// 由仓库状态推导提示条模型：无进行中操作且无冲突时不画。
+fn op_banner_model(status: &flint_core::RepoStatus, zh: bool) -> Option<OpBannerModel> {
+    let op = status.in_progress_op;
+    let conflicts = status.conflicted_count();
+    if op.is_none() && conflicts == 0 {
+        return None;
+    }
+    let phrase = op_phrase(op, status.in_progress_source.as_deref(), zh);
+    let label = if conflicts > 0 {
+        if op.is_none() {
+            // 无哨兵的冲突（如 squash 合并冲突）：短语本身就是
+            // 「存在未解决冲突」，只补文件数，不重复措辞。
+            if zh {
+                format!("{conflicts} 个文件存在未解决冲突")
+            } else {
+                format!("{conflicts} conflicted file(s) need resolution")
+            }
+        } else if zh {
+            format!("{phrase} · {conflicts} 个文件冲突")
+        } else {
+            format!("{phrase} — {conflicts} conflicted file(s)")
+        }
+    } else {
+        match op {
+            Some(flint_core::InProgressOp::Merge) => {
+                if zh {
+                    format!("{phrase} · 冲突已解决，提交即可完成合并")
+                } else {
+                    format!("{phrase} — conflicts resolved; commit to complete the merge")
+                }
+            }
+            _ => {
+                if zh {
+                    format!("{phrase} · 冲突已解决，可在变更面板继续或中止")
+                } else {
+                    format!("{phrase} — conflicts resolved; continue or abort from the Changes panel")
+                }
+            }
+        }
+    };
+    Some(OpBannerModel {
+        label,
+        has_conflicts: conflicts > 0,
+        // 弹窗文案是「{source} 产生 N 个冲突文件」：有操作时用
+        // 短语（「正在合并 ohos 产生…」可读），无操作时用 Git。
+        dialog_source: if op.is_some() {
+            phrase
+        } else {
+            "Git".to_string()
+        },
+    })
+}
+
 /// 底栏默认高度。Git 命令日志一行约 20px，8 行是「一眼能看出是 hook 挂了」的量。
 pub const BOTTOM_DOCK_HEIGHT: Pixels = px(160.);
 /// 拓扑图每页提交条数。
@@ -5535,6 +5649,87 @@ impl Render for Workbench {
                 )
         });
 
+        // 进行中 Git 操作提示条（AS 顶部「Merging <branch>」式）：
+        // 与初始化横幅同层，画在顶部 chrome 条之下、主体行之上。
+        // 状态与变更面板同源，外部命令行制造的 merge 冲突经
+        // watcher 刷新同一份 status 后同样会出现在这里。
+        let op_banner = {
+            let store = self.repo_store.read(cx);
+            store
+                .status
+                .as_deref()
+                .and_then(|status| op_banner_model(status, i18n::is_zh()))
+                .map(|model| {
+                    let colors = theme::colors(cx);
+                    let (bg, fg) = if model.has_conflicts {
+                        (colors.log_error, colors.status_conflicted)
+                    } else {
+                        (colors.sidebar_bg, colors.text)
+                    };
+                    let label = model.label.clone();
+                    let dialog_source = model.dialog_source.clone();
+                    let action_button = if model.has_conflicts {
+                        FlintButton::new(i18n::tr("Resolve Conflicts", "解决冲突"))
+                            .variant(ButtonVariant::Primary)
+                            .size(ButtonSize::Xs)
+                            .render(&colors)
+                            .id("op-banner-resolve")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                // 点击时重读状态拿最新冲突列表，避免
+                                // 渲染后又新增/减少冲突时列表过期。
+                                let paths = this
+                                    .repo_store
+                                    .read(cx)
+                                    .status
+                                    .as_deref()
+                                    .map(|s| s.conflicted_paths())
+                                    .unwrap_or_default();
+                                this.open_conflict_dialog(
+                                    dialog_source.clone(),
+                                    paths,
+                                    window,
+                                    cx,
+                                );
+                            }))
+                    } else {
+                        FlintButton::new(i18n::tr("Open Changes", "打开变更面板"))
+                            .variant(ButtonVariant::Primary)
+                            .size(ButtonSize::Xs)
+                            .render(&colors)
+                            .id("op-banner-open-changes")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.select_nav_item(NavRailItem::Changes, window, cx);
+                            }))
+                    };
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .w_full()
+                        .px_3()
+                        .py_1()
+                        .bg(bg)
+                        .border_b_1()
+                        .border_color(colors.border)
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_color(fg)
+                                .child(icon(FlintIconName::TriangleAlert)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(crate::ui_kit::theme::ui_font_size_xs()))
+                                .text_color(fg)
+                                .child(SharedString::from(label)),
+                        )
+                        .child(action_button)
+                })
+        };
+
         // 顶部 chrome 条：项目名 + 分支胶囊 + 标签入口。macOS 为
         // Overlay Titlebar（系统标题栏透明、红绿灯融入本栏，见
         // `main::window_options`），本栏即标题栏：常驻渲染，左侧为
@@ -6672,6 +6867,7 @@ impl Render for Workbench {
                     .min_h_0()
                     .child(top_bar)
                     .when_some(init_banner, |d, banner| d.child(banner))
+                    .when_some(op_banner, |d, banner| d.child(banner))
                     .child(
                         div()
                             .flex()
@@ -7412,5 +7608,79 @@ mod tests {
             ]
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// 构造带指定进行中操作 / 来源 / 冲突数的状态，验证提示条模型。
+    fn status_with_op(
+        op: Option<flint_core::InProgressOp>,
+        source: Option<&str>,
+        conflicts: usize,
+    ) -> flint_core::RepoStatus {
+        let mut status = flint_core::RepoStatus {
+            in_progress_op: op,
+            in_progress_source: source.map(str::to_string),
+            ..Default::default()
+        };
+        for i in 0..conflicts {
+            status.entries.push(flint_core::FileStatusEntry {
+                path: format!("conflict-{i}.txt"),
+                orig_path: None,
+                staged: flint_core::FileStatusKind::Conflicted,
+                unstaged: flint_core::FileStatusKind::Conflicted,
+                is_conflicted: true,
+                intent_to_add: false,
+            });
+        }
+        status
+    }
+
+    #[test]
+    fn op_banner_hidden_when_idle_and_clean() {
+        let status = status_with_op(None, None, 0);
+        assert_eq!(op_banner_model(&status, true), None);
+        assert_eq!(op_banner_model(&status, false), None);
+    }
+
+    #[test]
+    fn op_banner_merge_conflict_names_source_branch() {
+        use flint_core::InProgressOp;
+        let status = status_with_op(Some(InProgressOp::Merge), Some("ohos"), 3);
+        let zh = op_banner_model(&status, true).unwrap();
+        assert_eq!(zh.label, "正在合并 ohos · 3 个文件冲突");
+        assert!(zh.has_conflicts);
+        assert_eq!(zh.dialog_source, "正在合并 ohos");
+        let en = op_banner_model(&status, false).unwrap();
+        assert_eq!(en.label, "Merging ohos — 3 conflicted file(s)");
+        assert_eq!(en.dialog_source, "Merging ohos");
+    }
+
+    #[test]
+    fn op_banner_merge_resolved_points_to_commit() {
+        use flint_core::InProgressOp;
+        let status = status_with_op(Some(InProgressOp::Merge), Some("ohos"), 0);
+        let model = op_banner_model(&status, true).unwrap();
+        assert!(!model.has_conflicts);
+        assert_eq!(model.label, "正在合并 ohos · 冲突已解决，提交即可完成合并");
+    }
+
+    #[test]
+    fn op_banner_other_ops_and_missing_source_fallbacks() {
+        use flint_core::InProgressOp;
+        // Rebase 无来源：只报操作名；已解决态指向变更面板。
+        let status = status_with_op(Some(InProgressOp::Rebase), None, 0);
+        let model = op_banner_model(&status, false).unwrap();
+        assert_eq!(
+            model.label,
+            "Rebase in progress — conflicts resolved; continue or abort from the Changes panel"
+        );
+        // Cherry-pick 带短哈希来源 + 冲突。
+        let status = status_with_op(Some(InProgressOp::CherryPick), Some("0123456"), 1);
+        let model = op_banner_model(&status, true).unwrap();
+        assert_eq!(model.label, "正在拣选 0123456 · 1 个文件冲突");
+        // 无哨兵但有冲突（squash 合并等）：只报文件数。
+        let status = status_with_op(None, None, 2);
+        let model = op_banner_model(&status, true).unwrap();
+        assert_eq!(model.label, "2 个文件存在未解决冲突");
+        assert_eq!(model.dialog_source, "Git");
     }
 }
