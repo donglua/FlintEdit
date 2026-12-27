@@ -4798,6 +4798,13 @@ impl Workbench {
         }
     }
 
+    /// 关窗 / 退出前同步拆除本窗口的 QuickLook 原生附件，
+    /// 顺序要求见 `TabHost::teardown_quicklook_views`。
+    pub fn teardown_quicklook_views(&self, cx: &mut App) {
+        self.tab_host
+            .update(cx, |host, _| host.teardown_quicklook_views());
+    }
+
     /// 退出前同步采集会话快照与脏缓冲，供 `ExitFlush` 落盘。
     pub fn flush_session(&self, store: &SessionStore, cx: &App) -> Vec<String> {
         let (root_key, commit_draft) = {

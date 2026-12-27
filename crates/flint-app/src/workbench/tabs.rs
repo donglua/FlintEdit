@@ -2610,6 +2610,19 @@ impl TabHost {
         cx.notify();
     }
 
+    /// 窗口关闭 / 应用退出前，同步拆除本窗口的全部 QuickLook 状态。
+    ///
+    /// GPUI 平台层 `Attachment` 的 Drop 只以 `Weak` 守 Rust 侧窗口
+    /// 状态，对 NSWindow 与 GPUI view 用裸指针并直接假设其存活；
+    /// 附件若拖到 NSWindow 已被 AppKit 释放之后才 drop，会向已
+    /// 释放指针发消息（release 版 use-after-free）。关窗回调
+    /// （`on_window_should_close`）与退出刷盘（`AppRuntime::flush_all`）
+    /// 都发生在窗口仍存活时，在那里先清空，附件的摘除必在活窗口
+    /// 上完成。挂点见 main.rs 两处关窗 handler 与 `flush_all`。
+    pub fn teardown_quicklook_views(&mut self) {
+        self.quicklook_views.clear();
+    }
+
     /// 当前是否存在可关闭的 Tab 或 Diff 页。
     pub fn has_closable_tab(&self) -> bool {
         close_active_target(self.showing_diff, self.tabs.active, self.tabs.tabs.len())

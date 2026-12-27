@@ -144,6 +144,9 @@ impl AppRuntime {
             }
         }
         for wb in self.workbenches.borrow().values() {
+            // 先拆 QuickLook 附件再刷盘：退出开始后窗口随时被拆，
+            // 附件必须赶在窗口还活着时 drop（见 TabHost 同名方法）。
+            wb.update(cx, |wb, cx| wb.teardown_quicklook_views(cx));
             let failures = wb.read(cx).flush_session(&self.session_store, cx);
             for f in failures {
                 eprintln!("[FlintEdit 退出刷盘] {f}");
@@ -153,6 +156,7 @@ impl AppRuntime {
             let Some(wb) = weak.upgrade() else {
                 return false;
             };
+            wb.update(cx, |wb, cx| wb.teardown_quicklook_views(cx));
             let failures = wb.read(cx).flush_session(&self.session_store, cx);
             for f in failures {
                 eprintln!("[FlintEdit 退出刷盘] {f}");
@@ -712,6 +716,10 @@ fn open_repo_window(
                     height: f32::from(b.size.height),
                 }
             };
+            // 先同步拆掉本窗 QuickLook 附件再放行关闭：回调返回 true 后
+            // NSWindow 随即释放，附件拖到那之后 drop 会踩已释放指针
+            // （见 TabHost::teardown_quicklook_views）。
+            view_close.update(cx, |wb, cx| wb.teardown_quicklook_views(cx));
             let failures = view_close
                 .read(cx)
                 .flush_session(&rt_close.session_store, cx);
@@ -840,6 +848,8 @@ fn finish_plain_window(
     let view_close = view.clone();
     let id_close = view.entity_id();
     window.on_window_should_close(cx, move |_, cx| {
+        // 同仓库窗：放行关闭前先拆本窗 QuickLook 附件。
+        view_close.update(cx, |wb, cx| wb.teardown_quicklook_views(cx));
         let failures = view_close
             .read(cx)
             .flush_session(&rt_close.session_store, cx);
