@@ -42,7 +42,7 @@ pub use repo::{
 };
 pub use stash::{parse_stash_list, StashEntry};
 pub use status::{
-    detect_in_progress_op, parse_porcelain_v2_z, BranchInfo, FileStatusEntry, FileStatusKind,
-    InProgressOp, RepoStatus,
+    detect_in_progress_op, in_progress_source, parse_porcelain_v2_z, BranchInfo, FileStatusEntry,
+    FileStatusKind, InProgressOp, RepoStatus,
 };
 pub use tag::{parse_tag_output, TagInfo};

@@ -45,6 +45,11 @@ mod tests {
             Some(InProgressOp::Merge),
             "冲突 merge 后应探测到 MERGE_HEAD"
         );
+        assert_eq!(
+            status.in_progress_source.as_deref(),
+            Some("side"),
+            "来源应从 MERGE_MSG 解析出被合入的分支名"
+        );
 
         // 再跑一次 merge 也应是 Ok(success: false) 而非 Err
         let out = repo.merge_branch("side").unwrap();

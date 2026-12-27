@@ -1,7 +1,9 @@
 use crate::error::{GitError, Result};
 use crate::git::diff::{parse_unified_diff, FileDiff};
 use crate::git::patch::{build_partial_patch, LineSelection, PatchDirection};
-use crate::git::status::{detect_in_progress_op, parse_porcelain_v2_z, FileStatusKind, RepoStatus};
+use crate::git::status::{
+    detect_in_progress_op, in_progress_source, parse_porcelain_v2_z, FileStatusKind, RepoStatus,
+};
 use crate::write_queue::RepoWriteQueue;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -538,6 +540,12 @@ impl GitRepo {
         // 无 I/O），哨兵文件探测必须碰文件系统。两者混在一起会让
         // `parse_porcelain_v2_z` 的每个测试都要准备一个真实目录。
         status.in_progress_op = detect_in_progress_op(self.git_dir());
+        // 来源描述（如被合入的分支名）供主窗口提示条拼文案；与哨兵
+        // 探测同一步填，读不到时为 None，不影响状态本身。
+        status.in_progress_source =
+            status
+                .in_progress_op
+                .and_then(|op| in_progress_source(self.git_dir(), op));
         self.fill_remote_ahead_behind(&mut status);
         Ok(status)
     }

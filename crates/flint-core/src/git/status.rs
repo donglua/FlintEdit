@@ -116,6 +116,14 @@ pub struct RepoStatus {
     /// Commit 结案」。
     #[serde(default)]
     pub in_progress_op: Option<InProgressOp>,
+    /// 进行中操作的来源描述（展示用），与 `in_progress_op` 配套：
+    /// merge 为被合入的来源分支名（解析 `MERGE_MSG`)，rebase 为被
+    /// 变基的分支名（`rebase-merge/head-name`)，cherry-pick / revert
+    /// 为目标提交的短哈希。由 [`GitRepo::status`] 与 `in_progress_op`
+    /// 一起填入；解析不到（例如 PR 合并的 `MERGE_MSG` 没有引号
+    /// 包裹的分支名）时为 `None`，界面回退到只显示操作名。
+    #[serde(default)]
+    pub in_progress_source: Option<String>,
 }
 
 /// 进行中的多步 Git 操作。
@@ -195,6 +203,71 @@ pub fn detect_in_progress_op(git_dir: &Path) -> Option<InProgressOp> {
         return Some(InProgressOp::Revert);
     }
     None
+}
+
+/// 进行中操作的来源描述，供界面拼「正在合并 ohos」这类提示文案。
+///
+/// 与 [`detect_in_progress_op`] 分开：那边只判存在性（快、稳），这边
+/// 要读哨兵文件内容。内容格式比文件名更易随场景变化，因此每一步
+/// 都允许失败并回退 `None`——来源只是展示增强，读不到不影响操作
+/// 本身的判定。
+pub fn in_progress_source(git_dir: &Path, op: InProgressOp) -> Option<String> {
+    match op {
+        InProgressOp::Merge => {
+            let msg = std::fs::read_to_string(git_dir.join("MERGE_MSG")).ok()?;
+            parse_merge_msg_source(msg.lines().next()?)
+        }
+        InProgressOp::Rebase => {
+            // 两个后端都可能写 head-name（`refs/heads/<branch>`）。
+            for dir in ["rebase-merge", "rebase-apply"] {
+                if let Ok(raw) = std::fs::read_to_string(git_dir.join(dir).join("head-name")) {
+                    let name = raw.trim();
+                    if !name.is_empty() {
+                        return Some(
+                            name.strip_prefix("refs/heads/").unwrap_or(name).to_string(),
+                        );
+                    }
+                }
+            }
+            None
+        }
+        InProgressOp::CherryPick => short_head_ref(&git_dir.join("CHERRY_PICK_HEAD")),
+        InProgressOp::Revert => short_head_ref(&git_dir.join("REVERT_HEAD")),
+    }
+}
+
+/// 从 `MERGE_MSG` 首行提取被合入的来源名。
+///
+/// git 生成的首行形态（均取第一个单引号包裹的 token）：
+/// - `Merge branch 'ohos'` / `Merge branch 'ohos' into main`
+/// - `Merge remote-tracking branch 'origin/ohos' into main`
+/// - `Merge branch 'feat' of https://github.com/x/y into feat`
+/// - `Merge commit '<full-hash>'`（取短哈希）
+///
+/// `Merge pull request #1 from user/branch` 没有引号 token，返回
+/// `None`，界面回退为只显示操作名。
+fn parse_merge_msg_source(first_line: &str) -> Option<String> {
+    let start = first_line.find('\'')? + 1;
+    let end = first_line[start..].find('\'')? + start;
+    let token = &first_line[start..end];
+    if token.is_empty() {
+        return None;
+    }
+    // `Merge commit '<40 位哈希>'`：整串哈希没有展示价值，截短。
+    if token.len() == 40 && token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Some(token[..7].to_string());
+    }
+    Some(token.to_string())
+}
+
+/// 读 `CHERRY_PICK_HEAD` / `REVERT_HEAD` 的提交哈希并截短展示。
+fn short_head_ref(path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let hash = raw.trim();
+    if hash.is_empty() {
+        return None;
+    }
+    Some(hash.chars().take(7).collect())
 }
 
 /// 解析 `git status --porcelain=v2 --branch -z --untracked-files=all` 的原始字节。
@@ -410,5 +483,92 @@ mod tests {
         assert!(!e.is_intent_to_add());
         assert!(!e.is_untracked_like());
         assert!(e.has_staged_changes());
+    }
+
+    #[test]
+    fn merge_msg_source_extracts_quoted_branch() {
+        assert_eq!(
+            parse_merge_msg_source("Merge branch 'ohos'"),
+            Some("ohos".to_string())
+        );
+        assert_eq!(
+            parse_merge_msg_source("Merge branch 'ohos' into main"),
+            Some("ohos".to_string())
+        );
+        assert_eq!(
+            parse_merge_msg_source("Merge remote-tracking branch 'origin/ohos' into main"),
+            Some("origin/ohos".to_string())
+        );
+        assert_eq!(
+            parse_merge_msg_source(
+                "Merge branch 'feat' of https://github.com/x/y into feat"
+            ),
+            Some("feat".to_string())
+        );
+    }
+
+    #[test]
+    fn merge_msg_source_shortens_commit_hash_and_rejects_unquoted() {
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(
+            parse_merge_msg_source(&format!("Merge commit '{hash}'")),
+            Some("0123456".to_string())
+        );
+        // PR 合并没有引号 token：不猜，回退 None。
+        assert_eq!(
+            parse_merge_msg_source("Merge pull request #12 from user/feat"),
+            None
+        );
+        assert_eq!(parse_merge_msg_source("Merge branch ''"), None);
+    }
+
+    /// 在临时目录里摆哨兵文件，验证 `in_progress_source` 的读取分支。
+    fn fake_git_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "flint-status-src-{}-{}",
+            std::process::id(),
+            tag
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn in_progress_source_reads_sentinel_files() {
+        // Merge：读 MERGE_MSG 首行。
+        let dir = fake_git_dir("merge");
+        std::fs::write(dir.join("MERGE_MSG"), "Merge branch 'ohos' into main\n\n# Conflicts:\n")
+            .unwrap();
+        assert_eq!(
+            in_progress_source(&dir, InProgressOp::Merge),
+            Some("ohos".to_string())
+        );
+
+        // Rebase：head-name 去掉 refs/heads/ 前缀。
+        let dir = fake_git_dir("rebase");
+        std::fs::create_dir_all(dir.join("rebase-merge")).unwrap();
+        std::fs::write(dir.join("rebase-merge/head-name"), "refs/heads/feat/x\n").unwrap();
+        assert_eq!(
+            in_progress_source(&dir, InProgressOp::Rebase),
+            Some("feat/x".to_string())
+        );
+
+        // Cherry-pick / Revert：HEAD 文件截短 7 位。
+        let dir = fake_git_dir("pick");
+        std::fs::write(
+            dir.join("CHERRY_PICK_HEAD"),
+            "0123456789abcdef0123456789abcdef01234567\n",
+        )
+        .unwrap();
+        assert_eq!(
+            in_progress_source(&dir, InProgressOp::CherryPick),
+            Some("0123456".to_string())
+        );
+
+        // 文件缺失时回退 None，不 panic。
+        let dir = fake_git_dir("empty");
+        assert_eq!(in_progress_source(&dir, InProgressOp::Merge), None);
+        assert_eq!(in_progress_source(&dir, InProgressOp::Revert), None);
     }
 }
