@@ -702,6 +702,9 @@ fn is_unimportant_line(line: &str) -> bool {
 /// LCS 的原始落点带有任意性：同一处插入在重复行之间可以停在多个
 /// 等价位置。因此最后统一过一道公平化（见 `fair_edits`），把变更
 /// 边界滑动到空行旁边，避免变更块落在不自然的位置。
+/// 逐字口径的行级改动（生产路径走 `line_edits_with_policy`，
+/// 此包装只供单测直接断言 diff 落点）。
+#[cfg(test)]
 fn line_edits(base: &[String], other: &[String]) -> Vec<LineEdit> {
     line_edits_with_policy(base, other, WhitespacePolicy::Exact)
 }
