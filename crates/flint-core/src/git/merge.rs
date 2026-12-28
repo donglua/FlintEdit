@@ -36,6 +36,41 @@ pub enum MergeSide {
     Theirs,
 }
 
+/// 行比较的空白策略。策略只影响「两行是否算相等」的判定，不改动
+/// 任何一侧的原文：区域里存的始终是原始行。策略下被视为未改动的
+/// 行，合并结果保留 Base 的原文（包括其空白形态）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum WhitespacePolicy {
+    /// 逐字相等（默认，与旧行为一致）。
+    #[default]
+    Exact,
+    /// 行首与行尾的空白不敏感：仅改缩进不算改动。
+    Trim,
+    /// 全部空白不敏感：行内空格增减也不算改动。
+    Ignore,
+}
+
+impl WhitespacePolicy {
+    /// 把一行归一化成比较键。
+    fn key(self, line: &str) -> String {
+        match self {
+            WhitespacePolicy::Exact => line.to_string(),
+            WhitespacePolicy::Trim => line.trim().to_string(),
+            WhitespacePolicy::Ignore => {
+                line.chars().filter(|c| !c.is_whitespace()).collect()
+            }
+        }
+    }
+
+    /// 两段行序列在策略下是否相等（长度与逐行比较键都相同）。
+    fn slices_equal(self, a: &[String], b: &[String]) -> bool {
+        a.len() == b.len()
+            && a.iter()
+                .zip(b.iter())
+                .all(|(x, y)| self.key(x) == self.key(y))
+    }
+}
+
 /// 某一侧改动的决定状态（逐侧独立处理）：
 /// `»` / `«` 采纳该侧，`×` 忽略该侧；两侧都处理完
 /// （采纳或忽略）该区域才算解决，只处理一侧是部分解决。
@@ -326,17 +361,32 @@ impl MergeFile {
     }
 }
 
-/// 三方合并的核心：按行把 Base / Ours / Theirs 对齐成区域序列。
-///
-/// 实现策略：先求「Ours 相对 Base」与「Theirs 相对 Base」的行级差异，
-/// 再按 Base 行号把两组差异合并；两组差异覆盖同一段 Base 行时即为冲突。
+/// 三方合并的核心：按行把 Base / Ours / Theirs 对齐成区域序列
+/// （逐字比较口径，见 `build_merge_regions_with_policy`）。
 pub fn build_merge_regions(base: &str, ours: &str, theirs: &str) -> Vec<MergeRegion> {
+    build_merge_regions_with_policy(base, ours, theirs, WhitespacePolicy::Exact)
+}
+
+/// 三方合并的核心（带空白策略）：按行把 Base / Ours / Theirs 对齐
+/// 成区域序列。
+///
+/// 实现策略：先按策略求「Ours 相对 Base」与「Theirs 相对 Base」的
+/// 行级差异，再按 Base 行号把两组差异合并；两组差异覆盖同一段
+/// Base 行时，比较三侧切片判定区域类型。切片比较先用精确文本，
+/// 再用策略复核：两侧改到策略相等视为同改（不判冲突），一侧切片
+/// 策略等于 Base 视为该侧未改。
+pub fn build_merge_regions_with_policy(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    policy: WhitespacePolicy,
+) -> Vec<MergeRegion> {
     let base_lines: Vec<String> = split_lines(base);
     let ours_lines: Vec<String> = split_lines(ours);
     let theirs_lines: Vec<String> = split_lines(theirs);
 
-    let ours_edits = line_edits(&base_lines, &ours_lines);
-    let theirs_edits = line_edits(&base_lines, &theirs_lines);
+    let ours_edits = line_edits_with_policy(&base_lines, &ours_lines, policy);
+    let theirs_edits = line_edits_with_policy(&base_lines, &theirs_lines, policy);
 
     let mut regions = Vec::new();
     let mut cursor = 0usize; // 当前处理到 Base 的第几行
@@ -408,12 +458,17 @@ pub fn build_merge_regions(base: &str, ours: &str, theirs: &str) -> Vec<MergeReg
             let theirs_slice =
                 apply_edits_in_span(&base_lines, c_start, c_end, &theirs_edits[ti..t_end]);
 
-            let kind = if ours_slice == theirs_slice {
-                // 两边改成了同样的内容，不算冲突。
+            let kind = if ours_slice == theirs_slice
+                || policy.slices_equal(&ours_slice, &theirs_slice)
+            {
+                // 两边改成了同样的内容（策略下相等也算），不算冲突。
                 MergeRegionKind::AutoOurs
-            } else if ours_slice == base_slice {
+            } else if ours_slice == base_slice || policy.slices_equal(&ours_slice, &base_slice)
+            {
                 MergeRegionKind::AutoTheirs
-            } else if theirs_slice == base_slice {
+            } else if theirs_slice == base_slice
+                || policy.slices_equal(&theirs_slice, &base_slice)
+            {
                 MergeRegionKind::AutoOurs
             } else {
                 MergeRegionKind::Conflict
@@ -549,7 +604,19 @@ fn is_unimportant_line(line: &str) -> bool {
 /// 等价位置。因此最后统一过一道公平化（见 `fair_edits`），把变更
 /// 边界滑动到空行旁边，避免变更块落在不自然的位置。
 fn line_edits(base: &[String], other: &[String]) -> Vec<LineEdit> {
-    anchored_edits(base, other, base, other)
+    line_edits_with_policy(base, other, WhitespacePolicy::Exact)
+}
+
+/// 按空白策略求行级改动：比较键是策略归一化后的行，坐标与
+/// `replacement` 内容始终指向原始行。
+fn line_edits_with_policy(
+    base: &[String],
+    other: &[String],
+    policy: WhitespacePolicy,
+) -> Vec<LineEdit> {
+    let base_keys: Vec<String> = base.iter().map(|l| policy.key(l)).collect();
+    let other_keys: Vec<String> = other.iter().map(|l| policy.key(l)).collect();
+    anchored_edits(base, other, &base_keys, &other_keys)
         .into_iter()
         .map(|e| LineEdit {
             base_start: e.base_start,
@@ -1456,6 +1523,88 @@ mod tests {
         assert_eq!(edits[0].base_start, 3);
         assert_eq!(edits[0].base_end, 5);
         assert!(edits[0].replacement.is_empty());
+    }
+
+    /// Trim 策略：仅改缩进不产生改动区域；另一侧的真实改动照常自动采纳。
+    #[test]
+    fn trim_policy_ignores_indentation_only_change() {
+        let base = lines(&["a", "  b", "c"]);
+        let ours = lines(&["a", "      b", "c"]);
+        let theirs = lines(&["a", "  b", "C"]);
+
+        let exact = build_merge_regions(&base, &ours, &theirs);
+        assert!(
+            exact.iter().any(|r| r.kind == MergeRegionKind::AutoOurs),
+            "逐字口径下缩进改动应是改动区"
+        );
+
+        let trimmed =
+            build_merge_regions_with_policy(&base, &ours, &theirs, WhitespacePolicy::Trim);
+        assert!(
+            trimmed
+                .iter()
+                .all(|r| r.kind != MergeRegionKind::AutoOurs),
+            "Trim 口径下缩进改动不应成区: {:?}",
+            trimmed.iter().map(|r| r.kind).collect::<Vec<_>>()
+        );
+        let merged = MergeFile {
+            path: "f".into(),
+            regions: trimmed,
+            is_binary: false,
+            ..MergeFile::default()
+        };
+        assert_eq!(merged.unresolved_count(), 0);
+        // 策略下未改动的行保留 Base 原文（缩进形态以 Base 为准）。
+        assert_eq!(merged.render().unwrap(), "a\n  b\nC\n");
+    }
+
+    /// Ignore 策略：两侧把同一行改成内容相同、仅空白排布不同，
+    /// 不判冲突；逐字口径下同一案例是冲突。
+    #[test]
+    fn ignore_policy_resolves_same_change_with_different_spacing() {
+        let base = lines(&["x = 1", "end"]);
+        let ours = lines(&["x  =  2", "end"]);
+        let theirs = lines(&["x = 2", "end"]);
+
+        let exact = MergeFile {
+            path: "f".into(),
+            regions: build_merge_regions(&base, &ours, &theirs),
+            is_binary: false,
+            ..MergeFile::default()
+        };
+        assert_eq!(exact.unresolved_count(), 1, "逐字口径下应为冲突");
+
+        let ignored =
+            build_merge_regions_with_policy(&base, &ours, &theirs, WhitespacePolicy::Ignore);
+        let merged = MergeFile {
+            path: "f".into(),
+            regions: ignored,
+            is_binary: false,
+            ..MergeFile::default()
+        };
+        assert_eq!(merged.unresolved_count(), 0, "Ignore 口径下不应判冲突");
+        // 自动采纳取 Ours 的原文形态。
+        assert_eq!(merged.render().unwrap(), "x  =  2\nend\n");
+    }
+
+    /// Trim 策略只豁免空白：两侧真实改动不同（哪怕一侧还顺手改了
+    /// 空白）仍然是冲突。
+    #[test]
+    fn trim_policy_still_conflicts_on_real_double_change() {
+        let base = lines(&["a", "value = 1", "c"]);
+        let ours = lines(&["a", "value = 2", "c"]);
+        let theirs = lines(&["a", "  value = 3  ", "c"]);
+
+        let regions =
+            build_merge_regions_with_policy(&base, &ours, &theirs, WhitespacePolicy::Trim);
+        let merged = MergeFile {
+            path: "f".into(),
+            regions,
+            is_binary: false,
+            ..MergeFile::default()
+        };
+        assert_eq!(merged.unresolved_count(), 1);
+        assert!(merged.render().is_none());
     }
 
     /// 已经停靠在空行旁的插入点保持不动（函数之间插入新函数）。
