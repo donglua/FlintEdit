@@ -274,6 +274,109 @@ impl MergeRegion {
             },
         }
     }
+
+    /// 某一侧相对 Base 的词级变更（见 `word_edits`）。
+    ///
+    /// 区间是字符偏移，相对该区域对应一侧文本以 `"\n"` 拼接后的
+    /// 字符串。供界面在冲突区内做行内高亮：两侧行数不同时按整段
+    /// 文本比较，不做逐行配对。
+    pub fn inner_word_edits(&self, side: MergeSide) -> Vec<WordEdit> {
+        let base_text = self.base.join("\n");
+        let side_text = match side {
+            MergeSide::Ours => self.ours.join("\n"),
+            MergeSide::Theirs => self.theirs.join("\n"),
+        };
+        word_edits(&base_text, &side_text)
+    }
+}
+
+/// 词级变更：Base 文本的字符区间 `base` 与 Other 文本的字符区间
+/// `other` 互为替换关系（偏移按 Unicode 标量计，始终落在字符
+/// 边界上）。纯插入时 `base` 两端相等，纯删除时 `other` 两端相等。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordEdit {
+    pub base: (usize, usize),
+    pub other: (usize, usize),
+}
+
+/// 词级 diff：把两段文本切成词元（单词、空白串、单个标点；汉字等
+/// 表意文字逐字成元），在词元序列上做与行级同一套的锚定 diff
+/// （含公平化：变更边界优先停靠在空白词元旁），返回变更的字符
+/// 区间对。文本过大（词元数乘积超上限）时退化为一处整段替换。
+pub fn word_edits(base: &str, other: &str) -> Vec<WordEdit> {
+    if base == other {
+        return Vec::new();
+    }
+    let base_tokens = tokenize_words(base);
+    let other_tokens = tokenize_words(other);
+    let base_texts: Vec<String> = base_tokens.iter().map(|t| t.2.clone()).collect();
+    let other_texts: Vec<String> = other_tokens.iter().map(|t| t.2.clone()).collect();
+
+    let char_offset = |tokens: &[(usize, usize, String)], idx: usize| -> usize {
+        if idx < tokens.len() {
+            tokens[idx].0
+        } else {
+            tokens.last().map(|t| t.1).unwrap_or(0)
+        }
+    };
+
+    anchored_edits(&base_texts, &other_texts, &base_texts, &other_texts)
+        .into_iter()
+        .map(|e| WordEdit {
+            base: (
+                char_offset(&base_tokens, e.base_start),
+                char_offset(&base_tokens, e.base_end),
+            ),
+            other: (
+                char_offset(&other_tokens, e.other_start),
+                char_offset(&other_tokens, e.other_end),
+            ),
+        })
+        .collect()
+}
+
+/// 词元：`(起始字符偏移, 结束字符偏移, 文本)`。
+fn tokenize_words(text: &str) -> Vec<(usize, usize, String)> {
+    #[derive(PartialEq, Clone, Copy)]
+    enum Kind {
+        Word,
+        Space,
+        Punct,
+    }
+    fn kind_of(c: char) -> Kind {
+        if c.is_whitespace() {
+            Kind::Space
+        } else if c.is_alphanumeric() || c == '_' {
+            Kind::Word
+        } else {
+            Kind::Punct
+        }
+    }
+    /// 表意文字逐字成元，避免整句汉字被当成一个词元、高亮粒度过粗。
+    fn is_ideograph(c: char) -> bool {
+        matches!(c,
+            '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{3040}'..='\u{30FF}'
+            | '\u{AC00}'..='\u{D7AF}')
+    }
+
+    let chars: Vec<char> = text.chars().collect();
+    let mut tokens = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let kind = kind_of(chars[i]);
+        let mut j = i + 1;
+        if kind != Kind::Punct && !is_ideograph(chars[i]) {
+            while j < chars.len() && kind_of(chars[j]) == kind && !is_ideograph(chars[j]) {
+                j += 1;
+            }
+        }
+        tokens.push((i, j, chars[i..j].iter().collect()));
+        i = j;
+    }
+    tokens
 }
 
 /// 整个文件的合并结果。
@@ -1605,6 +1708,89 @@ mod tests {
         };
         assert_eq!(merged.unresolved_count(), 1);
         assert!(merged.render().is_none());
+    }
+
+    fn char_slice(text: &str, range: (usize, usize)) -> String {
+        text.chars()
+            .skip(range.0)
+            .take(range.1 - range.0)
+            .collect()
+    }
+
+    /// 词级 diff：只改一个单词时应只标出那个词，而不是整行。
+    #[test]
+    fn word_edits_pinpoints_single_word_replacement() {
+        let base = "let total = price * count;";
+        let other = "let total = price * qty;";
+        let edits = word_edits(base, other);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(char_slice(base, edits[0].base), "count");
+        assert_eq!(char_slice(other, edits[0].other), "qty");
+    }
+
+    /// 词级 diff：插入一个词是纯插入（Base 区间为空）。
+    /// 插入区间会带上相邻一侧的一个空白词元（`x ` 或 ` x`）：
+    /// 空白必须归属某一侧的变更区间，只标 `x` 不是合法对齐。
+    #[test]
+    fn word_edits_detects_inserted_word() {
+        let base = "a b c";
+        let other = "a b x c";
+        let edits = word_edits(base, other);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].base.0, edits[0].base.1, "应为纯插入");
+        let inserted = char_slice(other, edits[0].other);
+        assert!(
+            inserted == "x " || inserted == " x",
+            "插入区间应是带一侧空白的 x，实际 {inserted:?}"
+        );
+    }
+
+    /// 词级 diff：两处不相邻的单词改动是两处变更。
+    #[test]
+    fn word_edits_detects_two_separate_replacements() {
+        let edits = word_edits("one two three four", "one TWO three FOUR");
+        assert_eq!(edits.len(), 2);
+        assert_eq!(char_slice("one two three four", edits[0].base), "two");
+        assert_eq!(char_slice("one two three four", edits[1].base), "four");
+    }
+
+    /// 词级 diff：汉字逐字成元，改两个字只标出那两个字。
+    #[test]
+    fn word_edits_handles_chinese_text() {
+        let base = "价格由系统决定";
+        let other = "价格由人工决定";
+        let edits = word_edits(base, other);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(char_slice(base, edits[0].base), "系统");
+        assert_eq!(char_slice(other, edits[0].other), "人工");
+    }
+
+    #[test]
+    fn word_edits_empty_when_identical() {
+        assert!(word_edits("same text", "same text").is_empty());
+    }
+
+    /// 冲突区按侧取词级变更：两侧各自只改了一个词，
+    /// 应分别标出各自改的词。
+    #[test]
+    fn region_inner_word_edits_per_side() {
+        let regions = build_merge_regions(
+            &lines(&["head", "the quick brown fox", "tail"]),
+            &lines(&["head", "the fast brown fox", "tail"]),
+            &lines(&["head", "the quick red fox", "tail"]),
+        );
+        let conflict = regions
+            .iter()
+            .find(|r| r.kind == MergeRegionKind::Conflict)
+            .expect("应有冲突区");
+        let ours_edits = conflict.inner_word_edits(MergeSide::Ours);
+        assert_eq!(ours_edits.len(), 1);
+        assert_eq!(char_slice("the quick brown fox", ours_edits[0].base), "quick");
+        assert_eq!(char_slice("the fast brown fox", ours_edits[0].other), "fast");
+        let theirs_edits = conflict.inner_word_edits(MergeSide::Theirs);
+        assert_eq!(theirs_edits.len(), 1);
+        assert_eq!(char_slice("the quick brown fox", theirs_edits[0].base), "brown");
+        assert_eq!(char_slice("the quick red fox", theirs_edits[0].other), "red");
     }
 
     /// 已经停靠在空行旁的插入点保持不动（函数之间插入新函数）。
