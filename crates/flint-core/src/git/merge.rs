@@ -36,7 +36,7 @@ pub enum MergeSide {
     Theirs,
 }
 
-/// 某一侧改动的决定状态（Android Studio 式逐侧处理）：
+/// 某一侧改动的决定状态（逐侧独立处理）：
 /// `»` / `«` 采纳该侧，`×` 忽略该侧；两侧都处理完
 /// （采纳或忽略）该区域才算解决，只处理一侧是部分解决。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,7 +121,7 @@ impl MergeRegion {
 
     /// 逐侧决定：采纳（`accept = true`）或忽略某一侧改动。
     ///
-    /// 返回 `true` 表示状态确实改变。语义对齐 Android Studio：
+    /// 返回 `true` 表示状态确实改变。语义：
     /// 冲突区两侧分别决定，先采纳一侧只是部分解决，另一侧
     /// 随后采纳则两边都留（顺序即点击顺序），忽略则只留先
     /// 采纳的一侧；两侧都忽略保留 Base。自动区只有改动侧
@@ -1600,3 +1600,4 @@ mod tests {
         assert_eq!(merged.render().unwrap(), "a\r\nX\r\nc");
     }
 }
+
