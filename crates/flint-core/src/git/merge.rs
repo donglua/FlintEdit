@@ -1770,6 +1770,60 @@ mod tests {
         assert!(word_edits("same text", "same text").is_empty());
     }
 
+    /// 相邻行双改：Ours 改第 2 行、Theirs 改紧挨着的第 3 行，
+    /// 不是同一行，不判冲突，两处都自动采纳。
+    #[test]
+    fn adjacent_line_edits_on_both_sides_auto_merge() {
+        let base = lines(&["1", "2", "3", "4"]);
+        let ours = lines(&["1", "2-ours", "3", "4"]);
+        let theirs = lines(&["1", "2", "3-theirs", "4"]);
+
+        let regions = build_merge_regions(&base, &ours, &theirs);
+        let merged = MergeFile {
+            path: "f".into(),
+            regions,
+            is_binary: false,
+            ..MergeFile::default()
+        };
+        assert_eq!(merged.unresolved_count(), 0, "相邻行双改不应判冲突");
+        assert_eq!(merged.render().unwrap(), "1\n2-ours\n3-theirs\n4\n");
+    }
+
+    /// 单侧大段插入：Ours 在中间插入 50 行，Theirs 只改首行，
+    /// 全部自动合并、零冲突，插入块保持完整不被切散。
+    #[test]
+    fn one_sided_bulk_insertion_auto_merges() {
+        let base_rows: Vec<String> = (0..20).map(|i| format!("row-{i:02}")).collect();
+        let mut ours_rows = base_rows.clone();
+        let inserted: Vec<String> = (0..50).map(|i| format!("new-{i:02}")).collect();
+        ours_rows.splice(10..10, inserted.iter().cloned());
+        let mut theirs_rows = base_rows.clone();
+        theirs_rows[0] = "row-00-theirs".to_string();
+
+        let regions = build_merge_regions(
+            &base_rows.join("\n"),
+            &ours_rows.join("\n"),
+            &theirs_rows.join("\n"),
+        );
+        let auto_ours: Vec<_> = regions
+            .iter()
+            .filter(|r| r.kind == MergeRegionKind::AutoOurs)
+            .collect();
+        assert_eq!(auto_ours.len(), 1, "插入应是一个完整自动区");
+        assert_eq!(auto_ours[0].ours, inserted);
+
+        let merged = MergeFile {
+            path: "f".into(),
+            regions,
+            is_binary: false,
+            ..MergeFile::default()
+        };
+        assert_eq!(merged.unresolved_count(), 0);
+        let mut expected = ours_rows.clone();
+        expected[0] = "row-00-theirs".to_string();
+        assert_eq!(merged.render().unwrap(), expected.join("\n") + "\n");
+    }
+
     /// 冲突区按侧取词级变更：两侧各自只改了一个词，
     /// 应分别标出各自改的词。
     #[test]
