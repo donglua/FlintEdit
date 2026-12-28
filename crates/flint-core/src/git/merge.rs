@@ -56,9 +56,7 @@ impl WhitespacePolicy {
         match self {
             WhitespacePolicy::Exact => line.to_string(),
             WhitespacePolicy::Trim => line.trim().to_string(),
-            WhitespacePolicy::Ignore => {
-                line.chars().filter(|c| !c.is_whitespace()).collect()
-            }
+            WhitespacePolicy::Ignore => line.chars().filter(|c| !c.is_whitespace()).collect(),
         }
     }
 
@@ -566,11 +564,9 @@ pub fn build_merge_regions_with_policy(
             {
                 // 两边改成了同样的内容（策略下相等也算），不算冲突。
                 MergeRegionKind::AutoOurs
-            } else if ours_slice == base_slice || policy.slices_equal(&ours_slice, &base_slice)
-            {
+            } else if ours_slice == base_slice || policy.slices_equal(&ours_slice, &base_slice) {
                 MergeRegionKind::AutoTheirs
-            } else if theirs_slice == base_slice
-                || policy.slices_equal(&theirs_slice, &base_slice)
+            } else if theirs_slice == base_slice || policy.slices_equal(&theirs_slice, &base_slice)
             {
                 MergeRegionKind::AutoOurs
             } else {
@@ -743,10 +739,7 @@ fn anchored_edits<K: PartialEq>(
 
     // 公共前缀。
     let mut prefix = 0;
-    while prefix < base.len()
-        && prefix < other.len()
-        && base_keys[prefix] == other_keys[prefix]
-    {
+    while prefix < base.len() && prefix < other.len() && base_keys[prefix] == other_keys[prefix] {
         prefix += 1;
     }
     // 公共后缀（不与前缀重叠）。
@@ -1644,9 +1637,7 @@ mod tests {
         let trimmed =
             build_merge_regions_with_policy(&base, &ours, &theirs, WhitespacePolicy::Trim);
         assert!(
-            trimmed
-                .iter()
-                .all(|r| r.kind != MergeRegionKind::AutoOurs),
+            trimmed.iter().all(|r| r.kind != MergeRegionKind::AutoOurs),
             "Trim 口径下缩进改动不应成区: {:?}",
             trimmed.iter().map(|r| r.kind).collect::<Vec<_>>()
         );
@@ -1711,10 +1702,7 @@ mod tests {
     }
 
     fn char_slice(text: &str, range: (usize, usize)) -> String {
-        text.chars()
-            .skip(range.0)
-            .take(range.1 - range.0)
-            .collect()
+        text.chars().skip(range.0).take(range.1 - range.0).collect()
     }
 
     /// 词级 diff：只改一个单词时应只标出那个词，而不是整行。
@@ -1839,12 +1827,24 @@ mod tests {
             .expect("应有冲突区");
         let ours_edits = conflict.inner_word_edits(MergeSide::Ours);
         assert_eq!(ours_edits.len(), 1);
-        assert_eq!(char_slice("the quick brown fox", ours_edits[0].base), "quick");
-        assert_eq!(char_slice("the fast brown fox", ours_edits[0].other), "fast");
+        assert_eq!(
+            char_slice("the quick brown fox", ours_edits[0].base),
+            "quick"
+        );
+        assert_eq!(
+            char_slice("the fast brown fox", ours_edits[0].other),
+            "fast"
+        );
         let theirs_edits = conflict.inner_word_edits(MergeSide::Theirs);
         assert_eq!(theirs_edits.len(), 1);
-        assert_eq!(char_slice("the quick brown fox", theirs_edits[0].base), "brown");
-        assert_eq!(char_slice("the quick red fox", theirs_edits[0].other), "red");
+        assert_eq!(
+            char_slice("the quick brown fox", theirs_edits[0].base),
+            "brown"
+        );
+        assert_eq!(
+            char_slice("the quick red fox", theirs_edits[0].other),
+            "red"
+        );
     }
 
     /// 已经停靠在空行旁的插入点保持不动（函数之间插入新函数）。
@@ -2221,4 +2221,3 @@ mod tests {
         assert_eq!(merged.render().unwrap(), "a\r\nX\r\nc");
     }
 }
-
