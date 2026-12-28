@@ -542,10 +542,9 @@ impl GitRepo {
         status.in_progress_op = detect_in_progress_op(self.git_dir());
         // 来源描述（如被合入的分支名）供主窗口提示条拼文案；与哨兵
         // 探测同一步填，读不到时为 None，不影响状态本身。
-        status.in_progress_source =
-            status
-                .in_progress_op
-                .and_then(|op| in_progress_source(self.git_dir(), op));
+        status.in_progress_source = status
+            .in_progress_op
+            .and_then(|op| in_progress_source(self.git_dir(), op));
         self.fill_remote_ahead_behind(&mut status);
         Ok(status)
     }

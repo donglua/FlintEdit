@@ -223,9 +223,7 @@ pub fn in_progress_source(git_dir: &Path, op: InProgressOp) -> Option<String> {
                 if let Ok(raw) = std::fs::read_to_string(git_dir.join(dir).join("head-name")) {
                     let name = raw.trim();
                     if !name.is_empty() {
-                        return Some(
-                            name.strip_prefix("refs/heads/").unwrap_or(name).to_string(),
-                        );
+                        return Some(name.strip_prefix("refs/heads/").unwrap_or(name).to_string());
                     }
                 }
             }
@@ -500,9 +498,7 @@ mod tests {
             Some("origin/ohos".to_string())
         );
         assert_eq!(
-            parse_merge_msg_source(
-                "Merge branch 'feat' of https://github.com/x/y into feat"
-            ),
+            parse_merge_msg_source("Merge branch 'feat' of https://github.com/x/y into feat"),
             Some("feat".to_string())
         );
     }
@@ -524,11 +520,8 @@ mod tests {
 
     /// 在临时目录里摆哨兵文件，验证 `in_progress_source` 的读取分支。
     fn fake_git_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "flint-status-src-{}-{}",
-            std::process::id(),
-            tag
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("flint-status-src-{}-{}", std::process::id(), tag));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -538,8 +531,11 @@ mod tests {
     fn in_progress_source_reads_sentinel_files() {
         // Merge：读 MERGE_MSG 首行。
         let dir = fake_git_dir("merge");
-        std::fs::write(dir.join("MERGE_MSG"), "Merge branch 'ohos' into main\n\n# Conflicts:\n")
-            .unwrap();
+        std::fs::write(
+            dir.join("MERGE_MSG"),
+            "Merge branch 'ohos' into main\n\n# Conflicts:\n",
+        )
+        .unwrap();
         assert_eq!(
             in_progress_source(&dir, InProgressOp::Merge),
             Some("ohos".to_string())

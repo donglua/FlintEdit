@@ -99,34 +99,30 @@ struct OpBannerModel {
 fn op_phrase(op: Option<flint_core::InProgressOp>, source: Option<&str>, zh: bool) -> String {
     use flint_core::InProgressOp as Op;
     match (op, zh) {
-        (Some(Op::Merge), true) => source.map_or_else(
-            || "正在合并".to_string(),
-            |s| format!("正在合并 {s}"),
-        ),
+        (Some(Op::Merge), true) => {
+            source.map_or_else(|| "正在合并".to_string(), |s| format!("正在合并 {s}"))
+        }
         (Some(Op::Merge), false) => source.map_or_else(
             || "Merge in progress".to_string(),
             |s| format!("Merging {s}"),
         ),
-        (Some(Op::Rebase), true) => source.map_or_else(
-            || "正在变基".to_string(),
-            |s| format!("正在变基 {s}"),
-        ),
+        (Some(Op::Rebase), true) => {
+            source.map_or_else(|| "正在变基".to_string(), |s| format!("正在变基 {s}"))
+        }
         (Some(Op::Rebase), false) => source.map_or_else(
             || "Rebase in progress".to_string(),
             |s| format!("Rebasing {s}"),
         ),
-        (Some(Op::CherryPick), true) => source.map_or_else(
-            || "正在拣选提交".to_string(),
-            |s| format!("正在拣选 {s}"),
-        ),
+        (Some(Op::CherryPick), true) => {
+            source.map_or_else(|| "正在拣选提交".to_string(), |s| format!("正在拣选 {s}"))
+        }
         (Some(Op::CherryPick), false) => source.map_or_else(
             || "Cherry-pick in progress".to_string(),
             |s| format!("Cherry-picking {s}"),
         ),
-        (Some(Op::Revert), true) => source.map_or_else(
-            || "正在回退提交".to_string(),
-            |s| format!("正在回退 {s}"),
-        ),
+        (Some(Op::Revert), true) => {
+            source.map_or_else(|| "正在回退提交".to_string(), |s| format!("正在回退 {s}"))
+        }
         (Some(Op::Revert), false) => source.map_or_else(
             || "Revert in progress".to_string(),
             |s| format!("Reverting {s}"),
@@ -171,7 +167,9 @@ fn op_banner_model(status: &flint_core::RepoStatus, zh: bool) -> Option<OpBanner
                 if zh {
                     format!("{phrase} · 冲突已解决，可在变更面板继续或中止")
                 } else {
-                    format!("{phrase} — conflicts resolved; continue or abort from the Changes panel")
+                    format!(
+                        "{phrase} — conflicts resolved; continue or abort from the Changes panel"
+                    )
                 }
             }
         }
@@ -5692,12 +5690,7 @@ impl Render for Workbench {
                                     .as_deref()
                                     .map(|s| s.conflicted_paths())
                                     .unwrap_or_default();
-                                this.open_conflict_dialog(
-                                    dialog_source.clone(),
-                                    paths,
-                                    window,
-                                    cx,
-                                );
+                                this.open_conflict_dialog(dialog_source.clone(), paths, window, cx);
                             }))
                     } else {
                         FlintButton::new(i18n::tr("Open Changes", "打开变更面板"))
