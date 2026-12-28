@@ -522,22 +522,68 @@ fn apply_edits_in_span(
     out
 }
 
-/// 求 `other` 相对 `base` 的多段行级改动（LCS 切分）。
+/// 带两侧坐标的一处改动：把 Base 的 `[base_start, base_end)` 换成
+/// Other 的 `[other_start, other_end)`。公平化滑动需要同时知道两侧
+/// 坐标，`LineEdit` 的 `replacement` 视图由它导出。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AnchoredEdit {
+    base_start: usize,
+    base_end: usize,
+    other_start: usize,
+    other_end: usize,
+}
+
+/// 一行是否「不重要」：去掉空白后为空。变更边界优先停靠在这类行
+/// 旁边，让插入/删除落在段落空隙而不是重复内容的中间。
+fn is_unimportant_line(line: &str) -> bool {
+    line.trim().is_empty()
+}
+
+/// 求 `other` 相对 `base` 的多段行级改动（LCS 切分 + 公平化）。
 ///
 /// 先剥离首尾完全相同的公共前后缀，再对中间区间做行级 LCS，
 /// 把连续未匹配的间隙合并为独立的 `LineEdit`。这样双方改在不同区域时
 /// 能分别自动采纳，不会把整文件坍缩成单个冲突块。
+///
+/// LCS 的原始落点带有任意性：同一处插入在重复行之间可以停在多个
+/// 等价位置。因此最后统一过一道公平化（见 `fair_edits`），把变更
+/// 边界滑动到空行旁边，避免变更块落在不自然的位置。
 fn line_edits(base: &[String], other: &[String]) -> Vec<LineEdit> {
+    anchored_edits(base, other, base, other)
+        .into_iter()
+        .map(|e| LineEdit {
+            base_start: e.base_start,
+            base_end: e.base_end,
+            replacement: other[e.other_start..e.other_end].to_vec(),
+        })
+        .collect()
+}
+
+/// 行级 diff 的主体：`base_keys` / `other_keys` 是参与相等比较的键
+/// （精确比较时就是行本身；空白策略下是归一化后的行，见
+/// `build_merge_regions_with_policy`），产出的坐标始终指向原始行。
+fn anchored_edits<K: PartialEq>(
+    base: &[String],
+    other: &[String],
+    base_keys: &[K],
+    other_keys: &[K],
+) -> Vec<AnchoredEdit> {
+    debug_assert_eq!(base.len(), base_keys.len());
+    debug_assert_eq!(other.len(), other_keys.len());
+
     // 公共前缀。
     let mut prefix = 0;
-    while prefix < base.len() && prefix < other.len() && base[prefix] == other[prefix] {
+    while prefix < base.len()
+        && prefix < other.len()
+        && base_keys[prefix] == other_keys[prefix]
+    {
         prefix += 1;
     }
     // 公共后缀（不与前缀重叠）。
     let mut suffix = 0;
     while suffix < base.len() - prefix
         && suffix < other.len() - prefix
-        && base[base.len() - 1 - suffix] == other[other.len() - 1 - suffix]
+        && base_keys[base.len() - 1 - suffix] == other_keys[other.len() - 1 - suffix]
     {
         suffix += 1;
     }
@@ -549,27 +595,31 @@ fn line_edits(base: &[String], other: &[String]) -> Vec<LineEdit> {
         return Vec::new();
     }
 
-    let b_mid = &base[prefix..base_end];
-    let o_mid = &other[prefix..other_end];
-    let m = b_mid.len();
-    let n = o_mid.len();
+    let m = base_end - prefix;
+    let n = other_end - prefix;
 
     // 极端大改动退化为单段替换，防止 DP 表占用过多内存。
     const MAX_DP_CELLS: usize = 1_000_000;
     if m == 0 || n == 0 || m.saturating_mul(n) > MAX_DP_CELLS {
-        return vec![LineEdit {
+        let mut edits = vec![AnchoredEdit {
             base_start: prefix,
             base_end,
-            replacement: o_mid.to_vec(),
+            other_start: prefix,
+            other_end,
         }];
+        fair_edits(base, other, base_keys, other_keys, &mut edits);
+        return edits;
     }
+
+    let b_keys = &base_keys[prefix..base_end];
+    let o_keys = &other_keys[prefix..other_end];
 
     // 自底向上求 LCS 长度表。
     let cols = n + 1;
     let mut dp = vec![0u32; (m + 1) * cols];
     for i in (0..m).rev() {
         for j in (0..n).rev() {
-            dp[i * cols + j] = if b_mid[i] == o_mid[j] {
+            dp[i * cols + j] = if b_keys[i] == o_keys[j] {
                 dp[(i + 1) * cols + (j + 1)] + 1
             } else {
                 dp[(i + 1) * cols + j].max(dp[i * cols + (j + 1)])
@@ -577,7 +627,7 @@ fn line_edits(base: &[String], other: &[String]) -> Vec<LineEdit> {
         }
     }
 
-    // 回溯出所有公共锚点，把锚点之间的差异切分成独立 LineEdit。
+    // 回溯出所有公共锚点，把锚点之间的差异切分成独立的改动。
     let mut edits = Vec::new();
     let mut i = 0usize;
     let mut j = 0usize;
@@ -585,12 +635,13 @@ fn line_edits(base: &[String], other: &[String]) -> Vec<LineEdit> {
     let mut edit_o_start = 0usize;
 
     while i < m && j < n {
-        if b_mid[i] == o_mid[j] {
+        if b_keys[i] == o_keys[j] {
             if i > edit_b_start || j > edit_o_start {
-                edits.push(LineEdit {
+                edits.push(AnchoredEdit {
                     base_start: prefix + edit_b_start,
                     base_end: prefix + i,
-                    replacement: o_mid[edit_o_start..j].to_vec(),
+                    other_start: prefix + edit_o_start,
+                    other_end: prefix + j,
                 });
             }
             i += 1;
@@ -605,14 +656,145 @@ fn line_edits(base: &[String], other: &[String]) -> Vec<LineEdit> {
     }
 
     if edit_b_start < m || edit_o_start < n {
-        edits.push(LineEdit {
+        edits.push(AnchoredEdit {
             base_start: prefix + edit_b_start,
             base_end,
-            replacement: o_mid[edit_o_start..n].to_vec(),
+            other_start: prefix + edit_o_start,
+            other_end,
         });
     }
 
+    fair_edits(base, other, base_keys, other_keys, &mut edits);
     edits
+}
+
+/// 公平化：滑动每处改动的边界，使变更块停靠在自然的位置。
+///
+/// 一处改动可以在一个区间内整体平移而不改变 diff 的含义（平移的
+/// 条件是被移出改动末尾的行与移入改动开头的行相等，即「旋转等价」）。
+/// 原始 LCS 在这个区间内选哪个位置纯属回溯方向的任意结果，重复行
+/// 之间尤其明显。平移的目标按优先级：
+///
+/// 1. 改动起点紧挨空行（前一行或后一行是空行）——插入/删除落在
+///    段落边界，而不是重复内容的中间；
+/// 2. 改动自身以空行开头或结尾——空行归属改动块而不是公共段。
+///
+/// 两级都不命中时保持原位。平移不得越过相邻改动；平移后相接的
+/// 改动合并为一处，避免出现零间隔的碎块。
+fn fair_edits<K: PartialEq>(
+    base: &[String],
+    other: &[String],
+    base_keys: &[K],
+    other_keys: &[K],
+    edits: &mut Vec<AnchoredEdit>,
+) {
+    for idx in 0..edits.len() {
+        let e = edits[idx];
+        let (min_base, min_other) = if idx == 0 {
+            (0, 0)
+        } else {
+            (edits[idx - 1].base_end, edits[idx - 1].other_end)
+        };
+        let (max_base, max_other) = if idx + 1 < edits.len() {
+            (edits[idx + 1].base_start, edits[idx + 1].other_start)
+        } else {
+            (base.len(), other.len())
+        };
+
+        // 可平移量：向后（向文件头）与向前（向文件尾）各能走几步。
+        // 平移一步的等价条件：向后移时，改动末尾前一行在两侧相等
+        // （该行由「已匹配」转为改动的一部分，同时改动开头一行转回
+        // 已匹配）；向前移时，改动开头一行在两侧相等。
+        let mut back = 0usize;
+        while e.base_start - back > min_base
+            && e.other_start - back > min_other
+            && base_keys[e.base_end - back - 1] == other_keys[e.other_end - back - 1]
+        {
+            back += 1;
+        }
+        let mut fwd = 0usize;
+        while e.base_start + fwd < max_base
+            && e.other_start + fwd < max_other
+            && base_keys[e.base_start + fwd] == other_keys[e.other_start + fwd]
+        {
+            fwd += 1;
+        }
+        if back == 0 && fwd == 0 {
+            continue;
+        }
+
+        let shift = pick_fair_shift(base, other, &e, back, fwd);
+        if shift != 0 {
+            let e = &mut edits[idx];
+            e.base_start = (e.base_start as isize + shift) as usize;
+            e.base_end = (e.base_end as isize + shift) as usize;
+            e.other_start = (e.other_start as isize + shift) as usize;
+            e.other_end = (e.other_end as isize + shift) as usize;
+        }
+    }
+
+    // 平移后相接的改动合并。
+    let mut merged: Vec<AnchoredEdit> = Vec::with_capacity(edits.len());
+    for e in edits.drain(..) {
+        if let Some(last) = merged.last_mut() {
+            let last: &mut AnchoredEdit = last;
+            if last.base_end == e.base_start && last.other_end == e.other_start {
+                last.base_end = e.base_end;
+                last.other_end = e.other_end;
+                continue;
+            }
+        }
+        merged.push(e);
+    }
+    *edits = merged;
+}
+
+/// 在可平移区间内为一处改动选位置，返回相对当前起点的位移
+/// （正数向文件尾，负数向文件头）。先看未变更侧（Base 行）的
+/// 空行停靠，再看改动自身（Other 行）的空行停靠；同级内先向前。
+fn pick_fair_shift(
+    base: &[String],
+    other: &[String],
+    e: &AnchoredEdit,
+    back: usize,
+    fwd: usize,
+) -> isize {
+    // 位置 p 是否让改动起点紧挨 Base 侧的空行。
+    let docks_base = |p: usize| {
+        (p >= 1 && is_unimportant_line(&base[p - 1]))
+            || (p < base.len() && is_unimportant_line(&base[p]))
+    };
+    // 位置 p 是否让改动自身以 Other 侧的空行开头或结尾。
+    let docks_other = |shift: isize| {
+        let os = (e.other_start as isize + shift) as usize;
+        let oe = (e.other_end as isize + shift) as usize;
+        oe > os && (is_unimportant_line(&other[os]) || is_unimportant_line(&other[oe - 1]))
+    };
+
+    let candidates = |pred: &dyn Fn(isize) -> bool| -> Option<isize> {
+        if pred(0) {
+            return Some(0);
+        }
+        for f in 1..=fwd {
+            if pred(f as isize) {
+                return Some(f as isize);
+            }
+        }
+        for b in 1..=back {
+            if pred(-(b as isize)) {
+                return Some(-(b as isize));
+            }
+        }
+        None
+    };
+
+    if let Some(s) = candidates(&|s| docks_base((e.base_start as isize + s) as usize)) {
+        return s;
+    }
+    if let Some(s) = candidates(&|s| docks_other(s)) {
+        return s;
+    }
+    0
 }
 
 /// 判定 `git show :<stage>:<path>` 的 stderr 是否属于「该 stage 本来就不存在」。
@@ -1241,6 +1423,56 @@ mod tests {
     fn line_edits_empty_when_identical() {
         let base: Vec<String> = ["a", "b"].iter().map(|s| s.to_string()).collect();
         assert!(line_edits(&base, &base).is_empty());
+    }
+
+    /// 公平化：重复行之间插入时，落点应停靠在空行之后，
+    /// 而不是由 LCS 回溯任意决定的等价位置。
+    #[test]
+    fn fair_diff_docks_insertion_after_blank_line() {
+        let base: Vec<String> = ["A", "", "A", "B"].iter().map(|s| s.to_string()).collect();
+        let other: Vec<String> = ["A", "", "A", "A", "B"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let edits = line_edits(&base, &other);
+        assert_eq!(edits.len(), 1);
+        // 插入点在空行（index 1）之后的 index 2，而不是第二个 A 之后。
+        assert_eq!(edits[0].base_start, 2);
+        assert_eq!(edits[0].base_end, 2);
+        assert_eq!(edits[0].replacement, vec!["A"]);
+    }
+
+    /// 公平化不得改变 diff 的含义：删除点不能为了停靠空行而滑到
+    /// 内容不同的行上（删除的必须是第二个重复块，而不是空行加首行）。
+    #[test]
+    fn fair_diff_never_slides_deletion_across_different_content() {
+        let base: Vec<String> = ["A", "B", "", "A", "B"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let other: Vec<String> = ["A", "B", ""].iter().map(|s| s.to_string()).collect();
+        let edits = line_edits(&base, &other);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].base_start, 3);
+        assert_eq!(edits[0].base_end, 5);
+        assert!(edits[0].replacement.is_empty());
+    }
+
+    /// 已经停靠在空行旁的插入点保持不动（函数之间插入新函数）。
+    #[test]
+    fn fair_diff_keeps_insertion_that_already_docks_at_blank_line() {
+        let base: Vec<String> = ["fn a() {", "}", "", "fn b() {", "}"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let other: Vec<String> = ["fn a() {", "}", "", "fn c() {", "}", "", "fn b() {", "}"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let edits = line_edits(&base, &other);
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].base_start, 3);
+        assert_eq!(edits[0].replacement, vec!["fn c() {", "}", ""]);
     }
 
     #[test]
