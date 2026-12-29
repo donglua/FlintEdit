@@ -152,3 +152,10 @@ image = { version = "0.25", default-features = false }
 [target.'cfg(target_os = "linux")'.dependencies]
 oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 futures-lite = "2"
+
+# 窗口级 UI 测试（`#[gpui_kit::test]` + `TestAppContext`）需要 Kit 的
+# test-support：它给 GPUI 打开测试上下文与无头测试平台。只进
+# dev-dependencies，生产构建的 feature 集合不变。
+[dev-dependencies.gpui-kit]
+version = "~1.2"
+features = ["test-support"]

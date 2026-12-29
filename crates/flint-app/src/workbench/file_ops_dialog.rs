@@ -636,6 +636,11 @@ impl Render for FileOpsDialog {
 mod tests {
     use std::path::Path;
 
+    // 窗口级测试的框架类型只在本模块出现：`#[gpui_kit::test]` 是 Kit
+    // 给消费方规定的 UI 测试入口（见 gpui-kit 文档），上下文类型经
+    // Kit 根命名空间转口，不进 ui_kit::prelude 的生产清单。
+    use gpui_kit::{KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
+
     use super::*;
 
     fn temp_root(tag: &str) -> PathBuf {
@@ -967,4 +972,75 @@ mod tests {
         assert!(root.join("main.rs").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// 窗口级测试的公共搭建：真窗口里只挂 FileOpsDialog 本体，
+    /// 初始化走与生产入口同一套 `ui_kit::init`，打开删除确认
+    /// （目标文件 `a.txt` 须已存在于 `root` 下）并完成首帧绘制——
+    /// Tab 顺序表在绘制期才建好，焦点断言必须在绘制后做。
+    fn open_delete_dialog<'a>(
+        cx: &'a mut TestAppContext,
+        root: &Path,
+    ) -> (Entity<FileOpsDialog>, &'a mut VisualTestContext) {
+        cx.update(crate::ui_kit::init);
+        let (dialog, cx) = cx.add_window_view(|window, cx| FileOpsDialog::with_window(window, cx));
+        dialog.update_in(cx, |this, window, cx| {
+            this.show_delete(root.to_path_buf(), "a.txt".to_string(), false, 0, window, cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        (dialog, cx)
+    }
+
+    /// 删除框打开后 Tab 必须能离开 Cancel 到达 Delete：两个按钮
+    /// 是框内仅有的 Tab 停靠点，焦点应在其间循环。修复前两个
+    /// 句柄都没有 tab_stop，focus_next 原地不动，本测试为红。
+    #[gpui_kit::test]
+    fn delete_dialog_tab_cycles_between_cancel_and_delete(cx: &mut TestAppContext) {
+        let root = temp_root("tab_cycle");
+        std::fs::write(root.join("a.txt"), "x").unwrap();
+        let (dialog, cx) = open_delete_dialog(cx, &root);
+        let cancel = cx.update(|_, cx| dialog.read(cx).cancel_focus.clone().unwrap());
+        cx.update(|window, cx| {
+            assert!(cancel.is_focused(window), "打开删除框后焦点应在 Cancel");
+            window.focus_next(cx);
+            assert!(
+                !cancel.is_focused(window),
+                "focus_next 后焦点应到达 Delete（离开 Cancel）"
+            );
+            window.focus_next(cx);
+            assert!(cancel.is_focused(window), "再 Tab 应环回 Cancel");
+        });
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 焦点到 Delete 后按 Enter 必须真正走确认路径（文件被删、
+    /// 弹窗关闭），而不是只停留在谓词层面的「可以确认」。
+    #[gpui_kit::test]
+    fn delete_dialog_enter_on_delete_confirms(cx: &mut TestAppContext) {
+        let root = temp_root("enter_delete");
+        std::fs::write(root.join("a.txt"), "x").unwrap();
+        let (dialog, cx) = open_delete_dialog(cx, &root);
+        cx.update(|window, cx| window.focus_next(cx));
+        // 焦点变更后必须再绘制一帧：GPUI 的键盘点击监听在绘制期
+        // 按「当时是否获焦」注册给元素，Delete 在上一帧未获焦、
+        // 没有监听。真实应用里 Tab 后总会先出一帧，这里补上。
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        // 不能用 simulate_keystrokes：gpui 0.3.0 的
+        // Window::dispatch_keystroke 只发 KeyDown，而键盘点击要
+        // 等 KeyUp 才合成。按下/抬起一对事件显式发全。
+        let enter = Keystroke::parse("enter").unwrap();
+        cx.simulate_event(KeyDownEvent {
+            keystroke: enter.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(KeyUpEvent { keystroke: enter });
+        assert!(
+            !root.join("a.txt").exists(),
+            "Delete 获焦后回车应真正删除文件"
+        );
+        let open = cx.update(|_, cx| dialog.read(cx).open);
+        assert!(!open, "确认后弹窗应关闭");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
 }
