@@ -984,7 +984,14 @@ mod tests {
         cx.update(crate::ui_kit::init);
         let (dialog, cx) = cx.add_window_view(|window, cx| FileOpsDialog::with_window(window, cx));
         dialog.update_in(cx, |this, window, cx| {
-            this.show_delete(root.to_path_buf(), "a.txt".to_string(), false, 0, window, cx);
+            this.show_delete(
+                root.to_path_buf(),
+                "a.txt".to_string(),
+                false,
+                0,
+                window,
+                cx,
+            );
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         (dialog, cx)
@@ -1043,4 +1050,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// 长按 Enter 打开删除框的场景：按键未释放时的重复 keydown
+    /// （is_held）落在已获焦的 Cancel 上，松手不得触发取消关窗。
+    /// 修复前没有 is_held 守卫，重复 keydown 会武装 Cancel 的
+    /// 键盘点击、KeyUp 即关窗，本测试为红。
+    #[gpui_kit::test]
+    fn delete_dialog_held_enter_does_not_trigger_cancel(cx: &mut TestAppContext) {
+        let root = temp_root("held_enter");
+        std::fs::write(root.join("a.txt"), "x").unwrap();
+        let (dialog, cx) = open_delete_dialog(cx, &root);
+        let enter = Keystroke::parse("enter").unwrap();
+        cx.simulate_event(KeyDownEvent {
+            keystroke: enter.clone(),
+            is_held: true,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(KeyUpEvent { keystroke: enter });
+        let open = cx.update(|_, cx| dialog.read(cx).open);
+        assert!(open, "长按回车的重复 keydown 不得触发 Cancel 关窗");
+        assert!(root.join("a.txt").exists(), "文件不得被动过");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

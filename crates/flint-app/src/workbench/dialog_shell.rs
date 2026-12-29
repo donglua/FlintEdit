@@ -141,6 +141,16 @@ pub fn dialog_button_with_focus(
         .focus_visible(move |s| s.shadow(ring))
         .track_focus(&focus)
         .tab_index(0)
+        .capture_key_down(|event, window, _| {
+            // 打开对话框的那次按键可能还按着：其重复 keydown
+            // （is_held）会武装已获焦按钮的键盘点击，松手即
+            // 误触发。与 gpui-component 的 DialogButton 同款
+            // 守卫：重复事件直接 prevent_default，不让它落到
+            // 按钮的键盘点击合成上。
+            if event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                window.prevent_default();
+            }
+        })
 }
 
 /// 对话框正文：界面字号、次要文字色、1.45 倍行高。
