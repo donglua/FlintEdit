@@ -74,6 +74,16 @@ pub mod prelude {
         Position, Redo, Replace, Rope, RopeExt as _, Search, SelectAll, Textarea, TextareaState,
         Undo,
     };
+    // gpui-kit 1.2 新增的 `input::Rename` / `input::SelectNextOccurrence`
+    // / `input::SelectAllOccurrences` 刻意不放行：
+    // - `Rename` 是符号重命名入口，需要 `RenameProvider`（真实 LSP）
+    //   才能工作；FlintEdit 没有该 provider，自有重命名走文件树
+    //   F2 与分支 / 标签弹窗的输入流（不是 GPUI Action），与
+    //   `input` 命名空间的 `Rename` 不冲突、不混用。
+    // - 多光标选词由应用层 `flint::SelectNextOccurrence`（Cmd/Ctrl+D）
+    //   实现，与组件层同名动作命名空间不同；组件层动作没有默认
+    //   键位、FlintEdit 也不派发它，不会出现双重处理。
+    // 将来接真实 LSP 重命名 / 补全时再按需放行并单独评估键位。
     pub use gpui_kit::component::label::Label;
     // Tooltip 气泡视图：只由 `components::tooltip` 构造，业务代码经
     // `attach_tooltip` / `FlintButton::tooltip` 挂载，不直接用本类型。

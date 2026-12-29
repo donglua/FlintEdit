@@ -847,6 +847,16 @@ pub fn apply_theme(cx: &mut App, variant: ThemeVariant) {
         // 编辑器画布走组件库 highlight_theme 的 editor.* 字段，不走
         // colors.background：不覆写时深色画布是组件库默认的近纯黑，
         // 与色板 editor_bg 脱节（面板发灰、画布成坑）。
+        //
+        // gpui-kit 1.2 的重置语义：模式对应的主题配置若没有
+        // highlight 段，`Theme::change` 会把 `highlight_theme` 重置
+        // 为该模式的默认高亮，上游给的解法是「应用主题之后再设置
+        // `Theme::highlight_theme`」。本函数的顺序正好如此——先
+        // `Theme::change` 切模式、再在本次 `Theme::update` 里基于
+        // 重置后的默认高亮覆写全部 editor.* 与整表 syntax（深浅
+        // 两套都走这一条路径）——因此重置不会把 FlintEdit 的
+        // 编辑器配色冲掉；未覆写的 status.* 等字段保留模式默认，
+        // 与 1.1 时一致。改动本函数顺序时必须保住这一点。
         {
             let mut highlight = (*theme.highlight_theme).clone();
             highlight.style.editor_background = Some(palette.editor_bg);
