@@ -161,6 +161,10 @@ pub struct FileOpsDialog {
     error: Option<String>,
     input: Option<Entity<InputState>>,
     focus: Option<FocusHandle>,
+    /// 删除模式下 Cancel 按钮的焦点句柄：打开删除确认时主动把焦点
+    /// 送到 Cancel（安全默认），句柄必须在渲染前就存在于实体里，
+    /// 与回滚确认框的 `rollback_cancel_focus` 同一约定。
+    cancel_focus: Option<FocusHandle>,
     overlay_focus: OverlayFocus,
 }
 
@@ -180,6 +184,7 @@ impl FileOpsDialog {
             error: None,
             input: None,
             focus: None,
+            cancel_focus: None,
             overlay_focus: OverlayFocus::new(),
         }
     }
@@ -210,6 +215,7 @@ impl FileOpsDialog {
         let mut this = Self::new();
         this.input = Some(input);
         this.focus = Some(cx.focus_handle());
+        this.cancel_focus = Some(cx.focus_handle());
         this
     }
 
@@ -267,8 +273,12 @@ impl FileOpsDialog {
         self.error = None;
         self.open = true;
         self.overlay_focus.capture_from(window, &*cx);
-        // 删除确认没有输入框：焦点给卡片，Esc / 回车才有落点。
-        if let Some(focus) = &self.focus {
+        // 删除确认没有输入框：焦点给 Cancel 按钮（安全默认），
+        // 回车只会合成 Cancel 的键盘点击；句柄缺失（单测构造）时
+        // 回落到卡片焦点，Esc 才有落点。
+        if let Some(focus) = &self.cancel_focus {
+            focus.focus(window, cx);
+        } else if let Some(focus) = &self.focus {
             focus.focus(window, cx);
         }
         cx.notify();
@@ -306,6 +316,19 @@ impl FileOpsDialog {
     pub fn hide_and_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hide();
         self.overlay_focus.restore_to(window, cx);
+    }
+
+    /// 卡片级回车是否应直接确认当前操作。
+    ///
+    /// 删除模式必须为 `false`：删除不可撤销，回车默认确认等于把
+    /// 「打开确认框后顺手回车」变成直接删文件。gpui-kit 1.2 起其
+    /// `AlertDialog` 对 `Primary` 确认按钮同样改成默认聚焦 OK、
+    /// 破坏性操作要用 Danger 变体把焦点留在 Cancel——本弹窗是自绘
+    /// 的，等价做法就是删除模式不让卡片回车触达 `confirm()`，并在
+    /// 打开时把焦点送到 Cancel（见 `show_delete`）。新建 / 重命名
+    /// 是表单提交语义，回车确认保留。
+    fn enter_should_confirm(&self) -> bool {
+        !matches!(self.mode, Some(Mode::Delete { .. }))
     }
 
     /// 执行当前操作。成功关窗并返回事件；失败留在窗内并写 `error`。
@@ -473,7 +496,13 @@ impl Render for FileOpsDialog {
         let mut children: Vec<AnyElement> = vec![
             shell::dialog_header(
                 mode.title(),
-                tr("Enter to confirm · Esc to cancel", "回车确认 · Esc 取消"),
+                // 删除模式回车不确认（见 enter_should_confirm），
+                // 标题提示也不能再写「回车确认」，否则与行为矛盾。
+                if mode.is_delete() {
+                    tr("Esc to cancel", "Esc 取消")
+                } else {
+                    tr("Enter to confirm · Esc to cancel", "回车确认 · Esc 取消")
+                },
                 cx,
             )
             .into_any_element(),
@@ -511,10 +540,12 @@ impl Render for FileOpsDialog {
                         cx.emit(FileOpsEvent::Dismiss);
                         cx.notify();
                     }
-                    "enter" => {
+                    "enter" if this.enter_should_confirm() => {
                         // 输入框的 PressEnter 可能先于或后于这里触发；
                         // confirm 幂等（成功后 open=false），两边都调安全。
                         // 失败时弹窗仍开着，绝不能恢复焦点把用户踢出输入框。
+                        // 删除模式不进此分支：回车留给已获焦的 Cancel
+                        // 按钮（GPUI 合成键盘点击），见 enter_should_confirm。
                         let event = this.confirm();
                         if !this.open {
                             this.overlay_focus.restore_to(window, cx);
@@ -528,13 +559,34 @@ impl Render for FileOpsDialog {
                 }
             }));
 
-        let cancel = shell::dialog_button(
-            "file-ops-cancel",
-            tr("Cancel", "取消"),
-            ButtonVariant::Secondary,
-            window,
-            cx,
-        )
+        // 删除模式下 Cancel 挂实体持有的焦点句柄（打开时已获焦），
+        // 其余模式走普通对话框按钮（keyed state 焦点）。
+        let cancel = if mode.is_delete() {
+            match &self.cancel_focus {
+                Some(focus) => shell::dialog_button_with_focus(
+                    "file-ops-cancel",
+                    tr("Cancel", "取消"),
+                    ButtonVariant::Secondary,
+                    focus,
+                    cx,
+                ),
+                None => shell::dialog_button(
+                    "file-ops-cancel",
+                    tr("Cancel", "取消"),
+                    ButtonVariant::Secondary,
+                    window,
+                    cx,
+                ),
+            }
+        } else {
+            shell::dialog_button(
+                "file-ops-cancel",
+                tr("Cancel", "取消"),
+                ButtonVariant::Secondary,
+                window,
+                cx,
+            )
+        }
         .on_click(cx.listener(|this, _, window, cx| {
             this.hide_and_restore(window, cx);
             cx.emit(FileOpsEvent::Dismiss);
@@ -674,6 +726,49 @@ mod tests {
         );
         assert_eq!(d.confirm(), None);
         assert!(d.open && d.error.is_some());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// gpui-kit 1.2 升级守卫：破坏性确认不得被回车默认确认。
+    /// 删除模式下卡片回车不得触达 confirm()；新建 / 重命名保留
+    /// 表单式的回车提交。
+    #[test]
+    fn enter_never_confirms_delete() {
+        let root = temp_root("enter");
+        std::fs::write(root.join("a.txt"), "x").unwrap();
+
+        let d = dialog(
+            &root,
+            Mode::Delete {
+                path: "a.txt".into(),
+                is_dir: false,
+                file_count: 1,
+                dirty_open: 0,
+            },
+            "",
+        );
+        assert!(!d.enter_should_confirm(), "删除模式回车不得确认");
+
+        let d = dialog(
+            &root,
+            Mode::Create {
+                parent: String::new(),
+                is_dir: false,
+            },
+            "b.txt",
+        );
+        assert!(d.enter_should_confirm(), "新建保留回车提交");
+
+        let d = dialog(
+            &root,
+            Mode::Rename {
+                path: "a.txt".into(),
+                is_dir: false,
+            },
+            "b.txt",
+        );
+        assert!(d.enter_should_confirm(), "重命名保留回车提交");
 
         let _ = std::fs::remove_dir_all(&root);
     }
