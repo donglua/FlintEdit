@@ -982,7 +982,7 @@ mod tests {
         root: &Path,
     ) -> (Entity<FileOpsDialog>, &'a mut VisualTestContext) {
         cx.update(crate::ui_kit::init);
-        let (dialog, cx) = cx.add_window_view(|window, cx| FileOpsDialog::with_window(window, cx));
+        let (dialog, cx) = cx.add_window_view(FileOpsDialog::with_window);
         dialog.update_in(cx, |this, window, cx| {
             this.show_delete(
                 root.to_path_buf(),
