@@ -133,11 +133,20 @@ pub fn dialog_button_with_focus(
     // 与 render_stateful 同理：显式传入的句柄不会从 tab_index
     // 继承 tab_stop，克隆后在句柄本体上打开，按钮才进 Tab 顺序。
     let focus = focus.clone().tab_stop(true);
-    FlintButton::new(label)
+    let style = button_style_for(variant, &colors);
+    let mut button = FlintButton::new(label)
         .variant(variant)
         .size(ButtonSize::Md)
         .render(&colors)
-        .id(id)
+        .id(id);
+    // 补与 render_stateful 同款的按下态：此前 with_focus 版直接
+    // 用 render()，鼠标按下没有任何视觉反馈（删除框与回滚框的
+    // Cancel 都走这里）。active 是 Stateful 元素的方法（按下
+    // 状态要靠元素状态追踪），须在 .id() 之后挂。
+    if let Some(pressed_bg) = style.pressed_bg {
+        button = button.active(move |s| s.bg(pressed_bg));
+    }
+    button
         .focus_visible(move |s| s.shadow(ring))
         .track_focus(&focus)
         .tab_index(0)
