@@ -327,10 +327,17 @@ impl FlintButton {
         }
         let ring = crate::ui_kit::theme::focus_ring(palette);
         button = button.focus_visible(move |s| s.shadow(ring));
+        // Tab 停靠必须落在句柄本体上：`FocusHandle` 默认
+        // tab_stop 为 false，而 `Div::tab_index` 只在元素自建
+        // 句柄时才把 tab_stop 传播过去；这里的句柄是显式
+        // track_focus 传入的，不打开它，按钮永远不在 Tab
+        // 顺序里（删除/回滚确认框曾因此四个按钮全部键盘
+        // 不可达）。
         let focus = window
             .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
             .read(cx)
-            .clone();
+            .clone()
+            .tab_stop(true);
         button.track_focus(&focus).tab_index(0)
     }
 }

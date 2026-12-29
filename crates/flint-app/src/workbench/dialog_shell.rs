@@ -130,13 +130,16 @@ pub fn dialog_button_with_focus(
 ) -> Stateful<Div> {
     let colors = theme::colors(cx);
     let ring = crate::ui_kit::theme::focus_ring(&colors);
+    // 与 render_stateful 同理：显式传入的句柄不会从 tab_index
+    // 继承 tab_stop，克隆后在句柄本体上打开，按钮才进 Tab 顺序。
+    let focus = focus.clone().tab_stop(true);
     FlintButton::new(label)
         .variant(variant)
         .size(ButtonSize::Md)
         .render(&colors)
         .id(id)
         .focus_visible(move |s| s.shadow(ring))
-        .track_focus(focus)
+        .track_focus(&focus)
         .tab_index(0)
 }
 
