@@ -3453,6 +3453,9 @@ const SKIP_DIRS: &[&str] = &[
     "__pycache__",
     ".dsh-corepack",
     ".pnpm-store",
+    ".gradle",
+    ".cxx",
+    ".externalNativeBuild",
 ];
 
 /// 递归列出仓库内所有可被 Quick Open 找到的文件。
@@ -4211,6 +4214,25 @@ mod tests {
         assert!(
             files.contains(&".gitignore".to_string()),
             "正常点文件必须显示: {files:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_files_skips_gradle_cache_dir() {
+        let dir = std::env::temp_dir().join(format!("flint_list_gradle_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".gradle/9.9.4")).unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join(".gradle/9.9.4/cache.bin"), "x").unwrap();
+        std::fs::write(dir.join("src/main.rs"), "x").unwrap();
+
+        let files = list_tracked_files(&dir, 100);
+        assert!(files.contains(&"src/main.rs".to_string()));
+        assert!(
+            !files.iter().any(|f| f.starts_with(".gradle/")),
+            ".gradle 缓存不应进入 Quick Open: {files:?}"
         );
 
         let _ = std::fs::remove_dir_all(&dir);
