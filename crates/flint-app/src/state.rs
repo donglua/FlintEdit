@@ -3427,14 +3427,32 @@ pub fn fuzzy_score(needle: &str, haystack: &str) -> Option<i32> {
     Some(score)
 }
 
+/// 路径任一分量以 '.' 开头（点目录或点文件，如 `.agent/x.md`、`.gitignore`、
+/// `src/.hidden/f.rs`）记为隐藏 tier。
+///
+/// 隐藏文件仍可被搜到，只是在排序时降权，避免空查询时 '.' 的字典序
+/// 让点目录文件顶到普通文件前面。
+fn hidden_tier(path: &str) -> u8 {
+    if path.split('/').any(|part| part.starts_with('.')) {
+        1
+    } else {
+        0
+    }
+}
+
 /// Quick Open 的候选排序。
 pub fn rank_paths<'a>(needle: &str, paths: &'a [String], limit: usize) -> Vec<(&'a String, i32)> {
     let mut scored: Vec<(&String, i32)> = paths
         .iter()
         .filter_map(|p| fuzzy_score(needle, p).map(|s| (p, s)))
         .collect();
-    // 同分时按路径字典序，保证结果稳定。
-    scored.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    // 先按隐藏 tier 升序，再按分数降序，同分时按路径字典序，保证结果稳定。
+    scored.sort_by(|a, b| {
+        hidden_tier(a.0)
+            .cmp(&hidden_tier(b.0))
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.0.cmp(b.0))
+    });
     scored.truncate(limit);
     scored
 }
@@ -4014,6 +4032,59 @@ mod tests {
     #[test]
     fn empty_needle_matches_everything() {
         assert_eq!(fuzzy_score("", "anything"), Some(0));
+    }
+
+    #[test]
+    fn rank_empty_query_puts_normal_files_before_hidden_paths() {
+        let paths = vec![
+            ".agent/notes.md".to_string(),
+            ".gitignore".to_string(),
+            "src/.hidden/f.rs".to_string(),
+            "src/main.rs".to_string(),
+            "README.md".to_string(),
+        ];
+        let ranked = rank_paths("", &paths, 10);
+        let order: Vec<&str> = ranked.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(
+            order,
+            vec![
+                "README.md",
+                "src/main.rs",
+                ".agent/notes.md",
+                ".gitignore",
+                "src/.hidden/f.rs"
+            ],
+            "空查询同为 0 分时隐藏路径不应靠字典序顶到前面"
+        );
+    }
+
+    #[test]
+    fn rank_hidden_paths_demote_on_tied_score() {
+        // "src/.hidden.rs" 与 "src/x.rs" 对查询 "src" 同分，且字典序更靠前，
+        // 降权后仍应排在普通文件之后，但依然能被搜到。
+        assert_eq!(
+            fuzzy_score("src", "src/.hidden.rs"),
+            fuzzy_score("src", "src/x.rs")
+        );
+        let paths = vec!["src/.hidden.rs".to_string(), "src/x.rs".to_string()];
+        let ranked = rank_paths("src", &paths, 10);
+        let order: Vec<&str> = ranked.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(order, vec!["src/x.rs", "src/.hidden.rs"]);
+    }
+
+    #[test]
+    fn rank_hidden_tier_orders_by_score_within_tier() {
+        // 隐藏 tier 内部仍按分数降序：词首命中的 .agent/main.rs
+        // 应排在 .agent/xmain.rs 之前；两者都排在普通文件之后，
+        // 即便普通文件的分数更低。
+        let paths = vec![
+            ".agent/xmain.rs".to_string(),
+            ".agent/main.rs".to_string(),
+            "xmain.rs".to_string(),
+        ];
+        let ranked = rank_paths("main", &paths, 10);
+        let order: Vec<&str> = ranked.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(order, vec!["xmain.rs", ".agent/main.rs", ".agent/xmain.rs"]);
     }
 
     // ---- 日志环形缓冲 ----
