@@ -878,6 +878,15 @@ mod tests {
         assert!(idx.goto_definition("beta", None).is_empty());
 
         tree.write("a.rs", "pub fn alpha() {}\n\npub fn beta() {}\n");
+        // update_files decides reparsing by mtime; under full-suite parallel
+        // load the rewrite can land within the recorded mtime granularity and
+        // be skipped. Advance the mtime explicitly by 2s so the "file changed"
+        // precondition does not depend on scheduling timing.
+        let file = tree.path.join("a.rs");
+        let mtime = std::fs::metadata(&file).unwrap().modified().unwrap();
+        let times =
+            std::fs::FileTimes::new().set_modified(mtime + std::time::Duration::from_secs(2));
+        std::fs::set_times(&file, times).unwrap();
         let touched = idx.update_files(&["a.rs".into()]);
         assert_eq!(touched, 1);
         assert!(
