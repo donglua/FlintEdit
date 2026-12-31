@@ -1050,6 +1050,7 @@ impl EditableDiff {
         self.current_row = 0;
         if !same_path {
             self.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+            self.hscroll_handle.set_offset(point(px(0.), px(0.)));
             self.edit_editor = None;
             self.edit_debounce = crate::state::Debounce::new(std::time::Duration::from_millis(200));
             if let Some(draft) = self
@@ -3391,7 +3392,7 @@ diff --git a/a.rs b/a.rs
         let mut view = EditableDiff::new();
         view.load("a.rs".into(), rows.clone(), Some(diff.clone()));
 
-        // 先选中一些东西。
+        // 先选中一些东西，并模拟横向滚动偏移。
         if let Some(m) = view
             .rows
             .iter()
@@ -3399,11 +3400,25 @@ diff --git a/a.rs b/a.rs
         {
             view.selection.toggle_line(m, Side::Right, false);
         }
+        view.hscroll_handle.set_offset(point(px(-120.), px(0.)));
         assert!(!view.selection.is_empty());
 
-        // 换文件后必须清空——否则会把上一个文件的行号带过去。
+        // 同路径重载应保留横向滚动位置。
+        view.load("a.rs".into(), rows.clone(), Some(diff.clone()));
+        assert_eq!(
+            view.hscroll_handle.offset(),
+            point(px(-120.), px(0.)),
+            "同路径重载应保留横向滚动偏移"
+        );
+
+        // 换文件后必须清空——否则会把上一个文件的行号与横滚偏移带过去。
         view.load("b.rs".into(), rows, Some(diff));
         assert!(view.selection.is_empty(), "换文件必须清空选择");
+        assert_eq!(
+            view.hscroll_handle.offset(),
+            point(px(0.), px(0.)),
+            "换文件必须重置横向滚动偏移"
+        );
         assert_eq!(view.current_row, 0);
         assert_eq!(view.path, "b.rs");
     }
