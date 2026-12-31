@@ -1663,7 +1663,7 @@ impl Render for EditableDiff {
                 self.mode,
                 self.split_ratio,
             );
-            let list_el = uniform_list(
+            let mut list_el = uniform_list(
                 "diff-rows",
                 items,
                 cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
@@ -1695,6 +1695,10 @@ impl Render for EditableDiff {
             )
             .track_scroll(&self.scroll_handle)
             .size_full();
+            // 嵌套单轴滚动容器必须锁定各自滚动轴：GPUI 默认在单轴容器上
+            // 会把另一轴的滚轮增量重映射到本轴（横滚会带着列表上下滚，
+            // 竖滚也会带着 diff-hscroll 左右滚）。
+            list_el.style().restrict_scroll_to_axis = Some(true);
 
             let mut inner = div()
                 .relative()
@@ -1743,6 +1747,7 @@ impl Render for EditableDiff {
                 .min_w_0()
                 .min_h_0()
                 .overflow_x_scroll()
+                .restrict_scroll_to_axis()
                 .track_scroll(&self.hscroll_handle)
                 .child(inner)
                 .into_any_element()
@@ -3819,5 +3824,86 @@ diff --git a/a.rs b/a.rs
         view.load("src/lib.rs".to_string(), rows, None);
         assert_eq!(view.current_row, 1);
         assert_eq!(view.pending_line_jump, None);
+    }
+
+    #[gpui_kit::test]
+    fn mouse_wheel_scroll_stays_on_its_own_axis(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{ScrollDelta, ScrollEvent};
+
+        cx.update(crate::ui_kit::init);
+        let (view, cx) = cx.add_window_view(|_, _| EditableDiff::new());
+        let long_line = "x".repeat(220);
+        let rows: Vec<AlignedDiffRow> = (1..=120)
+            .map(|n| AlignedDiffRow {
+                hunk_index: 0,
+                kind: AlignedRowKind::Context,
+                left: Some(flint_core::git::align::AlignedSideCell {
+                    index_in_hunk: n - 1,
+                    lineno: n,
+                    content: long_line.clone(),
+                    highlights: Vec::new(),
+                    no_newline: false,
+                }),
+                right: Some(flint_core::git::align::AlignedSideCell {
+                    index_in_hunk: n - 1,
+                    lineno: n,
+                    content: long_line.clone(),
+                    highlights: Vec::new(),
+                    no_newline: false,
+                }),
+                header_context: String::new(),
+            })
+            .collect();
+        view.update(cx, |this, cx| {
+            this.load("src/long.rs".to_string(), rows, None);
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let pos = point(px(200.), px(200.));
+        cx.simulate_event(ScrollEvent {
+            position: pos,
+            delta: ScrollDelta::Lines(point(0.0, -3.0)),
+            ..ScrollEvent::default()
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let (v_after_vert, h_after_vert) = view.read_with(cx, |this, _| {
+            (
+                this.scroll_handle.0.borrow().base_handle.offset(),
+                this.hscroll_handle.offset(),
+            )
+        });
+        assert!(
+            v_after_vert.y < px(0.),
+            "vertical wheel should scroll vertically, got {v_after_vert:?}"
+        );
+        assert_eq!(
+            h_after_vert.x,
+            px(0.),
+            "vertical wheel must not scroll horizontally, got {h_after_vert:?}"
+        );
+
+        cx.simulate_event(ScrollEvent {
+            position: pos,
+            delta: ScrollDelta::Lines(point(-3.0, 0.0)),
+            ..ScrollEvent::default()
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let (v_after_horiz, h_after_horiz) = view.read_with(cx, |this, _| {
+            (
+                this.scroll_handle.0.borrow().base_handle.offset(),
+                this.hscroll_handle.offset(),
+            )
+        });
+        assert_eq!(
+            v_after_horiz.y, v_after_vert.y,
+            "horizontal wheel must not scroll vertically: before={v_after_vert:?}, after={v_after_horiz:?}"
+        );
+        assert!(
+            h_after_horiz.x < px(0.),
+            "horizontal wheel should scroll horizontally, got {h_after_horiz:?}"
+        );
     }
 }
